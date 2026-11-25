@@ -62,7 +62,10 @@ export function removeTrack<T>(snap: QueueSnapshot<T>, cursors: InsertCursors, i
     return { queue, shuffleIndices, currentIndex, currentTrack, upNextAt, shufflePos };
 }
 
-/** Adds tracks after the last one. In shuffle they also join the end of the play order, so nothing already queued is reordered. */
+/**
+ * Adds tracks after the last one. In shuffle they also join the end of the play order, so nothing already queued is
+ * reordered.
+ */
 export function appendTracks<T>(snap: QueueSnapshot<T>, tracks: T[]) {
     const queue = [...snap.queue, ...tracks];
     let shuffleIndices = snap.shuffleIndices;

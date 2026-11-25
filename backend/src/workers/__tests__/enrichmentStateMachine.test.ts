@@ -540,7 +540,8 @@ describe("Enrichment State Machine", () => {
     });
 
     describe("the mood step in the cycle", () => {
-        // The step's own work is tried in workers/enrichment/__tests__/moods.test.ts; here only where the cycle puts it.
+        // The step's own work is tried in workers/enrichment/__tests__/moods.test.ts; here only where the cycle puts
+        // it.
         it("runs after the vibe sweep and before the similarity step", async () => {
             await startUnifiedEnrichmentWorker();
             mockUpdateState.mockClear();

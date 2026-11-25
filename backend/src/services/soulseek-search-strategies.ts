@@ -50,8 +50,7 @@ export function titleMatchKey(title: string): string {
 
 /**
  * How well a file matches a track in an album folder, from their titleMatchKey folds: 1 the same title, 0.9 one holding
- * the other, 0.8 every word of the title present, 0.7 or 0.5 by fuzzy ratio, else 0. A side with no letters or digits
- * scores 0.
+ * the other, 0.8 every word present, 0.7 or 0.5 by fuzzy ratio, else 0. A side with no letters or digits scores 0.
  */
 export function titleFileScore(trackKey: string, fileKey: string): number {
     if (trackKey === "" || fileKey === "") return 0;
@@ -108,9 +107,8 @@ export function normalizeTrackTitleForSearch(title: string, level: 'aggressive' 
 }
 
 /**
- * Build a search-friendly artist string: case-preserving, drops a leading
- * "The " (except "The The"), maps "&" to "and", folds smart quotes.
- * Not the DB lookup normalizer — that is utils/artistNormalization.
+ * Build a search-friendly artist string: case-preserving, drops a leading "The " (except "The The"), maps "&" to "and",
+ * folds smart quotes. Not the DB lookup normalizer (utils/artistNormalization).
  */
 export function prepareArtistForSearch(artist: string): string {
     const artistLower = artist.toLowerCase();

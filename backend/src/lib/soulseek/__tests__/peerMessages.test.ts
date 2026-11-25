@@ -10,7 +10,7 @@ jest.mock("../listen");
 
 function setup() {
   const client = new SlskClient();
-  const peer = { username: "peer", send: jest.fn(), destroy: jest.fn() };
+  const peer = { username: "peer", conn: { destroyed: false }, send: jest.fn(), destroy: jest.fn() };
   client.peers.set("peer", peer as never);
   const peerSends = (msg: Record<string, unknown>) =>
     client.peerMessages.emit("message", msg as never, peer as never);

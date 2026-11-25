@@ -5,12 +5,10 @@ import { capKbps, LOWEST_TIER_KBPS, songFormat, tierFor, type SubsonicServe } fr
 /** What a Subsonic client gets for a song: the file as it is, an MP3 Kima makes, or a refusal with its reason. */
 export type SubsonicPlan = { direct: true } | { direct: false; serve: SubsonicServe } | { refused: string };
 
-/**
- * The one rule for a song's stream, followed by getTranscodeDecision, getTranscodeStream and stream.view, from the
- * client's `format` and `maxBitRate`, the song's format as Kima lists it, and the file's own bitrate (the one the scan
- * stored, else read from the file; see AudioStreamingService.servesOriginal). Kima makes only MP3s at 128/192/320 kbps, so another format is
- * only ever the file itself, and a cap under 128 can be met only by a file already within it.
- */
+/** The one rule for a song's stream, followed by getTranscodeDecision, getTranscodeStream and stream.view, from the
+ * client's `format` and `maxBitRate`, the song's format as Kima lists it, and the file's own bitrate (the scan's, else
+ * read from the file; see AudioStreamingService.servesOriginal). Kima makes only MP3s at 128/192/320 kbps, so another
+ * format is only ever the file itself, and a cap under 128 can be met only by a file already within it. */
 export async function planSubsonicSong(
     format: string | undefined,
     maxBitRate: string | undefined,

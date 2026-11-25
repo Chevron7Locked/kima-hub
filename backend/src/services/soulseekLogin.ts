@@ -84,7 +84,10 @@ export class SoulseekLogin {
         }
     }
 
-    /** Another process's login, or null when none is recorded or the record is this process's own. Throws when Redis does. */
+    /**
+     * Another process's login, or null when none is recorded or the record is this process's own. Throws when Redis
+     * does.
+     */
     async heldByOther(): Promise<LoginHolder | null> {
         const value = await redisClient.get(this.key);
         if (value === null) return null;

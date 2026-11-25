@@ -1,4 +1,7 @@
-/** extractPlaylist: yt-dlp is run only for a music link, and only with the arguments that keep it on that site. The yt-dlp program is stood in for. */
+/**
+ * extractPlaylist: yt-dlp is run only for a music link, and only with the arguments that keep it on that site. The
+ * yt-dlp program is stood in for.
+ */
 jest.mock("../../utils/logger", () => ({
     logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));

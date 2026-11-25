@@ -29,25 +29,17 @@ async function idle() {
 /** Adds this file's prefix to an artist query's filter, so the recount sees only this file's artists. */
 const mine = onlyArtistsStartingWith(P);
 
-/**
- * The recount reads artists in batches and counts each artist with its own queries, so its time is the artist count
- * times the database's speed: on a loaded machine a hundred artists outlast a test's timeout. The recount's reads are
- * capped at this many artists and the file seeds one more than that, so a pass still reads two batches (and then an
- * empty one) but over three artists, not a hundred and five.
- */
+// The recount reads artists in batches and counts each with its own queries, so its time is the artist count times the
+// database's speed: a hundred artists can outlast a test's timeout on a loaded machine. Its reads are capped at this
+// many artists and the file seeds one more, so a pass reads two batches (then an empty one) over three artists.
 const BATCH = 2;
 
 const gatesOpen: (() => void)[] = [];
 
-/**
- * Scopes the recount's walk to this file's artists and counts its passes (each one opens by counting every artist,
- * a call made with no filter). The recount walks every artist in the database and other suites fill it, so unscoped
- * its time would depend on them. The real queries still run.
- *
- * `hold` lists the recount's artist reads (1 = the first batch of the first pass, 2 = its second batch, and so on
- * across passes) to stop at until released. The case decides when asks arrive and when status is read, so what it
- * sees is fixed by construction, not by how fast the machine is.
- */
+// Scopes the recount's walk to this file's artists and counts its passes (each opens by counting every artist, with no
+// filter); unscoped, its time would depend on the artists other suites leave. The real queries still run. `hold` lists
+// the recount's artist reads (1 = first batch of the first pass, 2 = its second, and so on across passes) to stop at
+// until released, so what the case sees is fixed by construction, not by machine speed.
 function scopeRecount(hold: number[] = []) {
     const realCount: any = prisma.artist.count.bind(prisma.artist);
     const realFindMany: any = prisma.artist.findMany.bind(prisma.artist);

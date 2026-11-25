@@ -1,8 +1,8 @@
 /**
  * weightedOrder against the exact odds of a weighted draw without replacement (the Plackett-Luce model): the first pick
- * is song i with chance w_i / sum(w), the next is drawn from what is left the same way, and so on. Four songs of weights
- * 1, 2, 3 and 6 give 24 possible orders; 20,000 orders drawn from seeds "0" to "19999" must each come up as often as
- * its exact chance, within five standard deviations (the seeds are fixed, so the result is too).
+ * is song i with chance w_i / sum(w), the next is drawn from what is left the same way, and so on. Four songs of
+ * weights 1, 2, 3 and 6 give 24 possible orders; 20,000 orders drawn from seeds "0" to "19999" must each come up as
+ * often as its exact chance, within five standard deviations (the seeds are fixed, so the result is too).
  */
 import { weightedOrder } from "../helpers";
 

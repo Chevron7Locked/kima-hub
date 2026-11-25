@@ -24,9 +24,8 @@ export const MAX_REQUIRED_SECONDS = 240;
 const MIN_DEDUP_WINDOW_MS = 30 * 1000;
 
 /**
- * How long a repeat of the same track is the same listen: the track's own
- * length, applied on both sides of the reported play. While the song could
- * still be playing, a second report describes the same listen.
+ * How long a repeat of the same track is the same listen: the track's own length, applied on both sides of the reported
+ * play. While the song could still be playing, a second report describes the same listen.
  */
 export function dedupWindowMs(durationSeconds: number | null | undefined): number {
     if (durationSeconds == null || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
@@ -51,9 +50,8 @@ export function requiredListenSeconds(durationSeconds: number | null | undefined
 }
 
 /**
- * Mirror a committed play to ListenBrainz, fire-and-forget: never awaited,
- * rejections logged as warnings, and a no-op without a user token. A
- * ListenBrainz outage never fails a play.
+ * Mirror a committed play to ListenBrainz, fire-and-forget: never awaited, rejections logged as warnings, a no-op
+ * without a user token. A ListenBrainz outage never fails a play.
  */
 function mirrorToListenBrainz(params: {
     userId: string;
@@ -86,25 +84,22 @@ function mirrorToListenBrainz(params: {
 }
 
 /**
- * What the caller knows: `secondsListened` measured by the web player, or
- * `clientAttestedComplete` from a Subsonic scrobble with submission=true, which
- * meets the listening rule but still gets the 30-second floor and duplicate window.
+ * What the caller knows: `secondsListened` measured by the web player, or `clientAttestedComplete` from a Subsonic
+ * scrobble with submission=true, which meets the listening rule but still gets the 30-second floor and duplicate check.
  */
 export type PlayEvidence =
     | { secondsListened: number; clientAttestedComplete?: never }
     | { clientAttestedComplete: true; secondsListened?: never };
 
 /**
- * Namespace for the two-integer advisory lock. Postgres keeps one- and
- * two-integer keys apart, so this never contends with playlistService's
- * one-integer `hashtext(playlistId)` locks.
+ * Namespace for the two-integer advisory lock. Postgres keeps one- and two-integer keys apart, so this never contends
+ * with playlistService's one-integer `hashtext(playlistId)` locks.
  */
 const PLAY_DEDUP_LOCK_NAMESPACE = 7001;
 
 /**
- * Serialise play reports for one (user, track) so the duplicate check and the
- * insert are one decision. Must run inside the transaction under READ COMMITTED:
- * under REPEATABLE READ the waiting writer reads its old snapshot and writes a duplicate.
+ * Serialise play reports for one (user, track) so the duplicate check and the insert are one decision. Run inside the
+ * transaction under READ COMMITTED: under REPEATABLE READ the waiting writer reads an old snapshot and duplicates.
  */
 async function lockPlayDedupe(
     tx: Pick<typeof prisma, "$executeRaw">,
@@ -120,19 +115,17 @@ async function lockPlayDedupe(
 
 /**
  * The longest a repair of one listener's history may hold their exclusive history lock. A recording waits on that lock
- * inside its own transaction, so its timeout is this plus a margin: a play reported mid-repair is recorded after it, not lost.
+ * inside its own transaction, so its timeout is this plus a margin: a play reported mid-repair is recorded after it.
  */
 export const PLAY_HISTORY_REPAIR_MAX_MS = 5 * 60_000;
 
 /** A second namespace, for the lock on one listener's whole play history (see `lockPlayHistory`). */
 export const PLAY_HISTORY_LOCK_NAMESPACE = 7002;
 
-/**
- * Guards one listener's play history as a whole. Recording a play takes it shared, so recordings never wait for one
- * another; the false-start audit takes it exclusive around its read and delete, so no play lands between the
- * two and a verdict is never carried out on history that has since changed. Taken before the per-track lock, never after.
- * Released with the transaction.
- */
+// Guards one listener's play history as a whole. Recording a play takes it shared, so recordings never wait for one
+// another; the false-start audit takes it exclusive around its read and delete, so no play lands between and a verdict
+// is never carried out on history that has since changed. Taken before the per-track lock, never after. Released with
+// the transaction.
 export async function lockPlayHistory(
     tx: Pick<typeof prisma, "$executeRaw">,
     userId: string,
@@ -147,8 +140,7 @@ export async function lockPlayHistory(
 
 /**
  * Tries each listener's shared history lock once, never waiting, and answers the listeners whose history is being
- * repaired right now (their lock was not given). The locks it did get are held to the end of the transaction, so a repair
- * cannot start on those listeners meanwhile.
+ * repaired now (lock not given). The locks it did get are held to the end of the transaction, so no repair starts.
  */
 export async function listenersWithBusyPlayHistory(tx: Prisma.TransactionClient, userIds: Iterable<string>): Promise<Set<string>> {
     const busy = new Set<string>();
@@ -160,16 +152,10 @@ export async function listenersWithBusyPlayHistory(tx: Prisma.TransactionClient,
     return busy;
 }
 
-/**
- * Which of these songs have a listener whose play history is being repaired right now. For a caller about to move or
- * change those songs' plays that cannot wait for a repair (a library scan never blocks behind a per-user maintenance
- * job): it tries each listener's shared lock once, never waiting, and the songs it names are to be left as they are
- * for a later pass. The locks it did get are held to the end of the transaction, so a repair cannot start on those
- * listeners meanwhile.
- *
- * The caller must already hold the songs' rows locked (`FOR UPDATE`): a play recorded for a song waits on its row, so
- * the listeners read here are all the song will ever have in this transaction.
- */
+// Which of these songs have a listener whose play history is being repaired now, for a caller that cannot wait (a scan
+// never blocks behind a per-user job): it tries each shared lock once; the songs it names are left for a later pass.
+// The caller must already hold the songs' rows locked (`FOR UPDATE`): a play recorded for a song waits on its row, so
+// the listeners read here are all the song will have in this transaction. Locks it got are held to the end.
 export async function songsWithBusyPlayHistory(tx: Prisma.TransactionClient, trackIds: string[]): Promise<Set<string>> {
     if (trackIds.length === 0) return new Set();
     const pairs = await listenersOf(tx, trackIds);
@@ -177,11 +163,9 @@ export async function songsWithBusyPlayHistory(tx: Prisma.TransactionClient, tra
     return new Set(pairs.filter((p) => busyListeners.has(p.userId)).map((p) => p.trackId));
 }
 
-/**
- * Runs the insert, answering "unknown track" when the song was retired between the lookup and the insert. A library
- * scan retiring a missing song locks its row, so an insert waiting on that row finds it gone once the scan commits: the
- * foreign key refuses it. Nothing was written, and the caller is told so, not handed an error.
- */
+// Runs the insert, answering "unknown track" when the song was retired between the lookup and the insert: a library
+// scan retiring a missing song locks its row, so an insert waiting on it finds it gone once the scan commits and the
+// foreign key refuses it. Nothing was written, and the caller is told so, not handed an error.
 async function recordUnlessRetired<T>(trackId: string, insert: () => Promise<T>): Promise<T | { recorded: false; reason: "unknown-track" }> {
     try {
         return await insert();
@@ -195,10 +179,8 @@ async function recordUnlessRetired<T>(trackId: string, insert: () => Promise<T>)
 }
 
 /**
- * Record a play if the listening earns it. Duration is read from the database,
- * never the request. Check and insert run in one transaction behind a
- * per-(user, track) advisory lock, so concurrent or back-filled reports of one
- * play cannot both write.
+ * Record a play if the listening earns it. Duration is read from the database, never the request. Check and insert run
+ * in one transaction behind a per-(user, track) advisory lock, so concurrent reports of one play cannot both write.
  */
 export async function recordPlay(
     params: {

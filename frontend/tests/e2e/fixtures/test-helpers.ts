@@ -1,5 +1,5 @@
 import { Page, TestInfo, expect, test } from "@playwright/test";
-import { PLAYER, readPlayer } from "./shared";
+import { PLAYER, pagePlay, playerPause, readPlayer } from "./shared";
 import { LibraryPicker } from "./picker";
 
 function requireEnv(name: string): string {
@@ -13,7 +13,12 @@ function requireEnv(name: string): string {
 const username = requireEnv("KIMA_TEST_USERNAME");
 const password = requireEnv("KIMA_TEST_PASSWORD");
 
+/** Signs in with no saved player: a queue an earlier test saved would make that album's play button resume it. */
 export async function loginAsTestUser(page: Page): Promise<void> {
+    const login = await page.request.post("/api/auth/login", { data: { username, password } });
+    expect(login.ok(), "test user api login").toBeTruthy();
+    const { token } = (await login.json()) as { token: string };
+    await clearSavedQueue(page, token);
     await page.goto("/login");
     await page.locator("#username").fill(username);
     await page.locator("#password").fill(password);
@@ -22,15 +27,12 @@ export async function loginAsTestUser(page: Page): Promise<void> {
 }
 
 /**
- * Closes the What's New window, which is aria-modal and swallows every pointer event while it is up.
- * It mounts late on a cold session, so the first one is waited for (15 s); each release closed
- * can bring the next, so up to four are cleared. If the Close button is refused, the window's
- * changelog link is followed and the page it started on is reopened. With `watch`, a handler
- * also closes any later appearance on this page. Returns whether a window was shown.
+ * Closes the What's New window (aria-modal: it swallows pointer events). It mounts late on a cold session, so the first
+ * is waited for (15 s); each release closed can bring the next, up to four. `watch` also closes later ones.
  */
 export async function dismissWhatsNew(page: Page, opts: { watch?: boolean } = {}): Promise<boolean> {
     const dialog = page.locator('div[role="dialog"][aria-labelledby="whats-new-title"]');
-    const close = dialog.locator('button[aria-label="Close"]').first();
+    const close = dialog.locator('button[aria-label="close"]').first();
     if (opts.watch) {
         await page.addLocatorHandler(dialog, async () => {
             if (await close.isVisible().catch(() => false)) await close.click();
@@ -66,6 +68,12 @@ export async function dismissWhatsNew(page: Page, opts: { watch?: boolean } = {}
     return shownAny;
 }
 
+/** Clears the person's saved queue and place, so the next page restores nothing. */
+export async function clearSavedQueue(page: Page, token: string): Promise<void> {
+    const res = await page.request.delete("/api/playback-state", { headers: { Authorization: `Bearer ${token}` } });
+    expect(res.ok(), `clearing the saved queue returned ${res.status()}`).toBeTruthy();
+}
+
 /** Read the auth token from localStorage (set after login) for use in page.request calls. */
 export async function getAuthToken(page: Page): Promise<string> {
     return page.evaluate(() => localStorage.getItem("auth_token") ?? "");
@@ -90,15 +98,14 @@ export async function startPlayingFirstAlbum(page: Page): Promise<void> {
     }
     await page.goto(`/album/${album.id}`);
     await page.locator("[data-track-row]").first().waitFor({ timeout: 10_000 });
-    await page.getByLabel("Play all").click();
-    await waitForPlaying(page); // waits for FullPlayer's title="pause"
+    await pagePlay(page).click();
+    await waitForPlaying(page);
 }
 
 /** Wait until the player shows the Pause button (meaning audio started).
- * Uses `title="pause"` to target the FullPlayer button specifically (avoids ambiguity
- * with album action bar and section-level Pause buttons). */
+ * `playerPause` is scoped to the now-playing region, so page-level pause buttons do not match. */
 async function waitForPlaying(page: Page, timeoutMs = 8_000): Promise<void> {
-    await page.getByTitle("pause", { exact: true }).waitFor({ timeout: timeoutMs });
+    await playerPause(page).waitFor({ timeout: timeoutMs });
 }
 
 /** Get the current <audio> src -- the stream URL. */

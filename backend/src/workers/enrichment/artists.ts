@@ -45,12 +45,9 @@ import { noteGenresChange, notePictureChange } from "../../services/shownChanges
 /** One MusicBrainz genre with its vote count. */
 type GenreVote = { name: string; count?: number };
 
-/**
- * An artist row's MusicBrainz id must name this artist (its name, sort name or an alias agrees with the row's): a track
- * artist's id tagged under an album artist's name puts another artist's id on the row. Such an id and everything
- * learned through it are dropped, and the name resolution that follows finds the right one; a local folder image is
- * kept, and an outage leaves the row as it is.
- */
+// An artist row's MusicBrainz id must name this artist (its name, sort name or an alias agrees with the row's): a
+// track artist's id tagged under an album artist's name puts another artist's id on the row. A wrong id and what was
+// learned through it are dropped; a local folder image is kept, and an outage leaves the row.
 async function dropMbidOfAnotherArtist(artist: Artist, logPrefix: string): Promise<void> {
     const held = await musicBrainzService.getArtist(artist.mbid!, ["aliases"]);
     if (held.kind !== "answered" && held.kind !== "absent") return;
@@ -98,11 +95,9 @@ export function failedArtistStatus(failuresSoFar: number): { enrichmentStatus: s
     };
 }
 
-/**
- * Enriches an artist with metadata from Wikidata
+/** Enriches an artist with metadata from Wikidata
  * - Fetches artist bio/summary and hero image from Wikidata
- * - Similar artists from ListenBrainz, then Deezer, nudged by the matching formula
- */
+ * - Similar artists from ListenBrainz, then Deezer, nudged by the matching formula */
 export async function enrichSimilarArtist(artist: Artist): Promise<void> {
     const logPrefix = `[ENRICH ${artist.name}]`;
     // A MusicBrainz question that got no answer: waiting on its rate limit asks again next cycle
@@ -295,8 +290,8 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
         }
 
         // Prepare similar artists JSON for storage (from the similarity source)
-        // `any`: the column is a nullable Json and this stores a plain null, which Prisma's types only accept as DbNull;
-        // the write's behaviour must not change under a lint fix.
+        // `any`: the column is a nullable Json and this stores a plain null, which Prisma's types only accept as
+        // DbNull; the write's behaviour must not change under a lint fix.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const similarArtistsJson: any =
             similarArtists.length > 0
@@ -342,14 +337,11 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
             await enrichmentFailureService.resolveByEntity("artist", artist.id);
         }
 
-        // Store similar artists
         if (!similarFetchFailed && similarArtists.length > 0) {
-            // Delete existing similar artist relationships
             await prisma.similarArtist.deleteMany({
                 where: { fromArtistId: artist.id },
             });
 
-            // Create new relationships
             for (const similar of similarArtists) {
                 // Find existing similar artist (don't create new ones)
                 let similarArtistRecord = null;
@@ -398,7 +390,6 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
             );
         }
 
-        // Fetch covers for all albums belonging to this artist that don't have covers yet
         await enrichAlbumCovers(artist.id, artist.name);
 
         // Cache artist image path in Redis for faster access
@@ -485,8 +476,9 @@ async function enrichAlbumCovers(
                         )?.url ?? null;
 
                         if (coverUrl) {
-                            // The sources take a while to answer. Only the cover this sweep read as missing is replaced:
-                            // one set meanwhile (a person's, a scan's) stays, and nothing is noted for a write that did not happen.
+                            // The sources take a while to answer. Only the cover this sweep read as missing is
+                            // replaced: one set meanwhile (a person's, a scan's) stays, and nothing is noted for a
+                            // write that did not happen.
                             const { count } = await prisma.album.updateMany({
                                 where: { id: album.id, coverUrl: album.coverUrl },
                                 data: { coverUrl },
@@ -532,7 +524,10 @@ export const ARTIST_BATCH_SIZE = 10;
 // off until this grace cleans the job. Completed jobs are cleaned immediately so a reset artist can be queued again.
 const FAILED_JOB_RETRY_GRACE_MS = 15 * 60 * 1000; // 15 minutes
 
-/** An artist known only from Discover is not enriched (Discover shows its name, nothing more): only artists with a library album are. */
+/**
+ * An artist known only from Discover is not enriched (Discover shows its name, nothing more): only artists with a
+ * library album are.
+ */
 const ENRICHED_ARTISTS = { albums: { some: { location: "LIBRARY" as const } } };
 
 /**

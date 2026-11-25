@@ -71,12 +71,10 @@ const UNMATCHED_TTL = 7 * 24 * 3600;
 /** A fingerprint the server refuses as invalid is remembered a day: the file's fingerprint can be redone. */
 const REJECTED_TTL = 24 * 3600;
 
-/**
- * AcoustID answers HTTP 400 when the request's own input is refused: code 3 (invalid fingerprint, when none in the
- * request is valid), 8 (invalid duration), 2 (missing parameter, which a duration of 0 gets). Asking again can never
- * help, so these are not source failures. Other 400s (bad key, too many requests) are not listed. Codes: acoustid-server
- * acoustid/api/errors.py.
- */
+// AcoustID answers HTTP 400 when the request's own input is refused: code 3 (invalid fingerprint, when none in the
+// request is valid), 8 (invalid duration), 2 (missing parameter, which a duration of 0 gets). Asking again can never
+// help, so these are not source failures. Other 400s (bad key, too many requests) are not listed. Codes:
+// acoustid-server acoustid/api/errors.py.
 const REFUSED_INPUT_CODES = [2, 3, 8];
 function refusedInputReply(error: any): boolean {
     return error?.response?.status === 400 && REFUSED_INPUT_CODES.includes(error?.response?.data?.error?.code);
@@ -115,9 +113,8 @@ class AcoustIDService {
     }
 
     /**
-     * application/x-www-form-urlencoded encoding done by hand. URLSearchParams
-     * would emit a literal '+' for the space inside the meta parameter, which
-     * this server does not decode back to a space (see module docstring).
+     * application/x-www-form-urlencoded encoding by hand: URLSearchParams would emit a literal '+' for the space inside
+     * the meta parameter, which this server does not decode back to a space (see the module header).
      */
     private formEncode(params: Record<string, string>): string {
         return Object.entries(params)
@@ -201,7 +198,10 @@ class AcoustIDService {
         }
     }
 
-    /** The server refused this fingerprint: saved as an empty reply, so the song counts as no pick and is not sent again. */
+    /**
+     * The server refused this fingerprint: saved as an empty reply, so the song counts as no pick and is not sent
+     * again.
+     */
     private async saveRejected(key: string): Promise<void> {
         try {
             await redisClient.setex(
@@ -221,12 +221,10 @@ class AcoustIDService {
         return !(await sourcePauseController.isPaused("acoustid"));
     }
 
-    /**
-     * Ask AcoustID about many songs at once, BATCH_SIZE fingerprints per request, and save
-     * each reply for `lookup`. Questions already answered are not asked again. Never throws:
-     * a rate limit pauses the source and stops, any other failure stops, and every song not
-     * answered here is asked on its own by `lookup`. Returns how many songs were asked.
-     */
+    // Ask AcoustID about many songs at once, BATCH_SIZE fingerprints per request, and save each reply for `lookup`.
+    // Questions already answered are not asked again. Never throws: a rate limit pauses the source and stops, any other
+    // failure stops, and every song not answered here is asked on its own by `lookup`. Returns how many songs were
+    // asked.
     async lookupMany(entries: { duration: number; fingerprint: string }[]): Promise<number> {
         if (!(await this.mayAskInBatches())) return 0;
         const apiKey = (await this.resolveApiKey())!;
@@ -387,11 +385,9 @@ class AcoustIDService {
         }
     }
 
-    /**
-     * The first result at or above the confidence floor with a recording whose length does not disagree with the track's
-     * (`lengthsAgree`; a recording with no length passes); results with no such recording are skipped. Recordings with the
-     * track's title and version come first (only they, when there are any), then by closest length, unknown last.
-     */
+    // The first result at or above the confidence floor with a recording whose length does not disagree with the
+    // track's (`lengthsAgree`; a recording with no length passes); other results are skipped. Recordings with the
+    // track's title and version come first (only they, when there are any), then by closest length, unknown last.
     private pickFingerprintMatch(
         results: AcoustIDResultRaw[],
         duration: number,

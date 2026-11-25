@@ -1,8 +1,8 @@
 /**
  * An audiobook's cover version is the content hash of the picture, taken when the sync stores the cover: a sync that
- * stores the same picture again leaves the version (and so the address clients keep) as it was, a changed picture is a new
- * version, and a sync whose download fails leaves the stored version alone. Real database and files; Audiobookshelf's
- * listing and its cover download are stood in for.
+ * stores the same picture again leaves the version (and so the address clients keep) as it was, a changed picture is a
+ * new version, and a sync whose download fails leaves the stored version alone. Real database and files;
+ * Audiobookshelf's listing and its cover download are stood in for.
  */
 const MUSIC = require("path").join(require("os").tmpdir(), `kima-abs-version-${process.pid}`);
 

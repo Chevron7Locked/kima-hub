@@ -1,8 +1,6 @@
-/**
- * Fractional ranks for ordered lists: a move writes one row, and playlist
+/** Fractional ranks for ordered lists: a move writes one row, and playlist
  * items and pending tracks share one key space. Keys are base-62 over an
- * ASCII-ordered alphabet, so plain string comparison and a btree order them.
- */
+ * ASCII-ordered alphabet, so plain string comparison and a btree order them. */
 
 const ALPHABET =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -20,10 +18,8 @@ function digit(char: string): number {
 }
 
 /**
- * A key strictly between `before` and `after`.
- *
- * Pass "" for `before` to mean "start of list" and "" for `after` to mean "end
- * of list". Requires `before < after` when both are given.
+ * A key strictly between `before` and `after`. "" for `before` means the start of the list and "" for `after` the end.
+ * Requires `before < after` when both are given.
  */
 export function rankBetween(before: string, after: string): string {
     if (before && after && before >= after) {
@@ -81,13 +77,9 @@ export function rankAfter(last: string | null | undefined): string {
 }
 
 
-/**
- * `count` evenly spread keys, for seeding a list in one shot.
- *
- * Spreading them keeps the keys short: appending one-at-a-time from the top of
- * the alphabet grows the string by a character each time, whereas an evenly
- * spread block stays single-character for lists up to 60 items.
- */
+/** `count` evenly spread keys, for seeding a list in one shot. Spreading keeps the keys short: appending one at a
+ * time from the top of the alphabet grows the key a character each time, while a spread block stays one character
+ * for lists up to 60 items. */
 export function rankSequence(count: number): string[] {
     if (count <= 0) return [];
     if (count > BASE ** 2) {
@@ -121,11 +113,9 @@ export function rankSequence(count: number): string[] {
     return out;
 }
 
-/**
- * `count` ascending keys strictly between `before` and `after` ("" for an open end). Splits the gap in the middle
+/** `count` ascending keys strictly between `before` and `after` ("" for an open end). Splits the gap in the middle
  * and recurses, so the keys spread over it and grow by about a character for every 62-fold the run outgrows
- * the gap, not by one per key.
- */
+ * the gap, not by one per key. */
 export function ranksBetween(before: string, after: string, count: number): string[] {
     if (count <= 0) return [];
     const middle = count >> 1;
@@ -137,11 +127,10 @@ export function ranksBetween(before: string, after: string, count: number): stri
     ];
 }
 
-/**
- * A fixed-width (3-character, ~238k positions) rank for a zero-based
- * position, matching SQL `kima_rank_from_position`. For orderings known up
- * front; use rankSequence to seed and rankBetween/rankAfter for edits.
- */
+/** A fixed-width (3-character, ~238k positions) rank for a zero-based
+ * position, the same ranks the playlist_rank migration backfilled. For
+ * orderings known up front; use rankSequence to seed and rankBetween/rankAfter
+ * for edits. */
 export function rankForPosition(position: number): string {
     const v = Math.max(0, Math.floor(position)) + 1;
     return (

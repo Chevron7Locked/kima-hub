@@ -1,10 +1,6 @@
-/**
- * The one list of SystemSettings fields stored encrypted, with decrypt-on-read
- * (`decryptSettings`) and encrypt-on-write (`encryptSettings`). A stored
- * value that cannot be decrypted is an unreadable credential: it is kept, and
- * reads as null, so a key restored later brings it back and ciphertext is never
- * handed to an integration as if it were a key.
- */
+/** The one list of SystemSettings fields stored encrypted, with `decryptSettings` and `encryptSettings`. An
+ * unreadable credential is kept and reads as null, so a restored key brings it back and ciphertext is never handed
+ * to an integration as a key. */
 import { decrypt, encrypt, isEncryptedFormat } from "./encryption";
 import { logger } from "./logger";
 import { notificationService } from "../services/notificationService";
@@ -96,12 +92,10 @@ export async function noteUnreadableCredentials<S extends Record<string, unknown
     }
 }
 
-/**
- * Prepare a submitted payload for storage: every supplied `ENCRYPTED_FIELDS`
+/** Prepare a submitted payload for storage: every supplied `ENCRYPTED_FIELDS`
  * entry encrypted, or null when blank; other entries left as submitted. A blank
  * for a field `current` holds as unreadable is dropped, so the value stays: the
- * settings page sends every field back, and an unreadable one comes back blank.
- */
+ * settings page sends every field back, and an unreadable one comes back blank. */
 export function encryptSettings<S extends Record<string, unknown>>(
     settings: S,
     current?: Record<string, unknown> | null,

@@ -54,12 +54,12 @@ export function SleepTimer() {
                 ref={buttonRef}
                 onClick={() => setIsOpen(!isOpen)}
                 className={cn(
-                    "transition-all duration-200 hover:scale-110 flex items-center gap-1",
+                    "flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 transition-colors duration-200 hover:bg-white/[0.06]",
                     isActive
                         ? "text-brand hover:text-brand-hover"
                         : "text-[var(--text-secondary)] hover:text-white"
                 )}
-                aria-label={isActive ? `Sleep timer: ${displayRemaining} remaining` : "Sleep timer"}
+                aria-label={isActive ? `sleep timer: ${displayRemaining} remaining` : "sleep timer"}
                 aria-expanded={isOpen}
                 aria-haspopup="dialog"
                 title={isActive ? `Sleep timer: ${displayRemaining} remaining`.toLowerCase() : "sleep timer"}
@@ -76,7 +76,7 @@ export function SleepTimer() {
                 <div
                     ref={popoverRef}
                     role="dialog"
-                    aria-label="Sleep timer options"
+                    aria-label="sleep timer options"
                     className="animate-panel-up absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-[var(--bg-hover)] border border-white/10 rounded-lg overflow-hidden z-(--z-dropdown)">
                     <div className="px-3 py-2 border-b border-white/[0.06]">
                         <span className="text-xs text-[var(--text-secondary)] font-medium">Sleep Timer</span>
@@ -101,11 +101,11 @@ export function SleepTimer() {
                                 value={customMinutes}
                                 onChange={(e) => setCustomMinutes(e.target.value)}
                                 onKeyDown={(e) => e.key === "Enter" && handleCustom()}
-                                placeholder="Custom"
+                                placeholder="custom"
                                 min={1}
                                 max={480}
                                 step={1}
-                                aria-label="Custom minutes"
+                                aria-label="custom minutes"
                                 className="flex-1 bg-white/[0.06] border border-white/10 rounded px-2 py-1 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-brand/50 w-0"
                             />
                             <span className="text-xs text-[var(--text-muted)]">min</span>

@@ -16,9 +16,8 @@ const MAX_COVER_WIDTH = 2048;
 const coverLoader: ImageLoader = ({ src, width }) => src.replace(SIZE_PARAM, `$1size=${Math.min(width, MAX_COVER_WIDTH)}`);
 
 /*
- * Cover art is served cache-first by the service worker for /api/library/cover-art/*. A library cover asked for at
- * a size is offered at several widths, so a 2x or 3x screen gets a sharp one; a fill image needs `sizes` for the
- * browser to choose by, and without it keeps the one size it was given. Anything else is used as given.
+ * Cover art is served cache-first by the service worker for /api/library/cover-art/*. A library cover asked for at a
+ * size is offered at several widths, so a 2x or 3x screen gets a sharp one; a fill image needs `sizes` to choose by.
  */
 const CachedImage = memo(function CachedImage({
     src,

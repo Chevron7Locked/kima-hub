@@ -55,8 +55,8 @@ const BAND_TOOLTIP =
 const bandName = (key: string) => (key === "neutral" ? "a mix of moods" : moodLabel(key).toLowerCase());
 
 /**
- * One 4px band, each mood's stretch as wide as its share; a quiet track until the map loads. Hovering it shows what makes
- * a song a mood; a tap or a click spells it out under the band, for touch screens, where a hover tooltip never shows.
+ * One 4px band, each mood's stretch as wide as its share; a quiet track until the map loads. Hovering it shows what
+ * makes a song a mood; a tap or a click spells it out under the band, for touch screens.
  */
 function MoodBand({ shares }: { shares: MoodShare[] }) {
     const [explained, setExplained] = useState(false);
@@ -101,7 +101,8 @@ function MoodBand({ shares }: { shares: MoodShare[] }) {
                 aria-controls={explanationId}
                 onClick={() => setExplained((open) => !open)}
                 className="group -mb-5 -mt-2 block w-full py-5"
-                // The global keyboard ring would box the whole tap area across the text around it; the band draws its own.
+                // The global keyboard ring would box the whole tap area across the text around it; the band draws its
+                // own.
                 style={{ outline: "none" }}
             >
                 {band}

@@ -2,18 +2,10 @@
 # Contains: Backend, Frontend, PostgreSQL, Redis, Audio Analyzer (Essentia AI)
 # Usage: docker run -d -p 3030:3030 -v /path/to/music:/music chevron7locked/kima
 
-# ============================================================
-# CLAP ONNX BUILDER STAGE
-# Exports both towers of LAION-CLAP's music checkpoint from the PUBLIC
-# lukewys/laion_clap file (revision b3708341..., sha-gated) with the pinned
-# toolchain in services/audio-analyzer-clap/requirements-export.txt:
-#   music_audio.onnx  sha256 ab1bf5eba067b246198c630f153f774e8f1c3169b3924d4d6a4dc247bd73de97
-#   music_text.onnx   sha256 6dbba074b27f8973d84c5c7ae9acd0b9139a6cd9dd82bea6e87954dc3b835956
-# The same pins gave these bytes on linux/arm64, linux/amd64 and macOS arm64.
-# The sha gate fails the build on any drift: the checkpoint, the toolchain, the
-# export script, or the roberta-base config laion_clap fetches by name. The
-# checkpoint (2.4 GB) stays in this stage.
-FROM python:3.11-slim AS clap-onnx-builder
+# CLAP ONNX builder: exports both towers of LAION-CLAP's public music checkpoint (lukewys/laion_clap, sha-gated) with
+# the toolchain pinned in services/audio-analyzer-clap/requirements-export.txt. The sha sums below gave the same bytes
+# on linux arm64/amd64 and macOS arm64; any drift fails the build. The 2.4 GB checkpoint stays in this stage.
+FROM python:3.11-slim-trixie AS clap-onnx-builder
 WORKDIR /build
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
 
@@ -33,13 +25,26 @@ RUN python3 export_music_onnx.py --ckpt ckpt/music_audioset_epoch_15_esc_90.14.p
     && echo '6dbba074b27f8973d84c5c7ae9acd0b9139a6cd9dd82bea6e87954dc3b835956  music_text.onnx' | sha256sum -c - \
     && echo '[builder] music_audio.onnx and music_text.onnx exported and sha-verified'
 
-FROM node:24-slim
+# Runtime base: Debian 13 on Python 3.11. Trixie's python3 is 3.13, where numpy 1.24.4 (the sound vectors' pin) has no
+# build, so Python comes from python:3.11-slim-trixie and Node is copied in from the matching Debian 13 image.
+FROM node:24-trixie-slim AS node-runtime
 
-# Point-release the base layer before anything is installed, so a cached node:24-slim digest still gets the current
+FROM python:3.11-slim-trixie
+
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node-runtime /usr/local/include/node /usr/local/include/node
+RUN ln -s /usr/local/bin/node /usr/local/bin/nodejs \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+    && node --version && npm --version
+
+# Point-release the base layer before anything is installed, so a cached base digest still gets the current
 # Debian security updates.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* && apt-get update
 
-# Add PostgreSQL 16 repository (Debian Bookworm only has PG15 by default)
+# Add the PostgreSQL 16 repository (Debian 13 ships PostgreSQL 17)
 RUN apt-get install -y --no-install-recommends \
     gnupg lsb-release curl ca-certificates && \
     echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
@@ -47,16 +52,12 @@ RUN apt-get install -y --no-install-recommends \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg && \
     apt-get update
 
-# Install system dependencies including Python for audio analysis
-# pgvector pinned to the 0.8.x series (0.8.6 verified running): ef_search /
-# iterative_scan behaviour is version-sensitive and an unpinned PGDG package
-# floats across releases on rebuild.
-# PostgreSQL pinned to one exact build for the same reason: a cached layer once
-# shipped 16.15 while a fresh build gated 16.16 (Kevin 2026-11-20: 16.16). The
-# archive repo above keeps the pin installable after PGDG moves to a newer minor.
+# System dependencies (Python 3.11 and pip come from the base image). pgvector stays on 0.8.x (0.8.6 verified):
+# ef_search and iterative_scan behaviour varies by version. PostgreSQL is pinned to one exact build, which the
+# archive repo above keeps installable.
 RUN apt-get install -y --no-install-recommends \
-    postgresql-16=16.16-1.pgdg12+1 \
-    postgresql-client-16=16.16-1.pgdg12+1 \
+    postgresql-16=16.16-1.pgdg13+1 \
+    postgresql-client-16=16.16-1.pgdg13+1 \
     postgresql-contrib-16 \
     postgresql-16-pgvector=0.8.* \
     redis-server \
@@ -67,13 +68,8 @@ RUN apt-get install -y --no-install-recommends \
     openssl \
     bash \
     gosu \
-    # Python for audio analyzer
-    python3 \
-    python3-pip \
-    python3-numpy \
     # Build tools (needed for some Python packages)
     build-essential \
-    python3-dev \
     pkg-config \
     # Essentia source build: headers for the build, runtime libs kept after purge
     libeigen3-dev \
@@ -99,7 +95,7 @@ RUN mkdir -p /app/backend /app/frontend /app/audio-analyzer /app/models \
 WORKDIR /app/audio-analyzer
 
 # Core Python dependencies -- must succeed on all architectures (AMD64 + ARM64)
-RUN pip3 install --no-cache-dir --break-system-packages \
+RUN pip3 install --no-cache-dir \
     redis \
     psycopg2-binary \
     'pgvector>=0.2.0' \
@@ -110,30 +106,20 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     'msgpack==1.2.3' \
     'yt-dlp>=2024.12.0'
 
-# ML dependencies -- ONNX Runtime for CLAP (audio + text) and MusiCNN.
-# Exact versions: the sound vectors and the MusiCNN parity were validated on these, and a
-# rebuild must not drift onto others (onnxruntime 1.30.0, librosa 0.11.0, soundfile 0.14.0).
-# The PyTorch stack is not installed: the analyzer runs CLAP through ONNX Runtime only.
-# PyTorch lives in the export stage above, which builds the ONNX model.
-# transformers supplies the tokenizer (RobertaTokenizer) for the text encoder;
-# the sound model's front end is numpy and librosa's mel filter bank
-# (music_clap_mel.py). The same pins as services/audio-analyzer-clap/
-# requirements.txt (test_onnx_runtime_ready.py checks). transformers is exact:
-# torchless imports crash on unvetted releases, so a bump ships only with a
-# full ONNX re-validation (mel, tokenizer and the 512-d audio and text embeddings).
-RUN pip3 install --no-cache-dir --break-system-packages \
+# ML dependencies, exact pins: the sound vectors and MusiCNN parity were validated on them (same pins as
+# services/audio-analyzer-clap/requirements.txt, checked by test_onnx_runtime_ready.py). CLAP runs on ONNX Runtime only;
+# PyTorch stays in the export stage. transformers (tokenizer only) is exact because torchless imports crash on unvetted
+# releases: bumping it needs a full ONNX re-validation (mel, tokenizer, 512-d audio and text embeddings).
+RUN pip3 install --no-cache-dir \
     'onnxruntime==1.30.0' \
     'transformers==5.10.4' \
     'librosa==0.11.0' \
     'soundfile==0.14.0'
 
-# Essentia for the signal analysis and MusiCNN's input features; MusiCNN itself runs on
-# ONNX Runtime, so no TensorFlow is installed. Essentia publishes Linux wheels for
-# x86_64 only: it is built from source at the dev1389 pin (upstream commit 36ec3d92)
-# on every architecture, so amd64 and arm64 run the same build. The source build
-# matches the wheel's answers to 1e-6 on library tracks; the gate below proves it
-# works on this image before anything ships. A failed build here fails the image.
-RUN pip3 install --no-cache-dir --break-system-packages 'numpy==1.24.4' 'six' 'pyyaml' \
+# Essentia for signal analysis and MusiCNN's input features (MusiCNN runs on ONNX Runtime; no TensorFlow). Built from
+# source at dev1389 (upstream 36ec3d92) on every architecture, as wheels exist for x86_64 only; it matches the wheel to
+# 1e-6 on library tracks. The gate below proves it works here; a failed build fails the image.
+RUN pip3 install --no-cache-dir 'numpy==1.24.4' 'six' 'pyyaml' \
     && curl -fsSL --retry 5 -o /tmp/essentia.tar.gz \
         'https://github.com/MTG/essentia/archive/36ec3d929402d491cbbb1120c54631e8c205b0ff.tar.gz' \
     && mkdir /tmp/essentia-src && tar xzf /tmp/essentia.tar.gz -C /tmp/essentia-src --strip-components=1 \
@@ -151,12 +137,16 @@ RUN pip3 install --no-cache-dir --break-system-packages 'numpy==1.24.4' 'six' 'p
 # numpy 1.24.4 is what Essentia, the MusiCNN gate and the CLAP parity were validated with.
 # Force exact wheel versions so the resolver cannot leave an incompatible scipy.
 RUN pip3 uninstall -y scipy numpy || true \
-    && pip3 install --no-cache-dir --break-system-packages --force-reinstall \
+    && pip3 install --no-cache-dir --force-reinstall \
     'numpy==1.24.4' \
     'scipy==1.10.1'
 
 # Fail fast during build if the CLAP ONNX runtime stack imports cleanly.
 RUN python3 -c "import numpy, scipy, onnxruntime, librosa, transformers; from transformers import RobertaTokenizer; from transformers.audio_utils import spectrogram, mel_filter_bank, window_function; print(f'CLAP ONNX deps OK: ort={onnxruntime.__version__} transformers={transformers.__version__} numpy={numpy.__version__}')" 
+
+# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
+# Upgraded after the source builds above, so they keep the setuptools they were validated with.
+RUN pip3 install --no-cache-dir 'setuptools==80.10.2'
 
 # Cleanup
 RUN pip cache purge \
@@ -179,11 +169,8 @@ COPY services/audio-analyzer/analyzer.py services/audio-analyzer/classifier.py s
 # ============================================
 WORKDIR /app/audio-analyzer-clap
 
-# Copy the CLAP analyzer -- BOTH runtime modules. analyzer.py imports
-# onnx_backend at module load (unconditional), so an image that copies only
-# analyzer.py cannot start its CLAP analyzer at all: it dies with
-# "ModuleNotFoundError: No module named 'onnx_backend'" before doing any work.
-# verify_runtime.py + test_fixtures ride along for the build-time parity gate.
+# The CLAP analyzer needs both modules: analyzer.py imports onnx_backend at load, so without it the analyzer dies with
+# ModuleNotFoundError. verify_runtime.py and test_fixtures are for the build-time parity gate.
 COPY services/audio-analyzer-clap/analyzer.py /app/audio-analyzer-clap/
 COPY services/audio-analyzer-clap/onnx_backend.py /app/audio-analyzer-clap/
 COPY services/audio-analyzer-clap/music_clap_mel.py services/audio-analyzer-clap/music_clap_onnx.py /app/audio-analyzer-clap/
@@ -204,11 +191,8 @@ RUN cd /app/audio-analyzer-clap &&     python3 -c "import onnx_backend; print('[
 RUN mkdir -p /app/audio-analyzer-clap/models
 COPY --from=clap-onnx-builder /build/music_audio.onnx /build/music_text.onnx /app/audio-analyzer-clap/models/
 
-# ============================================================
-# OFFLINE HUGGINGFACE CACHE (boot without network)
-# The text model's tokenizer, RobertaTokenizer.from_pretrained('roberta-base'),
-# loads lazily at first use. Without a baked cache the first text embedding
-# requires huggingface.co to be up. Pin the exact revision; sha-gate every file.
+# Offline Hugging Face cache: the text tokenizer (roberta-base) loads at first use and would otherwise need
+# huggingface.co. The revision is pinned and every file sha-gated.
 RUN ROB='https://huggingface.co/roberta-base/resolve/e2da8e2f811d1448a5b465c236feacd80ffbac7b' \
     && RDIR='/root/.cache/huggingface/hub/models--roberta-base' \
     && RS="$RDIR/snapshots/e2da8e2f811d1448a5b465c236feacd80ffbac7b" \
@@ -223,13 +207,9 @@ RUN ROB='https://huggingface.co/roberta-base/resolve/e2da8e2f811d1448a5b465c236f
     && curl -fsSL --retry 5 --retry-all-errors -o "$RS/tokenizer_config.json" "$ROB/tokenizer_config.json" \
     && echo '994f46754c5bf4014f1aa92d34b1374319c3a6b3f702105cd5b742beaecd18ce  '"$RS"'/tokenizer_config.json' | sha256sum -c -
 
-# ============================================================
-# BUILD-TIME PARITY GATE
-# Embed the tracked fixtures through the image's own runtime stack (offline --
-# HF_HUB_OFFLINE=1 proves the baked cache suffices) and require cosine
-# >= 0.999 against expected_music_embeddings.npy, laion_clap's own embeddings
-# of the fixtures on the music checkpoint. Any preprocessing/toolchain drift fails the build.
-# Also exercises the text encoder end to end.
+# Build-time parity gate: embed the tracked fixtures offline (HF_HUB_OFFLINE=1, so the baked cache must suffice) and
+# require cosine >= 0.999 against expected_music_embeddings.npy, laion_clap's own embeddings on the music checkpoint.
+# Any preprocessing or toolchain drift fails the build. The text encoder is exercised end to end too.
 RUN cd /app/audio-analyzer-clap \
     && HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 verify_runtime.py
 
@@ -330,18 +310,12 @@ ENV NEXT_PUBLIC_BUILD_TYPE=${NEXT_PUBLIC_BUILD_TYPE}
 RUN MALLOC_ARENA_MAX=1 NODE_OPTIONS="--max-old-space-size=2048" npm run build \
     && npm prune --omit=dev && npm cache clean --force
 
-# ============================================
-# SECURITY HARDENING
-# ============================================
-# Remove dangerous tools and build dependencies AFTER all builds are complete
-# Keep: bash (supervisor), gosu (postgres user switching), python3 (audio analyzer)
-# npm/npx are build-time tools: the node image ships its own copy at
-# /usr/local/lib/node_modules/npm, and trivy scored that tree CRITICAL (tar,
-# undici, ip-address). Nothing in the running app may invoke npm — the
-# supervisor launches node/next/prisma directly — so the tree is deleted.
+# Security hardening, after every build: build tools go. Kept: bash (supervisor), gosu (postgres), python3 (analyzers).
+# npm/npx go too: trivy scored the copy bundled with node CRITICAL, and nothing at run time calls npm (the supervisor
+# starts node, next and prisma directly).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
         /usr/local/bin/yarn /usr/local/bin/yarnpkg 2>/dev/null || true && \
-    apt-get purge -y --auto-remove build-essential python3-dev pkg-config \
+    apt-get purge -y --auto-remove build-essential pkg-config \
         libeigen3-dev libfftw3-dev libyaml-dev libsamplerate0-dev 2>/dev/null || true && \
     rm -f /usr/bin/wget /bin/wget 2>/dev/null || true && \
     rm -f /usr/bin/curl /bin/curl 2>/dev/null || true && \
@@ -356,6 +330,10 @@ WORKDIR /app
 
 # Stack health check: web app, backend (Postgres, Redis) and analyzers; see the file header
 COPY backend/healthcheck-stack.js /app/healthcheck.js
+
+# Redis start script: repairs a damaged append-only file before redis-server starts
+COPY docker/redis-start.sh /app/redis-start.sh
+RUN sed -i 's/\r$//' /app/redis-start.sh && chmod +x /app/redis-start.sh
 
 # Create supervisord config - logs to stdout/stderr for Docker visibility
 RUN cat > /etc/supervisor/conf.d/kima.conf << 'EOF'
@@ -378,7 +356,7 @@ stderr_logfile_maxbytes=0
 priority=10
 
 [program:redis]
-command=/usr/bin/redis-server --dir /data/redis --appendonly yes
+command=/app/redis-start.sh
 user=redis
 autostart=true
 autorestart=true

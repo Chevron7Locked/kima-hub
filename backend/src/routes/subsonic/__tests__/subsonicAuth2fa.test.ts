@@ -133,7 +133,8 @@ describe("subsonicAuth: 2FA on the password path", () => {
 
         const body = res.body["subsonic-response"];
         expect(body.status).toBe("failed");
-        expect(body.error.code).toBe(40); // WRONG_CREDENTIALS -- falls through to the (wrong) password check, same as any other non-matching p=
+        // WRONG_CREDENTIALS -- falls through to the (wrong) password check, same as any other non-matching p=
+        expect(body.error.code).toBe(40);
     });
 
     it("refuses a p= value that is neither a key nor the password, with or without 2FA", async () => {

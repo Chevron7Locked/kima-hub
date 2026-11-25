@@ -1,6 +1,6 @@
 /**
  * Genre stations treat spellings of one genre that differ only in case, spaces, hyphens, underscores, slashes, dots or
- * apostrophes as one genre (#235: "Hip Hop" and "Hip-Hop" were two stations). GET /genres lists one entry per genre,
+ * apostrophes as one genre. GET /genres lists one entry per genre,
  * named by the spelling most of its tracks carry; GET /radio?type=genre plays every spelling. Real Postgres, real
  * router over HTTP, nothing mocked.
  */

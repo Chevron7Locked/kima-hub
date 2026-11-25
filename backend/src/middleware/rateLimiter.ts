@@ -1,11 +1,9 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import rateLimit, { Options } from "express-rate-limit";
 
-/**
- * One hop: the web app, or a reverse proxy directly in front of the backend. Next.js passes the client's forwarded
+/** One hop: the web app, or a reverse proxy directly in front of the backend. Next.js passes the client's forwarded
  * address through and adds none, so no hop count protects direct access, where a client can claim any address. The
- * per-address limits are runaway limits only; guess limits protect the secrets.
- */
+ * per-address limits are runaway limits only; guess limits protect the secrets. */
 export function trustOneProxyHop(app: Express): void {
     app.set("trust proxy", 1);
 }
@@ -25,11 +23,9 @@ export const ACCESS_PASSED = "accessPassed";
 /** `path` is `prefix` or lies under it, by whole segments: "/cover-art" and "/cover-art/x", not "/cover-artX". */
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
-/**
- * Paths the general runaway limit does not count, for a caller who has passed the access check: streaming and
+/** Paths the general runaway limit does not count, for a caller who has passed the access check: streaming and
  * status polling. They are counted like any other request when the check refuses them. `fullPath` is the mount plus
- * the path, not the original URL, which carries `?token=` on stream URLs.
- */
+ * the path, not the original URL, which carries `?token=` on stream URLs. */
 export function isUncountedPath(fullPath: string): boolean {
     return (
         // Track streaming: /api/library/tracks/:id/stream
@@ -64,7 +60,8 @@ export const apiLimiter = createRateLimiter({
     },
 });
 
-// A runaway limit: 20 failed logins per 15 minutes per address, not counting successful ones. Guess limits protect passwords.
+// A runaway limit: 20 failed logins per 15 minutes per address, not counting successful ones. Guess limits protect
+// passwords.
 export const authLimiter = createRateLimiter({
     windowMs: 15 * 60 * 1000,
     max: 20,
@@ -83,9 +80,8 @@ export const webhookLimiter = createRateLimiter({
 });
 
 /**
- * The cover runaway limit: 3,000 image requests a minute per IP. A page shows 50 to 80 covers, so this is about 40 page
- * visits a minute and only stops a runaway loop. Each route family builds its own, so a page's covers count apart from
- * that family's other requests.
+ * The cover runaway limit: 3,000 image requests a minute per IP, about 40 page visits. Each route family builds its
+ * own, so a page's covers count apart from its other requests.
  */
 export const createCoverLimiter = () =>
     createRateLimiter({
@@ -104,12 +100,9 @@ function isSubsonicCoverPath(path: string): boolean {
 /** `res.locals` key set on a signed-in Subsonic cover request: the general Subsonic limit gives its count back. */
 const SUBSONIC_COVER_COUNTED_APART = "subsonicCoverCountedApart";
 
-/**
- * The general Subsonic runaway limit (1,500 a minute per address). It sits in front of sign-in, which queries the
- * database on every request, so it counts every request, covers included: a stranger's cover requests cost no more
- * sign-in queries than any other. A signed-in cover request gives its count back when it finishes, because the cover
- * limit below counts it instead, so a page of covers does not use up the 1,500 that every other call shares.
- */
+/** The general Subsonic runaway limit (1,500 a minute per address). It sits in front of sign-in, which queries the
+ * database on every request, so it counts every request, covers included. A signed-in cover request gives its count
+ * back when it finishes, because the cover limit below counts it, so covers do not use up the shared 1,500. */
 export const subsonicLimiter = createRateLimiter({
     windowMs: 60 * 1000,
     max: 1500,
@@ -119,11 +112,9 @@ export const subsonicLimiter = createRateLimiter({
 
 const subsonicSignedInCoverLimiter = createCoverLimiter();
 
-/**
- * Subsonic covers: the same runaway limit as the web cover route (3,000 a minute per address), for a request that has
+/** Subsonic covers: the same runaway limit as the web cover route (3,000 a minute per address), for a request that has
  * signed in, so it is mounted after sign-in. Other paths pass through: a path that only starts like the cover route's
- * is not a cover request and stays with the general limit.
- */
+ * is not a cover request and stays with the general limit. */
 export function subsonicCoverLimiter(req: Request, res: Response, next: NextFunction): void {
     if (!isSubsonicCoverPath(req.path)) {
         next();

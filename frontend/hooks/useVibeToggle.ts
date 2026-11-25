@@ -24,10 +24,10 @@ export function useVibeToggle() {
             const result = await startVibeMode();
 
             if (!result.success || result.trackCount <= 0) {
-                notify.error("Couldn't find matching tracks in your library");
+                notify.error("couldn't find matching tracks in your library");
             }
         } catch {
-            notify.error("Failed to match vibe");
+            notify.error("failed to match vibe");
         } finally {
             setIsVibeLoading(false);
         }

@@ -55,7 +55,7 @@ export function VibeSongPath({ library, onStartPath, onClose }: VibeSongPathProp
                         value={startQuery}
                         onChange={(e) => { setStartQuery(e.target.value); setStartTrackId(null); }}
                         onFocus={() => setActiveInput("start")}
-                        placeholder="Start: a track, artist or sound"
+                        placeholder="start: a track, artist or sound"
                     />
 
                     <div className="flex justify-center" aria-hidden="true">
@@ -68,7 +68,7 @@ export function VibeSongPath({ library, onStartPath, onClose }: VibeSongPathProp
                         value={endQuery}
                         onChange={(e) => { setEndQuery(e.target.value); setEndTrackId(null); }}
                         onFocus={() => setActiveInput("end")}
-                        placeholder="End: a track, artist or sound"
+                        placeholder="end: a track, artist or sound"
                     />
                 </div>
 

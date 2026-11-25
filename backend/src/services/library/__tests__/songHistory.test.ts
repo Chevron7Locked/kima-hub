@@ -1,7 +1,7 @@
 /**
- * What becomes of a song's history when the song leaves the library, and what a returning recording gets back. Through the
- * delete module's interface (`deleteSongs`, `deleteAlbums`, `deleteArtists`) and the song-history module's `adoptKeptPlays`.
- * Real database; no mocks.
+ * What becomes of a song's history when the song leaves the library, and what a returning recording gets back. Through
+ * the delete module's interface (`deleteSongs`, `deleteAlbums`, `deleteArtists`) and the song-history module's
+ * `adoptKeptPlays`. Real database; no mocks.
  */
 import { prisma } from "../../../utils/db";
 import { PLAY_HISTORY_LOCK_NAMESPACE, lockPlayHistory } from "../../playRecording";

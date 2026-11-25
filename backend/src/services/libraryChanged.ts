@@ -1,15 +1,16 @@
 /**
- * When the library a client lists last changed, the one value Subsonic's `lastModified` serves. A client compares it with
- * the one it holds and refetches its artists only when it moved, so it moves only for what a client lists: a scan that
- * added, changed, flagged missing, retired or flagged corrupt a library song (workers/processors/scanProcessor.ts), a
- * person or job that deleted or moved library songs, albums or artists (routes/library, the Discover lifecycle, prune,
- * refile, data integrity), a person's edit of a name, a picture or the genres shown (routes/enrichment.ts), and a found
- * picture that replaced the one shown (services/shownChanges.ts). What a client lists is playable
- * songs and the albums and artists holding one (utils/playableSong.ts), so a change to anything else leaves it: a
- * Discover item, a song that is missing or corrupt, an empty album. Analysis writes, Discover songs and artist syncs do
- * not move it either, and it never goes backwards. It is stored in the system settings, so every process reads the same one.
- * Changes the coalescing window of services/shownChanges.ts still held when the server stopped are lost with it, so every
- * start moves the marker once (`markLibraryChangedAtStart`) and a client refetches rather than keep a stale list.
+ * When the library a client lists last changed, the one value Subsonic's `lastModified` serves. A client compares it
+ * with the one it holds and refetches its artists only when it moved, so it moves only for what a client lists: a scan
+ * that added, changed, flagged missing, retired or flagged corrupt a library song
+ * (workers/processors/scanProcessor.ts), a person or job that deleted or moved library songs, albums or artists
+ * (routes/library, the Discover lifecycle, prune, refile, data integrity), a person's edit of a name, a picture or the
+ * genres shown (routes/enrichment.ts), and a found picture that replaced the one shown (services/shownChanges.ts). What
+ * a client lists is playable songs and the albums and artists holding one (utils/playableSong.ts), so a change to
+ * anything else leaves it: a Discover item, a song that is missing or corrupt, an empty album. Analysis writes,
+ * Discover songs and artist syncs do not move it either, and it never goes backwards. It is stored in the system
+ * settings, so every process reads the same one. Changes the coalescing window of services/shownChanges.ts still held
+ * when the server stopped are lost with it, so every start moves the marker once (`markLibraryChangedAtStart`) and a
+ * client refetches rather than keep a stale list.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
@@ -24,27 +25,23 @@ export async function libraryChangedAt(): Promise<number> {
 }
 
 /**
- * `libraryChangedAt` through the settings cache, for a reader that asks on every request (a search keys its cached answer by
- * it). A save in this process drops the cache, so a move made here is seen at once; one made in another process is seen
- * when the cache next expires.
+ * `libraryChangedAt` through the settings cache, for a reader that asks on every request. A save in this process drops
+ * the cache; one made in another process is seen when the cache next expires.
  */
 export async function libraryChangedAtCached(): Promise<number> {
     return (await getSystemSettings())?.libraryChangedAt?.getTime() ?? 0;
 }
 
-/**
- * Records that the library a client lists changed, at `at` (now). A time before the one already stored changes nothing,
- * so a clock that stepped back, or two writers, cannot make a client see the library as older. It is saved through
- * saveSystemSettings, the one settings writer, which keeps the later of the stored and the given time under the row's
- * lock, drops the settings cache and tells the in-process listeners.
- */
+// Records that the library a client lists changed, at `at` (now). A time before the one stored changes nothing, so a
+// stepped-back clock or two writers cannot make the library look older. It saves through saveSystemSettings, which
+// keeps the later time under the row's lock, drops the settings cache and tells the in-process listeners.
 export async function markLibraryChanged(at: Date = new Date()): Promise<void> {
     await saveSystemSettings({ libraryChangedAt: at });
 }
 
 /**
- * `markLibraryChanged` for a change that is already done: a marker that cannot be written is logged and does not undo or
- * fail the removal, move or scan that happened. `what` names the change in that log line.
+ * `markLibraryChanged` for a change that is already done: a marker that cannot be written is logged and does not undo
+ * or fail the removal, move or scan that happened. `what` names the change in that log line.
  */
 export async function markLibraryChangedQuietly(what: string): Promise<void> {
     await markLibraryChanged().catch((e) => logger.error(`Failed to record the library change (${what}):`, e));
@@ -71,7 +68,10 @@ export async function markLibraryChangedIfListed(listed: () => Promise<boolean>,
     if (moves) await markLibraryChangedQuietly(what);
 }
 
-/** Whether a client lists the song: it is playable. Ask before a delete or an edit, for a row that is gone cannot be asked. */
+/**
+ * Whether a client lists the song: it is playable. Ask before a delete or an edit, for a row that is gone cannot be
+ * asked.
+ */
 export const songIsListed = (songId: string) => holdsPlayableSong({ id: songId });
 
 /** Whether a client lists the album: it holds a playable song. */
@@ -80,7 +80,10 @@ export const albumIsListed = (albumId: string) => holdsPlayableSong({ albumId })
 /** Whether a client lists the artist: one of its albums holds a playable song. */
 export const artistIsListed = (artistId: string) => holdsPlayableSong({ album: { artistId } });
 
-/** Whether a client lists any of these artists: one of their albums holds a playable song. One query, for a batch of ids. */
+/**
+ * Whether a client lists any of these artists: one of their albums holds a playable song. One query, for a batch of
+ * ids.
+ */
 export const anyArtistIsListed = (artistIds: string[]) => holdsPlayableSong({ album: { artistId: { in: artistIds } } });
 
 /** Whether a client lists any of these albums: it holds a playable song. One query, for a batch of ids. */

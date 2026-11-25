@@ -1,5 +1,5 @@
-// The add itself owns the refresh of the playlist pages: whatever way an add ends (done, refused, failed or cut off after
-// a partial write), the playlist and the playlists list are marked stale once. The dialog sends no second signal.
+// The add itself owns the refresh of the playlist pages: whatever way an add ends (done, refused, failed or cut off
+// after a partial write), the playlist and the playlists list are marked stale once. The dialog sends no second signal.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import React, { act } from "react";

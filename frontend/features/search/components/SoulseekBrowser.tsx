@@ -361,8 +361,8 @@ function FlatView({
                 <ResultRow
                     key={`${result.username}-${result.path}-${index}`}
                     result={result}
-                    isSelected={selectedKeys.has(resultKey(result))}
-                    isDownloading={downloadingFiles.has(resultKey(result))}
+                    selectedKeys={selectedKeys}
+                    downloadingFiles={downloadingFiles}
                     onToggleSelect={onToggleSelect}
                     onDownload={onDownload}
                     animationDelay={index * Math.round(CASCADE_WINDOW_MS / Math.max(results.length, 1))}
@@ -376,8 +376,8 @@ function FlatView({
 
 interface ResultRowProps {
     result: SoulseekResult;
-    isSelected: boolean;
-    isDownloading: boolean;
+    selectedKeys: Set<string>;
+    downloadingFiles: Set<string>;
     onToggleSelect: (key: string) => void;
     onDownload: (result: SoulseekResult) => void;
     /** Rows of the flat list rise in a cascade, each this far behind the one above; grouped rows do not animate. */
@@ -386,8 +386,8 @@ interface ResultRowProps {
 
 function ResultRow({
     result,
-    isSelected,
-    isDownloading,
+    selectedKeys,
+    downloadingFiles,
     onToggleSelect,
     onDownload,
     animationDelay,
@@ -395,6 +395,8 @@ function ResultRow({
     // Disabled until the server answers; the operator-only message only once it has said no.
     const { canAcquire, locked } = usePublicConfig();
     const key = resultKey(result);
+    const isSelected = selectedKeys.has(key);
+    const isDownloading = downloadingFiles.has(key);
     const parsed = describeResult(result);
 
     return (
@@ -503,8 +505,8 @@ function GroupedView({
                                     <ResultRow
                                         key={`${result.path}-${index}`}
                                         result={result}
-                                        isSelected={selectedKeys.has(resultKey(result))}
-                                        isDownloading={downloadingFiles.has(resultKey(result))}
+                                        selectedKeys={selectedKeys}
+                                        downloadingFiles={downloadingFiles}
                                         onToggleSelect={onToggleSelect}
                                         onDownload={onDownload}
                                     />

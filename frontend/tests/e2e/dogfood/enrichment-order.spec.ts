@@ -5,13 +5,13 @@ import { stackCreatedAt, stackLog, stackSql } from "../fixtures/stackDb";
 import { completions, findOrderBreaks, parseDockerLog, parseStageRows, STAGE_ROWS_SQL } from "../fixtures/enrichmentOrder";
 
 /**
- * Runs last in the release gate, on the stack the whole suite ran against, before anything replaces its container.
- * It reads the container's whole log, from the fresh install through every re-run the other specs set off, and every
- * song's stage records, and fails on any break of the enrichment order: identification after fingerprint, a vector after its
- * analysis, MusiCNN and CLAP never at once, one analysis and one vector per song and run, and the map laid out after
- * the last vector and never in the middle of a vector run. Moods are not checked on their own. That the library scan
- * finished first is not checked: nothing logs it at INFO level and the job queue keeps only the latest scan job, so
- * there is no evidence to read. What each rule reads and cannot see is in `fixtures/enrichmentOrder.ts`.
+ * Runs last in the release gate, on the stack the whole suite ran against, before anything replaces its container. It
+ * reads the container's whole log, from the fresh install through every re-run the other specs set off, and every
+ * song's stage records, and fails on any break of the enrichment order: identification after fingerprint, a vector
+ * after its analysis, MusiCNN and CLAP never at once, one analysis and one vector per song and run, and the map laid
+ * out after the last vector and never in the middle of a vector run. Moods are not checked on their own, nor that the
+ * library scan finished first (nothing logs it at INFO level and the job queue keeps only the latest scan job). What
+ * each rule reads and cannot see is in `fixtures/enrichmentOrder.ts`.
  */
 
 const baseUrl = requireBaseUrl();

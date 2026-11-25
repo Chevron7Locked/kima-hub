@@ -1,9 +1,9 @@
 /**
  * Discover deletes Lidarr files only for what it fetched. One album goes when Discover's own records name it (by the
- * Lidarr id Discover got back, or the MusicBrainz id it asked for) and nothing in the user's library, liked or requested
- * holds it, whatever the artist's tag says. A whole artist goes only while it carries the Discover tag. Each kept album
- * says which check kept it. Only Kima tags artists: the cleanup takes the tag off only for a listener's claim, and puts
- * it back on an artist its records show is Discover's.
+ * Lidarr id Discover got back, or the MusicBrainz id it asked for) and nothing in the user's library, liked or
+ * requested holds it, whatever the artist's tag says. A whole artist goes only while it carries the Discover tag. Each
+ * kept album says which check kept it. Only Kima tags artists: the cleanup takes the tag off only for a listener's
+ * claim, and puts it back on an artist its records show is Discover's.
  */
 
 jest.mock("../../lidarr", () => ({

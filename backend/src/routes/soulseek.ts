@@ -135,11 +135,9 @@ router.post(
     },
 );
 
-/**
- * POST /soulseek/search
+/** POST /soulseek/search
  * General search - supports both freeform queries and track-specific searches
- * Returns a searchId for polling results (async pattern)
- */
+ * Returns a searchId for polling results (async pattern) */
 router.post(
     "/search",
     requireSoulseekConfigured,

@@ -68,9 +68,8 @@ class FanartService {
     }
 
     /**
-     * Rate-limited fanart.tv GET. Routes every request through the global
-     * rate limiter (service key "fanart") instead of calling the axios
-     * instance directly.
+     * Rate-limited fanart.tv GET: every request goes through the global rate limiter (service key "fanart"), not the
+     * axios instance directly.
      */
     private fanartGet(
         url: string,

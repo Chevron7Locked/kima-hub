@@ -14,7 +14,9 @@ export const playlistFields = {
     updatedAt: true,
 } satisfies Prisma.PlaylistSelect;
 
-/** A playlist read with `playlistFields`, written out field by field, for answers that add their own fields beside it. */
+/**
+ * A playlist read with `playlistFields`, written out field by field, for answers that add their own fields beside it.
+ */
 export function namedFields(playlist: Prisma.PlaylistGetPayload<{ select: typeof playlistFields }>) {
     return {
         id: playlist.id,
@@ -28,8 +30,7 @@ export function namedFields(playlist: Prisma.PlaylistGetPayload<{ select: typeof
 
 /**
  * What a playlist's song rows read from the database: the fields the web player and the iOS app use to list and play
- * them (named in the answer one by one). Not here on purpose: the file path and its size, analysis, the artist's mbid,
- * the playlist id. The item's rank is read to order the rows and is never sent.
+ * them. Not here: the file path and size, analysis, the artist's mbid, the playlist id. Rank orders rows, never sent.
  */
 export const playlistItemFields = {
     id: true,

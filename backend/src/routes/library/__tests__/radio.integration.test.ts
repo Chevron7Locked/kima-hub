@@ -32,7 +32,8 @@ import { mountAsServer } from "../../__tests__/helpers/serverMount";
 jest.setTimeout(600_000);
 
 const PREFIX = "rad_";
-// The synthetic library's first listener: the one with plays (seedSyntheticLibrary), whose own plays favorites and discovery read.
+// The synthetic library's first listener: the one with plays (seedSyntheticLibrary), whose own plays favorites and
+// discovery read.
 const LISTENER = `${PREFIX}user1`;
 const LIMIT = 20;
 const CALLS = 10;
@@ -75,8 +76,8 @@ beforeAll(async () => {
     await seedSyntheticMoods(PREFIX);
     await prisma.$transaction((tx) => buildMoodState(tx));
     // The fixture writes a song's plays all at one instant, which the listen rule counts as one listen. Spread them a
-    // day apart so the plays the fixture says a listener has are that many listens. Each lands at noon UTC, so none is a
-    // night play (Late Night reads 22:00-04:00) whatever the hour the suite runs at.
+    // day apart so the plays the fixture says a listener has are that many listens. Each lands at noon UTC, so none is
+    // a night play (Late Night reads 22:00-04:00) whatever the hour the suite runs at.
     await prisma.$executeRaw`
         UPDATE "Play" p SET "playedAt" = date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
                                           + interval '12 hours' - n.k * interval '1 day'
@@ -604,7 +605,8 @@ describe("radio: genre with an artist whose genres are not a JSON array", () => 
     beforeAll(async () => {
         // An artist whose ENRICHED genres hold "rock" (no person-set list, so the enriched ones are what selects it).
         // Non-array columns on it must read as no genres, not fail the request. A song shows its own tags first, so the
-        // artist's genres only matter for songs with none: the test checks what is played against the songs' own shown genres.
+        // artist's genres only matter for songs with none: the test checks what is played against the songs' own shown
+        // genres.
         const hasRock = (list: unknown) => asGenreList(list).some((g) => genreKey(g).includes("rock"));
         odd = rows.find((r) => hasRock(r.album.artist.genres) && asGenreList(r.album.artist.userGenres).length === 0)!.album.artist.id;
         await prisma.artist.update({ where: { id: odd }, data: { genres: "rock", userGenres: { rock: true } } });

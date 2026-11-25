@@ -2,8 +2,8 @@ import React, { memo, useCallback, useMemo } from "react";
 import { Play, Pause, Volume2, ListPlus, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { Track, Album, AlbumSource } from "../types";
-import type { ColorPalette } from "@/hooks/useImageColor";
-import { formatNumber, formatTime } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
+import { TrackRow } from "@/components/ui/TrackRow";
 import { useDoubleTap } from "@/hooks/useDoubleTap";
 import { cascadeStyle } from "@/lib/motion";
 import { shownTitle } from "@/lib/track-title";
@@ -15,7 +15,6 @@ interface TrackListProps {
     album: Album;
     source: AlbumSource;
     currentTrackId: string | undefined;
-    colors: ColorPalette | null;
     onPlayTrack: (track: Track, index: number) => void;
     onAddToQueue: (track: Track) => void;
     onAddToPlaylist: (trackId: string) => void;
@@ -24,7 +23,7 @@ interface TrackListProps {
     onPreview: (track: Track) => void;
 }
 
-interface TrackRowProps {
+interface SongRowProps {
     track: Track;
     index: number;
     album: Album;
@@ -32,15 +31,14 @@ interface TrackRowProps {
     isPlaying: boolean;
     isSounding: boolean;
     isPreviewPlaying: boolean;
-    colors: ColorPalette | null;
     onPlayTrack: (track: Track, index: number, gesture?: "press" | "double") => void;
     onAddToQueue: (track: Track) => void;
     onAddToPlaylist: (trackId: string) => void;
     onPreview: (track: Track) => void;
 }
 
-const TrackRow = memo(
-    function TrackRow({
+const SongRow = memo(
+    function SongRow({
         track,
         index,
         album,
@@ -48,12 +46,11 @@ const TrackRow = memo(
         isPlaying,
         isSounding,
         isPreviewPlaying,
-        colors,
         onPlayTrack,
         onAddToQueue,
         onAddToPlaylist,
         onPreview,
-    }: TrackRowProps) {
+    }: SongRowProps) {
         const isMissingTrack = !!track.isMissing;
         const isPreviewOnly = !isOwned || isMissingTrack;
         const displayTrackNumber =
@@ -97,161 +94,86 @@ const TrackRow = memo(
         const doubleTapProps = useDoubleTap(handleRowDouble);
 
         return (
-            <div
-                data-track-row
-                data-tv-card
-                data-tv-card-index={index}
-                data-track-index={index}
-                tabIndex={0}
+            <TrackRow
+                rowProps={{
+                    "data-track-row": true,
+                    "data-track-index": index,
+                }}
+                {...doubleTapProps}
                 className={cn(
-                    "group grid grid-cols-[40px_minmax(0,1fr)_auto_auto] md:grid-cols-[40px_minmax(0,2fr)_96px_136px_100px] gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-[var(--bg-tertiary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-2 transition-colors cursor-pointer touch-manipulation",
-                    isPlaying && "bg-[var(--bg-hover)] border-l-2",
+                    "px-4",
                     isPreviewOnly && "opacity-70 hover:opacity-90",
                     "animate-rise [animation-delay:calc(var(--i)*var(--stagger))]"
                 )}
-                style={
-                    ((isPlaying
-                        ? { "--i": index, borderLeftColor: colors?.vibrant || "#fca200" }
-                        : { "--i": index }) as unknown) as React.CSSProperties
-                }
-                {...doubleTapProps}
-                onKeyDown={(e) => {
-                    // Enter on a button inside the row belongs to that button.
-                    if (e.key === "Enter" && e.target === e.currentTarget) {
-                        e.preventDefault();
-                        handleRowClick();
-                    }
-                }}
-            >
-                {/* Column 1: Track number / play button */}
-                <div className="flex items-center justify-center">
-                    <button
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handleRowClick();
-                        }}
-                        className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/5 transition-colors"
-                        aria-label={isSounding ? "pause" : "play"}
-                    >
-                        <span
-                            className={cn(
-                                "group-hover:hidden text-sm",
-                                isPlaying
-                                    ? cn("text-brand font-bold", isSounding && "animate-pulse")
-                                    : "text-[var(--text-muted)]"
-                            )}
-                        >
-                            {displayTrackNumber}
-                        </span>
-                        {/* The icon says what the press does, so it matches the label. */}
-                        {isSounding ? (
-                            <Pause
-                                className="hidden group-hover:inline-block w-4 h-4 text-white"
-                                fill="currentColor"
-                            />
-                        ) : (
-                            <Play
-                                className="hidden group-hover:inline-block w-4 h-4 text-white"
-                                fill="currentColor"
-                            />
-                        )}
-                    </button>
-                </div>
-
-                {/* Column 2: Title + Artist */}
-                <div className="flex items-center gap-3 min-w-0">
-                    <div className={cn("min-w-0")}>
-                        <div
-                            className={cn(
-                                "font-medium truncate text-sm md:text-base flex items-center gap-2",
-                                isPlaying ? "text-brand" : "text-white"
-                            )}
-                        >
-                            <span className="truncate">
-                                {shownTitle(track)}
+                style={{ "--i": index } as React.CSSProperties}
+                columns="grid-cols-[40px_minmax(0,1fr)_auto] md:grid-cols-[40px_minmax(0,2fr)_96px_236px]"
+                index={index}
+                trackNumber={displayTrackNumber}
+                current={isPlaying}
+                playing={isSounding}
+                onPlay={handleRowClick}
+                title={shownTitle(track)}
+                titleBadge={
+                    <>
+                        {isMissingTrack && (
+                            <span className="shrink-0 text-micro bg-warning/20 text-warning px-1.5 py-0.5 rounded border border-warning/30 font-medium">
+                                MISSING
                             </span>
-                            {isMissingTrack && (
-                                <span className="shrink-0 text-micro bg-warning/20 text-warning px-1.5 py-0.5 rounded border border-warning/30 font-medium">
-                                    MISSING
-                                </span>
-                            )}
-                            {isPreviewOnly && (
-                                <span className="shrink-0 text-micro bg-white/10 text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-white/10 font-medium">
-                                    Preview
-                                </span>
-                            )}
-                        </div>
-                        {track.artist?.name &&
-                            track.artist.name !== album.artist?.name && (
-                                <div className="text-xs md:text-sm text-[var(--text-secondary)] truncate">
-                                    {track.artist.name}
-                                </div>
-                            )}
-                    </div>
-                </div>
-
-                {/* Column 3: Play-count badge (hidden below md) */}
-                {isOwned &&
-                    track.playCount !== undefined &&
-                    track.playCount > 0 ? (
-                        <div className="hidden md:flex items-center gap-1.5 text-xs text-[var(--text-secondary)] bg-[var(--bg-hover)] px-2 py-1 rounded-full">
+                        )}
+                        {isPreviewOnly && (
+                            <span className="shrink-0 text-micro bg-white/10 text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-white/10 font-medium">
+                                Preview
+                            </span>
+                        )}
+                    </>
+                }
+                subtitle={track.artist?.name && track.artist.name !== album.artist?.name ? track.artist.name : null}
+                extras={[
+                    isOwned && track.playCount !== undefined && track.playCount > 0 ? (
+                        <span key="plays" className="flex items-center gap-1.5 text-xs bg-[var(--bg-hover)] px-2 py-1 rounded-full">
                             <Play className="w-3 h-3" />
                             <span>{formatNumber(track.playCount)}</span>
-                        </div>
-                    ) : (
-                        <span aria-hidden="true" className="hidden md:block" />
-                    )}
-
-                {/* Column 4: Row actions (Add to queue, Add to playlist) */}
-                <div className="flex items-center gap-2 justify-end">
-                    {isOwned && !isMissingTrack ? (
-                        <>
+                        </span>
+                    ) : null,
+                ]}
+                actions={
+                    <>
+                        {isOwned && !isMissingTrack ? (
+                            <>
+                                <button
+                                    onClick={handleAddToQueue}
+                                    className="p-1.5 rounded-lg hover:bg-white/10 transition-all text-[var(--text-secondary)] hover:text-white"
+                                    aria-label="add to queue"
+                                    title="add to queue"
+                                >
+                                    <ListPlus className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={handleAddToPlaylist}
+                                    className="p-1.5 rounded-lg hover:bg-white/10 transition-all text-[var(--text-secondary)] hover:text-white"
+                                    aria-label="add to playlist"
+                                    title="add to playlist"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                </button>
+                            </>
+                        ) : null}
+                        {isPreviewOnly ? (
                             <button
-                                onClick={handleAddToQueue}
-                                className="p-1.5 rounded-lg hover:bg-white/10 transition-all text-[var(--text-secondary)] hover:text-white"
-                                aria-label="add to queue"
-                                title="add to queue"
+                                onClick={handlePreview}
+                                className="p-1.5 rounded-lg bg-[var(--bg-hover)] hover:bg-white/10 transition-colors text-white"
+                                aria-label={isPreviewPlaying ? "pause preview" : "play preview"}
                             >
-                                <ListPlus className="w-4 h-4" />
+                                {isPreviewPlaying ? <Pause className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                             </button>
-                            <button
-                                onClick={handleAddToPlaylist}
-                                className="p-1.5 rounded-lg hover:bg-white/10 transition-all text-[var(--text-secondary)] hover:text-white"
-                                aria-label="add to playlist"
-                                title="add to playlist"
-                            >
-                                <Plus className="w-4 h-4" />
-                            </button>
-                        </>
-                    ) : null}
-                    {isPreviewOnly ? (
-                        <button
-                            onClick={handlePreview}
-                            className="p-1.5 rounded-lg bg-[var(--bg-hover)] hover:bg-white/10 transition-colors text-white"
-                            aria-label={
-                                isPreviewPlaying ? "pause preview" : "play preview"
-                            }
-                        >
-                            {isPreviewPlaying ? (
-                                <Pause className="w-4 h-4" />
-                            ) : (
-                                <Volume2 className="w-4 h-4" />
-                            )}
-                        </button>
-                    ) : null}
-                </div>
-
-                {/* Column 5: Duration */}
-                {track.duration > 0 && (
-                    <span className="self-center text-xs md:text-sm text-[var(--text-secondary)] text-right tabular-nums">
-                        {formatTime(track.duration)}
-                    </span>
-                )}
-            </div>
+                        ) : null}
+                    </>
+                }
+                duration={track.duration}
+            />
         );
     },
-    // The handlers are stable, so a row draws again only when something it shows changes. `colors` is read for the
-    // playing row's edge alone.
+    // The handlers are stable, so a row draws again only when something it shows changes.
     (prevProps, nextProps) => {
         return (
             prevProps.track === nextProps.track &&
@@ -261,7 +183,6 @@ const TrackRow = memo(
             prevProps.isPreviewPlaying === nextProps.isPreviewPlaying &&
             prevProps.index === nextProps.index &&
             prevProps.isOwned === nextProps.isOwned &&
-            (!nextProps.isPlaying || prevProps.colors === nextProps.colors) &&
             prevProps.onPlayTrack === nextProps.onPlayTrack &&
             prevProps.onAddToQueue === nextProps.onAddToQueue &&
             prevProps.onAddToPlaylist === nextProps.onAddToPlaylist &&
@@ -275,7 +196,6 @@ export const TrackList = memo(function TrackList({
     album,
     source,
     currentTrackId,
-    colors,
     onPlayTrack,
     onAddToQueue,
     onAddToPlaylist,
@@ -329,7 +249,7 @@ export const TrackList = memo(function TrackList({
                                     Disc {discNumber}{discLabel ? ` -- ${discLabel}` : ""}
                                 </div>
                             )}
-                            <TrackRow
+                            <SongRow
                                 track={track}
                                 index={index}
                                 album={album}
@@ -337,7 +257,6 @@ export const TrackList = memo(function TrackList({
                                 isPlaying={isPlaying}
                                 isSounding={isPlaying && audioPlaying}
                                 isPreviewPlaying={isPreviewPlaying}
-                                colors={colors}
                                 onPlayTrack={handlePlayTrack}
                                 onAddToQueue={handleAddToQueue}
                                 onAddToPlaylist={handleAddToPlaylist}

@@ -213,7 +213,9 @@ describe("backfillAllImages closing log line", () => {
  * library marker moves once for the run, when a listed artist or album shows it.
  */
 describe("backfillAllImages and the library marker", () => {
-    /** One artist with an album and a song, holding external pictures; `location` DISCOVER lists nothing to a client. */
+    /**
+     * One artist with an album and a song, holding external pictures; `location` DISCOVER lists nothing to a client.
+     */
     async function seedListed(location: "LIBRARY" | "DISCOVER", own: { userHeroUrl?: string; userCoverUrl?: string } = {}) {
         const id = `${P}-ml`;
         await prisma.artist.create({

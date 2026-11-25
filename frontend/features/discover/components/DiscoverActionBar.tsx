@@ -3,8 +3,8 @@
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { PlayDisc } from "@/components/ui/MediaActionBar";
-import { usePlayRow } from "@/hooks/usePlayRow";
-import { queueSource, useQueueFrom } from "@/lib/queue-source";
+import { useSourcePlay } from "@/hooks/useSourcePlay";
+import { queueSource } from "@/lib/queue-source";
 import type { DiscoverPlaylist } from "../types";
 
 interface DiscoverActionBarProps {
@@ -20,24 +20,20 @@ export function DiscoverActionBar({
     isGenerating,
     onCancelGeneration,
 }: DiscoverActionBarProps) {
-    const { isPlaying, playRow } = usePlayRow();
     // Current only while the loaded queue came from this playlist's play button.
-    const isPlaylistPlaying = useQueueFrom(queueSource.discover);
+    const play = useSourcePlay(queueSource.discover, onPlayAll, "play discover weekly");
     const canPlay = !!playlist && playlist.tracks.length > 0;
     const canCancel = isGenerating && !!onCancelGeneration;
     if (!canPlay && !canCancel) return null;
 
-    const showPause = isPlaylistPlaying && isPlaying;
-
     return (
-        <div className="page-shell pb-6 flex items-center gap-4">
+        <div className="page-shell pb-6 flex items-center gap-3">
             {canPlay && (
                 <PlayDisc
-                    showPause={showPause}
-                    onClick={() => playRow(isPlaylistPlaying, onPlayAll)}
-                    shape="square"
+                    showPause={play.showPause}
+                    onClick={play.onPress}
                     disabled={isGenerating}
-                    label={showPause ? "pause" : "play discover weekly"}
+                    label={play.label}
                 />
             )}
 

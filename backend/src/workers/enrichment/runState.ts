@@ -69,7 +69,10 @@ export interface RunState {
     /** The phase the cycle is inside now, or null between phases and when no cycle runs. */
     phase(): string | null;
     enterPhase(name: string): void;
-    /** Clears the phase only when it is still `name`: a cycle abandoned after the stop wait cannot clear the phase of one that started since. */
+    /**
+     * Clears the phase only when it is still `name`: a cycle abandoned after the stop wait cannot clear the phase of
+     * one that started since.
+     */
     leavePhase(name: string): void;
 
     // Questions the cycle asks.
@@ -123,7 +126,8 @@ export function createRunState(): RunState {
         settleStop() {
             // A stop already settled has its warning; a new stop gets its own.
             if (mode !== "stopped") warned = false;
-            // The stop wins over a request still waiting: left set, it would run a cycle past the stop at the next tick.
+            // The stop wins over a request still waiting: left set, it would run a cycle past the stop at the next
+            // tick.
             wake = false;
             // A stop settled while a hand-run cycle is in flight is a new stop for that cycle too.
             pastStop = false;

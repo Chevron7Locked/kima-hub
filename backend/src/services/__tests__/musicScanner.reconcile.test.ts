@@ -1,9 +1,8 @@
 /**
  * The scanner in delete mode: the full scanLibrary path, not the service called in
- * isolation. Checks that Step 4b runs (result.tracksRemoved is
- * the scanner's own count), a track is retired only when a SECOND scan still cannot
- * find it (confirmation, no stopwatch), and it runs BEFORE Steps 5-6 so the emptied
- * album and artist cascade free; `flag` mode (default config) never deletes.
+ * isolation. Checks that the retirement runs (result.tracksRemoved is the scanner's own count), a track is retired
+ * only when a SECOND scan still cannot find it (confirmation, no stopwatch), and it runs BEFORE the album and artist
+ * pruning so the emptied album and artist go in the same scan; `flag` mode (default config) never deletes.
  * Real scanner, temp directory, test database.
  */
 
@@ -90,7 +89,7 @@ describe("scanLibrary in delete mode", () => {
 
             const third = await scanner.scanLibrary(musicDir);
 
-            // The confirming scan: Step 4b ran, and the scanner reports its own count.
+            // The confirming scan retires the track, and the scanner reports its own count.
             expect(third.tracksRemoved).toBe(1);
             expect(await prisma.track.findUnique({ where: { filePath: REL } })).toBeNull();
 
@@ -100,7 +99,7 @@ describe("scanLibrary in delete mode", () => {
             expect(log!.reason).toBe("file-missing-confirmed");
             expect(log!.artistName).toBe("Recon Scan Artist");
 
-            // Steps 5-6 ran AFTER the sweep and cascaded the newly-empty parents.
+            // The pruning ran after the retirement and removed the newly-empty parents.
             expect(await prisma.album.findUnique({ where: { rgMbid: RG_MBID } })).toBeNull();
             expect(await prisma.artist.findFirst({ where: { name: "Recon Scan Artist" } })).toBeNull();
         } finally {

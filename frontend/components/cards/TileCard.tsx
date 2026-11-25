@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, type CSSProperties, type ReactNode, type Ref } from "react";
-import { Loader2 } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { cn } from "@/lib/cn";
 
@@ -95,7 +95,7 @@ export const TileCard = memo(function TileCard({
 
             {busy ? (
                 <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-(--z-raised)">
-                    <Loader2 className="w-5 h-5 text-white animate-spin" />
+                    <GradientSpinner size="sm" className="w-5 h-5" />
                 </div>
             ) : (
                 badge

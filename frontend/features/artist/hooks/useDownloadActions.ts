@@ -13,7 +13,7 @@ export function useDownloadActions() {
       if (!artist) return;
 
       if (!isMbid(artist.mbid)) {
-        notify.error("Can't download this artist", { message: 'They have no MusicBrainz ID.' });
+        notify.error("can't download this artist", { message: 'they have no musicbrainz id.' });
         return;
       }
 
@@ -24,7 +24,7 @@ export function useDownloadActions() {
         await api.downloadArtist(artist.name, artist.mbid);
       } catch (error: unknown) {
         console.error('Failed to download artist:', error);
-        notify.error('Failed to download artist', { message: error instanceof Error ? error.message : undefined });
+        notify.error('failed to download artist', { message: error instanceof Error ? error.message : undefined });
       }
     },
     [addPendingDownload, isPendingByMbid]
@@ -35,7 +35,7 @@ export function useDownloadActions() {
       const mbid = [album.rgMbid, album.mbid].find(isMbid);
 
       if (!mbid) {
-        notify.error("Can't download this album", { message: 'It has no MusicBrainz ID.' });
+        notify.error("can't download this album", { message: 'it has no musicbrainz id.' });
         return;
       }
 
@@ -46,7 +46,7 @@ export function useDownloadActions() {
         await api.downloadAlbum(artistName, album.title, mbid);
       } catch (error: unknown) {
         console.error('Failed to download album:', error);
-        notify.error('Failed to download album', { message: error instanceof Error ? error.message : undefined });
+        notify.error('failed to download album', { message: error instanceof Error ? error.message : undefined });
       }
     },
     [addPendingDownload, isPendingByMbid]

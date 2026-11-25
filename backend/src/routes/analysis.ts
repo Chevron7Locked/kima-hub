@@ -24,7 +24,9 @@ async function shownRunning(running: () => Promise<boolean>): Promise<boolean> {
     }
 }
 
-/** Where a worker-count change stands: in use, saved but not acknowledged by a running analyzer, or no analyzer running. */
+/**
+ * Where a worker-count change stands: in use, saved but not acknowledged by a running analyzer, or no analyzer running.
+ */
 type WorkerCountState = "applied" | "unacknowledged" | "offline";
 
 /** The line under the worker slider. */
@@ -243,19 +245,16 @@ router.post("/vibe/failure", async (req, res) => {
 const VIBE_START_BATCH = 500;
 
 /**
- * POST /api/analysis/vibe/start
- * Queue tracks for vibe embedding generation (admin only)
- *
- * @param force - If true, every track's embedding is made again; the old ones stay readable until replaced
+ * POST /api/analysis/vibe/start: queues tracks for vibe embedding generation (admin only). With `force`, every
+ * track's embedding is made again; the old ones stay readable until replaced.
  */
 router.post("/vibe/start", async (req, res) => {
     try {
         const { force = false } = req.body;
 
         if (force) {
-            // Force reopens every embedding question without deleting anything: the old
-            // embeddings stay readable for the vibe map, and each is overwritten as its
-            // new one lands.
+            // Force reopens every embedding question without deleting anything: the old embeddings stay readable for
+            // the vibe map until each is overwritten.
             await stageRecords.askAgain({
                 stages: ["embedding"],
                 reopenableOnly: true,
@@ -278,8 +277,8 @@ router.post("/vibe/start", async (req, res) => {
             });
         }
 
-        // Owed work: analysed library songs whose embedding question is open (Discover songs are never enriched). After a force,
-        // the old rows still exist, so the "row missing" filter does not apply.
+        // Owed work: analysed library songs whose embedding question is open (Discover songs are never enriched). After
+        // a force, the old rows still exist, so the "row missing" filter does not apply.
         const owedRows = await prisma.$queryRaw<Array<{ count: bigint }>>`
             SELECT count(*) FROM "TrackStage" ts
             JOIN "TrackStage" a ON a."trackId" = ts."trackId" AND a.stage = 'analysis' AND a.status = 'done'

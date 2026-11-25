@@ -1,7 +1,7 @@
 /**
- * The one-time pass over stored covers saved before every stored picture became a JPEG: a `.jpg` holding PNG or WebP bytes
- * is converted in place, atomically; a file that is no picture is left alone and logged. Real files in a temp folder, and
- * the done marker in the real test database.
+ * The one-time pass over stored covers saved before every stored picture became a JPEG: a `.jpg` holding PNG or WebP
+ * bytes is converted in place, atomically; a file that is no picture is left alone and logged. Real files in a temp
+ * folder, and the done marker in the real test database.
  */
 
 import { randomBytes } from "crypto";
@@ -663,8 +663,8 @@ describe("a JPEG whose stored version is not the file's", () => {
 });
 
 /**
- * What the repair stores (an artist moved to its `<id>.jpg`, a new version on a converted cover) is the address a client is
- * handed, so a listed artist or album showing it moves the library marker once for the pass.
+ * What the repair stores (an artist moved to its `<id>.jpg`, a new version on a converted cover) is the address a
+ * client is handed, so a listed artist or album showing it moves the library marker once for the pass.
  */
 describe("the repair and the library marker", () => {
     const artists = path.join(covers, "artists");

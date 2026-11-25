@@ -25,7 +25,7 @@ const PHONE = {
 test.use({ ...PHONE, ...softwareWebGL });
 
 const FIELD = '[data-testid="vibe-map-field"]';
-const SEARCH = '[aria-label="Search tracks or artists"]';
+const SEARCH = '[aria-label="search tracks or artists"]';
 const RESULTS = "#vibe-search-results";
 const HANDLE = '[role="separator"][aria-label="vibe panel"]';
 
@@ -75,10 +75,8 @@ function rightOf(r: Rect): number {
 // ---------------------------------------------------------------------------
 
 /**
- * Signs in through the real login page. The form mounts after
- * domcontentloaded, so it is waited for rather than sampled once. A missing
- * token is an error: without it /api/vibe/map is a 401 and no layout can be
- * measured.
+ * Signs in through the real login page. The form mounts after domcontentloaded, so it is waited for. A missing token is
+ * an error: without it /api/vibe/map is a 401 and no layout can be measured.
  */
 async function signIn(page: Page): Promise<{ token: string; refresh: string | null }> {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
@@ -125,9 +123,8 @@ test.beforeAll(async ({ browser }) => {
 });
 
 /**
- * The map payload, read from the app's own endpoint with the Bearer token this
- * run signed in for. A 401/403 here is a real failure — the run has a token —
- * never a reason to skip. A 202 means the map is still being laid out.
+ * The map payload, read from the app's own endpoint with the Bearer token this run signed in for. A 401/403 here is a
+ * real failure, never a reason to skip. A 202 means the map is still being laid out.
  */
 async function readMapTracks(page: Page): Promise<MapTrack[]> {
     if (!auth) throw new Error("the sign-in hook did not produce a token");
@@ -155,10 +152,8 @@ async function readMapTracks(page: Page): Promise<MapTrack[]> {
 }
 
 /**
- * Opens /vibe with the signed-in token, clears the What's New window, and
- * reads the map. An instance with no analysed library renders its empty state
- * and never mounts the sheet; that is a skip with the measured reason, not a
- * pass.
+ * Opens /vibe with the signed-in token, clears the What's New window, and reads the map. An instance with no analysed
+ * library renders its empty state and never mounts the sheet; that is a skip with the measured reason, not a pass.
  */
 async function enterVibe(page: Page): Promise<MapTrack[]> {
     const tracks = await readMapTracks(page);
@@ -256,9 +251,8 @@ function visibleHeight(state: SheetState): number {
 }
 
 /**
- * Drags the sheet by its handle to a screen y. The pause before release keeps
- * the fling velocity near zero, so the sheet settles on the snap point nearest
- * the release position rather than continuing with the throw.
+ * Drags the sheet by its handle to a screen y. The pause before release keeps the fling velocity near zero, so the
+ * sheet settles on the snap point nearest the release position rather than continuing with the throw.
  */
 async function dragSheet(page: Page, toY: number): Promise<void> {
     const handle = must(await page.locator(HANDLE).boundingBox(), "the sheet handle");
@@ -304,8 +298,7 @@ async function closeToPeek(page: Page): Promise<SheetState> {
 
 /**
  * Searchable words from the map's titles: folded the way the sheet folds a query (NFD, marks stripped, lower-case),
- * split on non-letters/digits, two characters or more, deduplicated in map order. The sheet matches a query word as a
- * substring of "title artist" (features/vibe/librarySearch.ts), so each word matches at least its own track.
+ * split on non-letters/digits, two characters or more, deduplicated in map order, matched as substrings by the sheet.
  */
 function titleWords(tracks: MapTrack[]): string[] {
     const seen = new Set<string>();
@@ -322,9 +315,8 @@ function titleWords(tracks: MapTrack[]): string[] {
 }
 
 /**
- * A query this instance's own library can answer. Each candidate is typed into
- * the sheet's field and kept only once its results list shows a track, so the
- * spec never asserts on a word the library may not contain.
+ * A query this instance's own library can answer. Each candidate is typed into the sheet's field and kept only once its
+ * results list shows a track, so the spec never asserts on a word the library may not contain.
  */
 async function libraryQuery(page: Page, tracks: MapTrack[]): Promise<string> {
     const words = titleWords(tracks);
@@ -383,10 +375,8 @@ async function pickFirstResult(page: Page, query: string): Promise<string> {
 }
 
 /**
- * Starts the picked track from the sheet's own action and waits until the
- * audio element really has a source and is not paused. An instance that cannot
- * open a stream for the track skips the playing-state tests with that
- * reason; a stream that opens but never plays is a failure.
+ * Starts the picked track from the sheet's own action and waits until the audio element has a source and is not paused.
+ * An instance that cannot open a stream skips the playing-state tests with that reason; one that never plays fails.
  */
 async function playPicked(page: Page): Promise<void> {
     const actions = page.getByTestId("vibe-sheet-actions");
@@ -551,7 +541,7 @@ test.describe("Vibe, phone layout", () => {
         const input = page.locator(SEARCH);
         await expect(input, "the search field must exist once").toHaveCount(1);
         const inside = await page.evaluate(() => {
-            const field = document.querySelector('[aria-label="Search tracks or artists"]');
+            const field = document.querySelector('[aria-label="search tracks or artists"]');
             const sheet = document.querySelector('[data-testid="vibe-sheet"]');
             return !!field && !!sheet && sheet.contains(field);
         });
@@ -649,7 +639,8 @@ test.describe("Vibe, phone layout", () => {
         ).toBe(true);
     });
 
-    // The blur behind the sheet does not flicker off while the sheet is dragged, and fades in with the drag up from peek.
+    // The blur behind the sheet does not flicker off while the sheet is dragged, and fades in with the drag up from
+    // peek.
     test("the scrim keeps its blur during a drag, and fades in as the sheet is pulled up from peek", async ({ page }) => {
         const scrimState = () =>
             page.evaluate(() => {
@@ -768,7 +759,7 @@ test.describe("Vibe, phone layout", () => {
 
     // the mood legend is a compact control, not a full-width band.
     test("the mood legend is a compact control, not a full-width band", async ({ page }) => {
-        const chip = page.locator('button[aria-label="Moods"]');
+        const chip = page.locator('button[aria-label="moods"]');
         await expect(chip, "the compact mood control must be visible at rest").toBeVisible({ timeout: 5_000 });
 
         const box = must(await chip.boundingBox(), "the mood control");
@@ -777,7 +768,7 @@ test.describe("Vibe, phone layout", () => {
         expect(box.width, "the mood control must not be a full-width band").toBeLessThan(state.viewport.width * 0.5);
         expect(box.height, "the mood control must be one chip tall").toBeLessThanOrEqual(48);
 
-        const bands = page.locator('[role="group"][aria-label="Moods in your library"]');
+        const bands = page.locator('[role="group"][aria-label="moods in your library"]');
         for (let i = 0; i < (await bands.count()); i++) {
             const band = await bands.nth(i).boundingBox();
             if (band) {

@@ -18,9 +18,8 @@ export interface SeedArtist {
 }
 
 /**
- * Owned-album snapshot, rebuilt once per TTL instead of queried per candidate.
- * Only an album that is in the library counts as owned: `albums` holds LIBRARY rows alone, and `ownedAlbumArtists`
- * leaves out a record whose release group is only a Discover album ("Discover is only Discover").
+ * Owned-album snapshot, rebuilt once per TTL instead of queried per candidate. Only a library album counts as owned:
+ * `albums` holds LIBRARY rows alone, and `ownedAlbumArtists` leaves out a Discover-only release group.
  */
 interface OwnedAlbumIndex {
     albums: Array<{ artistName: string; artistMbid: string | null; title: string; rgMbid: string }>;
@@ -37,7 +36,10 @@ export class DiscoverySeeding {
     private ownedIndexCache: (OwnedAlbumIndex & { builtAt: number; version: number }) | null = null;
     private ownedIndexLoad: { version: number; promise: Promise<OwnedAlbumIndex> } | null = null;
 
-    /** Seed artists from the user's last four weeks of listens, a listen in the last two weeks counting double; the library's most engaged artists when there are too few listens. */
+    /**
+     * Seed artists from the user's last four weeks of listens, a listen in the last two weeks counting double; the
+     * library's most engaged artists when there are too few listens.
+     */
     async getSeedArtists(userId: string, seedCount?: number): Promise<SeedArtist[]> {
         const limit = seedCount ?? this.DEFAULT_SEED_COUNT;
         const twoWeeksAgo = subWeeks(new Date(), 2);
@@ -45,7 +47,8 @@ export class DiscoverySeeding {
 
         const recentListens = await listenCounts(userId, {
             since: fourWeeksAgo,
-            // A seed is about taste: a song whose file has gone still says what this person likes, so every library song counts.
+            // A seed is about taste: a song whose file has gone still says what this person likes, so every library
+            // song counts.
             song: librarySong,
             sources: ['LIBRARY'],
         });
@@ -95,7 +98,9 @@ export class DiscoverySeeding {
         return artists;
     }
 
-    /** The artists with the most albums and tracks, for users with too little play history. Ties go by name, then id. */
+    /**
+     * The artists with the most albums and tracks, for users with too little play history. Ties go by name, then id.
+     */
     private async getFallbackSeedArtists(limit: number): Promise<SeedArtist[]> {
         logger.debug('[DiscoverySeeding] Insufficient play history, falling back to library');
 
@@ -199,9 +204,8 @@ export class DiscoverySeeding {
     }
 
     /**
-     * Whether an album is owned: OwnedAlbum, Album, past discovery, pending downloads, Lidarr, then fuzzy names. The
-     * fuzzy names never take an owned album of a namesake: another real MusicBrainz id than `artistMbid` is another
-     * artist (sameArtist).
+     * Whether an album is owned: OwnedAlbum, Album, past discovery, pending downloads, Lidarr, then fuzzy names. Fuzzy
+     * names never take an owned album of a namesake: another real MusicBrainz id than `artistMbid` is another artist.
      */
     async isAlbumOwned(
         albumMbid: string,

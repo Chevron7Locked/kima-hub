@@ -1,8 +1,6 @@
-/**
- * What the server closes on shutdown, in order, once the listener has stopped and the drain is done (see ./shutdown).
+/** What the server closes on shutdown, in order, once the listener has stopped and the drain is done (see ./shutdown).
  * Here, apart from index.ts, so a test can run the real list: each resource must close once, and the ones other code
- * shares (`enrichmentStateService`) close in this list and nowhere else.
- */
+ * shares (`enrichmentStateService`) close in this list and nowhere else. */
 
 import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";

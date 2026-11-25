@@ -2,8 +2,8 @@
  * What a share holds: the one module that decides it.
  *
  * - `loadPublicShare`: the page a stranger holding the link sees. A public share is an explicit list of fields, every
- *   one named below; a field added to the schema later stays private until it is added to a list. It shows the title and
- *   artist name a person edited, and carries no username.
+ *   one named below; a field added to the schema later stays private until it is added to a list. It shows the title
+ *   and artist name a person edited, and carries no username.
  * - `songOfShare`: the song a link plays (the share stream).
  * - `shareHoldsCover`: whether a link may show a stored cover (the share cover route).
  * - `songsOfShare`: the songs a link lists, for Subsonic's share entries.
@@ -127,7 +127,10 @@ async function loadPublicPlaylist(id: string) {
     };
 }
 
-/** The page of a share as a stranger sees it, or null when there is nothing left to show (the content is gone, nothing in it plays, or the type is unknown). */
+/**
+ * The page of a share as a stranger sees it, or null when there is nothing left to show (the content is gone, nothing
+ * in it plays, or the type is unknown).
+ */
 export async function loadPublicShare({ entityType, entityId }: ShareContent): Promise<object | null> {
     if (entityType === "track") return loadPublicTrack(entityId);
     if (entityType === "album") return loadPublicAlbum(entityId);
@@ -136,9 +139,8 @@ export async function loadPublicShare({ entityType, entityId }: ShareContent): P
 }
 
 /**
- * What a song must satisfy to be held by a share, as a `where` on Track: null when the share can never hold that song, `{}`
- * when the share is of the song itself, else the filter (the album, the playlist) the song has to match. Its keys stay clear
- * of those of the playable rule it is merged with.
+ * What a song must satisfy to be held by a share, as a `where` on Track: null when the share can never hold that song,
+ * `{}` when the share is of the song itself, else the filter (the album, the playlist). Keys avoid the playable rule's.
  */
 function holding({ entityType, entityId }: ShareContent, trackId: string): Prisma.TrackWhereInput | null {
     if (entityType === "track") return entityId === trackId ? {} : null;
@@ -147,23 +149,25 @@ function holding({ entityType, entityId }: ShareContent, trackId: string): Prism
     return null;
 }
 
-/**
- * The song a share plays for this id: its file path when the share holds it and it is a playable song, "not-covered" when
- * the share does not hold it and "not-playable" when it holds it but it is missing, corrupt, Discover or has no file path.
- * One query answers a song that plays; the second only tells the two refusals apart.
- */
+// The song a share plays for this id: its file path when the share holds it and it is a playable song, "not-covered"
+// when the share does not hold it, "not-playable" when it holds it but it is missing, corrupt, Discover or has no file
+// path. One query answers a song that plays; a second only tells the two refusals apart.
 export async function songOfShare(share: ShareContent, trackId: string): Promise<{ filePath: string } | "not-covered" | "not-playable"> {
     const held = holding(share, trackId);
     if (held === null) return "not-covered";
     const song = await prisma.track.findFirst({ where: { id: trackId, ...held, ...PLAYABLE_SONG }, select: { filePath: true } });
     if (song?.filePath) return { filePath: song.filePath };
-    // A share of the song itself holds it by id alone; any other share must hold it for the refusal to be "not-playable".
+    // A share of the song itself holds it by id alone; any other share must hold it for the refusal to be
+    // "not-playable".
     if (share.entityType === "track") return "not-playable";
     const exists = await prisma.track.findFirst({ where: { id: trackId, ...held }, select: { id: true } });
     return exists ? "not-playable" : "not-covered";
 }
 
-/** Whether the stored cover at `relativePath` (under the covers folder, whatever its version) is the cover of an album the share holds: the song's album, the shared album, or the album of a playable song in the shared playlist. */
+/**
+ * Whether the stored cover at `relativePath` (under the covers folder, whatever its version) is the cover of an album
+ * the share holds: the song's album, the shared album, or the album of a playable song in the shared playlist.
+ */
 export async function shareHoldsCover({ entityType, entityId }: ShareContent, relativePath: string): Promise<boolean> {
     const holds: Prisma.AlbumWhereInput | null =
         entityType === "track" ? { tracks: { some: { id: entityId, ...PLAYABLE_SONG } } }
@@ -176,7 +180,10 @@ export async function shareHoldsCover({ entityType, entityId }: ShareContent, re
     return album !== null;
 }
 
-/** The playable songs a share holds, in the share's order, with the relations in `include`: the song itself, an album in disc and track order, a playlist by rank. */
+/**
+ * The playable songs a share holds, in the share's order, with the relations in `include`: the song itself, an album in
+ * disc and track order, a playlist by rank.
+ */
 export async function songsOfShare<I extends Prisma.TrackInclude>(
     { entityType, entityId }: ShareContent,
     include: I,
@@ -196,7 +203,10 @@ export async function songsOfShare<I extends Prisma.TrackInclude>(
     return [];
 }
 
-/** Whether a song, album or playlist can be shared: a song or album needs something to play, a playlist only has to exist. */
+/**
+ * Whether a song, album or playlist can be shared: a song or album needs something to play, a playlist only has to
+ * exist.
+ */
 export async function shareTargetExists({ entityType, entityId }: ShareContent): Promise<boolean> {
     if (entityType === "track") return (await prisma.track.findFirst({ where: { id: entityId, ...PLAYABLE_SONG }, select: { id: true } })) !== null;
     if (entityType === "album") return (await prisma.album.findFirst({ where: { id: entityId, ...PLAYABLE_ALBUM_WHERE }, select: { id: true } })) !== null;

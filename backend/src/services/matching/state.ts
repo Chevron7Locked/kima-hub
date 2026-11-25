@@ -31,9 +31,8 @@ export const PROBE_ID = crypto
 const PROBE_DIMS = feelProbe.valence.weights.length;
 export const STATE_VERSION = `${FORMULA_VERSION}/${MATCHING_MODEL}/${PROBE_ID}`;
 /**
- * How long each writer of the matching state waits on the others. These are chosen limits, not measured ones,
- * and they must stay in this order: a re-run outwaits a build holding the state row, and a map write outwaits a
- * re-run, or the later writer gives up while the earlier still holds the row.
+ * How long each writer of the matching state waits on the others: chosen, not measured. Keep this order: a re-run
+ * outwaits a build holding the state row, and a map write outwaits a re-run, or the later writer gives up.
  */
 export const BUILD_TIMEOUT_MS = 5 * 60 * 1000;
 export const RERUN_TIMEOUT_MS = BUILD_TIMEOUT_MS + 2 * 60 * 1000;
@@ -50,7 +49,10 @@ for (const name of mbGenres.genres) {
     if (!MB_GENRE.has(key)) MB_GENRE.set(key, name.toLowerCase());
 }
 
-/** An artist's genres (getMergedGenres: the person's list when they set one, else the enriched one) that are MusicBrainz genres, each in MusicBrainz's spelling. */
+/**
+ * An artist's genres (getMergedGenres: the person's list when they set one, else the enriched one) that are MusicBrainz
+ * genres, each in MusicBrainz's spelling.
+ */
 export function matchingGenres(artist: { genres?: unknown; userGenres?: unknown }): string[] {
     const names = new Set<string>();
     for (const tag of getMergedGenres(artist)) {
@@ -89,8 +91,7 @@ export async function loadMatchingState(): Promise<MatchingState | null> {
 
 /**
  * Feel for every playable song whose sound vector of the probe's model has none, an older one, or one from another
- * probe; returns how many were written. A song that stopped being playable (Discover, missing, corrupt) loses its feel,
- * and gets it again on the first run after it is playable.
+ * probe; returns how many were written. A song that stops being playable loses its feel and gets it on the next run.
  */
 async function updateFeel(tx: Prisma.TransactionClient): Promise<number> {
     const valence = formatEmbedding(feelProbe.valence.weights);
@@ -193,9 +194,8 @@ async function computeState(tx: Prisma.TransactionClient): Promise<StateColumns 
 }
 
 /**
- * One run of the step: feel for new or changed sound vectors, then the library state
- * when its inputs changed. One transaction, so a search never sees feel from one
- * probe with statistics from another.
+ * One run of the step: feel for new or changed sound vectors, then the library state when its inputs changed. One
+ * transaction, so a search never sees feel from one probe with statistics from another.
  */
 export async function buildMatching(): Promise<{ feelUpdated: number; rebuilt: boolean }> {
     try {
@@ -214,8 +214,8 @@ export async function buildMatching(): Promise<{ feelUpdated: number; rebuilt: b
 function build(): Promise<{ feelUpdated: number; rebuilt: boolean }> {
     return prisma.$transaction(
         async (tx) => {
-            // The state row first, as every re-run and map write takes it, before the feel rows that lock sound vectors:
-            // one order, so none of them deadlock.
+            // The state row first, as every re-run and map write takes it, before the feel rows that lock sound
+            // vectors: one order, so none of them deadlock.
             await tx.$queryRaw`SELECT id FROM matching_state WHERE id = 'default' FOR UPDATE`;
             const feelUpdated = await updateFeel(tx);
             const fingerprint = await inputsFingerprint(tx);

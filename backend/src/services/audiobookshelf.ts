@@ -121,12 +121,9 @@ class AudiobookshelfService {
         };
     }
 
-    /**
-     * Get all audiobooks from all libraries, and whether the listing is complete. It is not when a book library failed
-     * to answer or answered fewer items than it says it holds: the books it lists are still good, but a book missing
-     * from it may still exist, so only a complete listing may be used to remove books. Fails when no book library could
-     * be read at all.
-     */
+    // All audiobooks from all libraries, and whether the listing is complete. It is not when a book library failed or
+    // answered fewer items than it says it holds: the books it lists are good, but a missing one may still exist, so
+    // only a complete listing may remove books. Fails when no book library could be read.
     async getAllAudiobooks(): Promise<{ books: any[]; complete: boolean }> {
         await this.ensureInitialized();
         const libraries = await this.getLibraries();
@@ -191,9 +188,8 @@ class AudiobookshelfService {
     }
 
     /**
-     * Stream an audiobook with authentication, as a readable stream to pipe to the
-     * response. Tracks come from a 5-minute in-process cache, so a seek does not pay
-     * an ABS round-trip.
+     * Streams an audiobook with authentication, as a readable stream to pipe to the response. Tracks come from a
+     * 5-minute in-process cache, so a seek does not pay an ABS round-trip.
      */
     async streamAudiobook(
         audiobookId: string,

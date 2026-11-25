@@ -243,7 +243,8 @@ describe("saveSystemSettings", () => {
     });
 
     it("stores the time a save gives for the library marker when the save creates the row, not the database's default time", async () => {
-        // The default time comes from the database's clock, which may run ahead of the server's; it is no earlier marker.
+        // The default time comes from the database's clock, which may run ahead of the server's; it is no earlier
+        // marker.
         await prisma.systemSettings.deleteMany({ where: { id: "default" } });
         invalidateSystemSettingsCache();
         const past = new Date(Date.now() - 60_000);
@@ -387,7 +388,8 @@ describe("onSystemSettingsChange", () => {
 describe("readSystemSettingsFresh", () => {
     it("sees a change another process just made, which the cached read does not see yet", async () => {
         expect((await getSystemSettings())?.transcodeCacheMaxGb).toBe(10); // cached
-        await prisma.systemSettings.update({ where: { id: "default" }, data: { transcodeCacheMaxGb: 13 } }); // as another process would
+        // as another process would
+        await prisma.systemSettings.update({ where: { id: "default" }, data: { transcodeCacheMaxGb: 13 } });
 
         expect((await getSystemSettings())?.transcodeCacheMaxGb).toBe(10);
         expect(await readSystemSettingsFresh("transcodeCacheMaxGb")).toEqual({ transcodeCacheMaxGb: 13 });

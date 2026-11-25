@@ -47,6 +47,10 @@ beforeAll(async () => {
             // States 6000 bytes, sends 3000, then drops the connection.
             res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": BODY.length });
             res.write(BODY.subarray(0, 3000), () => res.socket?.destroy());
+        } else if (req.url === "/bars-addresses.mp3" && req.headers["user-agent"]?.includes("://")) {
+            // Like NYT's Simplecast chain (measured 2026-11-23): an identity carrying a web address is refused.
+            res.writeHead(401);
+            res.end();
         } else {
             res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": BODY.length });
             res.end(BODY);
@@ -69,7 +73,7 @@ beforeEach(async () => {
             feedUrl: "https://feeds.example.invalid/dl-size",
             title: "Size Show",
             episodes: {
-                create: ["no-length", "cut", "full", "slow"].map((name) => ({
+                create: ["no-length", "cut", "full", "slow", "bars-addresses"].map((name) => ({
                     id: `${P}-${name}`, guid: name, title: name, audioUrl: `${base}/${name}.mp3`,
                     duration: 100, fileSize: DECLARED, publishedAt: new Date(),
                 })),
@@ -102,6 +106,12 @@ it("caches a file whose host states no size, and stores the size of the file it 
     expect(got.cached).not.toBeNull();
     expect(got.bytes).toBe(BODY.length);
     expect(got.storedSize).toBe(BODY.length);
+}, 30_000);
+
+it("caches from a host that refuses an identity carrying a web address", async () => {
+    const got = await download("bars-addresses");
+    expect(got.cached).not.toBeNull();
+    expect(got.bytes).toBe(BODY.length);
 }, 30_000);
 
 it("caches a file sized by the host's Content-Length, not by the feed's declared length", async () => {

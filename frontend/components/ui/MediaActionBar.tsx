@@ -1,17 +1,19 @@
 "use client";
 
-import { memo, type ReactNode } from "react";
-import { Play, Pause, Shuffle } from "lucide-react";
+import { memo, type MouseEvent, type ReactNode } from "react";
+import { Play, Pause, Shuffle, Download } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { Button } from "@/components/ui/Button";
 
 interface MediaActionBarProps {
     /** The play disc hides when there is nothing to play (an unowned album). */
     showPlay?: boolean;
     showPause: boolean;
+    /** The play disc's name: what pressing it does. */
+    playLabel?: string;
     onPlayPause: () => void;
     onShuffle?: () => void;
-    secondaryShape: "circle" | "square";
-    /** Extra icon buttons and CTAs, in order, as MediaActionButton/CTA elements. */
+    /** Extra buttons, in order: MediaActionButton icons and a MediaDownloadButton. */
     children?: ReactNode;
 }
 
@@ -19,25 +21,26 @@ interface MediaActionBarProps {
 export const PlayDisc = memo(function PlayDisc({
     showPause,
     onClick,
-    shape,
     disabled,
     label,
+    tooltip = true,
 }: {
     showPause: boolean;
-    onClick: () => void;
-    shape: "circle" | "square";
+    onClick: (event: MouseEvent<HTMLButtonElement>) => void;
     disabled?: boolean;
     label?: string;
+    /** Whether the label also shows as a tooltip. The action bar's disc has none, as before, so its bare "pause" never
+     *  matches the player's pause button by title. */
+    tooltip?: boolean;
 }) {
     return (
         <button
+            type="button"
             onClick={onClick}
             disabled={disabled}
             aria-label={label ?? (showPause ? "pause" : "play all")}
-            className={cn(
-                "h-12 w-12 flex items-center justify-center transition-all hover:scale-105 active:scale-95 bg-brand disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100",
-                shape === "circle" ? "rounded-full" : "rounded-lg",
-            )}
+            title={tooltip ? label : undefined}
+            className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand transition-all hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100"
         >
             {showPause ? (
                 <Pause className="w-5 h-5 fill-current text-[var(--color-on-brand)]" />
@@ -52,20 +55,19 @@ export const PlayDisc = memo(function PlayDisc({
 export const MediaActionBar = memo(function MediaActionBar({
     showPlay = true,
     showPause,
+    playLabel,
     onPlayPause,
     onShuffle,
-    secondaryShape,
     children,
 }: MediaActionBarProps) {
     return (
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
             {showPlay && (
-                <PlayDisc showPause={showPause} onClick={onPlayPause} shape="circle" />
+                <PlayDisc showPause={showPause} onClick={onPlayPause} label={playLabel} tooltip={false} />
             )}
 
             {showPlay && onShuffle && (
                 <MediaActionButton
-                    shape={secondaryShape}
                     icon={<Shuffle className="w-5 h-5" />}
                     label="shuffle play"
                     onClick={onShuffle}
@@ -82,7 +84,10 @@ interface MediaActionButtonProps {
     label: string;
     onClick: () => void;
     disabled?: boolean;
-    shape: "circle" | "square";
+    /** Lit in brand amber: a toggle that is on, or a popover that is open. */
+    active?: boolean;
+    /** For a toggle named by what it is, not what pressing does. */
+    pressed?: boolean;
 }
 
 /** A secondary icon button beside the play disc. */
@@ -91,20 +96,41 @@ export const MediaActionButton = memo(function MediaActionButton({
     label,
     onClick,
     disabled,
-    shape,
+    active,
+    pressed,
 }: MediaActionButtonProps) {
     return (
         <button
+            type="button"
             onClick={onClick}
             title={label.toLowerCase()}
             aria-label={label}
+            aria-pressed={pressed}
             disabled={disabled}
             className={cn(
-                "h-8 w-8 hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all disabled:opacity-50",
-                shape === "circle" ? "rounded-full" : "rounded-lg",
+                "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                active ? "text-brand hover:text-brand-light" : "text-[var(--text-secondary)] hover:text-white",
             )}
         >
             {icon}
         </button>
+    );
+});
+
+/** The download button on a media page's action bar; `label` says what it downloads ("download", "download all"). */
+export const MediaDownloadButton = memo(function MediaDownloadButton({
+    label,
+    pending,
+    onClick,
+}: {
+    label: string;
+    pending: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <Button variant="secondary" onClick={onClick} disabled={pending}>
+            <Download className="w-4 h-4" />
+            {pending ? "downloading..." : label}
+        </Button>
     );
 });

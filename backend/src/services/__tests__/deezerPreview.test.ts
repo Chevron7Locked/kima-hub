@@ -1,6 +1,6 @@
 /**
  * Song previews and an artist's popular songs on Deezer's recorded replies (fixtures/deezer).
- * Deezer no longer honours its artist:"…" track:"…" search, so a preview is asked for plainly; a full title beats
+ * Deezer does not honour its artist:"…" track:"…" search, so a preview is asked for plainly; a full title beats
  * one that only agrees without Deezer's credits; a well-known song buried under covers is found among its artist's
  * own popular songs, fetched once per artist, and asked for again for a link that still plays (Deezer's last 15
  * minutes); a song neither finds has no preview; and an error Deezer sends as a normal reply is a failed request,

@@ -117,7 +117,10 @@ function soundOf(id: string, i: number): number[] {
     } else v[2 + i] = 1;
     return v;
 }
-/** The seeded songs' mood scores (logits): high on every mood the Energy station and Workout lean toward, low on the ones they push away. */
+/**
+ * The seeded songs' mood scores (logits): high on every mood the Energy station and Workout lean toward, low on the
+ * ones they push away.
+ */
 const ENERGETIC: Partial<Record<Mood, number>> = {
     workout: 3, energetic: 3, uplifting: 3, party: 3, groovy: 3, happy: 3, fun_quirky: 3, calm: -3, sleep: -3, sad: -3,
 };
@@ -493,7 +496,8 @@ const PICKERS: Record<string, () => Promise<string[]>> = {
     "the web artist page's album songs": async () =>
         (await artistPage([])).albums.flatMap((a: { tracks: { id: string }[] }) => a.tracks.map((t) => t.id)),
     // The page matches a top-list title to an owned song by its part before any dash, and every seeded title starts
-    // "zz-playable", so each of the four names whichever seeded song the page holds: it must hold only the playable one.
+    // "zz-playable", so each of the four names whichever seeded song the page holds: it must hold only the playable
+    // one.
     "the web artist page's popular songs from a global top list": () => popularSongs(Object.keys(SONG).map((kind) => `${P} ${kind}`)),
     "the web artist page's popular songs from the listener's own plays": () => popularSongs([]),
     "the web artist page's popular songs for a listener with no plays": () => popularSongs([], listenerOf("playable")),
@@ -586,17 +590,18 @@ async function cleanup() {
     await prisma.genre.deleteMany({ where: { name: GENRE } });
 }
 
-/** A night hour yesterday (UTC), so a seeded play is a recent night listen: night, familiar and similar-artist picks read it. */
+/**
+ * A night hour yesterday (UTC), so a seeded play is a recent night listen: night, familiar and similar-artist picks
+ * read it.
+ */
 const LISTENED = (() => {
     const d = new Date();
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - 1, 23));
 })();
 
-/**
- * A library artist and its albums as the app writes them: the name folded as the scanner folds it, the seeded genre, the
- * seeded year, a library album per song unless it says otherwise. Every derived field a picker filters on is filled, so
- * no filter passes on an empty default. Each song is played (a finished listen) and liked by USER.
- */
+// A library artist and its albums as the app writes them: the name folded as the scanner folds it, the seeded genre and
+// year, a library album per song unless it says otherwise. Every derived field a picker filters on is filled, so no
+// filter passes on an empty default. Each song is played (a finished listen) and liked by USER.
 async function seedArtist(artist: { id: string; name: string; genre?: string; year?: number }, albums: { id: string; location?: "LIBRARY" | "DISCOVER"; cover?: string; songs: { id: string; title: string; filePath: string; missingSince?: Date | null; corrupt?: boolean; arousal?: number }[] }[]) {
     await prisma.artist.create({
         data: { id: artist.id, name: artist.name, normalizedName: normalizeArtistName(artist.name), identityKey: artistIdentityKey(artist.name), libraryAlbumCount: albums.length, genres: [artist.genre ?? GENRE] },
@@ -636,7 +641,8 @@ async function seedArtist(artist: { id: string; name: string; genre?: string; ye
                     missingSince: song.missingSince ?? null,
                     corrupt: song.corrupt ?? false,
                     trackGenres: { create: { genreId: genre.id } },
-                    // One analysis for every song, so a picker that keeps "the upper half" or "minor key" keeps them all.
+                    // One analysis for every song, so a picker that keeps "the upper half" or "minor key" keeps them
+                    // all.
                     analysisStatus: "completed",
                     arousal: song.arousal ?? 0.5,
                     key: KEY,
@@ -678,7 +684,10 @@ async function seedSoundAndMoods() {
     await updateMap(true);
 }
 
-/** The cover of a seeded song's album (a filler's song too), so a station's cover is the cover of whichever playable song it picked. */
+/**
+ * The cover of a seeded song's album (a filler's song too), so a station's cover is the cover of whichever playable
+ * song it picked.
+ */
 const coverOf = (id: string) => `${id}-cover`;
 
 beforeAll(async () => {
@@ -750,9 +759,9 @@ describe.each(Object.entries(PICKERS))("%s", (_name, pick) => {
     });
 });
 
-// A station's cover is the album of the first song it would play that has one. Every seeded album has a cover, so a cover
-// that is an unplayable song's album could only come from a station that picked that song. The station shuffles, so each is
-// asked afresh 25 times.
+// A station's cover is the album of the first song it would play that has one. Every seeded album has a cover, so a
+// cover that is an unplayable song's album could only come from a station that picked that song. The station shuffles,
+// so each is asked afresh 25 times.
 describe.each(STATION_TYPES.filter(([type]) => type !== "artist"))("the %s station's cover (%s)", (type, value) => {
     const unplayable = UNPLAYABLE.map(coverOf);
     const playable = [coverOf(SONG.playable), ...FILLERS.map((id) => coverOf(`${id}-al`))];
@@ -810,7 +819,8 @@ it("counts only playable songs for the radio row's genre and decade stations", a
 });
 
 // A genre and a decade need 15 songs to be a station. This artist has 19 songs in its own genre and decade (the seeded
-// ones are 1900s), but only 10 play: with the unplayable ones counted it would be a station, so it is left out of the row.
+// ones are 1900s), but only 10 play: with the unplayable ones counted it would be a station, so it is left out of the
+// row.
 describe("a genre and a decade whose playable songs fall short of the radio row's threshold", () => {
     const THIN_GENRE = `${P}-thin-genre`;
     const THIN_YEAR = 1801;
@@ -1197,7 +1207,8 @@ describe("the songs left out of a Subsonic list", () => {
     });
 });
 
-// A Subsonic app is never offered an unplayable song, so starring or sharing one answers as for an id that is not there.
+// A Subsonic app is never offered an unplayable song, so starring or sharing one answers as for an id that is not
+// there.
 describe("Subsonic star and createShare", () => {
     const asNight = (route: string, query: Record<string, string | string[]>) =>
         request(app).get(`/rest/${route}`).set("x-user", NIGHT).query({ u: NIGHT, f: "json", ...query });
@@ -1372,7 +1383,8 @@ describe("Subsonic createShare", () => {
     });
 });
 
-// Kima keeps song likes only, so starring an album or an artist answers an error rather than "ok" for a star never kept.
+// Kima keeps song likes only, so starring an album or an artist answers an error rather than "ok" for a star never
+// kept.
 describe("Subsonic star and unstar", () => {
     const WHO = `${P}-starrer`;
     const asWho = (route: string, query: Record<string, string | string[]>) =>
@@ -1423,7 +1435,8 @@ describe("Subsonic star and unstar", () => {
     });
 });
 
-// A missing file is flagged, never deleted: the song is back in every interface when the file returns, with no other work.
+// A missing file is flagged, never deleted: the song is back in every interface when the file returns, with no other
+// work.
 describe("a song whose missing file returns", () => {
     afterAll(async () => {
         await prisma.track.update({ where: { id: SONG.missing }, data: { missingSince: new Date() } });

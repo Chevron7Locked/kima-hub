@@ -24,9 +24,8 @@ export interface AddTracksResult {
 }
 
 /**
- * Serialise mutations for one playlist. Read-then-write on max(rank) is only safe if
- * concurrent writers are ordered; a Postgres advisory lock keyed on the playlist does
- * that without a table lock and is released at commit.
+ * Serialise mutations for one playlist. Read-then-write on max(rank) is only safe if concurrent writers are ordered; a
+ * Postgres advisory lock keyed on the playlist does that without a table lock and is released at commit.
  */
 export async function lockPlaylist(
     tx: Pick<typeof prisma, "$executeRaw">,
@@ -98,9 +97,8 @@ async function nextSort(tx: Pick<typeof prisma, "playlistItem">, playlistId: str
 }
 
 /**
- * `count` ranks that append to a playlist, the only way to allocate them. Spans
- * items and pending tracks, and chains from the true last rank so the new keys
- * keep the list's existing width ("000" < "C").
+ * `count` ranks that append to a playlist, the only way to allocate them. Spans items and pending tracks, and chains
+ * from the true last rank so the new keys keep the list's existing width ("000" < "C").
  */
 export async function allocateAppendRanks(
     tx: Pick<typeof prisma, "playlistItem" | "playlistPendingTrack">,
@@ -138,13 +136,10 @@ export async function markUnavailable<T extends { trackId: string }>(
     return items.map((item) => ({ ...item, unavailable: !playableIds.has(item.trackId) }));
 }
 
-/**
- * Append tracks in the given order. A playlist can hold a song more than once (an import or a Subsonic client puts
- * one there). By default adding is by song: one the playlist already holds is reported as a duplicate, not added
- * again and not an error. With `allowRepeats` the caller has chosen to add it again, so every playable song asked
- * for is appended whether the playlist holds it or not (a song named twice in one request is still one copy). Ids
- * that are not playable songs are rejected either way.
- */
+// Append tracks in the given order. A playlist can hold a song more than once (an import or a Subsonic client puts one
+// there). By default one the playlist already holds is reported as a duplicate, not added and not an error. With
+// `allowRepeats` every playable song asked for is appended (a song named twice in one request is still one copy). Ids
+// that are not playable songs are rejected either way.
 export async function addTracks(
     playlistId: string,
     trackIds: string[],
@@ -219,11 +214,9 @@ export async function addTracks(
     });
 }
 
-/**
- * The import that made a playlist keeps the counts a person reads (listings in all, songs matched). They change in the
- * same transaction, under the same playlist lock, as the waiting entries they count, and by increment, so two writers
- * finishing together cannot undo each other. A playlist no import made has no job to change.
- */
+// The import that made a playlist keeps the counts a person reads (listings in all, songs matched). They change in the
+// same transaction, under the same playlist lock, as the waiting entries they count, and by increment, so two writers
+// finishing together cannot undo each other. A playlist no import made has no job to change.
 async function settleImportCounts(
     tx: Pick<typeof prisma, "spotifyImportJob">,
     playlistId: string,
@@ -240,8 +233,8 @@ async function settleImportCounts(
     if (change.matched) data.tracksMatched = { increment: change.matched };
     const gone = change.dismissed;
     if (gone) {
-        // The saved listing is the import's own list of what it was asked for: the dismissed entry leaves it, one copy of a
-        // listing the source held twice at a time, preferring one the import never matched on its own.
+        // The saved listing is the import's own list of what it was asked for: the dismissed entry leaves it, one copy
+        // of a listing the source held twice at a time, preferring one the import never matched on its own.
         const saved = Array.isArray(job.pendingTracks) ? [...(job.pendingTracks as Array<Record<string, unknown>>)] : [];
         const same = (l: Record<string, unknown>) =>
             l.artist === gone.spotifyArtist && l.title === gone.spotifyTitle && l.album === gone.spotifyAlbum;
@@ -256,11 +249,9 @@ async function settleImportCounts(
     if (Object.keys(data).length > 0) await tx.spotifyImportJob.update({ where: { id: job.id }, data });
 }
 
-/**
- * A person dismisses a waiting entry: they will not wait for that song. It is the one way a person removes an entry,
- * and it takes the playlist lock like every other write, so a scan placing the same song cannot add it back after the
- * entry is gone. The import it came from stops counting that listing. Returns false when there is no such entry on the playlist (already answered or dismissed).
- */
+// A person dismisses a waiting entry: they will not wait for that song. The one way a person removes an entry; it takes
+// the playlist lock like every other write, so a scan placing the same song cannot add it back. The import stops
+// counting that listing. Returns false when there is no such entry (already answered or dismissed).
 export async function dismissWaitingEntry(playlistId: string, pendingId: string): Promise<boolean> {
     return prisma.$transaction(async (tx) => {
         await lockPlaylist(tx, playlistId);
@@ -278,14 +269,10 @@ export interface FoundSong {
     pendingId?: string;
 }
 
-/**
- * Put songs a library scan or refresh has found into a playlist. Items and waiting entries share one rank space, so a
- * song that answers a waiting entry takes that entry's rank and lands exactly where the page showed it, between the
- * same neighbours, whatever a person has moved since. A song with no waiting entry is appended. Moving the entry into
- * the items is one transaction under the playlist lock: a waiting entry another writer already answered is skipped,
- * so two scans finding the same song add it once. The import the playlist came from counts each answered entry as
- * matched in the same transaction. Returns the songs it placed.
- */
+// Put songs a library scan or refresh has found into a playlist. Items and waiting entries share one rank space, so a
+// song that answers a waiting entry takes its rank, whatever a person has moved since; a song with no waiting entry is
+// appended. One transaction under the playlist lock: an entry another writer answered is skipped, so two scans add a
+// song once. The import counts each answered entry as matched. Returns the songs it placed.
 export async function placeFoundSongs(playlistId: string, found: FoundSong[]): Promise<FoundSong[]> {
     if (found.length === 0) return [];
     return prisma.$transaction(async (tx) => {
@@ -341,16 +328,10 @@ export async function placeFoundSongs(playlistId: string, found: FoundSong[]): P
     });
 }
 
-/**
- * Replace every item of a playlist with the songs `shown`, in that order, then the songs `hidden` (kept but never
- * shown to the caller), inside the caller's transaction (which holds the playlist lock). Waiting entries are not the
- * caller's to see or move: each keeps its rank, and the new items are ranked around them. A waiting entry stays after
- * the shown song that came before it in the old order, at that song's first place in the new list; when that song is
- * gone, after the nearest earlier old song that is still shown, or first when none is. A hidden song is never an anchor:
- * it moves to the end, and an entry that followed it stays with the shown song before it. Waiting entries keep their
- * order among themselves, so one never passes the one that was ahead of it. Returns whether anything was removed or
- * written; when it was, the playlist's changed time moves in the same transaction.
- */
+// Replace every item with the songs `shown` in that order, then the songs `hidden` (kept, never shown to the caller),
+// inside the caller's transaction (which holds the playlist lock). Waiting entries keep their rank and order among
+// themselves: one stays after the shown song that preceded it, else after the nearest earlier one, or first. A hidden
+// song moves to the end. Returns whether anything was written; if so the playlist's changed time moves with it.
 export async function replaceItems(
     tx: Pick<typeof prisma, "playlist" | "playlistItem" | "playlistPendingTrack">,
     playlistId: string,
@@ -415,8 +396,7 @@ export async function replaceItems(
 
 /**
  * Deletes a playlist with its entries (the database does that) and the share links naming it, in one transaction: a
- * share link has no foreign key, so one left behind would dangle. An id no playlist has deletes nothing and is not
- * an error.
+ * share link has no foreign key, so one left behind would dangle. An id no playlist has deletes nothing, no error.
  */
 export async function deletePlaylist(playlistId: string): Promise<void> {
     await prisma.$transaction(async (tx) => {
@@ -425,11 +405,9 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
     });
 }
 
-/**
- * Remove one entry of a playlist, or every entry of a song. `ref` is an item id (one copy of a repeated song goes) or,
- * for a client that names the song, a song id (all its copies go). An item id wins: ids of the two kinds never
- * collide. Returns how many entries were removed, so removing something already gone is not an error.
- */
+// Remove one entry of a playlist, or every entry of a song. `ref` is an item id (one copy of a repeated song goes) or,
+// for a client that names the song, a song id (all its copies go). An item id wins: ids of the two kinds never collide.
+// Returns how many were removed, so removing something already gone is not an error.
 export async function removeEntry(playlistId: string, ref: string): Promise<number> {
     if (!ref) return 0;
     const item = await prisma.playlistItem.findFirst({ where: { id: ref, playlistId }, select: { id: true } });

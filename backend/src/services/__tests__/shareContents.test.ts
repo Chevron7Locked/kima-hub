@@ -210,8 +210,8 @@ describe("the song a share plays", () => {
         expect(await songOfShare(share("artist", albumId), firstTrack)).toBe("not-covered");
     });
 
-    // A query count is the only way to see this: the answer is the same either way. A song that plays is the usual request,
-    // and it is made once for each range a listener's player asks for.
+    // A query count is the only way to see this: the answer is the same either way. A song that plays is the usual
+    // request, and it is made once for each range a listener's player asks for.
     it("finds a song that plays with one lookup, whatever the share is of", async () => {
         const tracks = jest.spyOn(prisma.track, "findFirst");
         const items = jest.spyOn(prisma.playlistItem, "findFirst");

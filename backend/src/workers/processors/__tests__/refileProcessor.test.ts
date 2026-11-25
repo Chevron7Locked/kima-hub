@@ -1,7 +1,7 @@
 /**
- * The re-file job: runs the re-file, tells the admin who asked how it went, and records that albums were re-filed
- * (which closes the 1.12 release item) only when every album could be re-filed and songs were read at all. Real
- * database; the re-file itself and the notification tray are stood in for.
+ * The re-file job: runs the re-file, tells the admin who asked how it went, and records that albums were re-filed only
+ * when every album could be re-filed and songs were read at all. Real database; the re-file itself and the notification
+ * tray are stood in for.
  */
 jest.mock("../../../utils/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }));
 const mockRefile = jest.fn();

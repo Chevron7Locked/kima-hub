@@ -1,7 +1,7 @@
 /**
- * Subsonic's `recent` and `frequent` album lists read listens, as the stats pages do: plays of a song fold into one listen
- * while it could still be playing. An album replayed in a burst is one listen, not five, and `recent` orders by the
- * newest listen. Real database, real router; only Subsonic auth is injected, as the parent router would.
+ * Subsonic's `recent` and `frequent` album lists read listens, as the stats pages do: plays of a song fold into one
+ * listen while it could still be playing. An album replayed in a burst is one listen, not five, and `recent` orders by
+ * the newest listen. Real database, real router; only Subsonic auth is injected, as the parent router would.
  */
 
 import express from "express";
@@ -82,8 +82,8 @@ describe("the album lists and kept plays", () => {
         await prisma.track.create({
             data: { id: `${back}-t`, albumId: back, title: `${P} ${back}`, trackNo: 1, duration: 200, mime: "FLAC", filePath: `/${P}/${back}.flac`, fileModified: new Date(), fileSize: 1, recordingMbid: REC },
         });
-        // Three listens a day apart of a song that left with no copy, the recording of the one that is here now; and one
-        // of a song nothing here is found for.
+        // Three listens a day apart of a song that left with no copy, the recording of the one that is here now; and
+        // one of a song nothing here is found for.
         for (let i = 0; i < 3; i++) {
             await prisma.play.create({
                 data: {

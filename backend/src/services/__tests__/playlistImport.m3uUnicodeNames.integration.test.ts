@@ -2,10 +2,11 @@
  * The M3U import reads file names and Unicode forms the way music players do. Through `importFromM3U`, on the suite DB.
  *
  * - Tier 2 (the file name) takes the name from the decoded reading of the path and compares it case-blind, and a name
- *   that differs only in Unicode form (macOS writes decomposed names, Linux libraries store composed ones) is the same name.
- *   It still needs an agreeing artist or title, and the exact-case file still wins over a namesake of another case.
- * - Tier 1 (the path) folds composed and decomposed forms as equal, exactly and with the case of letters ignored, whichever
- *   form is stored.
+ *   that differs only in Unicode form (macOS writes decomposed names, Linux libraries store composed ones) is the same
+ *   name. It still needs an agreeing artist or title, and the exact-case file still wins over a namesake of another
+ *   case.
+ * - Tier 1 (the path) folds composed and decomposed forms as equal, exactly and with the case of letters ignored,
+ *   whichever form is stored.
  * - A Latin-1 `.m3u` with an accented path matches once decoded the way the route decodes it.
  */
 import { prisma } from "../../utils/db";
@@ -112,8 +113,8 @@ describe("tier 2 takes the file name from the decoded path and compares it case-
 });
 
 describe("a path in the other Unicode form is the same path", () => {
-    // A decoy with a lower id sits under the same file name in another folder, so a bare entry that fell through to tier 2
-    // would take it: only tier 1 finds the right song.
+    // A decoy with a lower id sits under the same file name in another folder, so a bare entry that fell through to
+    // tier 2 would take it: only tier 1 finds the right song.
     async function seed(key: string, storedAs: (s: string) => string) {
         await seedSongs(key, [
             ["a-decoy", `${P} ${key} decoy`, storedAs(`${P}/${key}/decoy/Sóng ${key}.flac`)],

@@ -9,8 +9,7 @@ const ERA_MIN_TRACKS = 15;
 
 /**
  * The decades with enough library songs (ERA_MIN_TRACKS) for a mix, whose artists can fill MIN_MIX_TRACKS at 2 songs
- * each: picking one with too few gave no mix that day, or one artist's songs. A decade is the album's display year, then
- * original year, then year (getEffectiveYear), and artists are counted as the cap counts them (artistSql).
+ * each. A decade is the album's display year, then original year, then year; artists count as the cap counts them.
  */
 export async function mixableDecades(): Promise<number[]> {
     const reach = await prisma.$queryRaw<{ decade: number; songs: number; capped: number }[]>`

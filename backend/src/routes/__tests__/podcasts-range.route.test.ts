@@ -29,7 +29,7 @@ import { prisma } from '../../utils/db';
 import * as podcastDownload from '../../services/podcastDownload';
 import http from 'http';
 import type { AddressInfo } from 'net';
-import { USER_AGENT } from '../../config';
+import { PODCAST_AUDIO_USER_AGENT } from '../../config';
 import { mountAsServer } from "./helpers/serverMount";
 
 const SHOW = 'pod_range_show';
@@ -132,6 +132,7 @@ describe('cached-path range policy', () => {
 describe('uncached stream from the host', () => {
     // Behaves as Acast was measured to: each identity gets its own stitched copy, and neither matches
     // the length the feed declares. Kima's own identity gets the copy the background download caches.
+    // Like NYT's Simplecast chain (measured 2026-11-23), it refuses an identity carrying a web address.
     const KIMA_COPY = Buffer.from(Array.from({ length: 6000 }, (_, i) => i & 0xff));
     const OTHER_COPY = Buffer.from(Array.from({ length: 3500 }, (_, i) => (i * 7) & 0xff));
     const FEED_DECLARED = 9999;
@@ -142,6 +143,10 @@ describe('uncached stream from the host', () => {
     beforeAll(async () => {
         host = http.createServer((req, res) => {
             seen.push({ agent: req.headers['user-agent'], range: req.headers.range });
+            if (req.headers['user-agent']?.includes('://')) {
+                res.writeHead(401);
+                return res.end();
+            }
             const body = req.headers['user-agent']?.startsWith('Kima/') ? KIMA_COPY : OTHER_COPY;
             const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
             if (!m) {
@@ -194,7 +199,7 @@ describe('uncached stream from the host', () => {
 
     it('asks the host as Kima, like the background download, so the copy played is the copy cached', async () => {
         await stream('bytes=1000-1999');
-        expect(seen).toEqual([{ agent: USER_AGENT, range: 'bytes=1000-1999' }]);
+        expect(seen).toEqual([{ agent: PODCAST_AUDIO_USER_AGENT, range: 'bytes=1000-1999' }]);
         expect(podcastDownload.downloadInBackground).toHaveBeenCalledWith(EP, expect.stringContaining('/ep1.mp3'), 'user-123');
     });
 
@@ -218,7 +223,7 @@ describe('uncached stream from the host', () => {
             expect(res.status).toBe(200);
             expect(Number(res.headers['content-length'])).toBe(KIMA_COPY.length);
             expect(Buffer.compare(res.body, KIMA_COPY)).toBe(0);
-            expect(seen).toEqual([{ agent: USER_AGENT, range: undefined }]);
+            expect(seen).toEqual([{ agent: PODCAST_AUDIO_USER_AGENT, range: undefined }]);
         }
     });
 });

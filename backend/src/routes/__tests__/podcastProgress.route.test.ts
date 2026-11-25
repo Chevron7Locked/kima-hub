@@ -82,3 +82,62 @@ it("counts an episode finished from 95% of its length on, whatever the client sa
     await save({ currentTime: 600, isFinished: true });
     expect((await row()).isFinished).toBe(true);
 });
+
+it("answers 400 for a negative or non-finite position, and stores nothing", async () => {
+    await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+    for (const currentTime of [-5, "abc", "Infinity", {}, null, "", false, []]) {
+        const res = await request(app).post(url(`${P}-ep`)).send({ currentTime, duration: 600 });
+        expect(res.status).toBe(400);
+    }
+    expect(await prisma.podcastProgress.count({ where: { userId: "u_podprog" } })).toBe(0);
+});
+
+it("holds a position past the length the player sent with the save to that length", async () => {
+    await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+    const res = await request(app).post(url(`${P}-ep`)).send({ currentTime: 700, duration: 600 });
+    expect(res.status).toBe(200);
+    const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+    expect(row.currentTime).toBe(600);
+    expect(res.body.progress.currentTime).toBe(600);
+});
+
+it("does not hold a position to a stored or feed length, which can be short of the audio", async () => {
+    await request(app).post(url(`${P}-ep`)).send({ currentTime: 10, duration: 600 });
+    const res = await request(app).post(url(`${P}-ep`)).send({ currentTime: 650 });
+    expect(res.status).toBe(200);
+    const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+    expect(row.currentTime).toBe(650);
+});
+
+it("stores the position when the duration is null, not a number or not finite, and holds it to no length", async () => {
+    for (const duration of [null, "abc", "Infinity", "", -5, {}, []]) {
+        await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+        const res = await request(app).post(url(`${P}-ep`)).send({ currentTime: 650, duration });
+        expect(res.status).toBe(200);
+        const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+        expect(row.currentTime).toBe(650);
+        expect(row.duration).toBe(0);
+    }
+});
+
+it("keeps the stored length when a later save sends a null duration", async () => {
+    await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+    await request(app).post(url(`${P}-ep`)).send({ currentTime: 10, duration: 600 });
+    const res = await request(app).post(url(`${P}-ep`)).send({ currentTime: 20, duration: null });
+    expect(res.status).toBe(200);
+    const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+    expect(row.currentTime).toBe(20);
+    expect(row.duration).toBe(600);
+});
+
+it("keeps the stored length when a later save sends a duration of zero, which is no length", async () => {
+    for (const zero of [0, "0"]) {
+        await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+        await request(app).post(url(`${P}-ep`)).send({ currentTime: 10, duration: 600 });
+        const res = await request(app).post(url(`${P}-ep`)).send({ currentTime: 20, duration: zero });
+        expect(res.status).toBe(200);
+        const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+        expect(row.currentTime).toBe(20);
+        expect(row.duration).toBe(600);
+    }
+});

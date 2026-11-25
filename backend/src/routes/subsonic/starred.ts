@@ -2,15 +2,15 @@ import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { logger } from "../../utils/logger";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { shownGenresOfSongs } from "../../utils/genreSql";
-import { mapSong, wrap } from "./mappers";
+import { ARTIST_SELECT, mapSong, wrap } from "./mappers";
 import { one, many } from "../../utils/subsonicParams";
 
 export const starredRouter = Router();
 
-// getStarred2 and the legacy getStarred answer with the same songs under different keys. Which one answers is decided by
-// the route it is mounted on, not by the request's path text (a router matches any letter case).
+// getStarred2 and the legacy getStarred answer with the same songs under different keys. Which one answers is decided
+// by the route it is mounted on, not by the request's path text (a router matches any letter case).
 const starredRoute = (key: "starred2" | "starred") => wrap(async (req, res) => {
     const userId = req.user!.id;
     // Only playable songs.
@@ -21,7 +21,7 @@ const starredRoute = (key: "starred2" | "starred") => wrap(async (req, res) => {
                 include: {
                     album: {
                         include: {
-                            artist: { select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true } },
+                            artist: ARTIST_SELECT,
                         },
                     },
                 },
@@ -52,12 +52,8 @@ starredRouter.all("/getStarred.view", starredRoute("starred"));
 starredRouter.all("/setRating.view", wrap(async (req, res) => {
     const id = one(req, "id");
     const ratingRaw = one(req, "rating");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
-    if (ratingRaw === undefined) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: rating");
-    }
+    if (!id) return missingParam(req, res, "id");
+    if (ratingRaw === undefined) return missingParam(req, res, "rating");
 
     const rating = parseInt(ratingRaw, 10);
     if (!Number.isInteger(rating) || rating < 0 || rating > 5) {
@@ -84,11 +80,9 @@ starredRouter.all("/setRating.view", wrap(async (req, res) => {
     return subsonicOk(req, res);
 }));
 
-/**
- * The song ids a star or unstar names, or null once the refusal is sent. Kima keeps song likes only, so an album or
+/** The song ids a star or unstar names, or null once the refusal is sent. Kima keeps song likes only, so an album or
  * artist id is refused even beside song ids (an ok would show the app a star that is never stored), and a request
- * naming nothing is missing its parameter.
- */
+ * naming nothing is missing its parameter. */
 function songIdsOrRefuse(req: Request, res: Response): string[] | null {
     const ids = many(req, "id");
     if (many(req, "albumId").length > 0 || many(req, "artistId").length > 0) {
@@ -96,7 +90,7 @@ function songIdsOrRefuse(req: Request, res: Response): string[] | null {
         return null;
     }
     if (ids.length === 0) {
-        subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+        missingParam(req, res, "id");
         return null;
     }
     return ids;

@@ -15,7 +15,10 @@ export interface ScanJobData {
     albumMbid?: string;
     /** The artist of a retried track. */
     artistMbid?: string;
-    /** What asked for the scan ("manual-scan", "lidarr-webhook", "discover-weekly-completion", "spotify-import", "retry-…"). */
+    /**
+     * What asked for the scan ("manual-scan", "lidarr-webhook", "discover-weekly-completion", "spotify-import",
+     * "retry-…").
+     */
     source?: string;
     discoveryBatchId?: string;
     spotifyImportJobId?: string;
@@ -80,6 +83,9 @@ export async function processScan(
         }
     }, coversBasePath());
 
+    const recordLibraryChange = () =>
+        markLibraryChanged().catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record the library change:`, e));
+
     // The music folder in use when the scan runs, so a folder changed in Settings is the one scanned.
     const scanPath = config.music.musicPath;
 
@@ -93,10 +99,10 @@ export async function processScan(
         forgetOwnedIndex();
 
         // What a Subsonic client lists changed when the scan added, changed, flagged or retired a song on a library
-        // album; a scan that only touched Discover's songs leaves it. A marker that cannot be written is logged and does
-        // not fail a scan that found the songs.
+        // album; a scan that only touched Discover's songs leaves it. A marker that cannot be written is logged and
+        // does not fail a scan that found the songs.
         if (result.libraryChanged) {
-            await markLibraryChanged().catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record the library change:`, e));
+            await recordLibraryChange();
         }
 
         if (userId) {
@@ -240,9 +246,10 @@ export async function processScan(
         forgetOwnedIndex();
         // A scan that fails part-way has filed songs the next scan will skip, and its counts are lost with the throw,
         // so the scanner's own record decides: the marker moves when it changed a library song before failing (a client
-        // re-lists once, never misses a change), and stays when it failed before filing anything or only filed Discover's.
+        // re-lists once, never misses a change), and stays when it failed before filing anything or only filed
+        // Discover's.
         if (scanner.libraryChanged) {
-            await markLibraryChanged().catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record the library change:`, e));
+            await recordLibraryChange();
         }
         if (userId) {
             eventBus.emit({

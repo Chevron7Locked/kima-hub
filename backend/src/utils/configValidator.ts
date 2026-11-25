@@ -16,11 +16,9 @@ export interface MusicConfig {
     reconcileMode: "flag" | "delete";
 }
 
-/**
- * RECONCILE_MODE, read once when the config loads. The library follows the disk: `delete` (the default) retires a
+/** RECONCILE_MODE, read once when the config loads. The library follows the disk: `delete` (the default) retires a
  * track two consecutive scans could not find; `flag` only marks it. An unknown mode fails loudly at boot: silently
- * falling back would flip the delete decision on or off without anyone saying so.
- */
+ * falling back would flip the delete decision on or off without anyone saying so. */
 export function parseReconcileMode(env: Record<string, string | undefined>): MusicConfig["reconcileMode"] {
     const rawMode = env.RECONCILE_MODE;
     if (rawMode === undefined || rawMode === "flag" || rawMode === "delete") return rawMode ?? "delete";
@@ -81,7 +79,6 @@ export async function validateMusicConfig(): Promise<Omit<MusicConfig, "reconcil
         );
     }
 
-    // Get transcode cache path
     const transcodeCachePath =
         process.env.TRANSCODE_CACHE_PATH ||
         path.join(process.cwd(), "cache", "transcodes");
@@ -114,7 +111,6 @@ export async function validateMusicConfig(): Promise<Omit<MusicConfig, "reconcil
         );
     }
 
-    // Get cache size limit from SystemSettings or fallback to env/default
     const transcodeCacheMaxGb =
         settings?.transcodeCacheMaxGb ||
         parseInt(process.env.TRANSCODE_CACHE_MAX_GB || "10", 10);
@@ -128,7 +124,6 @@ export async function validateMusicConfig(): Promise<Omit<MusicConfig, "reconcil
     }
 
     try {
-        // Check if bundled FFmpeg binary exists
         if (!fs.existsSync(ffmpegPath.path)) {
             throw new Error(`Bundled FFmpeg not found at: ${ffmpegPath.path}`);
         }

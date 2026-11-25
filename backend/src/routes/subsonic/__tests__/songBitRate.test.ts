@@ -1,6 +1,6 @@
 /**
- * The bitRate a Subsonic listing gives for a song: the bitrate the scan stored, else (a song not read since the scan
- * began keeping it) an estimate from the codec. A lossless codec, by the one vocabulary (`utils/audioCodec.ts`) the
+ * The bitRate a Subsonic listing gives for a song: the bitrate the scan stored, else (a song with none stored) an
+ * estimate from the codec. A lossless codec, by the one vocabulary (`utils/audioCodec.ts`) the
  * library sweep also uses to prefer a copy, never estimates as a lossy one.
  */
 import { mapSong, type TrackRow } from "../mappers";

@@ -1,6 +1,6 @@
 /**
- * An album is Discover's only on Kima's own Discover records, and Discover never deletes files without one: Lidarr's tag
- * marks an artist, and a listener can add their own album to a tagged artist. Real test database and the recorded
+ * An album is Discover's only on Kima's own Discover records, and Discover never deletes files without one: Lidarr's
+ * tag marks an artist, and a listener can add their own album to a tagged artist. Real test database and the recorded
  * Lidarr (discover-sort.json); where a test needs Lidarr to hold "Out of It" too, the recorded list is edited and the
  * sweep's calls about it are synthesised from the recorded records, marked in the code.
  */
@@ -26,7 +26,9 @@ const ART = `${P}art_brad`;
 
 let lidarr: LidarrReplay;
 
-/** The recorded scenario with Lidarr also holding Out of It's files (an album the listener added in Lidarr's own UI). */
+/**
+ * The recorded scenario with Lidarr also holding Out of It's files (an album the listener added in Lidarr's own UI).
+ */
 function scenarioHoldingOutOfIt(): LidarrScenario {
     const s: LidarrScenario = JSON.parse(JSON.stringify(loadScenario("discover-sort")));
     const list = s.exchanges.find((e) => e.path === "/api/v1/album?artistId=65")!;
@@ -119,7 +121,8 @@ describe("albums the upgrade sort returns to the library", () => {
         lidarr = await startLidarrReplay(loadScenario("discover-sort"));
         await useLidarr(lidarr.url);
         const a = await artist(`${P}art_x`, "Cs Plain Artist", null);
-        // Filed as Discover by 1.11's scanner, which marked only the albums it filed in the library; nothing says Discover.
+        // Filed as Discover by 1.11's scanner, which marked only the albums it filed in the library; nothing says
+        // Discover.
         await album("wrong", a, "Cs Own Record", `${P}rg_wrong`, "DISCOVER");
         const r = await sortDiscoverAlbums();
         expect(r?.toLibrary).toBe(1);

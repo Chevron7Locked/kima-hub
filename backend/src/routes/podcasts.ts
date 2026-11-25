@@ -16,7 +16,7 @@ import type { OutgoingHttpHeaders } from "http";
 import type { Readable } from "stream";
 import { resolveCorsOrigin } from "./audiobooks";
 import { upstreamHeader } from "../utils/upstreamHeaders";
-import { USER_AGENT } from "../config";
+import { PODCAST_AUDIO_USER_AGENT } from "../config";
 import {
     assignCategories,
     categoryTree,
@@ -52,6 +52,20 @@ const progressOf = (p: { currentTime: number; duration: number; isFinished: bool
               lastPlayedAt: p.lastPlayedAt,
           }
         : null;
+
+/** An episode as the show list and the new-episodes list show it. */
+const episodeListing = (
+    ep: { id: string; title: string; description: string | null; duration: number; publishedAt: Date; imageUrl: string | null },
+    progress: Parameters<typeof progressOf>[0],
+) => ({
+    id: ep.id,
+    title: ep.title,
+    description: ep.description,
+    duration: ep.duration,
+    publishedAt: ep.publishedAt,
+    coverUrl: ep.imageUrl,
+    progress: progressOf(progress),
+});
 
 function corsHeaders(corsOrigin: string | null) {
     return corsOrigin
@@ -140,15 +154,7 @@ router.get("/", async (req, res) => {
                 autoDownloadEpisodes: false,
                 // The episodes come newest first: the first one's date is when the show last published.
                 latestEpisodeAt: podcast.episodes[0]?.publishedAt ?? null,
-                episodes: podcast.episodes.map((ep) => ({
-                    id: ep.id,
-                    title: ep.title,
-                    description: ep.description,
-                    duration: ep.duration,
-                    publishedAt: ep.publishedAt,
-                    coverUrl: ep.imageUrl,
-                    progress: progressOf(ep.progress[0]),
-                })),
+                episodes: podcast.episodes.map((ep) => episodeListing(ep, ep.progress[0])),
             };
         });
 
@@ -277,15 +283,7 @@ router.get("/listening", async (req, res) => {
             progress: { currentTime: number; duration: number; isFinished: boolean; lastPlayedAt: Date } | null,
         ) => ({
             podcast: { id: ep.podcast.id, title: ep.podcast.title, coverUrl: ep.podcast.imageUrl },
-            episode: {
-                id: ep.id,
-                title: ep.title,
-                description: ep.description,
-                duration: ep.duration,
-                publishedAt: ep.publishedAt,
-                coverUrl: ep.imageUrl,
-                progress: progressOf(progress),
-            },
+            episode: episodeListing(ep, progress),
         });
         res.json({
             inProgress: inProgress.map((p) => row(p.episode, p)),
@@ -339,10 +337,8 @@ router.param("itunesId", (_req, res, next, itunesId: string) => {
 router.get("/preview/:itunesId", async (req, res) => {
     try {
         const { itunesId } = req.params;
-        const show = (await lookupShows([itunesId])).get(itunesId);
-        if (!show) {
-            return res.status(404).json({ error: "Podcast not found" });
-        }
+        const show = await previewShow(itunesId, res);
+        if (!show) return;
 
         const existingPodcast = await prisma.podcast.findFirst({
             where: { OR: [{ itunesId }, ...(show.feedUrl ? [{ feedUrl: show.feedUrl }] : [])] },
@@ -436,14 +432,14 @@ router.get("/preview/:itunesId/snippet", async (req, res) => {
     }
 });
 
-/** GET /podcasts/preview/:itunesId/similar — a show not followed yet: shows on its categories' charts, as /:id/similar. */
+/**
+ * GET /podcasts/preview/:itunesId/similar — a show not followed yet: shows on its categories' charts, as /:id/similar.
+ */
 router.get("/preview/:itunesId/similar", async (req, res) => {
     const { itunesId } = req.params;
     try {
-        const show = (await lookupShows([itunesId])).get(itunesId);
-        if (!show) {
-            return res.status(404).json({ error: "Podcast not found" });
-        }
+        const show = await previewShow(itunesId, res);
+        if (!show) return;
         res.json(await similarShows(show));
     } catch (error) {
         appleFailure(res, "Error fetching similar podcasts", error);
@@ -496,11 +492,16 @@ router.post("/refresh-all", async (req, res) => {
 const EPISODE_PAGE_SIZE = 50;
 const EPISODE_PAGE_MAX = 200;
 
-/**
- * limit/offset from the query string, clamped rather than rejected, matching
+/** The show an Apple id names, or null once a 404 has been sent. */
+async function previewShow(itunesId: string, res: Response) {
+    const show = (await lookupShows([itunesId])).get(itunesId);
+    if (!show) res.status(404).json({ error: "Podcast not found" });
+    return show ?? null;
+}
+
+/** limit/offset from the query string, clamped rather than rejected, matching
  * how the other paged lists here behave. A nonsense value falls back to the
- * default instead of 400-ing a client that guessed.
- */
+ * default instead of 400-ing a client that guessed. */
 function parseEpisodePage(query: Record<string, unknown>): {
     limit: number;
     offset: number;
@@ -516,17 +517,40 @@ function parseEpisodePage(query: Record<string, unknown>): {
     return { limit, offset };
 }
 
-/**
- * Which end of the catalogue a page is taken from. "oldest" must decide the
+/** Which end of the catalogue a page is taken from. "oldest" must decide the
  * page on the server: re-sorting a newest-first page client-side can only
- * ever show the oldest of the newest page, never the true oldest.
- */
+ * ever show the oldest of the newest page, never the true oldest. */
 function parseEpisodeOrder(query: Record<string, unknown>): "asc" | "desc" {
     return query.order === "oldest" ? "asc" : "desc";
 }
 
 async function isSubscribed(userId: string, podcastId: string): Promise<boolean> {
     return (await prisma.podcastSubscription.count({ where: { userId, podcastId } })) > 0;
+}
+
+/** Answers 404 and returns true when the person does not subscribe to the show. */
+async function refusedUnsubscribed(userId: string, podcastId: string, res: Response): Promise<boolean> {
+    if (await isSubscribed(userId, podcastId)) return false;
+    res.status(404).json({ error: "Podcast not found or not subscribed" });
+    return true;
+}
+
+/** A request for a page of a show's episodes the person follows: the show id and the page asked for, or null once a
+ * 404 has been sent. */
+async function followedEpisodePage(req: Request, res: Response) {
+    const { id } = req.params;
+    const { limit, offset } = parseEpisodePage(req.query);
+    const order = parseEpisodeOrder(req.query);
+    if (await refusedUnsubscribed(req.user!.id, id, res)) return null;
+    return { id, limit, offset, order };
+}
+
+/** Answers 404 and returns true when the episode is not one of the show's. */
+async function refusedForeignEpisode(podcastId: string, episodeId: string, res: Response): Promise<boolean> {
+    const episode = await prisma.podcastEpisode.findFirst({ where: { id: episodeId, podcastId }, select: { id: true } });
+    if (episode) return false;
+    res.status(404).json({ error: "Episode not found" });
+    return true;
 }
 
 /** A page of one show's episodes with this listener's progress and downloads, and how many episodes the show has. */
@@ -566,15 +590,9 @@ async function episodePage(
 /** GET /podcasts/:id: a podcast the user subscribes to, with one page of episodes. */
 router.get("/:id", async (req, res) => {
     try {
-        const { id } = req.params;
-        const { limit, offset } = parseEpisodePage(req.query);
-        const order = parseEpisodeOrder(req.query);
-
-        if (!(await isSubscribed(req.user!.id, id))) {
-            return res
-                .status(404)
-                .json({ error: "Podcast not found or not subscribed" });
-        }
+        const asked = await followedEpisodePage(req, res);
+        if (!asked) return;
+        const { id, limit, offset, order } = asked;
 
         const podcast = await prisma.podcast.findUnique({ where: { id } });
         if (!podcast) {
@@ -609,22 +627,14 @@ router.get("/:id", async (req, res) => {
 });
 
 /**
- * GET /podcasts/:id/episodes
- * A page of one podcast's episodes, newest first, kept apart from the detail
- * so the stable part can be cached. Offset-based: an episode arriving between
- * page fetches shows one duplicate.
+ * GET /podcasts/:id/episodes: a page of one podcast's episodes, newest first, kept apart from the detail so the stable
+ * part can be cached. Offset-based: an episode arriving between page fetches shows one duplicate.
  */
 router.get("/:id/episodes", async (req, res) => {
     try {
-        const { id } = req.params;
-        const { limit, offset } = parseEpisodePage(req.query);
-        const order = parseEpisodeOrder(req.query);
-
-        if (!(await isSubscribed(req.user!.id, id))) {
-            return res
-                .status(404)
-                .json({ error: "Podcast not found or not subscribed" });
-        }
+        const asked = await followedEpisodePage(req, res);
+        if (!asked) return;
+        const { id, limit, offset, order } = asked;
 
         const { episodes, total } = await episodePage(req.user!.id, id, { limit, offset, order });
         res.json({ episodes, total, offset, limit });
@@ -633,11 +643,9 @@ router.get("/:id/episodes", async (req, res) => {
     }
 });
 
-/**
- * GET /podcasts/:podcastId/episodes/:episodeId/next — what plays after this episode: the show's next episode by
+/** GET /podcasts/:podcastId/episodes/:episodeId/next — what plays after this episode: the show's next episode by
  * release date that this user has not finished, or `{ episode: null }` at the end of the show. 404 for an episode
- * that is not the show's.
- */
+ * that is not the show's. */
 router.get("/:podcastId/episodes/:episodeId/next", async (req, res) => {
     try {
         const { podcastId, episodeId } = req.params;
@@ -762,7 +770,6 @@ router.post("/subscribe", async (req, res) => {
             return res.status(400).json({ error: `Invalid feed URL: ${ssrfError}` });
         }
 
-        // Parse RSS feed to get podcast and episodes
         const subscribeResult = await rssParserService.parseFeed(finalFeedUrl);
         const { podcast: podcastData, episodes } = subscribeResult;
 
@@ -800,7 +807,6 @@ router.post("/subscribe", async (req, res) => {
 
         await assignCategories(podcast.id, finalItunesId, podcastData.categoryNames);
 
-        // Save episodes
         await prisma.podcastEpisode.createMany({
             data: episodes.map((ep) => episodeRow(podcast!.id, ep)),
             skipDuplicates: true,
@@ -837,7 +843,6 @@ router.delete("/:id/unsubscribe", async (req, res) => {
 
         logger.debug(`[PODCAST] ${req.user!.username} unsubscribes from ${id}`);
 
-        // Delete subscription
         const deleted = await prisma.podcastSubscription.deleteMany({
             where: {
                 userId: req.user!.id,
@@ -910,11 +915,9 @@ router.get("/:id/refresh", async (req, res) => {
     }
 });
 
-/**
- * GET /podcasts/:podcastId/episodes/:episodeId/stream
+/** GET /podcasts/:podcastId/episodes/:episodeId/stream
  * Stream a podcast episode (from local cache or RSS URL)
- * Auto-caches episodes in background for better seeking support
- */
+ * Auto-caches episodes in background for better seeking support */
 router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
     try {
         const { podcastId, episodeId } = req.params;
@@ -1036,7 +1039,7 @@ router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
         const fetchUpstream = (rangeHeader?: string) =>
             axios.get(episode.audioUrl, {
                 ...guardedAxios,
-                headers: { "User-Agent": USER_AGENT, ...(rangeHeader && { Range: rangeHeader }) },
+                headers: { "User-Agent": PODCAST_AUDIO_USER_AGENT, ...(rangeHeader && { Range: rangeHeader }) },
                 responseType: "stream",
                 decompress: false,
                 validateStatus: (status) => status === 200 || status === 206 || status === 416,
@@ -1085,14 +1088,20 @@ router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
     }
 });
 
-/** How far into an episode it counts as finished: what is left is outro, credits and ads. A chosen limit, not a measured one. */
+/**
+ * How far into an episode it counts as finished: what is left is outro, credits and ads. A chosen limit, not a measured
+ * one.
+ */
 const FINISHED_AT = 0.95;
 
-// Lenient on shape (numbers as strings, no duration) so no client the route already served is refused;
-// a missing duration keeps the one stored.
+// Lenient on shape (numbers as strings, no duration) so no client the route already served is refused. A duration
+// that is missing, null, zero or not a usable length is unknown: the position is stored and the stored length kept.
+// A time is a number or a numeric string; null, "", booleans and arrays are not a time.
+const secondsField = z.union([z.number(), z.string().trim().min(1).transform(Number)]).pipe(z.number().finite().min(0));
+
 const progressSchema = z.object({
-    currentTime: z.coerce.number().finite().min(0),
-    duration: z.coerce.number().finite().min(0).optional(),
+    currentTime: secondsField,
+    duration: secondsField.nullish().catch(undefined).transform((d) => (d && d > 0 ? d : undefined)),
     isFinished: z.boolean().optional(),
 });
 
@@ -1107,14 +1116,13 @@ router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
         if (!body.success) {
             return invalidRequest(req, res, body.error);
         }
-        const { currentTime, duration, isFinished } = body.data;
-        const episode = await prisma.podcastEpisode.findFirst({ where: { id: episodeId, podcastId }, select: { id: true } });
-        if (!episode) {
-            return res.status(404).json({ error: "Episode not found" });
-        }
-        // Past FINISHED_AT of the length the player sent with this save, the episode is finished whatever the
-        // client said. Only that length: a stored or feed length can be minutes short of the audio (ads stitched
-        // in), which would finish an episode early. A save without one is finished only when the client says so.
+        const { duration, isFinished } = body.data;
+        if (await refusedForeignEpisode(podcastId, episodeId, res)) return;
+        // Only the length sent with this save counts, for the clamp and for finished: a stored or feed length can
+        // be minutes short of the audio (ads stitched in). A save without one is not clamped.
+        const currentTime = duration ? Math.min(body.data.currentTime, duration) : body.data.currentTime;
+        // Past FINISHED_AT of that length the episode is finished whatever the client said. Without one, only the
+        // client's isFinished counts.
         const finished = isFinished === true || (duration !== undefined && duration > 0 && currentTime >= duration * FINISHED_AT);
 
         const progress = await prisma.podcastProgress.upsert({
@@ -1158,10 +1166,7 @@ router.delete("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
 
         logger.debug(`[PODCAST PROGRESS] ${req.user!.username} clears progress on ${episodeId}`);
 
-        const episode = await prisma.podcastEpisode.findFirst({ where: { id: episodeId, podcastId }, select: { id: true } });
-        if (!episode) {
-            return res.status(404).json({ error: "Episode not found" });
-        }
+        if (await refusedForeignEpisode(podcastId, episodeId, res)) return;
 
         await prisma.podcastProgress.deleteMany({
             where: {
@@ -1196,11 +1201,9 @@ router.get("/:id/similar", async (req, res) => {
     }
 });
 
-/**
- * GET /podcasts/:id/cover and /podcasts/episodes/:episodeId/cover: links handed out before 1.12, when Kima served a
- * cached copy, can still be saved in a player's state. They now go to the feed's own image through Kima's image proxy,
- * the way current cover links load, so the page's image policy and colour sampling hold; a `token` comes along.
- */
+/** GET /podcasts/:id/cover and /podcasts/episodes/:episodeId/cover: old links (from when Kima served a cached copy)
+ * can still be saved in a player's state. They redirect to the feed's own image through Kima's image proxy, as current
+ * cover links load, so the page's image policy and colour sampling hold; a `token` comes along. */
 function redirectToCoverProxy(req: Request, res: Response, imageUrl: string) {
     const params = new URLSearchParams({ url: imageUrl });
     if (typeof req.query.token === "string") params.set("token", req.query.token);

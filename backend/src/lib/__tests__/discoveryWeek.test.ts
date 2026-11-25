@@ -142,9 +142,8 @@ interface RunSeen {
 }
 
 /**
- * discoveryWeek.ts run in a fresh Node process with the time zone `tz` (Jest's
- * own processes are pinned to UTC). `body` sees the module as `week` and
- * date-fns as `dateFns`, and leaves its answer in `seen`.
+ * Runs discoveryWeek.ts in a fresh Node process with time zone `tz` (Jest's own processes are pinned to UTC). `body`
+ * sees the module as `week` and date-fns as `dateFns`, and leaves its answer in `seen`.
  */
 function runInTimeZone<T>(tz: string, body: string): T {
     const source = fs.readFileSync(path.join(__dirname, "../discoveryWeek.ts"), "utf8");

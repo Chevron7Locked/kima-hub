@@ -1,14 +1,13 @@
 /**
- * Library reconcile (`delete` mode): retire tracks an earlier scan flagged missing and this
- * scan still cannot find. Every retirement is snapshotted to RemovalLog (with its cache
- * artifacts) before the delete, and a mass disappearance stands the sweep down. A song whose plays would move while a
- * listener's play history is being repaired is left for the next sweep, never waited for; so is a song whose stage
- * records or row another job holds at that moment. A retired song hands its history (plays, likes, playlist places,
- * share links, bookmarks) to the best copy of the same song on its album or, failing that, of the same recording on another
- * library album, a corrupt one included and a Discover one never (the plays of a song nothing takes over are kept, see
- * `library/songHistory`); it leaves every saved queue, or is replaced there by the best copy a person can play (a queue is never pointed at a file
- * that cannot play). A saved mood mix (and the songs it was last served) follows the history copy the same way, and
- * loses a song that has none.
+ * Library reconcile (`delete` mode): retire tracks an earlier scan flagged missing and this scan still cannot find.
+ * Every retirement is snapshotted to RemovalLog (with its cache artifacts) before the delete, and a mass disappearance
+ * stands the sweep down. A song whose plays would move while a listener's play history is being repaired is left for
+ * the next sweep, never waited for; so is a song whose stage records or row another job holds at that moment. A retired
+ * song hands its history (plays, likes, playlist places, share links, bookmarks) to the best copy of the same song on
+ * its album or, failing that, of the same recording on another library album, a corrupt one included and a Discover one
+ * never (the plays of a song nothing takes over are kept, see `library/songHistory`); it leaves every saved queue, or
+ * is replaced there by the best copy a person can play (a queue is never pointed at a file that cannot play). A saved
+ * mood mix (and the songs it was last served) follows the history copy the same way, and loses a song that has none.
  *
  * Every list of ids goes to the database as one array parameter (`= ANY(${ids}::text[])`): a statement takes at most
  * 32767 bind parameters, and a library that lost a drive can retire more songs than that in one sweep.
@@ -42,7 +41,9 @@ interface ReconcileResult {
     artifacts: string[];
     /** Playlists that held a retired song (their entries went with it): told after the transaction commits. */
     playlists: HeldPlaylist[];
-    /** What follows the commit of the retirement (the delete module's: the albums it emptied, their artists' counts). */
+    /**
+     * What follows the commit of the retirement (the delete module's: the albums it emptied, their artists' counts).
+     */
     settle: () => Promise<void>;
 }
 
@@ -98,9 +99,9 @@ export async function reconcileDeletedTracks(
     const missing = await holdSongs(tx, flagged, scanStartedAt);
     if (missing.length === 0) return NOTHING_RETIRED;
 
-    // A song whose plays move to another copy, or are kept when it goes, waits for no repair of its listeners' history (a
-    // scan never blocks behind a per-user maintenance job): it stays exactly as it is for the next sweep, and the rest
-    // carry on.
+    // A song whose plays move to another copy, or are kept when it goes, waits for no repair of its listeners' history
+    // (a scan never blocks behind a per-user maintenance job): it stays exactly as it is for the next sweep, and the
+    // rest carry on.
     const busy = await songsWithBusyPlayHistory(tx, missing.map((t) => t.id));
     const retiring = missing.filter((t) => !busy.has(t.id));
     const retiringIds = new Set(retiring.map((t) => t.id));
@@ -160,21 +161,15 @@ export async function reconcileDeletedTracks(
     return { removed: deletion.songs, artifacts, playlists, settle: deletion.settle };
 }
 
-/**
- * Holds the rows of the songs this sweep is about to move plays of and delete, and answers which of them it holds. A
- * play reported for a held song waits on its row (the foreign key), so from here the listeners and plays the sweep reads
- * are the song's last: none lands between moving them and deleting the song.
- *
- * The song's stage records first, then its row: the order the stage-record module takes them in, so a job answering a
- * stage for a missing song and the sweep can never each hold what the other wants. Both are taken with SKIP LOCKED: a
- * song whose records or row another job holds is not waited for, it is left for the next sweep. The condition is asked
- * again under the lock: a scan that found a file again while the sweep waited has cleared its flag, and that song stays.
- */
+// Holds the rows of the songs this sweep is about to move plays of and delete, and answers which it holds. A play
+// reported for a held song waits on its row, so the listeners and plays read from here are the song's last. Stage
+// records first, then the row, both SKIP LOCKED: a song another job holds is left for the next sweep. The condition is
+// asked again under the lock: a scan that found the file again meanwhile has cleared the flag, and that song stays.
 async function holdSongs<T extends { id: string }>(tx: Prisma.TransactionClient, flagged: T[], scanStartedAt: Date): Promise<T[]> {
     const ids = flagged.map((t) => t.id);
-    // Two plain statements, not one with the lock in a subquery: the planner may stop reading a lazily consumed subquery
-    // early, and a row it never reached would go unlocked. A song is unavailable when it has more stage records than
-    // this transaction managed to lock.
+    // Two plain statements, not one with the lock in a subquery: the planner may stop reading a lazily consumed
+    // subquery early, and a row it never reached would go unlocked. A song is unavailable when it has more stage
+    // records than this transaction managed to lock.
     const lockedStages = await tx.$queryRaw<Array<{ trackId: string }>>`
         SELECT "trackId" FROM "TrackStage" WHERE "trackId" = ANY(${ids}::text[]) ORDER BY "trackId", stage FOR UPDATE SKIP LOCKED`;
     const allStages = await tx.$queryRaw<Array<{ trackId: string; n: number }>>`
@@ -195,11 +190,9 @@ async function holdSongs<T extends { id: string }>(tx: Prisma.TransactionClient,
     return flagged.filter((t) => heldIds.has(t.id));
 }
 
-/**
- * Playback states that name a retiring song. A saved queue loses the song (or takes its playable copy, `movedTo`), and
- * the track a state names follows; a state naming the song with no queue to follow names its playable copy, or nothing. Another device sees these
- * as changes by the server: `changedBy` is left empty, which every reader shows as "Kima".
- */
+// Playback states that name a retiring song. A saved queue loses the song (or takes its playable copy, `movedTo`), and
+// the track a state names follows; a state naming the song with no queue to follow names its playable copy, or nothing.
+// Another device sees these as changes by the server: `changedBy` is left empty, which every reader shows as "Kima".
 async function updatePlaybackStates(tx: Prisma.TransactionClient, retired: string[], movedTo: Map<string, string>): Promise<void> {
     await updateSavedQueues(tx, retired, movedTo);
     const at = new Date();
@@ -221,14 +214,10 @@ async function updatePlaybackStates(tx: Prisma.TransactionClient, retired: strin
          WHERE "trackId" = ANY(${retired}::text[])`;
 }
 
-/**
- * A listener's saved mood mix, and the songs served to them for each mood, name songs by id with no foreign key behind
- * them, so a retired song would stay in both for good. A song another copy took the history of is replaced there by that copy, in
- * its place (the mix reads its songs again, so a copy that cannot play is skipped until it can); one with no copy goes.
- * A copy the list already held is kept once, at its first place (a list that held any retired song is kept once per id
- * throughout; a mix never holds a song twice). A mix that held no retired song is not touched. `movedTo` is the
- * history copy of each retired song that has one.
- */
+// A listener's saved mood mix, and the songs served to them for each mood, name songs by id with no foreign key. A song
+// another copy took the history of is replaced by that copy in its place (the mix reads its songs again); one with no
+// copy goes. A copy already held is kept once, at its first place. A list that held no retired song is not touched.
+// `movedTo` is the history copy of each retired song that has one.
 async function updateMoodMixes(tx: Prisma.TransactionClient, retired: string[], movedTo: Map<string, string>): Promise<void> {
     const gone = [...movedTo.keys()];
     const kept = gone.map((id) => movedTo.get(id)!);
@@ -252,15 +241,10 @@ async function updateMoodMixes(tx: Prisma.TransactionClient, retired: string[], 
          WHERE "servedTrackIds" && ${retired}::text[]`;
 }
 
-/**
- * Brings every saved queue up to date with the retiring songs, so no queue holds an entry that fails at play time. A
- * song another copy takes over is replaced in its place by that copy, described as the copy; a song with no copy is
- * taken out. The saved index keeps pointing at the same song; when that song itself was taken out it points at the next
- * one that remains (the last, when none follows), from its start, and the track the state names follows it (empty when
- * the queue is). A queue left with nothing is emptied with its source, and a queue that held no retired song is not
- * touched. The queue rows are locked while they are read, so a save by a client cannot be overwritten with the older
- * queue.
- */
+// Brings every saved queue up to date with the retiring songs, so no queue holds an entry that fails at play time. A
+// song with a copy is replaced in its place by that copy; one with none is taken out. The saved index keeps pointing at
+// the same song; when that song was taken out it points at the next one that remains (the last, when none follows),
+// from its start. A queue left with nothing is emptied with its source. Queue rows are locked while read.
 async function updateSavedQueues(tx: Prisma.TransactionClient, retired: string[], movedTo: Map<string, string>): Promise<void> {
     const states = await tx.$queryRaw<Array<{ userId: string; queue: unknown; currentIndex: number; trackId: string | null }>>`
         SELECT "userId", queue, "currentIndex", "trackId" FROM "PlaybackState"
@@ -318,26 +302,10 @@ async function updateSavedQueues(tx: Prisma.TransactionClient, retired: string[]
     }
 }
 
-/**
- * For each retiring track, the copies of the same song on the same album (same disc and track number, same title
- * ignoring case; or, when a re-rip numbered the album differently, the same recording id under another disc or track
- * number), from one candidate query, the copy in the same slot ahead of one in another slot: its history goes to the best copy on a library album, and its queue places
- * to the best of those a person can play. A copy on a Discover album is no copy at all (a Discover song reaches nothing
- * that is not Discover), and neither is one whose file is flagged missing (it retires itself). A corrupt copy is a
- * copy for history only: a queue or playlist is never pointed at a file a person could not play, but a fixed file has
- * its history waiting.
- *
- * Best means: playable, then a lossless codec, then the higher bitrate (the file's own, `Track.bitrate`, when the scan
- * has read it; else its size over its duration, in kbps, which also counts tags and art; a copy with neither ranks last),
- * then the lower id, so every sweep chooses the same. A song with no such copy follows its recording (`recordingMbid`) to the
- * best library copy on another album (`songHistory`); with no recording id, or no copy, it has no entry.
- *
- * On the same album a copy is the same recording when both songs have a recording id (`recordingMbid`): two songs whose
- * ids differ are different recordings, whatever their titles, and a song's id with none on the other says nothing. The
- * title match decides only when either song has no recording id, and only within the same slot. Order of choice: same
- * slot, then the same recording id on the same album in another slot, then (for a song with no copy on its album) the
- * recording id on another album.
- */
+// The copies of each retiring track from one query: same album slot first (disc, track number, title ignoring case),
+// then the same recording id in another slot, then its recording (`recordingMbid`) on another library album. Different
+// recording ids are different recordings. A Discover or missing copy is none; a corrupt one is for history only. Best:
+// playable, lossless, higher bitrate (`Track.bitrate`, else size over duration; none ranks last), lower id.
 async function findReplacements(tx: Prisma.TransactionClient, ids: string[]): Promise<Replacement[]> {
     // Titles are compared here, not in SQL: the database lower-cases ASCII only.
     const sameSlot = await tx.$queryRaw<
@@ -382,10 +350,8 @@ async function unlinkArtifacts(artifacts: string[]): Promise<void> {
 }
 
 /**
- * The scan's reconcile step. In `delete` mode (default) it retires tracks confirmed gone
- * by consecutive scans in one transaction and unlinks their transcode artifacts after,
- * subject to the mass-missing guard. In `flag` mode it issues no query at all and changes
- * nothing — the stage is inert.
+ * The scan's reconcile step. In `delete` mode (default) it retires tracks confirmed gone by consecutive scans in one
+ * transaction, then unlinks their transcode artifacts, under the mass-missing guard. In `flag` mode it is inert.
  */
 export async function runReconcile(scanStartedAt: Date): Promise<Omit<ReconcileResult, "settle"> & { skipped: boolean }> {
     if (config.music.reconcileMode !== "delete") {

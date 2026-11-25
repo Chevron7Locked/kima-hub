@@ -24,7 +24,7 @@ import { discoveryArtistVerdict, removeDiscoveryArtist } from "./lidarrRemoval";
 
 export const discoverArtistsGroupKey = "discover-lidarr-artists";
 
-export interface ArtistFailure {
+interface ArtistFailure {
     artistName: string;
     reason: string;
 }
@@ -74,9 +74,8 @@ export async function takeDiscoverArtistsTurn(): Promise<ArtistsTurn> {
 const NOT_STARTED = ["waiting", "delayed", "prioritized"] as const;
 
 /**
- * Ask for a run. A run that has not started covers this request; one in progress gets another after it. Never throws:
- * a request that cannot be queued goes to the tray, since the clear that asked has already done its own work, and its
- * reason is returned (null once queued) for a caller that answers someone.
+ * Asks for a run. A run that has not started covers this request; one in progress gets another after it. Never throws:
+ * a request that cannot be queued goes to the tray, and its reason is returned (null once queued).
  */
 export async function requestDiscoverArtistCleanup(): Promise<string | null> {
     try {
@@ -155,9 +154,8 @@ export interface ArtistCleanupPreview {
 }
 
 /**
- * What a run would remove now, asked of Lidarr the same way and decided by the same verdict, without removing anything
- * or waiting for the turn. Null when Lidarr is not set up; throws when Lidarr cannot be read, so it is never taken for
- * no artists.
+ * What a run would remove now, decided by the same verdict, without removing anything or waiting for the turn. Null
+ * when Lidarr is not set up; throws when Lidarr cannot be read, so it is never taken for no artists.
  */
 export async function previewDiscoverArtists(): Promise<ArtistCleanupPreview | null> {
     const artists = await lidarrService.readDiscoveryTaggedArtists();

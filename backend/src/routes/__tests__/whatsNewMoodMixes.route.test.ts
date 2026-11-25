@@ -102,7 +102,9 @@ beforeAll(cleanup);
 afterAll(cleanup);
 beforeEach(() => jest.clearAllMocks());
 
-/** 1.11 as this user sees it on the changelog, where older releases' questions live (the window shows only the newest). */
+/**
+ * 1.11 as this user sees it on the changelog, where older releases' questions live (the window shows only the newest).
+ */
 const release111 = async (userId: string) =>
     (await as(userId).get("/whats-new/changelog")).body.releases.find((r: any) => r.version === "1.11.0");
 const item111 = async (userId: string, key: string) => (await release111(userId)).items.find((i: any) => i.key === key);

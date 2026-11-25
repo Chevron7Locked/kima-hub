@@ -1,6 +1,6 @@
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { queryKeys } from "@/hooks/useQueries";
+import { queryKeys, retryOnceUnlessNotFound } from "@/hooks/useQueries";
 import { api } from "@/lib/api";
 import type { AlbumSource } from "../types";
 import { useMemo } from "react";
@@ -29,7 +29,7 @@ export function useAlbumData(albumId?: string) {
         },
         enabled: !!id,
         staleTime: 10 * 60 * 1000,
-        retry: (failures, error) => (error as { status?: number }).status !== 404 && failures < 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     const source: AlbumSource | null = useMemo(() => {

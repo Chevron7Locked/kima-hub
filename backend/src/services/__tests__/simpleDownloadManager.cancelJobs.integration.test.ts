@@ -1,7 +1,7 @@
 /**
- * Stopping downloads at Lidarr when jobs are cancelled: a queue entry stays while any live job outside the cancelled set
- * wants its album (even one with no download of its own yet), and one ref or album that cannot be handled does not stop
- * the rest. Real database; Lidarr answers as it did in a recorded run.
+ * Stopping downloads at Lidarr when jobs are cancelled: a queue entry stays while any live job outside the cancelled
+ * set wants its album (even one with no download of its own yet), and one ref or album that cannot be handled does not
+ * stop the rest. Real database; Lidarr answers as it did in a recorded run.
  */
 import { prisma } from "../../utils/db";
 import { simpleDownloadManager } from "../simpleDownloadManager";

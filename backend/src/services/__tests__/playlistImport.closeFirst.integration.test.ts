@@ -1,8 +1,8 @@
 /**
  * An import is closed by a guarded move before anything is cleaned away, and an import that has been stopped never
  * starts a download. Cancelling closes the import first and cleans up only if that move won, so a completion that lands
- * in between keeps its result; the cleanup removes the download rows before the import row, so a failure part-way leaves
- * the closed import for the next cancel to finish; and a worker starting an import (or about to start one of its
+ * in between keeps its result; the cleanup removes the download rows before the import row, so a failure part-way
+ * leaves the closed import for the next cancel to finish; and a worker starting an import (or about to start one of its
  * downloads) looks at the stored status, so a stop from another process holds it where the in-process abort cannot
  * reach. Real database and Redis; Lidarr answers as it did in a recorded run.
  */

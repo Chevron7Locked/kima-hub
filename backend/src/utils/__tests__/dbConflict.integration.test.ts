@@ -52,7 +52,9 @@ const rawTouch = (tx: Prisma.TransactionClient, id: string) =>
 const modelTouch = (tx: Prisma.TransactionClient, id: string) =>
     tx.artist.update({ where: { id }, data: { name: `${P} touched` } });
 
-/** A Repeatable Read transaction that read an artist, then finds another transaction changed it before its own write. */
+/**
+ * A Repeatable Read transaction that read an artist, then finds another transaction changed it before its own write.
+ */
 async function serializationVictim(touch: (tx: Prisma.TransactionClient, id: string) => Promise<unknown>): Promise<unknown> {
     try {
         await prisma.$transaction(

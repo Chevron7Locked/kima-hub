@@ -41,7 +41,10 @@ interface AcquisitionContext {
     existingJobId?: string;
     retryCount?: number;
     signal?: AbortSignal;
-    /** Asked before a download starts: false once whoever asked no longer wants it (an import stopped from another process). */
+    /**
+     * Asked before a download starts: false once whoever asked no longer wants it (an import stopped from another
+     * process).
+     */
     stillOpen?: () => Promise<boolean>;
 }
 
@@ -215,7 +218,9 @@ class AcquisitionService {
         }
     }
 
-    /** The import this acquisition is for was stopped: in this process (the signal) or in another (its stored status). */
+    /**
+     * The import this acquisition is for was stopped: in this process (the signal) or in another (its stored status).
+     */
     private async importStopped(context: AcquisitionContext): Promise<boolean> {
         if (context.signal?.aborted) return true;
         if (context.stillOpen && !(await context.stillOpen())) return true;
@@ -223,7 +228,10 @@ class AcquisitionService {
         return !!context.signal?.aborted;
     }
 
-    /** Acquire an album from Soulseek or Lidarr per the user's settings, with fallback; queued so albums run in parallel. */
+    /**
+     * Acquire an album from Soulseek or Lidarr per the user's settings, with fallback; queued so albums run in
+     * parallel.
+     */
     async acquireAlbum(
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
@@ -692,7 +700,10 @@ class AcquisitionService {
         }
     }
 
-    /** Create the DownloadJob for an acquisition, linked to its batch or import, reusing an existing job for the same album. */
+    /**
+     * Create the DownloadJob for an acquisition, linked to its batch or import, reusing an existing job for the same
+     * album.
+     */
     private async createDownloadJob(
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
@@ -714,8 +725,7 @@ class AcquisitionService {
 
     /**
      * The listener's pending or running job for this album (in this Discover batch, or outside Discover), or a new one;
-     * `created` says which. With an album id, the active-album unique index decides a race: the losing create takes
-     * the winner's job. By name only, a lock does.
+     * `created` says which. With an album id the active-album unique index decides a race; by name only, a lock does.
      */
     async findOrCreateDownloadJob(
         request: Pick<AlbumAcquisitionRequest, "artistName" | "albumTitle" | "mbid">,

@@ -17,7 +17,9 @@ export function lidarrWebhookSecretHeld(settings: WebhookSecretSettings | null |
     return !!settings && (!!settings.lidarrWebhookSecret || settings.unreadableFields.includes("lidarrWebhookSecret"));
 }
 
-/** Fields Kima replaces by itself when unreadable, so admins need no notice: the secret, while the Lidarr API key reads. */
+/**
+ * Fields Kima replaces by itself when unreadable, so admins need no notice: the secret, while the Lidarr API key reads.
+ */
 export function lidarrSelfRepairingFields(resolved: Pick<Resolved, "lidarrApiKey">): EncryptedField[] {
     return resolved.lidarrApiKey !== null ? ["lidarrWebhookSecret"] : [];
 }

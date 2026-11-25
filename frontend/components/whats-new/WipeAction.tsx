@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { api } from "@/lib/api";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/Button";
@@ -65,7 +65,7 @@ export function WipeAction({ item, done, onDone }: { item: WipeItem; done: boole
         <div className="flex flex-col gap-2">
             {done ? (
                 <p className="text-sm text-success flex items-center gap-2" data-testid="wipe-started">
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <GradientSpinner size="sm" />
                     Wiped. Your library is running through the engine in the background.
                 </p>
             ) : (
@@ -76,7 +76,7 @@ export function WipeAction({ item, done, onDone }: { item: WipeItem; done: boole
                     data-testid="wipe-run"
                     className="self-start"
                 >
-                    {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    {starting ? <GradientSpinner size="sm" /> : null}
                     {starting ? "Starting..." : item.cta}
                 </Button>
             )}
@@ -93,10 +93,10 @@ export function WipeAction({ item, done, onDone }: { item: WipeItem; done: boole
                     isOpen={true}
                     onClose={() => setConfirming(false)}
                     onConfirm={run}
-                    title={item.confirmTitle ?? "Wipe and re-run enrichment?"}
+                    title={item.confirmTitle ?? "wipe and re-run enrichment?"}
                     message={item.confirmMessage ?? ""}
                     confirmText={item.confirmLabel ?? item.cta}
-                    cancelText="Not now"
+                    cancelText="not now"
                     variant="warning"
                 />
             )}

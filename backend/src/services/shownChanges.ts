@@ -1,18 +1,19 @@
 /**
- * Tells Subsonic clients when something they show changed through no person's edit: a worker found an artist's picture, a
- * scan extracted an album's cover, a repair moved a stored picture to a new version, an enrichment filled an album's year or
- * an artist's genres. What is shown is the person's own value when they set one, else the found one (`userHeroUrl ||
- * heroUrl`, `userCoverUrl || coverUrl`, an album's `displayYear ?? originalYear ?? year`, the genres of `getMergedGenres`),
- * so a found value that lands under a person's own changes nothing a client shows. A person's own edit moves the marker in
- * routes/enrichment.ts, which asks `artistShownChange`, `albumShownChange` and `songTitleChanged` what the edit changed.
+ * Tells Subsonic clients when something they show changed through no person's edit: a worker found an artist's picture,
+ * a scan extracted an album's cover, a repair moved a stored picture to a new version, an enrichment filled an album's
+ * year or an artist's genres. What is shown is the person's own value when they set one, else the found one
+ * (`userHeroUrl || heroUrl`, `userCoverUrl || coverUrl`, an album's `displayYear ?? originalYear ?? year`, the genres
+ * of `getMergedGenres`), so a found value that lands under a person's own changes nothing a client shows. A person's
+ * own edit moves the marker in routes/enrichment.ts, which asks `artistShownChange`, `albumShownChange` and
+ * `songTitleChanged` what the edit changed.
  *
- * A writer calls `notePictureChange`, `noteYearChange` or `noteGenresChange` with what it replaced and what it stored. Notes
- * gather for a quiet window (`SHOWN_CHANGE_WINDOW_MS`, from the first note of a run) and then move the library-changed
- * marker once, and only when at least one noted value really changed what is shown and belongs to an artist or album a
- * client lists (services/libraryChanged.ts). A run that touches a thousand rows costs one marker, not a thousand; a run
- * longer than the window costs one per window. A batch writer, and each enrichment cycle, flushes at its end. A note is held
- * in memory: a process that stops inside the window forgets it, and a marker write that fails (logged) drops the notes it was
- * for; either way the client sees the new value at the next change of the library.
+ * A writer calls `notePictureChange`, `noteYearChange` or `noteGenresChange` with what it replaced and what it stored.
+ * Notes gather for a quiet window (`SHOWN_CHANGE_WINDOW_MS`, from the first note of a run) and then move the
+ * library-changed marker once, and only when at least one noted value really changed what is shown and belongs to an
+ * artist or album a client lists (services/libraryChanged.ts). A run that touches a thousand rows costs one marker, not
+ * a thousand; a run longer than the window costs one per window. A batch writer, and each enrichment cycle, flushes at
+ * its end. A note is held in memory: a process that stops inside the window forgets it, and a marker write that fails
+ * (logged) drops the notes it was for; either way the client sees the new value at the next change of the library.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
@@ -48,7 +49,8 @@ let timer: NodeJS.Timeout | null = null;
 function note(kind: ShownKind, field: Field, id: string, was: string | null, now: string | null): void {
     const key = `${kind}:${field}:${id}`;
     const earlier = pending.get(key);
-    // Two changes of one value in a window are judged as one: from what it showed before the first to what it shows now.
+    // Two changes of one value in a window are judged as one: from what it showed before the first to what it shows
+    // now.
     const noted: Noted = { kind, field, id, was: earlier ? earlier.was : was, now };
     if (!earlier && was === now) return;
     pending.set(key, noted);
@@ -63,9 +65,8 @@ function note(kind: ShownKind, field: Field, id: string, was: string | null, now
 }
 
 /**
- * A found picture was stored for an artist (`kind` "artist": `heroUrl`) or album (`coverUrl`): `was` is the found one it
- * replaced, `now` the one stored, `own` the person's own picture for the same row (null when none). Nothing is noted when
- * what is shown stays the same.
+ * A found picture was stored for an artist (`kind` "artist": `heroUrl`) or album (`coverUrl`): `was` is the found one
+ * it replaced, `now` the one stored, `own` the person's own picture (null when none). Nothing is noted if unchanged.
  */
 export function notePictureChange(
     kind: ShownKind,
@@ -165,12 +166,9 @@ const PICTURE_COLUMNS = {
     album: { table: "Album", found: "coverUrl", own: "userCoverUrl" },
 } as const;
 
-/**
- * `prisma.<model>.updateMany` for a column that holds a picture, with the notes it owes: every row whose `column` equals
- * `from` is given `to`, and a row whose shown picture changed is noted. For the one-time repairs that rewrite a stored
- * address wherever it stands. One statement writes the rows and answers them, so each note describes a row as it was
- * when written, whatever else changed it meanwhile.
- */
+// `prisma.<model>.updateMany` for a column that holds a picture, with the notes it owes: every row whose `column`
+// equals `from` is given `to`, and a row whose shown picture changed is noted. One statement writes the rows and
+// answers them, so each note describes a row as it was when written, whatever else changed it meanwhile.
 export async function rewritePictureColumn(
     model: ShownKind,
     column: "heroUrl" | "userHeroUrl" | "coverUrl" | "userCoverUrl",

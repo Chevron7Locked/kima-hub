@@ -1,8 +1,8 @@
 /**
  * One music folder for everything: scans, Soulseek and import downloads, retries and what Lidarr is told. Saving a new
- * one in Settings applies at once when the server's MUSIC_PATH does not fix it; a folder that does not exist is refused;
- * with MUSIC_PATH set, the folder cannot be changed from Settings and the settings reply says so. Real database, real
- * folders, real token.
+ * one in Settings applies at once when the server's MUSIC_PATH does not fix it; a folder that does not exist is
+ * refused; with MUSIC_PATH set, the folder cannot be changed from Settings and the settings reply says so. Real
+ * database, real folders, real token.
  */
 import express from "express";
 import request from "supertest";

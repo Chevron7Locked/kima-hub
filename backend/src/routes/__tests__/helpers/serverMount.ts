@@ -3,19 +3,16 @@ import { mountRoute } from "../../access";
 import { mountAccess } from "../../mountAccess";
 
 export interface ServerMountOptions {
-    /**
-     * The test stands in for the signed-in person. The sign-in checks let every request through, as the user the
-     * request already carries (the test's own middleware set it) or, if it carries none, as this one. The admin
-     * check stays real, so an admin route still reads the role. "preset" signs in only a request that already
-     * carries a user, and answers 401 to the rest, as the real check does for a request with no session.
-     */
+    // The test stands in for the signed-in person: sign-in checks pass every request as the user it already carries or,
+    // with none, as this one. The admin check stays real. "preset" signs in only a request that already carries a user
+    // and answers 401 to the rest, as the real check does with no session.
     standIn?: true | "preset";
 }
 
 const STAND_IN = { id: "stand-in", username: "stand-in", role: "admin" } as const;
 
 /**
- * A route test's `middleware/auth` mock names the one check its router used to carry, and the mount may need
+ * A route test's `middleware/auth` mock names the one check its router carries, and the mount may need
  * another, so a missing one is filled from the other of the pair that sign a person in. An unmocked module has both.
  */
 function fillSignInChecks(): void {
@@ -24,7 +21,9 @@ function fillSignInChecks(): void {
     auth.requireAuthOrToken ??= auth.requireAuth;
 }
 
-/** Replaces the sign-in checks of the module registry this test runs in: no session is needed, the stand-in signs in. */
+/**
+ * Replaces the sign-in checks of the module registry this test runs in: no session is needed, the stand-in signs in.
+ */
 function standInFor(user: NonNullable<ServerMountOptions["standIn"]>): void {
     const signIn = (req: Request, res: Response, next: NextFunction) => {
         if (user === "preset") {
@@ -40,11 +39,9 @@ function standInFor(user: NonNullable<ServerMountOptions["standIn"]>): void {
     auth.requireAuthOrToken = signIn;
 }
 
-/**
- * `router` mounted at `prefix` with the access the server declares for `serverPath` ("/api/podcasts"), so a route
- * test is signed in, or refused, the way the server does it. The routers carry no access checks of their own. Pass the
- * router of a library router with the server path of the mount it sits under. No runaway limit.
- */
+// `router` mounted at `prefix` with the access the server declares for `serverPath` ("/api/podcasts"), so a route test
+// is signed in, or refused, as on the server. The routers carry no access checks of their own. For a library router
+// pass the server path of the mount it sits under. No runaway limit.
 export function mountAsServer<T extends { use: (...args: any[]) => unknown }>(
     app: T,
     prefix: string,

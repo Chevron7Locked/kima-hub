@@ -55,7 +55,8 @@ describe("computeGenreTotals with songs that carry tags of their own", () => {
             { albumId: "a1", artist: band, tags: ["ska", "rock"] },
             { albumId: "a1", artist: band, tags: ["Ska"] },
         ]);
-        // a1's two other songs keep the album's "rock"; one tagged song's own "rock" adds a third. Spellings tie, so the first by code unit names it.
+        // a1's two other songs keep the album's "rock"; one tagged song's own "rock" adds a third. Spellings tie, so
+        // the first by code unit names it.
         expect(byName(totals)).toEqual({ rock: [3, 1], Ska: [2, 0], jazz: [2, 1] });
     });
 

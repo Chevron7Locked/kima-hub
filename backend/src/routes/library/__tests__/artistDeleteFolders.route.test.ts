@@ -1,8 +1,7 @@
 /**
- * Deleting an artist deletes that artist's song files, then a folder that held them, and each parent, only when what
- * is left anywhere under it is leftovers (cover art, .nfo, .cue, system files). Any other file, or a link, keeps the
- * folder, so music filed by genre or in a shared folder keeps everyone else's files, scanned or not, of any type. Real
- * database and real files in a temporary music root.
+ * Deleting an artist deletes that artist's song files and tidies the folders they leave (the rule itself is tested at
+ * `removeEmptiedFolders`), and refuses an artist behind a link out of the music folder. Real database and real files
+ * in a temporary music root.
  */
 
 jest.mock("../../../middleware/auth", () => {
@@ -78,26 +77,6 @@ afterAll(async () => {
 const del = (id: string) => request(app()).delete(`/artists/${id}`).expect(200);
 
 describe("deleting an artist", () => {
-    it("keeps the other artists of a genre folder", async () => {
-        const a = await artistWith("Band A", ["Rock/Band A/Album/01.flac"]);
-        await artistWith("Band B", ["Rock/Band B/Album/01.flac"]);
-
-        await del(a);
-
-        expect(exists("Rock/Band A")).toBe(false);
-        expect(exists("Rock/Band B/Album/01.flac")).toBe(true);
-    });
-
-    it("keeps a shared compilation folder holding another song, even one never scanned", async () => {
-        const a = await artistWith("Band A", ["Compilations/Mix/01.flac"]);
-        put("Compilations/Mix/02.mp3");
-
-        await del(a);
-
-        expect(exists("Compilations/Mix/01.flac")).toBe(false);
-        expect(exists("Compilations/Mix/02.mp3")).toBe(true);
-    });
-
     it("removes the artist's own folder with what is left in it, and the parents it empties", async () => {
         const a = await artistWith("Band A", ["Band A/Album/01.flac", "Band A/Album/CD2/01.flac"]);
         put("Band A/Album/cover.jpg");
@@ -108,59 +87,6 @@ describe("deleting an artist", () => {
         expect(exists("Band A")).toBe(false);
         expect(exists("Other/keep.flac")).toBe(true);
         expect(fs.existsSync(MUSIC)).toBe(true);
-    });
-
-    it("never removes a folder only because it carries the artist's name", async () => {
-        const rock = await artistWith("Rock", ["Singles/Rock/01.flac"]);
-        put("Rock/Other Band/01.flac");
-
-        await del(rock);
-
-        expect(exists("Singles")).toBe(false);
-        expect(exists("Rock/Other Band/01.flac")).toBe(true);
-    });
-
-    it("keeps a folder holding any file it does not know as a leftover, whatever its type", async () => {
-        const a = await artistWith("Band A", ["Shared/Mix/01.flac"]);
-        put("Shared/Mix/02.aiff");
-        put("Shared/Mix/mix.m3u");
-
-        await del(a);
-
-        expect(exists("Shared/Mix/02.aiff")).toBe(true);
-        expect(exists("Shared/Mix/mix.m3u")).toBe(true);
-    });
-
-    it("removes an artist folder holding only leftovers beside the album", async () => {
-        const a = await artistWith("Band A", ["Band A/Album/01.flac"]);
-        put("Band A/folder.jpg");
-        put("Band A/.DS_Store");
-        put("Band A/Other Album/cover.png");
-
-        await del(a);
-
-        expect(exists("Band A")).toBe(false);
-    });
-
-    it("keeps a folder holding a link, and what the link points at", async () => {
-        const a = await artistWith("Band A", ["Band A/Album/01.flac"]);
-        put("Elsewhere/song.flac");
-        fs.symlinkSync(path.join(MUSIC, "Elsewhere"), path.join(MUSIC, "Band A/Album/linked"));
-
-        await del(a);
-
-        expect(exists("Band A/Album")).toBe(true);
-        expect(exists("Elsewhere/song.flac")).toBe(true);
-    });
-
-    it("keeps a parent holding another program's empty folder", async () => {
-        const a = await artistWith("Band A", ["Rock/Band A/Album/01.flac"]);
-        fs.mkdirSync(path.join(MUSIC, "Rock/Band Z"), { recursive: true });
-
-        await del(a);
-
-        expect(exists("Rock/Band A")).toBe(false);
-        expect(exists("Rock/Band Z")).toBe(true);
     });
 
     it("never follows a linked folder out of the music folder", async () => {

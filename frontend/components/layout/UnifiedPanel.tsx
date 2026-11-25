@@ -34,9 +34,8 @@ const pane = "flex min-h-0 flex-1 flex-col";
 const paneAway = "invisible pointer-events-none absolute inset-0";
 
 /**
- * The desktop panel on the right. Listening leads with what is playing, then what is next, its lyrics or its artist;
- * activity is everything Kima is doing. The foot switches them, and the other stays mounted out of sight. Each opening
- * starts on listening, or on activity when asked for or when nothing is playing. Pages can put their settings here.
+ * The desktop panel on the right: listening (what is playing, what is next, lyrics or the artist) or activity (what
+ * Kima is doing). The foot switches them; each opening starts on listening, or on activity when asked for or idle.
  */
 export function UnifiedPanel({ isOpen, onToggle }: UnifiedPanelProps) {
     const [listening, setListening] = useState<Listening>("up-next");
@@ -76,8 +75,8 @@ export function UnifiedPanel({ isOpen, onToggle }: UnifiedPanelProps) {
     useLayoutEffect(() => {
         if (!focusAfterToggle.current) return;
         focusAfterToggle.current = false;
-        // Without preventScroll the browser scrolls the clipped page row sideways to reveal the button, which throws the
-        // whole page left for a frame as the panel opens.
+        // Without preventScroll the browser scrolls the clipped page row sideways to reveal the button, which throws
+        // the whole page left for a frame as the panel opens.
         (isOpen ? hideRef : handleRef).current?.focus({ preventScroll: true });
     }, [isOpen]);
     // Closing leaves a page's settings, so reopening shows the panel's own content.
@@ -150,7 +149,8 @@ export function UnifiedPanel({ isOpen, onToggle }: UnifiedPanelProps) {
                     {hasActivity && <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 rounded-full bg-brand" />}
                 </button>
 
-                {/* Expanded content, at its full width from the box's left edge so it travels with it; inert while collapsed. */}
+                {/* Expanded content, at its full width from the box's left edge so it travels with it; inert when
+                    collapsed. */}
                 <div
                     inert={!isOpen}
                     style={{ width: OPEN_WIDTH }}

@@ -22,10 +22,9 @@ import { spreadByArtist } from "../../utils/artistSpread";
 import { PLAYABLE_ALBUM_WHERE } from "../../services/libraryFilters";
 import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
 import { toAudioFeaturesDTO, AUDIO_FEATURE_SELECT } from "../../utils/audioFeatures";
-import { LINKED_OUT_REFUSAL, isBehindLinkOut, resolveWithinMusicRoot } from "./trackPath";
+import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeSongFiles } from "./trackPath";
 import { parseLimit, parseOffset } from "./paging";
 import { refuseRequest } from "../../utils/errors";
-import fs from "fs";
 
 const TRACK_SORT_MAP: Record<string, any> = {
   name: { title: "asc" as const },
@@ -122,7 +121,8 @@ router.get("/recently-listened", async (req, res) => {
       ...artistCards,
       ...inProgressAudiobooks.map((ab: any) => {
         const book = bookById.get(ab.audiobookshelfId);
-        // A book gone from the library has no cover, as in continue listening: the stored value names a file nobody keeps.
+        // A book gone from the library has no cover, as in continue listening: the stored value names a file nobody
+        // keeps.
         const coverArt = book ? audiobookCoverAddress(book) : null;
 
         return {
@@ -511,26 +511,11 @@ router.delete("/tracks/:id", async (req, res) => {
     // that then fails would leave a row with no file. A file that will not go is logged, and never undoes the delete.
     await deleteSongs([track.id]);
 
-    if (track.filePath) {
-      try {
-        const absolutePath = resolveWithinMusicRoot(track.filePath);
-
-        if (!absolutePath) {
-          logger.warn(
-            `[DELETE] Refused out-of-root track path for ${track.id}: ${track.filePath}`,
-          );
-        } else if (fs.existsSync(absolutePath)) {
-          fs.unlinkSync(absolutePath);
-          logger.debug(`[DELETE] Deleted file: ${absolutePath}`);
-        }
-      } catch (err) {
-        logger.warn("[DELETE] Could not delete file:", err);
-      }
-    }
+    const { filesNotRemoved } = removeSongFiles([track.filePath]);
 
     logger.debug(`[DELETE] Deleted track: ${track.title}`);
 
-    res.json({ message: "Track deleted successfully" });
+    res.json({ message: "Track deleted successfully", filesNotRemoved });
   } catch (error) {
     logger.error("Delete track error:", error);
     res.status(500).json({ error: "Failed to delete track" });

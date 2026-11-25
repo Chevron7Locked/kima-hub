@@ -85,7 +85,8 @@ describe("POST /api/playback-state", () => {
         expect(saved?.playbackType).toBe("track");
     });
 
-    // Two devices of one person saving for the first time at once: the second is an update of the first's row, not a failure.
+    // Two devices of one person saving for the first time at once: the second is an update of the first's row, not a
+    // failure.
     it.each([
         ["with a queue each", { queue: [{ id: `${S}s1`, title: "s1" }] }, { queue: [{ id: `${S}s2`, title: "s2" }] }],
         ["with a queue and a position only", { queue: [{ id: `${S}s1`, title: "s1" }] }, { currentIndex: 0, trackId: `${S}s1` }],
@@ -229,7 +230,8 @@ describe("POST /api/playback-state: where the player is in the queue", () => {
     const storedIds = async (userId: string) =>
         ((await prisma.playbackState.findUnique({ where: { userId } }))?.queue as Array<{ id: string }> | null)?.map((e) => e.id);
     const newUser = (name: string) => prisma.user.create({ data: { username: `${PREFIX}-${name}`, passwordHash: "x", role: "user" } });
-    // The stored queue holds a song whose file is gone, which a client is never shown: its index counts what it was shown.
+    // The stored queue holds a song whose file is gone, which a client is never shown: its index counts what it was
+    // shown.
     const withGone = [song("s1"), song("gone"), song("s2"), song("s3")];
 
     it("counts the index by the song named, not by the queue's shape, when a save sends no queue", async () => {
@@ -824,7 +826,8 @@ describe("POST /api/playback-state: the songs of a saved queue are Kima's own", 
         await save(user.id, { playbackType: "track", trackId: `${S}s2`, queue: [entry("s1"), entry("s2")], currentIndex: 1 }).expect(200);
         expect(await stored()).toBe(`${S}s2`);
 
-        // The current song is the queue's current entry, whether the save names that song, another, none or leaves it out.
+        // The current song is the queue's current entry, whether the save names that song, another, none or leaves it
+        // out.
         await save(user.id, { playbackType: "track", trackId: `${S}s1`, queue: [entry("s1"), entry("s2")], currentIndex: 1 }).expect(200);
         expect(await stored()).toBe(`${S}s2`);
 
@@ -875,7 +878,8 @@ describe("POST /api/playback-state: a save that sends a queue holds its songs an
     });
 
     // The sweep holds the rows of the songs it retires until it commits. A save reading one before then would store it
-    // after: whether the person's saved queue holds it (the sweep waits on their row), or does not, or they have no row.
+    // after: whether the person's saved queue holds it (the sweep waits on their row), or does not, or they have no
+    // row.
     it.each(["no state row", "a row without a queue", "a row whose queue lacks the song", "a row whose queue holds the song"])(
         "waits for the sweep, then stores only the songs that remain, for a person with %s",
         async (rowKind) => {

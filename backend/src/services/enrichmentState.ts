@@ -56,6 +56,13 @@ interface EnrichmentState {
     };
 }
 
+/** A run's progress before any work: every counter at zero. */
+const zeroProgress = (): Pick<EnrichmentState, "artists" | "tracks" | "audio"> => ({
+    artists: { total: 0, completed: 0, failed: 0 },
+    tracks: { total: 0, completed: 0, failed: 0 },
+    audio: { total: 0, completed: 0, failed: 0, processing: 0 },
+});
+
 /**
  * Signature of the state that is actual work: progress counters and status.
  * Excludes lastActivity, currentPhase (rotated every cycle) and bookkeeping flags.
@@ -118,9 +125,7 @@ class EnrichmentStateService {
             completionNotificationSent: false, // Reset notification flag on new enrichment
             coreCacheCleared: false, // Reset cache flag on new enrichment
             fullCacheCleared: false, // Reset cache flag on new enrichment
-            artists: { total: 0, completed: 0, failed: 0 },
-            tracks: { total: 0, completed: 0, failed: 0 },
-            audio: { total: 0, completed: 0, failed: 0, processing: 0 },
+            ...zeroProgress(),
         };
 
         await this.setState(state);
@@ -158,7 +163,8 @@ class EnrichmentStateService {
         }
 
         const updated = { ...current, ...updates };
-        // lastActivity moves only when the write changed counters or status, never phase alone (shouldRefreshLastActivity).
+        // lastActivity moves only when the write changed counters or status, never phase alone
+        // (shouldRefreshLastActivity).
         await this.setState(updated, {
             stampActivity: shouldRefreshLastActivity(current, updated),
         });
@@ -170,9 +176,7 @@ class EnrichmentStateService {
             status: "idle",
             currentPhase: null,
             lastActivity: new Date().toISOString(),
-            artists: { total: 0, completed: 0, failed: 0 },
-            tracks: { total: 0, completed: 0, failed: 0 },
-            audio: { total: 0, completed: 0, failed: 0, processing: 0 },
+            ...zeroProgress(),
         };
     }
 

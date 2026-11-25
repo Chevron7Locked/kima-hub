@@ -207,7 +207,8 @@ describe("a failed first add to a new playlist", () => {
             await render(["a", "b"]);
             await typeName("late night");
             await click("create");
-            // The mutation's own settle refreshes the page (playlist-add-settles.test.tsx): a second signal would refresh twice.
+            // The mutation's own settle refreshes the page (playlist-add-settles.test.tsx): a second signal would
+            // refresh twice.
             expect(heard.mock.calls.map(([e]) => (e as CustomEvent).type)).toEqual(["playlist-created"]);
             expect((heard.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ id: "new-1" });
         } finally {

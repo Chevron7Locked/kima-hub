@@ -1,8 +1,8 @@
 /**
- * A Subsonic client may repeat any parameter. Where the spec lets one repeat (star, unstar, createShare, createPlaylist,
- * updatePlaylist, savePlayQueue, savePlayQueueByIndex, scrobble) the route acts on every value; everywhere else it acts
- * on the first, and a repeated value never turns the reply into an error. Real database, real routers; only Subsonic
- * auth is injected, as the parent router would.
+ * A Subsonic client may repeat any parameter. Where the spec lets one repeat (star, unstar, createShare,
+ * createPlaylist, updatePlaylist, savePlayQueue, savePlayQueueByIndex, scrobble) the route acts on every value;
+ * everywhere else it acts on the first, and a repeated value never turns the reply into an error. Real database, real
+ * routers; only Subsonic auth is injected, as the parent router would.
  */
 
 import express from "express";

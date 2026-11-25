@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState, useEffect, useRef, type FormEvent, type Ref } from "react";
-import { Home, Search, Settings, RefreshCw, Power, Menu } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Home, Settings, RefreshCw, Power, Menu } from "lucide-react";
 import { ActivityPanelToggle } from "./ActivityPanel";
+import { SearchField } from "./SearchField";
 import { cn } from "@/lib/cn";
 import { notify } from "@/lib/notify";
 import { useDownloadContext } from "@/lib/download-context";
@@ -14,49 +15,11 @@ import { useAuth } from "@/lib/auth-context";
 import { APP_VERSION } from "@/lib/version";
 import { openWhatsNewOrChangelog } from "@/components/whats-new/WhatsNewGate";
 import { useVersionChip } from "@/components/whats-new/useVersionChip";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { KimaMark } from "@/components/ui/KimaMark";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 
-/** The top bar's search field: full size on desktop, compact beside the phone's menu and home buttons. */
-function SearchField({
-    value,
-    onChange,
-    onSubmit,
-    compact,
-    inputRef,
-}: {
-    value: string;
-    onChange: (value: string) => void;
-    onSubmit: (e: FormEvent<HTMLFormElement>) => void;
-    compact: boolean;
-    inputRef?: Ref<HTMLInputElement>;
-}) {
-    return (
-        <form onSubmit={onSubmit} className={compact ? "flex-1 min-w-0" : "flex-1 max-w-md"}>
-            <div className="relative" data-tv-section="search-input">
-                <Search
-                    className={cn(
-                        "absolute top-1/2 -translate-y-1/2 text-[var(--text-secondary)]",
-                        compact ? "left-3 w-4 h-4" : "left-4 w-5 h-5"
-                    )}
-                />
-                <input
-                    ref={inputRef}
-                    type="text"
-                    value={value}
-                    onChange={(e) => onChange(e.target.value)}
-                    placeholder={compact ? "search..." : "what do you want to play?"}
-                    aria-label="Search"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    className={cn(
-                        "w-full bg-[var(--bg-hover)] hover:bg-[#242424] border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none",
-                        compact ? "h-11 pl-10 pr-3" : "h-12 pl-12 pr-4"
-                    )}
-                />
-            </div>
-        </form>
-    );
-}
+const ROUND = "rounded-full";
 
 export function TopBar() {
     const pathname = usePathname();
@@ -177,17 +140,18 @@ export function TopBar() {
             {/* Phone and tablet: menu, home, search and activity. */}
             {isMobileOrTablet ? (
                 <>
-                    <button
+                    <Button
+                        variant="icon"
                         onClick={() => {
                             window.dispatchEvent(
                                 new CustomEvent("toggle-mobile-menu")
                             );
                         }}
-                        className="w-11 h-11 flex items-center justify-center bg-[var(--bg-secondary)] border border-[var(--border-interactive)] rounded-md text-white hover:bg-[var(--bg-tertiary)] transition-colors duration-200 mr-2 flex-shrink-0"
-                        aria-label="Open menu"
+                        className={cn(ROUND, "mr-1 shrink-0")}
+                        aria-label="open menu"
                     >
                         <Menu className="w-5 h-5" />
-                    </button>
+                    </Button>
 
                     <Link
                         href="/"
@@ -197,15 +161,23 @@ export function TopBar() {
                                 ? "bg-white text-black"
                                 : "bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
                         )}
-                        aria-label="Home"
+                        aria-label="home"
                         title="home"
                     >
                         <Home className="w-5 h-5" />
                     </Link>
 
-                    <SearchField value={searchQuery} onChange={setSearchQuery} onSubmit={handleSearch} compact />
+                    <SearchField
+                        value={searchQuery}
+                        onChange={setSearchQuery}
+                        onSubmit={handleSearch}
+                        size="compact"
+                        placeholder="search..."
+                        tvSection="search-input"
+                        formClassName="flex-1 min-w-0"
+                    />
 
-                    <ActivityPanelToggle />
+                    <ActivityPanelToggle className={ROUND} />
                 </>
             ) : (
                 <>
@@ -221,7 +193,7 @@ export function TopBar() {
                             onClick={() => void openWhatsNewOrChangelog(user?.id, (href) => router.push(href))}
                             aria-label={chip.label}
                             title={chip.title}
-                            className="relative ml-2 px-1.5 py-0.5 text-micro font-medium text-brand/80 bg-brand/[0.06] rounded border border-brand/25 transition-colors hover:text-brand hover:bg-brand/10 hover:border-brand/50 focus-visible:outline-2 focus-visible:outline-brand"
+                            className="relative ml-2.5 inline-flex h-6 items-center px-2.5 text-xs font-medium tabular-nums text-brand/80 bg-brand/[0.06] rounded-full border border-brand/25 transition-colors hover:text-brand hover:bg-brand/10 hover:border-brand/50 focus-visible:outline-2 focus-visible:outline-brand"
                         >
                             v{APP_VERSION}
                             {chip.openCount > 0 && <span className="ml-1 text-brand">· {chip.openCount} open</span>}
@@ -243,7 +215,7 @@ export function TopBar() {
                                     ? "bg-white text-black"
                                     : "bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
                             )}
-                            aria-label="Home"
+                            aria-label="home"
                             title="home"
                         >
                             <Home className="w-6 h-6" />
@@ -253,31 +225,33 @@ export function TopBar() {
                             value={searchQuery}
                             onChange={setSearchQuery}
                             onSubmit={handleSearch}
-                            compact={false}
+                            size="default"
+                            placeholder="what do you want to play?"
+                            tvSection="search-input"
+                            formClassName="flex-1 max-w-md"
                             inputRef={searchInputRef}
                         />
                     </div>
 
-                    <div className="w-72 flex items-center justify-end gap-2 px-2">
-                        <button
+                    <div className="w-72 flex items-center justify-end gap-1 px-2">
+                        <Button
+                            variant="icon"
                             onClick={handleSync}
                             disabled={syncing}
                             aria-label={
                                 syncing
-                                    ? "Library scan in progress"
+                                    ? "library scan in progress"
                                     : hasActiveDownloads
                                     ? `${downloadStatus.activeDownloads.length} download(s) in progress`
                                     : hasPendingUploads
                                     ? `${pendingDownloads.length} download(s) starting`
-                                    : "Sync library"
+                                    : "sync library"
                             }
                             className={cn(
-                                "flex items-center gap-2 px-3 h-11 rounded-full transition-all duration-200 text-sm font-medium",
+                                ROUND,
                                 syncing
-                                    ? "bg-white/10 text-[var(--text-muted)] cursor-not-allowed"
-                                    : hasActiveDownloads
-                                    ? "text-brand"
-                                    : "bg-[var(--bg-primary)] text-white hover:bg-white/20"
+                                    ? "text-[var(--text-muted)]"
+                                    : hasActiveDownloads && "text-brand hover:text-brand"
                             )}
                             title={
                                 syncing
@@ -289,36 +263,27 @@ export function TopBar() {
                                     : "sync library"
                             }
                         >
-                            <RefreshCw
-                                className={cn(
-                                    "w-4 h-4",
-                                    (syncing || hasActiveDownloads) &&
-                                        "animate-spin"
-                                )}
-                            />
-                        </button>
-                        <ActivityPanelToggle />
+                            {syncing || hasActiveDownloads ? <GradientSpinner size="sm" className="w-5 h-5" /> : <RefreshCw className="w-5 h-5" />}
+                        </Button>
+                        <ActivityPanelToggle className={ROUND} />
                         <Link
                             href="/settings"
-                            className={cn(
-                                "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200",
-                                pathname.startsWith("/settings")
-                                    ? "bg-white text-black"
-                                    : "text-[var(--text-secondary)] hover:text-white"
-                            )}
-                            aria-label="Settings"
+                            aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+                            className={buttonClass("icon", "md", cn(ROUND, pathname.startsWith("/settings") && "text-brand hover:text-brand"))}
+                            aria-label="settings"
                             title="settings"
                         >
                             <Settings className="w-5 h-5" />
                         </Link>
-                        <button
+                        <Button
+                            variant="icon-danger"
                             onClick={handleLogout}
-                            className="w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 text-danger-light hover:brightness-125"
-                            aria-label="Logout"
+                            className={cn(ROUND, "ml-3")}
+                            aria-label="logout"
                             title="logout"
                         >
                             <Power className="w-5 h-5" />
-                        </button>
+                        </Button>
                     </div>
                 </>
             )}

@@ -50,7 +50,9 @@ jest.mock("../../artistCountsService", () => ({
 const P = "zz-buildFail-";
 const fx = discoverBuildFixtures(P);
 
-/** A scanning batch whose one completed job has a matching Discover song, so the build reaches the playlist transaction. */
+/**
+ * A scanning batch whose one completed job has a matching Discover song, so the build reaches the playlist transaction.
+ */
 async function arrangeBatchWithOneAlbum(batchId: string) {
     await fx.seedScanningBatch(batchId, [
         { artistName: "Test Artist", albumTitle: "Test Album", albumMbid: "mbid-123" },

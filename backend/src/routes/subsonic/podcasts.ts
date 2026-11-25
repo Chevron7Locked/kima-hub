@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { refreshPodcastFeed } from "../../services/podcastRefresh";
 import { prisma } from "../../utils/db";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { wrap, clamp, parseIntParam } from "./mappers";
 import { one } from "../../utils/subsonicParams";
 import { isWebAddress } from "../../utils/webAddress";
@@ -50,9 +50,7 @@ function mapPodcastEpisode(episode: {
 
 podcastRouter.all("/getPodcastEpisode.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const episode = await prisma.podcastEpisode.findFirst({
         where: {

@@ -7,11 +7,8 @@ import { queryKeys } from "./useQueries";
 import { subscribePlaylistEvent } from "@/lib/playlist-events";
 
 /**
- * On a playlist's page: when that playlist is gone, move to the playlist list once, and drop the playlist from the
- * cache when the page closes (removed while the page reads it, it would be asked for again). Gone means deleted here
- * or on another device (the `playlist-deleted` signal), or the server answering "not found" for a playlist the page
- * has shown (`query` is the page's playlist query), as after a delete this device did not hear about. A link that
- * never loaded stays, so the page can say it was not found.
+ * On a playlist's page: when that playlist is gone (deleted here or elsewhere, or the server answers "not found" for
+ * one the page showed; `query` is the page's playlist query), move to the playlist list once and drop it from cache.
  */
 export function useLeaveDeletedPlaylist(playlistId: string, query: { data: unknown; error: unknown }): void {
     const serverSaysGone = query.data != null && (query.error as { status?: number } | null)?.status === 404;

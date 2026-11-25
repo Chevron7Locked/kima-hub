@@ -216,7 +216,6 @@ export default function AlbumPage({ params }: AlbumPageProps) {
                             album={album}
                             source={source || "discovery"}
                             currentTrackId={currentTrack?.id}
-                            colors={colors}
                             onPlayTrack={handlePlayTrack}
                             onAddToQueue={(track: AlbumTrack) =>
                                 addToQueue(track, album)

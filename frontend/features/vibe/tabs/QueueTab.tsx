@@ -23,7 +23,7 @@ const OPERATION_STYLES: Record<string, { label: string; borderColor: string }> =
 function QueueCover({ coverArt }: { coverArt?: string | null }) {
     const [failed, setFailed] = useState(false);
     return (
-        <div className="relative w-8 h-8 rounded overflow-hidden bg-[#181818] shrink-0">
+        <div className="art w-8 h-8 rounded-md shrink-0">
             {coverArt && !failed ? (
                 <CachedImage
                     src={api.getCoverArtUrl(coverArt, 64)}
@@ -90,7 +90,7 @@ export function QueueTab({ withNowPlaying = true }: { withNowPlaying?: boolean }
         <div className="flex-1 flex flex-col overflow-hidden">
             {opStyle && (
                 <div
-                    className="bg-white/5 border-l-2 px-3 py-2 text-xs text-[var(--text-secondary)] shrink-0"
+                    className="bg-white/5 border-l px-3 py-2 text-xs text-[var(--text-secondary)] shrink-0"
                     style={{ borderColor: opStyle.borderColor }}
                 >
                     <span className="font-medium text-[var(--text-primary)]">{opStyle.label}</span>

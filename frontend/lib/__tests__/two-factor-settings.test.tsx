@@ -59,7 +59,7 @@ describe("setting 2FA up", () => {
     it("sends only the code to enable it: the server checks it against the secret it kept", async () => {
         await showAccount();
         await act(async () => button("Enable")!.click());
-        type(field("Enter 6-digit code"), "123456");
+        type(field("enter 6-digit code"), "123456");
         await act(async () => button("Verify")!.click());
 
         expect(api.setupTwoFactor).toHaveBeenCalledTimes(1);
@@ -76,10 +76,10 @@ describe("turning 2FA off", () => {
     it("takes a recovery code in place of an authenticator code", async () => {
         await showAccount();
         await act(async () => button("Disable")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
         type(field("6-digit code or recovery code"), "a1b2c3d4");
         expect(field("6-digit code or recovery code").value).toBe("A1B2C3D4");
-        await act(async () => button("Disable 2FA")!.click());
+        await act(async () => button("disable 2fa")!.click());
 
         expect(api.disableTwoFactor).toHaveBeenCalledWith("hunter22", "A1B2C3D4");
     });
@@ -87,12 +87,12 @@ describe("turning 2FA off", () => {
     it("takes a sixteen-character recovery code, upper-cased, pasted with spaces or dashes, and no more than sixteen characters", async () => {
         await showAccount();
         await act(async () => button("Disable")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
 
         type(field("6-digit code or recovery code"), "a1b2 c3d4-e5f6 0718 9aff");
         expect(field("6-digit code or recovery code").value).toBe("A1B2C3D4E5F60718");
-        expect(button("Disable 2FA")!.hasAttribute("disabled")).toBe(false);
-        await act(async () => button("Disable 2FA")!.click());
+        expect(button("disable 2fa")!.hasAttribute("disabled")).toBe(false);
+        await act(async () => button("disable 2fa")!.click());
 
         expect(api.disableTwoFactor).toHaveBeenCalledWith("hunter22", "A1B2C3D4E5F60718");
     });
@@ -100,24 +100,24 @@ describe("turning 2FA off", () => {
     it("holds the button back for a length between the two recovery code lengths", async () => {
         await showAccount();
         await act(async () => button("Disable")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
 
         type(field("6-digit code or recovery code"), "A1B2C3D4E5F6");
 
-        expect(button("Disable 2FA")!.hasAttribute("disabled")).toBe(true);
+        expect(button("disable 2fa")!.hasAttribute("disabled")).toBe(true);
     });
 
     it("still takes a six-digit code, and holds the button back for anything that is neither shape", async () => {
         await showAccount();
         await act(async () => button("Disable")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
 
         type(field("6-digit code or recovery code"), "1234567");
-        expect(button("Disable 2FA")!.hasAttribute("disabled")).toBe(true);
+        expect(button("disable 2fa")!.hasAttribute("disabled")).toBe(true);
 
         type(field("6-digit code or recovery code"), "123456");
-        expect(button("Disable 2FA")!.hasAttribute("disabled")).toBe(false);
-        await act(async () => button("Disable 2FA")!.click());
+        expect(button("disable 2fa")!.hasAttribute("disabled")).toBe(false);
+        await act(async () => button("disable 2fa")!.click());
         expect(api.disableTwoFactor).toHaveBeenCalledWith("hunter22", "123456");
     });
 });
@@ -133,9 +133,9 @@ describe("new recovery codes", () => {
         api.newRecoveryCodes.mockResolvedValue(["AAAA1111", "BBBB2222"]);
         await showAccount();
         await act(async () => button("New codes")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
         type(field("6-digit code or recovery code"), "654321");
-        await act(async () => button("Make new codes")!.click());
+        await act(async () => button("make new codes")!.click());
 
         expect(api.newRecoveryCodes).toHaveBeenCalledWith("hunter22", "654321");
         const dialog = document.querySelector('[role="dialog"]')?.textContent ?? "";
@@ -149,13 +149,13 @@ describe("new recovery codes", () => {
         api.newRecoveryCodes.mockRejectedValue(new Error("Invalid 2FA token"));
         await showAccount();
         await act(async () => button("New codes")!.click());
-        type(field("Password"), "hunter22");
+        type(field("password"), "hunter22");
         type(field("6-digit code or recovery code"), "000000");
-        await act(async () => button("Make new codes")!.click());
+        await act(async () => button("make new codes")!.click());
 
         expect(dom.host.textContent).toContain("Invalid 2FA token");
         expect(document.querySelector('[role="dialog"]')).toBeNull();
-        expect(button("Make new codes")).toBeDefined();
+        expect(button("make new codes")).toBeDefined();
     });
 });
 

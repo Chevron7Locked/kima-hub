@@ -15,6 +15,50 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { passwordProblem } from "@/lib/passwordRule";
 import { recoveryCodeInput, isFactor } from "@/lib/second-factor";
 
+type FlowActionProps = {
+    onCancel: () => void;
+    status: StatusType;
+    message: string;
+    onClearStatus: () => void;
+};
+
+// The buttons under a two-factor form: the main action, Cancel, and what the last try said.
+function FlowActions({ children, onCancel, status, message, onClearStatus }: FlowActionProps & { children: React.ReactNode }) {
+    return (
+        <div className="inline-flex items-center gap-3">
+            {children}
+            <Button variant="ghost" size="sm" onClick={onCancel}>
+                Cancel
+            </Button>
+            <InlineStatus status={status} message={message} onClear={onClearStatus} />
+        </div>
+    );
+}
+
+// A form that proves who is asking with the password and a current code or recovery code.
+function ProofFlow({ prompt, password, onPassword, token, onToken, children, ...actions }: FlowActionProps & {
+    prompt: string;
+    password: string;
+    onPassword: (value: string) => void;
+    token: string;
+    onToken: (value: string) => void;
+    children: React.ReactNode;
+}) {
+    return (
+        <div className="py-4 space-y-3 border-t border-b border-white/5">
+            <p className="text-xs tabular-nums text-warning">{prompt}</p>
+            <SettingsInput type="password" value={password} onChange={onPassword} placeholder="password" />
+            <SettingsInput
+                type="text"
+                value={token}
+                onChange={(v) => onToken(recoveryCodeInput(v))}
+                placeholder="6-digit code or recovery code"
+            />
+            <FlowActions {...actions}>{children}</FlowActions>
+        </div>
+    );
+}
+
 export function AccountSection() {
     const { user, deleteAccount } = useAuth();
     const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -177,7 +221,7 @@ export function AccountSection() {
                     {!showPasswordForm ? (
                         <button
                             onClick={() => setShowPasswordForm(true)}
-                            className="text-xs text-brand hover:text-brand-hover transition-colors"
+                                className="text-xs text-brand hover:text-brand-hover transition-colors"
                         >
                             Change
                         </button>
@@ -197,14 +241,14 @@ export function AccountSection() {
                             type="password"
                             value={currentPassword}
                             onChange={setCurrentPassword}
-                            placeholder="Current password"
+                            placeholder="current password"
                         />
                         <div>
                             <SettingsInput
                                 type="password"
                                 value={newPassword}
                                 onChange={setNewPassword}
-                                placeholder="New password (min 6 characters)"
+                                placeholder="new password (min 6 characters)"
                             />
                             {typedPasswordProblem && (
                                 <p role="alert" className="mt-1.5 text-xs text-danger-light">
@@ -216,7 +260,7 @@ export function AccountSection() {
                             type="password"
                             value={confirmPassword}
                             onChange={setConfirmPassword}
-                            placeholder="Confirm new password"
+                            placeholder="confirm new password"
                         />
                         <div className="inline-flex items-center gap-3">
                             <Button
@@ -251,7 +295,7 @@ export function AccountSection() {
                         ) : (
                             <button
                                 onClick={setup2FA}
-                            className="text-xs text-brand hover:text-brand-hover transition-colors"
+                                className="text-xs text-brand hover:text-brand-hover transition-colors"
                             >
                                 Enable
                             </button>
@@ -268,7 +312,7 @@ export function AccountSection() {
                         {twoFactorQR && (
                             <div className="flex justify-center">
                                 <div className="bg-white p-3 rounded-lg">
-                                    <CachedImage src={twoFactorQR} alt="2FA QR Code" width={160} height={160} className="w-40 h-40" />
+                                    <CachedImage src={twoFactorQR} alt="2fa qr code" width={160} height={160} className="w-40 h-40" />
                                 </div>
                             </div>
                         )}
@@ -286,10 +330,15 @@ export function AccountSection() {
                             type="text"
                             value={twoFactorToken}
                             onChange={(v) => setTwoFactorToken(v.replace(/\D/g, "").slice(0, 6))}
-                            placeholder="Enter 6-digit code"
+                            placeholder="enter 6-digit code"
                         />
 
-                        <div className="inline-flex items-center gap-3">
+                        <FlowActions
+                            onCancel={() => { cancel2FASetup(); setTwoFactorToken(""); }}
+                            status={tfaStatus}
+                            message={tfaMessage}
+                            onClearStatus={() => setTfaStatus("idle")}
+                        >
                             <Button
                                 variant="primary"
                                 size="sm"
@@ -298,62 +347,31 @@ export function AccountSection() {
                             >
                                 Verify
                             </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => { cancel2FASetup(); setTwoFactorToken(""); }}
-                            >
-                                Cancel
-                            </Button>
-                            <InlineStatus
-                                status={tfaStatus}
-                                message={tfaMessage}
-                                onClear={() => setTfaStatus("idle")}
-                            />
-                        </div>
+                        </FlowActions>
                     </div>
                 )}
 
                 {showDisableFlow && (
-                    <div className="py-4 space-y-3 border-t border-b border-white/5">
-                        <p className="text-xs tabular-nums text-warning">
-                            Enter your password and a current code, or a recovery code, to disable 2FA.
-                        </p>
-                        <SettingsInput
-                            type="password"
-                            value={disablePassword}
-                            onChange={setDisablePassword}
-                            placeholder="Password"
-                        />
-                        <SettingsInput
-                            type="text"
-                            value={disableToken}
-                            onChange={(v) => setDisableToken(recoveryCodeInput(v))}
-                            placeholder="6-digit code or recovery code"
-                        />
-                        <div className="inline-flex items-center gap-3">
-                            <Button
-                                variant="danger"
-                                size="sm"
-                                onClick={handleDisable2FA}
-                                disabled={!disablePassword || !isFactor(disableToken)}
-                            >
-                                Disable 2FA
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => { setShowDisableFlow(false); setDisablePassword(""); setDisableToken(""); }}
-                            >
-                                Cancel
-                            </Button>
-                            <InlineStatus
-                                status={tfaStatus}
-                                message={tfaMessage}
-                                onClear={() => setTfaStatus("idle")}
-                            />
-                        </div>
-                    </div>
+                    <ProofFlow
+                        prompt="enter your password and a current code, or a recovery code, to disable 2fa."
+                        password={disablePassword}
+                        onPassword={setDisablePassword}
+                        token={disableToken}
+                        onToken={setDisableToken}
+                        onCancel={() => { setShowDisableFlow(false); setDisablePassword(""); setDisableToken(""); }}
+                        status={tfaStatus}
+                        message={tfaMessage}
+                        onClearStatus={() => setTfaStatus("idle")}
+                    >
+                        <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={handleDisable2FA}
+                            disabled={!disablePassword || !isFactor(disableToken)}
+                        >
+                            disable 2fa
+                        </Button>
+                    </ProofFlow>
                 )}
                 {twoFactorEnabled && (
                     <SettingsRow
@@ -381,45 +399,26 @@ export function AccountSection() {
                 )}
 
                 {twoFactorEnabled && showNewCodesFlow && (
-                    <div className="py-4 space-y-3 border-t border-b border-white/5">
-                        <p className="text-xs tabular-nums text-warning">
-                            Enter your password and a current code, or a recovery code, to make new recovery codes.
-                        </p>
-                        <SettingsInput
-                            type="password"
-                            value={newCodesPassword}
-                            onChange={setNewCodesPassword}
-                            placeholder="Password"
-                        />
-                        <SettingsInput
-                            type="text"
-                            value={newCodesToken}
-                            onChange={(v) => setNewCodesToken(recoveryCodeInput(v))}
-                            placeholder="6-digit code or recovery code"
-                        />
-                        <div className="inline-flex items-center gap-3">
-                            <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={handleNewCodes}
-                                disabled={regeneratingCodes || !newCodesPassword || !isFactor(newCodesToken)}
-                            >
-                                {regeneratingCodes ? "Making..." : "Make new codes"}
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => { setShowNewCodesFlow(false); setNewCodesPassword(""); setNewCodesToken(""); }}
-                            >
-                                Cancel
-                            </Button>
-                            <InlineStatus
-                                status={newCodesStatus}
-                                message={newCodesMessage}
-                                onClear={() => setNewCodesStatus("idle")}
-                            />
-                        </div>
-                    </div>
+                    <ProofFlow
+                        prompt="enter your password and a current code, or a recovery code, to make new recovery codes."
+                        password={newCodesPassword}
+                        onPassword={setNewCodesPassword}
+                        token={newCodesToken}
+                        onToken={setNewCodesToken}
+                        onCancel={() => { setShowNewCodesFlow(false); setNewCodesPassword(""); setNewCodesToken(""); }}
+                        status={newCodesStatus}
+                        message={newCodesMessage}
+                        onClearStatus={() => setNewCodesStatus("idle")}
+                    >
+                        <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={handleNewCodes}
+                            disabled={regeneratingCodes || !newCodesPassword || !isFactor(newCodesToken)}
+                        >
+                            {regeneratingCodes ? "making..." : "make new codes"}
+                        </Button>
+                    </ProofFlow>
                 )}
 
                 <SettingsRow
@@ -439,16 +438,16 @@ export function AccountSection() {
                 isOpen={confirmingDelete}
                 onClose={() => setConfirmingDelete(false)}
                 onConfirm={() => void handleDeleteAccount()}
-                title="Delete your account?"
-                message="Your account, playlists, plays, likes and settings are deleted. This can't be undone."
-                confirmText="Delete account"
-                cancelText="Keep it"
+                title="delete your account?"
+                message="your account, playlists, plays, likes and settings are deleted. this can't be undone."
+                confirmText="delete account"
+                cancelText="keep it"
                 variant="danger"
                 busy={deleting}
                 closeOnConfirm={false}
             />
 
-            <Modal isOpen={showRecoveryCodes} onClose={closeRecoveryCodes} title="Recovery Codes">
+            <Modal isOpen={showRecoveryCodes} onClose={closeRecoveryCodes} title="recovery codes">
                 <div className="space-y-4">
                     <div className="bg-danger/10 border border-danger/30 rounded-lg p-3">
                         <p className="text-xs text-danger-light">

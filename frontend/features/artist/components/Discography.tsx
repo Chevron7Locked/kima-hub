@@ -5,7 +5,7 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import { Disc3, Play } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Album } from "../types";
-import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SectionHeader, SectionHeaderSelect } from "@/components/ui/SectionHeader";
 import { plural } from "@/lib/format";
 
 interface DiscographyProps {
@@ -31,16 +31,16 @@ export function Discography({
                 type="album"
                 title="Discography"
                 action={
-                    <select
+                    <SectionHeaderSelect
                         value={sortBy}
                         onChange={(e) =>
                             onSortChange(e.target.value as "year" | "dateAdded")
                         }
-                        className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-full text-white text-xs focus:outline-none focus:border-white/20 [&>option]:bg-[var(--bg-hover)] [&>option]:text-white"
+                        aria-label="sort the discography"
                     >
                         <option value="year">year (newest)</option>
                         <option value="dateAdded">date added (recent)</option>
-                    </select>
+                    </SectionHeaderSelect>
                 }
             />
             <div

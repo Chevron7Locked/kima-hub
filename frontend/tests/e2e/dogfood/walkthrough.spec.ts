@@ -3,11 +3,11 @@
  * state builds up as in real use. It checks the user's own music is on screen
  * and audio position moves, and a bare instance fails instead of skipping.
  */
-import { test, expect, devices, Browser, Page, BrowserContext, Locator } from "@playwright/test";
+import { test, expect, devices, Browser, Page, BrowserContext } from "@playwright/test";
 import { DogfoodSession, navigateByClick, openAlbumById, playableRows } from "./session";
 import { outsideFailure, pickUnfollowedShow } from "./podcastReplies";
 import { readLibraryFacts, assertReady, coverageGaps, LibraryFacts } from "./preflight";
-import { PLAYER, escapeRegExp, pausesSeen, readPlayer, settle, softwareWebGL, watchPauses } from "../fixtures/shared";
+import { PLAYER, escapeRegExp, pausesSeen, readPlayer, settle, softwareWebGL, songRowTitles, pagePlay, playerPause, watchPauses } from "../fixtures/shared";
 import { destructiveVerdict, ownedPlaylistNames, requireBaseUrl } from "../fixtures/target";
 import { withApiKey } from "./apiKey";
 import { STORAGE_KEYS } from "../../../lib/storage-keys";
@@ -23,7 +23,10 @@ async function openQueuePanel(page: Page): Promise<void> {
     await page.locator("[data-queue-now], [data-queue-row]").first().waitFor({ timeout: 10_000 });
 }
 
-/** Follows the show; returns its id and title, or why a service outside Kima blocked it (a failure of Kima's own throws). */
+/**
+ * Follows the show; returns its id and title, or why a service outside Kima blocked it (a failure of Kima's own
+ * throws).
+ */
 async function subscribeToShow(
     page: Page,
     token: string,
@@ -65,18 +68,6 @@ const password = process.env.KIMA_TEST_PASSWORD || "";
 
 const RUN_TAG = `dogfood-${Date.now()}`;
 
-/** The track title of every playlist row, in DOM order. */
-function rowTitles(rows: Locator): Promise<string[]> {
-    return rows.evaluateAll((els) =>
-        els.map(
-            (el) =>
-                el.querySelector("p.text-sm.font-bold")?.textContent?.trim() ??
-                el.querySelector("p")?.textContent?.trim() ??
-                "",
-        ),
-    );
-}
-
 // A walkthrough is a long single thread of interactions: journey 4 has no meaning if
 // journey 2 never got audio playing. Serial mode stops the run at the first real failure
 // instead of reporting eight confusing consequences of one cause.
@@ -95,7 +86,10 @@ test.describe("Dogfood walkthrough", () => {
     const createdPlaylistIds: string[] = [];
     let picker: LibraryPicker | null = null;
 
-    /** The server's choice of a library album with at least `min` playable songs; recorded as not covered when there is none. */
+    /**
+     * The server's choice of a library album with at least `min` playable songs; recorded as not covered when there is
+     * none.
+     */
     const pickAlbum = async (min: number, what: string): Promise<PickedAlbum | null> => {
         picker ??= new LibraryPicker(page.request, token);
         const album = await picker.albumWithTracks(min);
@@ -245,7 +239,7 @@ test.describe("Dogfood walkthrough", () => {
         });
 
         await session.step("press play", async () => {
-            await page.getByLabel("Play all").click();
+            await pagePlay(page).click();
             await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
             const src = (await readPlayer(page)).src;
             expect(src, "no audio source was set").toBeTruthy();
@@ -348,7 +342,7 @@ test.describe("Dogfood walkthrough", () => {
             await settle(page, 1500);
             await openAlbumById(page, album3a.id);
 
-            await page.getByLabel("Play all").click();
+            await pagePlay(page).click();
             await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
 
             for (const n of [1, 2]) {
@@ -479,7 +473,7 @@ test.describe("Dogfood walkthrough", () => {
             await page.goto("/collection?tab=albums");
             await settle(page, 1500);
             await openAlbumById(page, album3b.id);
-            await page.getByLabel("Play all").click();
+            await pagePlay(page).click();
             await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
             return { playing: true };
         });
@@ -804,7 +798,7 @@ test.describe("Dogfood walkthrough", () => {
             await page.goto(`/playlist/${playlistId}`);
             await settle(page, 1500);
             await page.getByTitle("Delete Playlist").click();
-            const confirm = page.getByRole("button", { name: "Delete", exact: true });
+            const confirm = page.getByRole("button", { name: "delete", exact: true });
             await expect(confirm).toBeVisible({ timeout: 8_000 });
             await confirm.click();
             await page.waitForURL(/\/playlists/, { timeout: 15_000 });
@@ -870,7 +864,7 @@ test.describe("Dogfood walkthrough", () => {
             await expect(rows.first()).toBeVisible({ timeout: 15_000 });
             const count = await rows.count();
             expect(count, "playlist has fewer than 3 tracks after adding").toBeGreaterThanOrEqual(3);
-            const titles = await rowTitles(rows);
+            const titles = await songRowTitles(rows);
             expect(titles.length, "no track titles found in DOM").toBeGreaterThanOrEqual(3);
             return { initialOrder: titles.join(" | "), trackCount: count };
         });
@@ -879,11 +873,11 @@ test.describe("Dogfood walkthrough", () => {
             // Pin the track we're moving by its title (not position)
             const rows = page.locator("[data-track-index]");
             const lastRow = rows.last();
-            movedTrackTitle = (await lastRow.locator("p.text-sm.font-bold, p").first().textContent()) ?? "";
+            movedTrackTitle = (await songRowTitles(lastRow))[0] ?? "";
             expect(movedTrackTitle, "found a last row with a title").toBeTruthy();
 
             const movedRow = rows.filter({ hasText: movedTrackTitle }).first();
-            const moveUp = movedRow.getByLabel("Move up", { exact: true });
+            const moveUp = movedRow.getByLabel("move up", { exact: true });
 
             // Hover the row to reveal the buttons, then click up
             await movedRow.hover();
@@ -901,11 +895,11 @@ test.describe("Dogfood walkthrough", () => {
 
         await session.step("assert DOM order changed after moves", async () => {
             const rows = page.locator("[data-track-index]");
-            const newTitles = await rowTitles(rows);
+            const newTitles = await songRowTitles(rows);
             expect(newTitles.length, "track count changed after reorder").toBe(trackIds.length);
 
             const lastRow = rows.last();
-            const newLastTitle = await lastRow.locator("p.text-sm.font-bold, p").first().textContent() ?? "";
+            const newLastTitle = (await songRowTitles(lastRow))[0] ?? "";
             // Two up-moves put the moved track third from the end; the check only requires it off the last row.
             const movedTitleIdx = newTitles.indexOf(movedTrackTitle);
             expect(
@@ -920,7 +914,7 @@ test.describe("Dogfood walkthrough", () => {
             const rows = page.locator("[data-track-index]");
             await expect(rows.first()).toBeVisible({ timeout: 15_000 });
 
-            const persistedTitles = await rowTitles(rows);
+            const persistedTitles = await songRowTitles(rows);
             expect(persistedTitles.length, "track count changed after reload").toBe(trackIds.length);
             return { persistedOrder: persistedTitles.join(" | ") };
         });
@@ -935,7 +929,7 @@ test.describe("Dogfood walkthrough", () => {
             expect(items.length, "playlist has no items from API").toBeGreaterThanOrEqual(3);
 
             const rows = page.locator("[data-track-index]");
-            const domTitles = await rowTitles(rows);
+            const domTitles = await songRowTitles(rows);
 
             const apiTitles = items.map((item: { track: { title: string } }) => item.track.title);
 
@@ -1195,7 +1189,7 @@ test.describe("Dogfood walkthrough", () => {
             // An episode plays from the play button on its artwork.
             await session.step("play an episode and hear it advance", async () => {
                 await page.locator("[data-episode-row]").first().getByLabel(/^play /i).click();
-                await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 30_000 });
+                await playerPause(page).waitFor({ timeout: 30_000 });
 
                 const read = () => readPlayer(page);
 
@@ -1253,7 +1247,7 @@ test.describe("Dogfood walkthrough", () => {
         } finally {
             // Leave the library as found, pass or fail. Playback stops before the
             // unsubscribe so position saves do not 404 into the next journey.
-            const pause = page.getByTitle("pause", { exact: true });
+            const pause = playerPause(page);
             if (await pause.isVisible({ timeout: 2000 }).catch(() => false)) {
                 await pause.click().catch(() => {});
             }
@@ -1508,7 +1502,7 @@ test.describe("Dogfood walkthrough", () => {
                 .getByTitle("play", { exact: true })
                 .or(page.locator("main").getByTitle("resume", { exact: true }));
             await play.first().click();
-            await page.getByLabel("Pause", { exact: true }).waitFor({ timeout: 30_000 });
+            await playerPause(page).waitFor({ timeout: 30_000 });
 
             const read = () => readPlayer(page);
 
@@ -1579,7 +1573,7 @@ test.describe("Dogfood walkthrough", () => {
         await session.step("build a song path between two tracks", async () => {
             const drift = page
                 .locator(
-                    '[aria-label*="Song Path"], [title*="Drift"], [title*="Song Path"]',
+                    '[aria-label^="song path:"], [title^="song path:"]',
                 )
                 .first();
             await expect(drift).toBeVisible({ timeout: 15_000 });
@@ -1664,7 +1658,7 @@ test.describe("Dogfood walkthrough", () => {
             await navigateByClick(page, "/vibe");
             await settle(page, 3000);
 
-            const blend = page.locator('[aria-label*="Blend"], [title*="Blend"], [title*="alchemy"]').first();
+            const blend = page.locator('[aria-label*="blend"], [title*="blend"]').first();
             if (await blend.isVisible({ timeout: 5_000 }).catch(() => false)) {
                 await blend.click();
                 const search = page.locator("#alchemy-search");
@@ -1811,7 +1805,8 @@ test.describe("Dogfood walkthrough", () => {
         });
 
         await session.step("the Soulseek tab, if this instance has the integration", async () => {
-            // The tab, not the rows' "download from soulseek" buttons; its name grows a result count once results arrive.
+            // The tab, not the rows' "download from soulseek" buttons; its name grows a result count once results
+            // arrive.
             const p2p = page.locator('[data-tv-section="search-filters"]').getByRole("button", { name: /^soulseek/i });
             if ((await p2p.count()) === 0) {
                 session.noteNotCovered("soulseek/P2P search: the tab is absent, so the integration is not configured");
@@ -1930,7 +1925,7 @@ test.describe("Dogfood walkthrough", () => {
         await session.step("create a user", async () => {
             // Two Username inputs and multiple password inputs exist on the
             // settings page. Use exact placeholders to target the create-user form.
-            await page.locator("main").getByPlaceholder("Username", { exact: true }).fill(userName);
+            await page.locator("main").getByPlaceholder("username", { exact: true }).fill(userName);
             await page.locator("main").getByPlaceholder("Password (6+ chars)").fill(password);
             const create = page.locator("main").getByRole("button", { name: /^create$/i });
             await expect(create).toBeEnabled({ timeout: 5_000 });
@@ -2082,7 +2077,7 @@ test.describe("Dogfood walkthrough", () => {
                 const album = await pickAlbum(1, "phone journey");
                 if (!album) return { playing: false };
                 await openAlbumById(phone, album.id, { tap: true });
-                await phone.getByLabel("Play all").tap();
+                await pagePlay(phone).tap();
                 await phone.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
                 return { playing: true };
             });
@@ -2155,7 +2150,7 @@ test.describe("Dogfood walkthrough", () => {
                 const album = await pickAlbum(1, "second device journey");
                 if (!album) return { playing: false };
                 await openAlbumById(page, album.id);
-                await page.getByLabel("Play all").click();
+                await pagePlay(page).click();
                 await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
                 return { playing: true };
             });
@@ -2394,7 +2389,7 @@ test.describe("Dogfood walkthrough", () => {
             await settle(page, 1500);
 
             // The top bar's sign-out button; the next step only means something if the app's own sign-out ran.
-            await page.getByRole("button", { name: "Logout", exact: true }).click({ timeout: 10_000 });
+            await page.getByRole("button", { name: "logout", exact: true }).click({ timeout: 10_000 });
             await settle(page, 1500);
             return { url: new URL(page.url()).pathname };
         });

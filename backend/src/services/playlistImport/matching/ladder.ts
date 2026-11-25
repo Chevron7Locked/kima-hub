@@ -9,13 +9,13 @@ import { stripTrackSuffix, normalizeTrackTitle } from "../../../utils/normalizat
 import { matchTrackToLibrary, toMatchCandidates, type MatchCandidate, type MatchResult } from "../../trackMatching";
 import { ShownArtists, candidatesByArtistFirstWord, firstArtistWord, tracksOfArtistsStartingWith, tracksTitledLike, MIN_TITLE_ONLY_LENGTH } from "./pools";
 
-export interface Listing {
+interface Listing {
   title: string;
   artist: string;
 }
 
 /** A verdict, and which rung gave it. */
-export interface EntryMatch extends MatchResult {
+interface EntryMatch extends MatchResult {
   via: "artist" | "title";
 }
 
@@ -63,12 +63,10 @@ export async function matchEntry(listing: Listing, pool: ArtistPool): Promise<En
   return byTitle(listing, await titledLike([listing]));
 }
 
-/**
- * Every listing, in order, with its verdict (null for none). The artists' songs are read once. The title-only read is
- * where the two callers differ, because its candidate cap applies per read: "together" reads the leftovers' titles in
- * one search that shares the cap (an import building its playlist), "each" reads once per leftover so that no listing's
- * candidates are crowded out by another's (refreshing the entries a playlist is still waiting for).
- */
+// Every listing, in order, with its verdict (null for none). The artists' songs are read once. The title-only read is
+// where the two callers differ, because its candidate cap applies per read: "together" reads the leftovers' titles in
+// one search that shares the cap (an import building its playlist), "each" reads once per leftover so no listing's
+// candidates are crowded out by another's (refreshing waiting entries).
 export async function matchEntries(listings: Listing[], { titleReads }: { titleReads: "together" | "each" }): Promise<Array<EntryMatch | null>> {
   const pool = await loadArtistPool(listings);
 

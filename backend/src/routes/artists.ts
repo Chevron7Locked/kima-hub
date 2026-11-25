@@ -53,7 +53,6 @@ router.get("/discover/:nameOrMbid", async (req, res) => {
     try {
         const { nameOrMbid } = req.params;
 
-        // Check Redis cache first for discovery content
         const cacheKey = `discovery:artist:${nameOrMbid}`;
         try {
             const cached = await redisClient.get(cacheKey);
@@ -399,7 +398,6 @@ router.get("/album/:mbid", async (req, res) => {
             return res.status(404).json({ error: "Album not found" });
         }
 
-        // Check Redis cache first for discovery content
         const cacheKey = `discovery:album:${mbid}`;
         try {
             const cached = await redisClient.get(cacheKey);
@@ -473,7 +471,6 @@ router.get("/album/:mbid", async (req, res) => {
                 .json({ error: "MusicBrainz is not answering" });
         }
 
-        // Get the artist name and MBID from either release-group or release
         const artistCredit =
             releaseGroup?.["artist-credit"] || release?.["artist-credit"];
         const artistName = artistCredit?.[0]?.name || "Unknown Artist";

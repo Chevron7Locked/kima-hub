@@ -194,7 +194,6 @@ describe("an album's song list", () => {
                         album={{ id: "al", title: "Album", artist: { name: "x" } } as never}
                         source="library"
                         currentTrackId={audio.currentTrack?.id}
-                        colors={null}
                         onPlayTrack={onPlayTrack}
                         onAddToQueue={() => {}}
                         onAddToPlaylist={() => {}}
@@ -274,23 +273,32 @@ describe("the Discover playlist's song list", () => {
 describe("the search page's library songs", () => {
     const song = (id: string) => ({ id, title: id, duration: 100, album: { id: "al", title: "Album", coverUrl: null, artist: { id: "ar", name: "Artist" } } });
     const mount = () => act(() => dom.root.render(<LibraryTracksList tracks={[song("a"), song("b")] as never} />));
-    const first = (place: number) => dom.host.querySelectorAll<HTMLButtonElement>(".group > button")[place];
+
+    it("lets the TV remote reach every row: each is a focusable card inside a TV section", () => {
+        mount();
+        const cards = [...dom.host.querySelectorAll<HTMLElement>("[data-tv-section] [data-tv-card]")];
+
+        expect(cards.length).toBeGreaterThan(1);
+        expect(cards.length).toBe(rows().length);
+        for (const card of cards) card.focus();
+        expect(document.activeElement).toBe(cards[cards.length - 1]);
+    });
 
     it("pauses the current song while it sounds, resumes it when paused, and starts the list from another row", async () => {
         audio.currentTrack = { id: "b" };
         audio.isPlaying = true;
         mount();
-        await act(async () => first(1).click());
+        await act(async () => button(1).click());
         expect(audio.pause).toHaveBeenCalledTimes(1);
         expect(audio.playTracks).not.toHaveBeenCalled();
 
         audio.isPlaying = false;
         mount();
-        await act(async () => first(1).click());
+        await act(async () => button(1).click());
         expect(audio.resumeWithGesture).toHaveBeenCalledTimes(1);
         expect(audio.playTracks).not.toHaveBeenCalled();
 
-        await act(async () => first(0).click());
+        await act(async () => button(0).click());
         expect(audio.playTracks).toHaveBeenCalledTimes(1);
     });
 });

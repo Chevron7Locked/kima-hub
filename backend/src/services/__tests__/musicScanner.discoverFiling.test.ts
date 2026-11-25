@@ -16,12 +16,10 @@ import { MusicScannerService } from "../musicScanner";
 
 jest.setTimeout(60_000);
 
-/**
- * Which album a scan files as Discover: only one a Discover download asked for exactly (by release-group id, or exactly
- * its artist and title) or a current Discover suggestion, unless the listener liked it or asked for it themselves. A title shared with another
- * artist's Discover album, or an artist Discover once suggested, is the listener's own album. Real test database and
- * scanner; the audio is a stand-in file whose tags the parser reports.
- */
+// Which album a scan files as Discover: only one a Discover download asked for exactly (by release-group id, or exactly
+// its artist and title) or a current Discover suggestion, unless the listener liked it or asked for it themselves. A
+// title shared with another artist's Discover album, or an artist Discover once suggested, is the listener's own album.
+// Real test database and scanner; the audio is a stand-in file whose tags the parser reports.
 const P = "scanfile";
 const USER = `${P}_user`;
 const RG = {

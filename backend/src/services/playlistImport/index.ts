@@ -9,4 +9,3 @@
 export { playlistImportService, mergeEditionTracks } from "./placing";
 export { getImportJob, announceImportCounts, failImportJob, recordAlbumProgress } from "./jobState";
 export { parseM3U, decodeM3U, M3UNothingMatched, M3UContainsNullBytes, M3UTooManyEntries, type M3UEntry } from "./reading";
-export type { ImportJob, ImportPreview } from "./types";

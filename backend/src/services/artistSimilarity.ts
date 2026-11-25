@@ -19,11 +19,7 @@ import { loadMatchingState } from "./matching/state";
 
 export type { SimilarArtist };
 
-/**
- * SimilarArtist plus the in-library flag. Identical to SimilarArtist apart
- * from the optional `inLibrary` field, so every existing consumer that
- * types against SimilarArtist keeps compiling.
- */
+/** SimilarArtist plus the optional `inLibrary` flag. */
 export interface SimilarArtistWithLibrary extends SimilarArtist {
     /** True when the artist has rows in this library (MBID-then-name lookup). */
     inLibrary?: boolean;
@@ -33,16 +29,14 @@ export interface SimilarArtistWithLibrary extends SimilarArtist {
 const CACHE_TTL = 604800;
 
 /**
- * Maximum ± adjustment the library re-rank may apply to any match score.
- * Small on purpose: it leans results toward artists we actually own without
- * letting local audio analysis override global taste data.
+ * Maximum ± adjustment the library re-rank may apply to any match score. Small on purpose: it leans results toward
+ * artists we own without letting local audio analysis override global taste data.
  */
 const RERANK_MAX_DELTA = 0.1;
 
 /**
- * Similar artists for an MBID ("" when unknown). ListenBrainz and Deezer run
- * concurrently and ListenBrainz wins when it fills the request; both empty
- * means an empty answer. Never throws: for callers that show what there is.
+ * Similar artists for an MBID ("" when unknown). ListenBrainz and Deezer run concurrently and ListenBrainz wins when it
+ * fills the request; both empty means an empty answer. Never throws: for callers that show what there is.
  */
 export async function getSimilarArtists(
     artistMbid: string,
@@ -121,9 +115,8 @@ export async function findSimilarArtists(
 }
 
 /**
- * Mark `inLibrary` (by MBID, then name) and nudge owned artists' scores by how
- * close they are to the seed on the matching formula, at most RERANK_MAX_DELTA,
- * then re-sort. On a DB failure the input passes through with inLibrary false.
+ * Mark `inLibrary` (by MBID, then name) and nudge owned artists' scores by how close they are to the seed on the
+ * matching formula, at most RERANK_MAX_DELTA, then re-sort. On a DB failure the input passes through.
  */
 async function rerankWithLibrary(
     results: SimilarArtist[],
@@ -241,10 +234,8 @@ async function store(key: string, value: SimilarArtist[]): Promise<void> {
 }
 
 /**
- * Dedupe by normalized name — the merge key across sources. Deezer results
- * carry no MBID and LB results may carry MBIDs the other source doesn't
- * know about, so name is the only key that collapses "same artist, two
- * sources" into one entry. First occurrence wins (LB before Deezer).
+ * Dedupe by normalized name, the merge key across sources: Deezer results carry no MBID and LB results may carry MBIDs
+ * the other source does not know. First occurrence wins (LB before Deezer).
  */
 function dedupeByName(list: SimilarArtist[]): SimilarArtist[] {
     const seen = new Set<string>();

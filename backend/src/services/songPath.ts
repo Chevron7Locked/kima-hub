@@ -46,9 +46,8 @@ function nearest<T extends { id: string; artistId: string }>(
 }
 
 /**
- * A path between two playable songs (404 for an endpoint that is not one) on the matching formula: waypoints spaced evenly along
- * the arc from one to the other (more for distant pairs), each filled by one of the
- * closest unvisited tracks, with an artist diversity rule.
+ * A path between two playable songs (404 for an endpoint that is not one) on the matching formula: waypoints spaced
+ * evenly along the arc (more for distant pairs), each a close unvisited track, with an artist diversity rule.
  */
 export async function generateSongPath(
     startTrackId: string,

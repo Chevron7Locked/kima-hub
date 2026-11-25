@@ -6,7 +6,7 @@
 import { test, expect, Browser, Page, BrowserContext } from "@playwright/test";
 import { DogfoodSession } from "./session";
 import { PLAYER, settle } from "../fixtures/shared";
-import { dismissWhatsNew, getAuthToken, loginAsTestUser } from "../fixtures/test-helpers";
+import { clearSavedQueue, dismissWhatsNew, getAuthToken, loginAsTestUser } from "../fixtures/test-helpers";
 import { requireBaseUrl, destructiveVerdict, ownedPlaylistNames } from "../fixtures/target";
 import { stackSql } from "../fixtures/stackDb";
 
@@ -30,19 +30,15 @@ async function scanPlayHistory(page: Page): Promise<void> {
     await expect(page.getByText(/total plays/i).first()).toBeVisible({ timeout: 30_000 });
 }
 
-/** A queue of `length` songs for a save: the library's own songs, repeated, since a save keeps only songs Kima holds. */
+/**
+ * A queue of `length` songs for a save: the library's own songs, repeated, since a save keeps only songs Kima holds.
+ */
 async function libraryQueue(page: Page, token: string, length: number): Promise<Array<{ id: string; title: string; duration: number }>> {
     const res = await page.request.get("/api/library/tracks?limit=50", { headers: { Authorization: `Bearer ${token}` } });
     expect(res.ok(), `track list returned ${res.status()}`).toBeTruthy();
     const songs: Array<{ id: string; title: string; duration: number }> = (await res.json()).tracks;
     expect(songs.length, "the library needs songs to queue").toBeGreaterThan(0);
     return Array.from({ length }, (_, i) => songs[i % songs.length]).map(({ id, title, duration }) => ({ id, title, duration }));
-}
-
-/** Clears the saved queue a probe wrote, so the next page does not restore thousands of songs. */
-async function clearSavedQueue(page: Page, token: string): Promise<void> {
-    const res = await page.request.delete("/api/playback-state", { headers: { Authorization: `Bearer ${token}` } });
-    expect(res.ok(), `clearing the saved queue returned ${res.status()}`).toBeTruthy();
 }
 
 test.describe("Dogfood: stats, filters, audit, queue", () => {
@@ -570,10 +566,10 @@ test.describe("Dogfood: stats, filters, audit, queue", () => {
         };
 
         await session.step("plant back-dated plays from before the listen rule on three tracks, five seconds apart", async () => {
-            // Today's plays have all passed the listen rule and are stored as heard, so no request can make a skip. The audit
-            // exists for older history (rows not marked heard), so plant it in the stack's database: five seconds of a track is a
-            // provable skip, and three rows on the first make one duplicate to merge. Dates sit long before any real play; a
-            // repeat run first clears what an earlier run left.
+            // Today's plays have all passed the listen rule and are stored as heard, so no request can make a skip. The
+            // audit exists for older history (rows not marked heard), so plant it in the stack's database: five seconds
+            // of a track is a provable skip, and three rows on the first make one duplicate to merge. Dates sit long
+            // before any real play; a repeat run first clears what an earlier run left.
             if (stackSql("SELECT 1") === null) {
                 session.noteNotCovered("stats 7b (merge, ignore, restore, remove play history) did not run: KIMA_CONTAINER does not name the stack's container, so no old-style history could be planted");
                 test.skip(true, "no container to plant play history in");

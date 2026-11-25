@@ -82,9 +82,8 @@ const or = <T,>(value: T | undefined, fallback: T) => (value === undefined ? fal
 const cleanup = () => removeMoodRows(P, { matchingState: true });
 
 /**
- * Writes `songs` as the whole library, with stored mood statistics of mean 0 and SD 1 for every mood and reading
- * unless `stats` says otherwise. Unless a song says otherwise: arousal, instrumental and acoustic 0.5 (a logit of 0),
- * 120 BPM on a steady beat, major.
+ * Writes `songs` as the whole library, with stored mood statistics of mean 0 and SD 1 unless `stats` says otherwise.
+ * A song's arousal, instrumental and acoustic default to 0.5 (logit 0), its tempo to 120 BPM on a steady beat, major.
  */
 async function library(songs: Song[], stats: Stats = {}) {
     await cleanup();
@@ -244,10 +243,9 @@ describe("the line", () => {
 
 describe("the Wildcard station", () => {
     // The tags come from the tag writer, on stored statistics of mean 0 and SD 1, so a mood's z is its score; sad has
-    // no spread, so it tags no one. Focus and driving are tagged by their definitions (moodDefinitions.json) instead
-    // of their head scores: focusRecipe is very instrumental, so it is tagged focus; focusHead has the highest focus
-    // head score but almost no instrumental, so it is not tagged focus, and being the least instrumental song it reads as
-    // driving.
+    // no spread and tags no one. Focus and driving are tagged by their definitions (moodDefinitions.json), not head
+    // scores: focusRecipe is very instrumental, so it is tagged focus; focusHead has the top focus head score but
+    // almost no instrumental, so it is not tagged focus, and as the least instrumental song it reads as driving.
     const SONGS: Song[] = [
         { name: "plain" },
         { name: "under", moods: { calm: 1.24 } },
@@ -278,8 +276,9 @@ describe("the Wildcard station", () => {
             .map((t) => [t.id, t.moodTags]));
         expect(tags.get(id("focusRecipe"))).toEqual(["focus"]);
         expect(tags.get(id("focusHead"))).toEqual(["driving"]);
-        // on (calm exactly 1.25), over (party 3), focusRecipe (focus by its definition) and focusHead (driving) are tagged; the unscored,
-        // out-of-date, missing, corrupt and unfinished songs are not the songs the statistics cover.
+        // on (calm exactly 1.25), over (party 3), focusRecipe (focus by its definition) and focusHead (driving) are
+        // tagged; the unscored, out-of-date, missing, corrupt and unfinished songs are not the songs the statistics
+        // cover.
         expect(await wildcard()).toEqual(new Set(UNTAGGED));
     });
 
@@ -751,10 +750,10 @@ describe("the mix draw", () => {
 });
 
 describe("the ranking does not depend on the order the rows come back in", () => {
-    // A sum of floats changes in its last digits with the order it is added in, and the order rows come back in changes with
-    // the plan (an analyze between two runs, a different join). The same library must score the same under every plan.
-    // The songs are written out of id order, so a plan that reads them in the order they were stored differs from one that
-    // reads them by id.
+    // A sum of floats changes in its last digits with the order it is added in, and the order rows come back in changes
+    // with the plan (an analyze between two runs, a different join). The same library must score the same under every
+    // plan. The songs are written out of id order, so a plan that reads them in the order they were stored differs from
+    // one that reads them by id.
     const SONGS: Song[] = Array.from({ length: 40 }, (_, k) => {
         const i = (k * 17) % 40;
         return { name: `s${String(i).padStart(2, "0")}`, moods: { calm: Math.sqrt(i + 1) * 1.37 - Math.PI } };
@@ -789,9 +788,10 @@ describe("the ranking does not depend on the order the rows come back in", () =>
 describe("familiarity: songs that sound like what the listener plays most", () => {
     const USER_ID = `${P}famuser`;
     const FAMILIAR = parseRecipes({ fam: { name: "Fam", components: { calm: 1 }, familiarity: 0.3 } }).get("fam")!;
-    // Ten background songs score 0, "near" and "far" 2.45 (z 1.19, just under the 1.25 line; near's boost of 0.5 as the second closest lifts it to 1.29) and "top" 5. The
-    // listener's seed is bg0. Its sound vector and near's are alike; every other song's is at right angles to them. The
-    // library holds 14 songs, so its closest tenth is 2 songs: the seed and near.
+    // Ten background songs score 0, "near" and "far" 2.45 (z 1.19, just under the 1.25 line; near's boost of 0.5 as the
+    // second closest lifts it to 1.29) and "top" 5. The listener's seed is bg0. Its sound vector and near's are alike;
+    // every other song's is at right angles to them. The library holds 14 songs, so its closest tenth is 2 songs: the
+    // seed and near.
     const LIB: Song[] = [
         ...background(10),
         { name: "near", moods: { calm: 2.45 } },
@@ -801,7 +801,10 @@ describe("familiarity: songs that sound like what the listener plays most", () =
     ];
     const SIMILAR = ["bg0", "near"];
 
-    /** `times` listens, five minutes apart (further than a song is long, so each is a listen of its own), the newest at `playedAt`. */
+    /**
+     * `times` listens, five minutes apart (further than a song is long, so each is a listen of its own), the newest at
+     * `playedAt`.
+     */
     const heard = (name: string, times: number, extra: { heard?: boolean; playedAt?: Date } = {}) =>
         prisma.play.createMany({
             data: Array.from({ length: times }, (_, k) => ({
@@ -1029,7 +1032,8 @@ describe("familiarity: the kept result, the scan shared between callers, ties an
                 fileModified: new Date(), fileSize: 1000,
             })),
         });
-        // tie000 was heard longest ago and tie200 most recently: by id the last one would be dropped, by recency the first.
+        // tie000 was heard longest ago and tie200 most recently: by id the last one would be dropped, by recency the
+        // first.
         const now = Date.now();
         await prisma.play.createMany({
             data: ids.map((tid, i) => ({ userId: USER_ID, trackId: tid, heard: true, playedAt: new Date(now - (extra - i) * 3_600_000) })),
@@ -1197,8 +1201,8 @@ describe("familiarity: a library where the listener has played a large share of 
 
 describe("Focus: Calm and Focus: Energy on a small library of one kind of music", () => {
     // Thirty songs of one sort (middling instrumental, arousal 0.30 to 0.59), and two instrumental songs that stand
-    // out: a quiet one (arousal 0.05, calm) and a loud one (arousal 0.97, energetic and groovy). The quiet one is in the
-    // lowest 75% of the library for energy and the loud one in the top 50%, so each belongs to one station only.
+    // out: a quiet one (arousal 0.05, calm) and a loud one (arousal 0.97, energetic and groovy). The quiet one is in
+    // the lowest 75% of the library for energy and the loud one in the top 50%, so each belongs to one station only.
     const SMALL: Song[] = [
         ...Array.from({ length: 30 }, (_, i) => ({
             name: `bg${i}`, artist: `a${i}`, arousal: 0.3 + i * 0.01, instrumentalness: 0.45 + i * 0.003,
@@ -1254,11 +1258,9 @@ describe("every shipped recipe on the synthetic library", () => {
         const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
         return { mean, sd: Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / xs.length) };
     };
-    /**
-     * Each defined mood's score for every library song, standardised over the songs that have one (mean 0, SD 1), as
-     * moodDefinitions.ts describes: the weights times the parts' z-scores (the stored statistics for a mood or reading,
-     * the library's own for the pace), over the sum of the weights' sizes; none for a song missing a reading a part uses.
-     */
+    // Each defined mood's score for every library song, standardised over the songs that have one (mean 0, SD 1), as
+    // moodDefinitions.ts describes: the weights times the parts' z-scores (stored statistics for a mood or reading, the
+    // library's own for the pace), over the sum of the weights' sizes; none for a song missing a reading a part uses.
     let definedZ: Map<string, Map<string, number | null>>;
     function defineMoods(): Map<string, Map<string, number | null>> {
         const paceOf = (row: Row) => {

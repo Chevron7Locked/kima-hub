@@ -1,9 +1,10 @@
 /**
  * A local web server that answers as an outside service did: it serves the real replies recorded by
- * `scripts/record-musicbrainz.ts` or `scripts/record-apple-podcasts.ts` (fixtures under `__tests__/fixtures/<folder>/`).
- * Point the service at it (MUSICBRAINZ_BASE_URL, ITUNES_BASE_URL) before the service is imported. A request with no
- * recorded reply gets a 599 naming it and the service, so a test never runs on an answer nobody recorded.
- * `onRequest` runs before a reply is sent, which lets a test do something while Kima is waiting on the service.
+ * `scripts/record-musicbrainz.ts` or `scripts/record-apple-podcasts.ts` (fixtures under
+ * `__tests__/fixtures/<folder>/`). Point the service at it (MUSICBRAINZ_BASE_URL, ITUNES_BASE_URL) before the service
+ * is imported. A request with no recorded reply gets a 599 naming it and the service, so a test never runs on an answer
+ * nobody recorded. `onRequest` runs before a reply is sent, which lets a test do something while Kima is waiting on the
+ * service.
  */
 import fs from "fs";
 import http from "http";

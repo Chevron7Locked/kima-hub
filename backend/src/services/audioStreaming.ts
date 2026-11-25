@@ -34,9 +34,8 @@ export interface StreamOptions {
     /** The client's cap: a source within it is served as it is, whatever the tier. */
     keepUnderKbps?: number;
     /**
-     * The bitrate the library scan stored for the file (`Track.bitrate`, kbps). When it is set the decision uses it and
-     * does not open the file; when it is not (a song the scan has not read since the column was added) the file's own
-     * header is read, as before. It does not make the request a Subsonic plan.
+     * The bitrate the library scan stored for the file (`Track.bitrate`, kbps). When set, the decision uses it and does
+     * not open the file; when not, the file's own header is read. It does not make the request a Subsonic plan.
      */
     storedKbps?: number | null;
 }
@@ -133,12 +132,10 @@ export class AudioStreamingService {
         return kbps;
     }
 
-    /**
-     * Whether a request is answered with the source file itself rather than an MP3: at "original", unless an MP3 was
-     * promised and the source is not one; otherwise when the source's own bitrate (the stored one when given, else
-     * the file's header) is within `keepUnderKbps` (the client's cap) or, without one, within the tier's. Subsonic's
-     * transcode decision asks this, so the stream keeps the decision's promise.
-     */
+    // Whether a request is answered with the source file itself rather than an MP3: at "original", unless an MP3 was
+    // promised and the source is not one; otherwise when the source's own bitrate (the stored one when given, else the
+    // file's header) is within `keepUnderKbps` (the client's cap) or, without one, within the tier's. Subsonic's
+    // transcode decision asks this, so the stream keeps the decision's promise.
     async servesOriginal(sourceAbsolutePath: string, quality: Quality, options: StreamOptions = {}): Promise<boolean> {
         const sourceIsMp3 = path.extname(sourceAbsolutePath).toLowerCase() === ".mp3";
         if (options.mp3Only && !sourceIsMp3) return false;
@@ -235,9 +232,8 @@ export class AudioStreamingService {
     }
 
     /**
-     * Get cached transcode if it exists and is fresh (mtime equality + size match).
-     * A sourceSize of 0 indicates a legacy row written before size tracking -- treated
-     * as a cache miss so it is revalidated once.
+     * Get a cached transcode if it exists and is fresh (mtime equality + size match). A sourceSize of 0 marks a row
+     * written without size tracking: treated as a cache miss, so it is revalidated once.
      */
     private async getCachedTranscode(
         trackId: string,
@@ -530,7 +526,8 @@ export class AudioStreamingService {
         mimeType: string,
         options: { cacheControl?: string } = {}
     ): Promise<void> {
-        // Callers may say how the audio is cached (a share's audio must not be kept); the default is the library player's.
+        // Callers may say how the audio is cached (a share's audio must not be kept); the default is the library
+        // player's.
         const cacheControl = options.cacheControl ?? "private, max-age=3600, must-revalidate";
         let handle: FileHandle | undefined;
         try {
@@ -686,18 +683,19 @@ export class AudioStreamingService {
     }
 }
 
-/** What a stream sets for the audio it is about to send (see `headers` in streamFileWithRangeSupport): none of it describes an error answer. */
+/**
+ * What a stream sets for the audio it is about to send (see `headers` in streamFileWithRangeSupport): none of it
+ * describes an error answer.
+ */
 const AUDIO_HEADERS = ["Content-Type", "Accept-Ranges", "Content-Length", "Content-Range", "ETag", "Last-Modified"];
 
 function dropAudioHeaders(res: Response): void {
     for (const name of AUDIO_HEADERS) res.removeHeader(name);
 }
 
-/**
- * A stream failed. Before any byte went out the listener gets a plain 500 without the audio's own headers (a Content-Length
- * for a body that never comes leaves a client waiting on it); once part of the file went out a pipe does not end its target
- * on error, so the connection is closed, which tells the player.
- */
+// A stream failed. Before any byte went out the listener gets a plain 500 without the audio's own headers (a
+// Content-Length for a body that never comes leaves a client waiting on it); once part of the file went out a pipe does
+// not end its target on error, so the connection is closed, which tells the player.
 function failStream(res: Response, err: unknown): void {
     if (res.headersSent) {
         res.destroy(err instanceof Error ? err : undefined);

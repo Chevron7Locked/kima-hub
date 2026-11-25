@@ -5,7 +5,7 @@
 # MusiCNN and its three heads ship as vendored ONNX (models/); the build gate below fails unless they answer within 1e-4
 # of the vendored reference answers on this image's ONNX Runtime.
 
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 
 ENV TZ=UTC \
     OMP_NUM_THREADS=1 \
@@ -14,7 +14,8 @@ ENV TZ=UTC \
     NUMEXPR_MAX_THREADS=1 \
     THREADS_PER_WORKER=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg procps \
+# Current Debian updates first, as the all-in-one image takes them.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ffmpeg procps \
         build-essential pkg-config curl ca-certificates \
         libfftw3-single3 libsamplerate0 libyaml-0-2 \
         libeigen3-dev libfftw3-dev libyaml-dev libsamplerate0-dev \
@@ -37,6 +38,9 @@ RUN pip3 install --no-cache-dir 'numpy==1.24.4' 'onnxruntime==1.30.0' pyyaml six
     && apt-get purge -y --auto-remove build-essential pkg-config curl ca-certificates \
         libeigen3-dev libfftw3-dev libyaml-dev libsamplerate0-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
+RUN pip3 install --no-cache-dir 'setuptools==80.10.2'
 
 # MusiCNN and its heads as vendored ONNX, checked on this image's own ONNX
 # Runtime against the vendored reference answers. The answers stay in the image:

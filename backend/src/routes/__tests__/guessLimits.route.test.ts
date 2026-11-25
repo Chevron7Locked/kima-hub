@@ -101,6 +101,16 @@ describe("web login", () => {
         await times(25, async () => expect((await login(username, PASSWORD)).status).toBe(200));
     });
 
+    it("does not count a try whose check failed with an error", async () => {
+        const { username } = await user();
+        jest.spyOn(bcrypt, "compare").mockRejectedValue(new Error("hashing failed") as never);
+
+        await times(25, async () => expect((await login(username, "wrong")).status).toBe(500));
+
+        jest.restoreAllMocks();
+        expect((await login(username, "wrong")).status).toBe(401);
+    });
+
     it("counts wrong two-factor codes too", async () => {
         const secret = speakeasy.generateSecret({ length: 20 }).base32;
         const { username } = await user({ twoFactorEnabled: true, twoFactorSecret: encrypt(secret) });

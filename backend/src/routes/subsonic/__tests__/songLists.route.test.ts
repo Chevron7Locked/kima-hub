@@ -1,7 +1,7 @@
 /**
  * Every Subsonic song list (search, random, by genre, an artist's top songs, similar songs) describes a song the same
- * way: the content type and suffix a client streams by, the song, artist and album names as edited, and never a song whose
- * file is gone or unreadable. Search drops those before it pages, so a page is never short of what it could hold.
+ * way: the content type and suffix a client streams by, the song, artist and album names as edited, and never a song
+ * whose file is gone or unreadable. Search drops those before it pages, so a page is never short of what it could hold.
  * Real database, real router; only Subsonic auth is injected, as the parent router would.
  */
 
@@ -60,7 +60,8 @@ beforeAll(async () => {
     await prisma.track.create({ data: { title: `${MARK} corrupt`, ...song(3, { corrupt: true }) } });
 });
 
-// Deezer has nothing to say about the seeded artist: its top songs come in release order, and no request leaves the suite.
+// Deezer has nothing to say about the seeded artist: its top songs come in release order, and no request leaves the
+// suite.
 beforeEach(() => void jest.spyOn(deezerService, "getArtistTopTracks").mockResolvedValue([]));
 afterEach(() => jest.restoreAllMocks());
 

@@ -6,8 +6,7 @@ import { toMatchCandidates, type MatchCandidate } from "../../trackMatching";
 
 /**
  * Playable songs whose artist's name begins with one of `words` (the candidate pool both import paths match against).
- * `normalizedName` is stored already folded to lower case, and `words` are normalized the same way, so a plain
- * comparison is exact for every script.
+ * `normalizedName` is stored folded to lower case and `words` are normalized alike, so a plain comparison is exact.
  */
 export async function tracksOfArtistsStartingWith(words: string[], shownArtists: ShownArtists): Promise<Prisma.TrackWhereInput> {
   const shown = shownArtists.startingWith(words);
@@ -48,24 +47,21 @@ export function candidatesByArtistFirstWord(tracks: Parameters<typeof toMatchCan
   return byWord;
 }
 
-/**
- * The shortest word the primary artist's first-word sweep and the five-letter prefix sweep look up, the shortest word the
- * M3U fuzzy tier looks an artist up by (see `artistLookupWord`), and the shortest file name the M3U filename tier tries:
- * shorter ones are too common to mean anything. The credit sweep has no minimum, so a credit like "DJ Shadow" still
- * finds its artist; it matches whole words only, and it runs only when the three sweeps before it found nothing.
- */
+// The shortest word the primary artist's first-word sweep and the five-letter prefix sweep look up, the shortest the
+// M3U fuzzy tier looks an artist up by (`artistLookupWord`) and the shortest file name the M3U filename tier tries:
+// shorter ones are too common to mean anything. The credit sweep has no minimum, so "DJ Shadow" still finds its artist;
+// it matches whole words only and runs only when the three before it found nothing.
 export const MIN_WORD_LENGTH = 3;
 
-/** A normalized artist name without its leading "the" ("the beatles" is "beatles"); a name that is only "the" is kept. */
+/**
+ * A normalized artist name without its leading "the" ("the beatles" is "beatles"); a name that is only "the" is kept.
+ */
 export const withoutLeadingThe = (name: string): string => name.replace(/^the\s+/, "") || name;
 
-/**
- * The word the M3U fuzzy tier looks an artist up by: the longest word of the entry's primary artist (the first of
- * equals), with a leading "the" dropped, so "The Beatles" looks for "beatles" and not for every artist whose name has
- * "the". When every word is shorter than MIN_WORD_LENGTH the whole name is the key ("U2", "Bo Xx"), which finds the
- * artists holding those words together ("&" counts as the word "and" there, as it is stored). "" when the name has
- * nothing to look up.
- */
+// The word the M3U fuzzy tier looks an artist up by: the longest word of the entry's primary artist (the first of
+// equals), with a leading "the" dropped, so "The Beatles" looks for "beatles", not every artist with "the" in its name.
+// When every word is shorter than MIN_WORD_LENGTH the whole name is the key ("U2", "Bo Xx"; "&" counts as the word
+// "and", as stored). "" when the name has nothing to look up.
 export function artistLookupWord(artistName: string): string {
   const withoutThe = withoutLeadingThe(normalizeArtistName(parseCredit(artistName).primary || artistName));
   const words = withoutThe.split(" ").filter(Boolean);
@@ -77,19 +73,10 @@ export function artistLookupWord(artistName: string): string {
 /** Songs loaded per query when the artists a word finds have many: a query carries at most this many ids. */
 const SONG_CHUNK_MAX = 10_000;
 
-/**
- * Every playable song, in id order, of the artists whose `normalizedName` holds `word` as a whole word, anywhere in the
- * name, and of the artists `shownIds` names (those whose shown name holds it; ShownArtists.holding). This is the pool for
- * a source credit stored under a compound name ("artist a feat. b", "artist/other", "artist, other", "(artist)",
- * "x/artist"). A word ends at any character that is not a letter or a digit, and at the ends of the name. A whole word,
- * not a substring, so a common word ("the") finds the artists that have it and not every name with those letters
- * inside. `normalizedName` keeps punctuation, so the match is a regular expression built from the escaped word.
- * One query joins the match to the playable songs and returns their ids, so the number of artists never reaches a
- * query's bind-parameter limit (the shown ids travel as one array). The songs are then loaded in chunks of `chunkSize`
- * ids (SONG_CHUNK_MAX; a test passes a small one), in id order. "Letter" follows the database's character classes:
- * where they know only ASCII (a C locale, SQL_ASCII), every accented or non-Latin letter counts as a boundary, so such
- * names are offered more often, never less; the matcher narrows the pool afterwards.
- */
+// Every playable song, in id order, of the artists whose `normalizedName` holds `word` as a whole word, and of the
+// artists `shownIds` names (ShownArtists.holding): the pool for a credit stored under a compound name ("artist a feat.
+// b"). A word ends at any non-letter or digit and at the name's ends; one query returns ids, so no bind-parameter limit
+// is reached; songs load in chunks of `chunkSize`. In a C locale or SQL_ASCII accented letters count as boundaries.
 export async function songsOfArtistsHoldingWord<I extends Prisma.TrackInclude>(
   word: string,
   include: I,
@@ -113,19 +100,16 @@ export async function songsOfArtistsHoldingWord<I extends Prisma.TrackInclude>(
 }
 
 /**
- * Every playable song of the artists `artist` selects, in id order, so the matcher reads the whole pool and the same
- * song wins whatever order the rows were stored in. The title check, not a row cap, decides the match: a cap would
- * drop the right song of an artist with many songs.
+ * Every playable song of the artists `artist` selects, in id order, so the same song wins whatever order rows were
+ * stored in. The title check, not a row cap, decides the match: a cap would drop the right song of a large artist.
  */
 export const SONGS_OF_ARTISTS = (artist: Prisma.ArtistWhereInput) =>
   ({ where: { AND: [PLAYABLE_SONG, { album: { artist } }] }, orderBy: { id: "asc" } }) satisfies Prisma.TrackFindManyArgs;
 
-/**
- * The artists a person renamed (their `displayName`), each with its shown name normalized, read in one query. There is no
- * stored normalized form of a shown name, and the edited are few, so an import loads them once and every track it matches
- * asks this list. A song of an artist so named is offered to the matcher under the shown name too (trackMatching
- * `toMatchCandidates`), and these ids find the songs to offer.
- */
+// The artists a person renamed (`displayName`), each with its shown name normalized, read in one query: there is no
+// stored normalized form of a shown name and the edited are few, so an import loads them once. A song of an artist so
+// named is offered to the matcher under the shown name too (trackMatching `toMatchCandidates`), and these ids find the
+// songs to offer.
 export class ShownArtists {
   private constructor(private readonly shown: { id: string; name: string; displayName: string; identityKey: string }[]) {}
 
@@ -140,7 +124,10 @@ export class ShownArtists {
     );
   }
 
-  /** Ids of the artists whose shown name is the one `name` names, by the rule `artistNamed` selects the stored name with. */
+  /**
+   * Ids of the artists whose shown name is the one `name` names, by the rule `artistNamed` selects the stored name
+   * with.
+   */
   named(name: string): string[] {
     return this.shown.filter((a) => isArtistNamed({ name: a.displayName, identityKey: a.identityKey }, name)).map((a) => a.id);
   }
@@ -156,9 +143,8 @@ export class ShownArtists {
   }
 
   /**
-   * Ids of the artists whose shown name holds `word` (normalized) as a whole word, read like the stored-name match. The
-   * database's "letter" is its locale's; here it is any Unicode letter or digit, so under a C locale this offers fewer
-   * non-ASCII names than the stored-name match does.
+   * Ids of the artists whose shown name holds `word` (normalized) as a whole word, read like the stored-name match.
+   * Here a letter is any Unicode letter or digit, so under a C locale this offers fewer non-ASCII names.
    */
   holding(word: string): string[] {
     const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -190,11 +176,9 @@ export class Remembered<V> {
 /** The most title-only candidates one lookup reads. */
 const TITLE_CANDIDATES_MAX = 500;
 
-/**
- * Playable songs whose title, as in the file or as shown, holds one of `terms`, in any letter case. The database folds case for ASCII only, so a
- * term with a non-ASCII letter is matched with a case-blind pattern (foldedPattern), at most the candidate limit of ids,
- * counted among playable songs only so songs that cannot play never use up the places.
- */
+// Playable songs whose title, as in the file or as shown, holds one of `terms`, in any letter case. The database folds
+// case for ASCII only, so a term with a non-ASCII letter uses a case-blind pattern (foldedPattern). At most the
+// candidate limit of ids, counted among playable songs only so songs that cannot play never use up the places.
 export async function tracksTitledLike<I extends Prisma.TrackInclude>(terms: string[], include: I) {
   const asciiTerms = terms.filter((t) => !hasNonAscii(t));
   const otherTerms = terms.filter(hasNonAscii);

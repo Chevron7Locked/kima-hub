@@ -57,11 +57,8 @@ def _need(path: str) -> str:
 
 
 def _find_dir_with(root: str, filename: str) -> str:
-    """The directory under `root` that holds `filename` (skipping __MACOSX).
-
-    The OSF zips unpack with differing inner folder names (Set1/ vs set2/), so
-    the audio folder is located by content rather than by a hard-coded path.
-    """
+    """The directory under `root` that holds `filename` (skipping __MACOSX). The OSF zips unpack with differing inner
+    folder names (Set1/ vs set2/), so the audio folder is found by content."""
     _need(root)
     for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
         dirnames[:] = [d for d in dirnames if d != '__MACOSX']

@@ -1,5 +1,5 @@
 /**
- * Importing a playlist downloads in three places, and each is acquisition (#238): quick import picks every missing
+ * Importing a playlist downloads in three places, and each is acquisition: quick import picks every missing
  * album, a queued import downloads the albums chosen when it was queued, and building the playlist retries each
  * unmatched song through Soulseek. A member may do none of them while member downloads are off; the playlist is
  * still made. Real database and Redis; the playlist fetch, the matching part, Soulseek and Deezer's preview lookup
@@ -72,12 +72,15 @@ async function albumsQueuedImportDownloads(userId: string): Promise<string[]> {
     return (processImport.mock.calls[0] as unknown[])[1] as string[];
 }
 
-/** Runs an import with no albums chosen through the real playlist build, and waits for its retry of the unmatched song. */
+/**
+ * Runs an import with no albums chosen through the real playlist build, and waits for its retry of the unmatched song.
+ */
 async function importWithoutAlbums(userId: string): Promise<void> {
     jest.spyOn(deezerService, "getTrackPreview").mockResolvedValue(null);
     const retry = jest.spyOn(playlistImportService as never, "autoRetryPendingTracks");
     const now = new Date();
-    // The import is open in the database, as the worker finds it: a worker never starts one that was stopped or is gone.
+    // The import is open in the database, as the worker finds it: a worker never starts one that was stopped or is
+    // gone.
     const id = `zz-import-${userId}`;
     await prisma.spotifyImportJob.deleteMany({ where: { id } });
     await prisma.spotifyImportJob.create({

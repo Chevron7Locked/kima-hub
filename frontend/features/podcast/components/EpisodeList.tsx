@@ -7,14 +7,14 @@
  */
 
 import { useMemo, useState } from "react";
-import { Play, Pause, Check, ArrowUpDown, CheckCircle, ChevronDown, ChevronUp, Disc3 } from "lucide-react";
+import { Play, Pause, Check, ArrowDownWideNarrow, ArrowUpNarrowWide, CheckCircle, ChevronDown, ChevronUp, Disc3 } from "lucide-react";
 import DOMPurify from "dompurify";
 import { cn } from "@/lib/cn";
 import { tabListKeyDown } from "@/lib/tabListKeys";
 import { Episode } from "../types";
 import { formatDuration } from "@/lib/format";
 import { formatDate } from "../utils";
-import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SectionHeader, SectionHeaderAction } from "@/components/ui/SectionHeader";
 import { Button } from "@/components/ui/Button";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { coverArtUrl } from "@/lib/cover-art";
@@ -84,7 +84,7 @@ function EpisodeRow({
                     type="button"
                     onClick={() => onPlayPause(episode)}
                     aria-label={`${isCurrentEpisode && isPlaying ? "pause" : "play"} ${episode.title}`}
-                    className="relative w-14 h-14 shrink-0 rounded-lg overflow-hidden bg-[var(--color-type-podcast)]/20 border border-white/10 focus-visible:outline-2 focus-visible:outline-brand"
+                    className="art w-14 h-14 shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-brand"
                 >
                     {cover ? (
                         <CachedImage src={cover} alt="" sizes="56px" fill className="object-cover" />
@@ -239,13 +239,11 @@ export function EpisodeList({
                 title="episodes"
                 type="podcast"
                 action={
-                    <Button
-                        size="sm"
+                    <SectionHeaderAction
+                        icon={sortOrder === "newest" ? <ArrowDownWideNarrow className="size-[18px]" /> : <ArrowUpNarrowWide className="size-[18px]" />}
+                        label={sortOrder === "newest" ? "newest first, show oldest first" : "oldest first, show newest first"}
                         onClick={() => onSortOrderChange(sortOrder === "newest" ? "oldest" : "newest")}
-                    >
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                        {sortOrder === "newest" ? "Newest" : "Oldest"}
-                    </Button>
+                    />
                 }
             />
 

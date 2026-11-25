@@ -42,11 +42,9 @@ export function isTransactionConflict(err: unknown): boolean {
     return isDeadlock(err) || isSerializationFailure(err);
 }
 
-/**
- * The database had no time or no connection to give this transaction, so nothing was written and the same request
+/** The database had no time or no connection to give this transaction, so nothing was written and the same request
  * can be sent again: Prisma's transaction timeout or already-closed transaction (`P2028`), or a connection pool with
- * none free in time (`P2024`).
- */
+ * none free in time (`P2024`). */
 export function isDatabaseBusy(err: unknown): err is { code: "P2028" | "P2024" } {
     const code = (err as PrismaLikeError | null)?.code;
     return code === "P2028" || code === "P2024";
@@ -65,12 +63,10 @@ export interface LostRun {
     waitMs: number;
 }
 
-/**
- * Runs `fn` (a whole transaction, so a lost run left nothing behind), and runs it again when it lost to another
+/** Runs `fn` (a whole transaction, so a lost run left nothing behind), and runs it again when it lost to another
  * transaction, up to `runs` runs in all. Each retry waits a random 50 to 200 ms first, so two transactions that
  * lost to each other do not start again in step and collide again. A failure that is not a conflict is thrown at
- * once; a conflict on the last run is thrown as it came. `onLostRun` is for the caller's log.
- */
+ * once; a conflict on the last run is thrown as it came. `onLostRun` is for the caller's log. */
 export async function retryOnConflict<T>(
     fn: () => Promise<T>,
     options: { runs: number; onLostRun?: (lost: LostRun) => void },
@@ -87,12 +83,10 @@ export async function retryOnConflict<T>(
     }
 }
 
-/**
- * `retryOnConflict` as the modules that own a whole transaction use it: one more run when Postgres ended it for a
+/** `retryOnConflict` as the modules that own a whole transaction use it: one more run when Postgres ended it for a
  * conflict with another transaction (a deadlock, in practice), the log line naming what lost. The rolled-back run left
  * nothing behind. A second conflict, and any other failure, throw. A step that joins its caller's transaction does not
- * use this: the caller owns the retry.
- */
+ * use this: the caller owns the retry. */
 export async function retryOnDeadlock<T>(what: string, run: () => Promise<T>): Promise<T> {
     return retryOnConflict(run, {
         runs: 2,

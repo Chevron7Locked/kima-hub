@@ -3,19 +3,9 @@
 import { Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useIsTV } from "@/lib/tv-utils";
-import { LibraryFilter, SortOption } from "@/hooks/useQueries";
-import { Tab } from "../types";
-import { RefineBar, RefinePanel } from "./RefinePanel";
+import { RefineBar, RefinePanel, type RefineProps } from "./RefinePanel";
 
-interface LibraryToolbarProps {
-    activeTab: Tab;
-    filter: LibraryFilter;
-    sortBy: SortOption;
-    itemsPerPage: number;
-    onFilterChange: (filter: LibraryFilter) => void;
-    onSortChange: (sort: SortOption) => void;
-    onItemsPerPageChange: (items: number) => void;
-    onReset: () => void;
+interface LibraryToolbarProps extends RefineProps {
     onShuffleLibrary: () => void;
 }
 
@@ -52,9 +42,9 @@ export function LibraryToolbar({
                 variant="primary"
                 size="sm"
                 onClick={onShuffleLibrary}
-                aria-label="Shuffle entire library"
+                aria-label="shuffle entire library"
                 data-tv-card={tv || undefined}
-                className="ml-auto min-w-[44px] px-2.5"
+                className="ml-auto size-11 can-hover:size-10 min-h-0 rounded-full p-0"
             >
                 <Shuffle className="w-4 h-4" />
             </Button>

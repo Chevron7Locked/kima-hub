@@ -109,9 +109,9 @@ export function CorruptTracksSection() {
                 isOpen={showConfirm}
                 onClose={() => setShowConfirm(false)}
                 onConfirm={() => clearMutation.mutate()}
-                title="Clear the corrupt marks"
-                message={`This clears the corrupt mark on ${count} track${count !== 1 ? "s" : ""}. Nothing is deleted. The next library scan reads each file again and marks any that are still broken.`}
-                confirmText="Clear marks"
+                title="clear the corrupt marks"
+                message={`this clears the corrupt mark on ${count} track${count !== 1 ? "s" : ""}. nothing is deleted. the next library scan reads each file again and marks any that are still broken.`}
+                confirmText="clear marks"
                 variant="warning"
             />
         </SettingsSection>

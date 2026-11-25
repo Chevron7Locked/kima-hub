@@ -27,9 +27,8 @@ function markNotifiedFor(version: string) {
 }
 
 /**
- * Whether a newer server release is out, for the amber dot on the version
- * chip. The server checks GitHub once a day; this only reads that answer.
- * The tray ping fires once per release per browser.
+ * Whether a newer server release is out, for the amber dot on the version chip. The server checks GitHub once a day;
+ * this only reads that answer. The tray ping fires once per release per browser.
  */
 export function useUpdateStatus() {
     const query = useQuery({

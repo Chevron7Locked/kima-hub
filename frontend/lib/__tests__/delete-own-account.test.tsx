@@ -43,7 +43,7 @@ describe("deleting your own account", () => {
         await act(async () => button("Delete")!.click());
         expect(auth.calls).toBe(0);
         expect(document.querySelector('[role="dialog"]')?.textContent).toContain("can't be undone");
-        await act(async () => button("Delete account")!.click());
+        await act(async () => button("delete account")!.click());
         expect(auth.calls).toBe(1);
     });
 
@@ -51,7 +51,7 @@ describe("deleting your own account", () => {
         auth.refuse = "Cannot delete the only administrator account";
         act(() => dom.root.render(<AccountSection />));
         await act(async () => button("Delete")!.click());
-        await act(async () => button("Delete account")!.click());
+        await act(async () => button("delete account")!.click());
         expect(auth.calls).toBe(1);
         expect(dom.host.textContent).toContain("Cannot delete the only administrator account");
         expect(document.querySelector('[role="dialog"]')).toBeNull();

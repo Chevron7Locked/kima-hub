@@ -1,9 +1,7 @@
-/**
- * Local-dev DATABASE_URL/REDIS_URL fallbacks shared by test-env.cjs and
+/** Local-dev DATABASE_URL/REDIS_URL fallbacks shared by test-env.cjs and
  * test-global-setup.cjs. Credentials come from the gitignored backend/.env,
  * with the database swapped to this checkout's own test database; without a
- * .env they are the docker-compose.dev.yml servers. CI sets its own URLs.
- */
+ * .env they are the docker-compose.dev.yml servers. CI sets its own URLs. */
 const fs = require("fs");
 const path = require("path");
 

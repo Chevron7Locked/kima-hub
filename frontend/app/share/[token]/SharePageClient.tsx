@@ -3,8 +3,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, type CSSProperties } from "react";
 import { useParams } from "next/navigation";
 import {
-    Play,
-    Pause,
     SkipForward,
     SkipBack,
     Music,
@@ -12,11 +10,15 @@ import {
     VolumeX,
     Github,
 } from "lucide-react";
-import { formatTime, formatDuration } from "@/lib/format";
+import { formatTime, formatDuration, plural } from "@/lib/format";
 import { cascadeStyle } from "@/lib/motion";
 import { shareCoverPath, shareUncountedPath, shareResolvePath, shareStreamPath } from "@/lib/shareAddresses";
 import { CachedImage } from "@/components/ui/CachedImage";
+import { MediaCard } from "@/components/cards/MediaCard";
+import { heroTitle } from "@/components/ui/MediaHero";
+import { cn } from "@/lib/cn";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
+import { PlayPauseButton } from "@/components/player/PlayPauseButton";
 
 interface ShareTrack {
     id: string;
@@ -92,8 +94,7 @@ function getEntityTitle(shareData: ShareData): string {
 
 function getEntitySubtitle(shareData: ShareData): string {
     if (shareData.entityType === "playlist") {
-        const count = shareData.entity.items?.length || 0;
-        return `${count} track${count !== 1 ? "s" : ""}`;
+        return plural(shareData.entity.items?.length || 0, "track");
     }
     if (shareData.entityType === "album") {
         return shareData.entity.artist?.name || "Unknown Artist";
@@ -117,8 +118,8 @@ class ShareRefused extends Error {
 }
 
 /**
- * What the page says when the share does not open, from the status the server answered with: 404 unknown link, 410 a
- * link that has expired, 429 the per-address limit on opening shares, anything else, or no answer at all, a general failure.
+ * What the page says when the share does not open, from the status the server answered with: 404 unknown link, 410
+ * expired, 429 the per-address limit on opening shares, anything else or no answer a general failure.
  */
 function failureText(failure: ShareFailure): { title: string; hint: string } {
     const askForNew = "Ask whoever shared it for a new link.";
@@ -128,7 +129,10 @@ function failureText(failure: ShareFailure): { title: string; hint: string } {
     return { title: "Couldn't open this share", hint: "Try again in a moment." };
 }
 
-/** One page per share link: a new link starts from nothing, so nothing of the old share, its failure or its playback shows under it. */
+/**
+ * One page per share link: a new link starts from nothing, so nothing of the old share, its failure or its playback
+ * shows under it.
+ */
 export default function SharePageClient() {
     const params = useParams();
     const token = params.token as string;
@@ -308,7 +312,8 @@ function SharePage({ token }: { token: string }) {
                 if (res.ok) return say("Playback error occurred.");
                 sayFailure({ status: res.status });
             })
-            // No answer at all: the connection is the likely cause, and the share's own wording for it is about opening.
+            // No answer at all: the connection is the likely cause, and the share's own wording for it is about
+            // opening.
             .catch(() => say("Playback failed. Check your connection."));
     }, [token]);
 
@@ -346,6 +351,8 @@ function SharePage({ token }: { token: string }) {
         );
     }
 
+    const entityTitle = getEntityTitle(data);
+
     return (
         <div className="min-h-screen bg-[var(--bg-primary)] flex flex-col">
             <audio
@@ -364,31 +371,22 @@ function SharePage({ token }: { token: string }) {
             <div className="flex-1 flex flex-col items-center justify-center px-4 py-8 md:py-12">
                 <div className="w-full max-w-lg">
 
-                    <div className="animate-rise relative w-full aspect-square max-w-[280px] mx-auto mb-8 rounded-xl overflow-hidden bg-white/[0.03]" style={{ "--i": 0 } as CSSProperties}>
-                        {coverArtUrl ? (
-                            <CachedImage
-                                src={coverArtUrl}
-                                alt=""
-                                fill
-                                className="object-cover"
-                            />
-                        ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                                <Music className="w-16 h-16 text-white/[0.06]" />
-                            </div>
-                        )}
-                    </div>
+                    <h1 className={cn(heroTitle, "text-center mb-6")}>{entityTitle}</h1>
 
-                    <div className="animate-rise text-center mb-6" style={{ "--i": 1 } as CSSProperties}>
-                        <h1 className="text-xl font-bold text-white tracking-tight mb-1 line-clamp-2">
-                            {getEntityTitle(data)}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {getEntitySubtitle(data)}
-                            {tracks.length > 1 && totalDuration > 0 && (
-                                <span className="text-[var(--text-muted)]"> -- {formatDuration(totalDuration)}</span>
-                            )}
-                        </p>
+                    {/* A stranger's card is only to look at: no link, no action. */}
+                    <div className="w-full max-w-[280px] mx-auto mb-8">
+                        <MediaCard
+                            title={entityTitle}
+                            subtitle={
+                                tracks.length > 1 && totalDuration > 0
+                                    ? `${getEntitySubtitle(data)} -- ${formatDuration(totalDuration)}`
+                                    : getEntitySubtitle(data)
+                            }
+                            imageUrl={coverArtUrl}
+                            fallbackIcon={Music}
+                            type={data.entityType === "album" ? "album" : "track"}
+                            sizes="280px"
+                        />
                     </div>
 
                     {tracks.length > 0 && (
@@ -427,16 +425,11 @@ function SharePage({ token }: { token: string }) {
                                     </button>
                                 )}
 
-                                <button
-                                    onClick={togglePlay}
-                                    className="w-12 h-12 rounded-full bg-white flex items-center justify-center hover:scale-105 transition-transform"
-                                >
-                                    {isPlaying ? (
-                                        <Pause className="w-5 h-5 fill-current text-black" />
-                                    ) : (
-                                        <Play className="w-5 h-5 fill-current text-black ml-0.5" />
-                                    )}
-                                </button>
+                                <PlayPauseButton
+                                    isPlaying={isPlaying}
+                                    onPlay={togglePlay}
+                                    onPause={togglePlay}
+                                />
 
                                 {tracks.length > 1 && (
                                     <button
@@ -528,7 +521,7 @@ function SharePage({ token }: { token: string }) {
                                         </div>
 
                                         {trackCoverUrl && (
-                                            <div className="relative w-8 h-8 rounded bg-white/[0.03] flex-shrink-0 overflow-hidden">
+                                            <div className="art w-8 h-8 rounded-md flex-shrink-0">
                                                 <CachedImage
                                                     src={trackCoverUrl}
                                                     alt=""

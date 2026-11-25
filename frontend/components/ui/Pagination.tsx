@@ -53,7 +53,7 @@ export function Pagination({
                 type="button"
                 onClick={() => onPageChange(1)}
                 disabled={disabled || atFirst}
-                aria-label="First page"
+                aria-label="first page"
                 className={CONTROL}
             >
                 <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
@@ -62,7 +62,7 @@ export function Pagination({
                 type="button"
                 onClick={() => onPageChange(Math.max(1, currentPage - 1))}
                 disabled={disabled || atFirst}
-                aria-label="Previous page"
+                aria-label="previous page"
                 className={CONTROL}
             >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -82,7 +82,7 @@ export function Pagination({
                 type="button"
                 onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
                 disabled={disabled || atLast}
-                aria-label="Next page"
+                aria-label="next page"
                 className={CONTROL}
             >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -91,7 +91,7 @@ export function Pagination({
                 type="button"
                 onClick={() => onPageChange(totalPages)}
                 disabled={disabled || atLast}
-                aria-label="Last page"
+                aria-label="last page"
                 className={CONTROL}
             >
                 <ChevronsRight className="w-4 h-4" aria-hidden="true" />

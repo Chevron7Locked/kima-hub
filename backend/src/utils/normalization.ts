@@ -10,7 +10,9 @@ export function normalizeApostrophes(str: string): string {
 const EDITION_KEYWORD =
   "remaster(?:ed)?|deluxe|expanded|bonus|single|radio (?:edit|mix|version)|remix|acoustic|live|mono|stereo|version|edition|mix|demo|edit|explicit|clean";
 
-/** The words and groups that may follow the keyword and still be part of the note: "- Remastered 2011 Version (Mono)". */
+/**
+ * The words and groups that may follow the keyword and still be part of the note: "- Remastered 2011 Version (Mono)".
+ */
 const EDITION_TAIL = String.raw`(?:\s+(?:\d{4}|${EDITION_KEYWORD}|track|tracks|album|original|extended|anniversary|special|and)\b|\s*[(\[][^)\]]*[)\]])*`;
 
 const DASHES = String.raw`\s+[-–—]\s+`;
@@ -28,11 +30,8 @@ const EDITION_NOTE = new RegExp(
 );
 
 /**
- * `str` without a trailing edition note after a dash: "Song - 2011 Remaster", "Song – Radio Edit", "Song - Live at
- * Wembley" are "Song". The dash (hyphen, en or em dash) needs a space on each side, so "Jay-Z" and "Anti-Mix" are
- * whole, and the note is only a keyword followed by years and known note words, so "Song - Live and Let Die" and
- * "Song - Live Forever" keep their subtitle. One rule for every caller that cuts edition notes: titles, albums,
- * artist names and search strings.
+ * `str` without a trailing edition note after a dash: "Song - 2011 Remaster" is "Song". The dash needs a space each
+ * side ("Jay-Z" stays whole) and the note must be a known one, so "Song - Live Forever" keeps its subtitle.
  */
 export function stripEditionNote(str: string): string {
   let stripped = str;
@@ -75,11 +74,9 @@ export function normalizeTrackTitle(str: string): string {
   return nameWords(stripTrackSuffix(str));
 }
 
-/**
- * A title without its featured-artist credit: "Stan (feat. Dido)", "Stan [ft. Dido]", "Stan - feat. Dido" and
+/** A title without its featured-artist credit: "Stan (feat. Dido)", "Stan [ft. Dido]", "Stan - feat. Dido" and
  * "Stan feat. Dido" are "Stan". A title that is only a credit is kept whole. (The other callers' strippers also cut
- * "with", which is a word in real titles, so this one does not.)
- */
+ * "with", which is a word in real titles, so this one does not.) */
 function stripFeaturedCredit(str: string): string {
   const stripped = str
     .replace(/\s*[([]\s*(?:feat|ft|featuring)\b\.?[^)\]]*[)\]]/gi, " ")

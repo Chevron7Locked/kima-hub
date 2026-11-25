@@ -54,7 +54,7 @@ export default function ReleasesPage() {
             await api.post(pathFor("/releases/download", albumMbid));
             await refetch();
         } catch (err) {
-            notify.error("Couldn't start the download", { message: err instanceof Error ? err.message : undefined });
+            notify.error("couldn't start the download", { message: err instanceof Error ? err.message : undefined });
         } finally {
             setDownloadingId(null);
         }

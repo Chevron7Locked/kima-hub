@@ -184,7 +184,8 @@ describe("a refresh that finds a waiting song", () => {
     it("fills a waiting listing even when the playlist already holds that song from elsewhere", async () => {
         const playlistId = await importOf([entry(0), waiting(), entry(1)]);
         const x = await libraryGains();
-        await prisma.playlistItem.create({ data: { playlistId, trackId: x.id, sort: 9, rank: "zzz" } }); // added by hand
+        // added by hand
+        await prisma.playlistItem.create({ data: { playlistId, trackId: x.id, sort: 9, rank: "zzz" } });
         await jobFor(playlistId, [waiting()]);
         const result = await playlistImportService.refreshJobMatches(JOB);
         expect(result.added).toBe(1);
@@ -211,7 +212,8 @@ describe("a refresh that finds a waiting song", () => {
         const playlistId = await importOf([entry(0), waiting(), entry(1)]);
         await jobFor(playlistId, [waiting()]);
         const entryRow = await prisma.playlistPendingTrack.findFirstOrThrow({ where: { playlistId } });
-        await prisma.playlistPendingTrack.delete({ where: { id: entryRow.id } }); // DELETE /playlists/:id/pending/:trackId
+        // DELETE /playlists/:id/pending/:trackId
+        await prisma.playlistPendingTrack.delete({ where: { id: entryRow.id } });
         await libraryGains();
         const result = await playlistImportService.refreshJobMatches(JOB);
         expect(result.added).toBe(0);

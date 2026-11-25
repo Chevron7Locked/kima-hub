@@ -1,7 +1,7 @@
-// shutdownWorkers stops the workers and crons and closes their queues. `enrichmentStateService` is shared with
-// code outside the workers, so its connections close once, in the server's own close steps (closeSteps.ts), not here too.
-// Everything the workers module starts is replaced, so the test only asks what shutdown does. The database is the
-// real one: the only thing asked of it is that its client is disconnected once, which a spy on the real client records.
+// shutdownWorkers stops the workers and crons and closes their queues. `enrichmentStateService` is shared with code
+// outside the workers, so its connections close once, in the server's own close steps (closeSteps.ts), not here too.
+// Everything the workers module starts is replaced, so the test only asks what shutdown does. The database is the real
+// one: the only thing asked of it is that its client is disconnected once, which a spy on the real client records.
 
 const mockDisconnect = jest.fn(async () => {});
 const mockStops = {
@@ -114,7 +114,7 @@ describe("shutdownWorkers", () => {
             expect(mockIntegrity).toHaveBeenCalledTimes(1);
 
             await workers.shutdownWorkers();
-            finishCycle(); // it ends after shutdown, where it used to schedule its next run
+            finishCycle(); // it ends after shutdown and must not schedule its next run
             await jest.advanceTimersByTimeAsync(0);
 
             expect(jest.getTimerCount()).toBe(0);

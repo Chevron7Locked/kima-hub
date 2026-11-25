@@ -1,12 +1,13 @@
 /**
- * Discover songs live only in Discover. Against the real test database: the collection's show choice ("in your library" the library only, "recommended" this listener's own
- * Discover albums, "all" both), every radio, search, and a like or unlike moving the whole album. Only the login and
- * the enrichment trigger a like fires are stand-ins.
+ * Discover songs live only in Discover. Against the real test database: the collection's show choice ("in your library"
+ * the library only, "recommended" this listener's own Discover albums, "all" both), every radio, search, and a like or
+ * unlike moving the whole album. Only the login and the enrichment trigger a like fires are stand-ins.
  */
 jest.mock("../../workers/unifiedEnrichment", () => ({
     triggerEnrichmentNow: jest.fn().mockResolvedValue({ artists: 0, tracks: 0, audioQueued: 0 }),
 }));
-// The like and unlike routes: a signed-in listener (named by a header here, or already set on the request) and a Lidarr that is not set up.
+// The like and unlike routes: a signed-in listener (named by a header here, or already set on the request) and a Lidarr
+// that is not set up.
 jest.mock("../../middleware/auth", () => {
     const signIn = (req: any, _res: any, next: any) => {
         req.user ??= { id: req.headers["x-test-user"], role: "admin" };

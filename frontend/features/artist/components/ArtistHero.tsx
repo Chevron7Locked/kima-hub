@@ -7,7 +7,7 @@ import { MetadataEditControls } from "@/components/MetadataEditControls";
 import { getArtistDisplayData } from "@/hooks/useMetadataDisplay";
 import type { ColorPalette } from "@/hooks/useImageColor";
 import { plural } from "@/lib/format";
-import { MediaHero } from "@/components/ui/MediaHero";
+import { MediaHero, MetaLine } from "@/components/ui/MediaHero";
 
 interface ArtistHeroProps {
     artist: Artist;
@@ -45,10 +45,7 @@ export function ArtistHero({
             colors={colors}
             tint="music"
             fallback={["#3d2a1e", "#1a1a1a"]}
-            shape="circle"
             fallbackIcon={<Music className="w-16 h-16 text-[var(--text-muted)]" />}
-            eyebrowDotClass="bg-type-artist"
-            eyebrowLabel="Artist"
             title={displayData.name}
             titleGap="gap-3"
             titleExtra={
@@ -75,25 +72,13 @@ export function ArtistHero({
                 />
             }
             meta={
-                <>
-                    {listeners > 0 && (
-                        <>
-                            <span>{listeners.toLocaleString()} listeners</span>
-                            <span className="mx-1">•</span>
-                        </>
-                    )}
-                    {albums.length > 0 && (
-                        <>
-                            <span>{plural(albums.length, "album")}</span>
-                            {ownedAlbums.length > 0 && (
-                                <>
-                                    <span className="mx-1">•</span>
-                                    <span>{ownedAlbums.length} owned</span>
-                                </>
-                            )}
-                        </>
-                    )}
-                </>
+                <MetaLine
+                    items={[
+                        listeners > 0 && <span>{listeners.toLocaleString()} listeners</span>,
+                        albums.length > 0 && <span>{plural(albums.length, "album")}</span>,
+                        albums.length > 0 && ownedAlbums.length > 0 && <span>{ownedAlbums.length} owned</span>,
+                    ]}
+                />
             }
         >
             {children}

@@ -1,5 +1,5 @@
 /**
- * What the shown-names work (ticket 94) left over, on the real routers and the suite database:
+ * Rules for shown names and counts, on the real routers and the suite database:
  * - getGenres counts a genre's albums and songs from the songs that play, as every other Subsonic list does, not from
  *   the artist's cached counts.
  * - getLyrics answers with the best match: a song that has lyrics first, then the exact title as shown, then id.
@@ -118,7 +118,8 @@ beforeAll(async () => {
         albums: [{ id: `${P}-gen-b1`, songs: [{ id: `${P}-gen-b1s1`, title: "three" }] }],
     });
 
-    // Lyrics. Ids sort a0s < a1s < a2s and b0s < b1s. The longer title has the smaller id, so an order by id alone is wrong.
+    // Lyrics. Ids sort a0s < a1s < a2s and b0s < b1s. The longer title has the smaller id, so an order by id alone is
+    // wrong.
     await seedArtist({
         id: `${P}-lyr`, name: `${P} lyricband`, shown: `${P} lyricshown`,
         albums: [
@@ -325,8 +326,9 @@ describe("getArtists' lastModified follows the library a client lists", () => {
     it("sees a move made in another process at once, not after the settings cache expires", async () => {
         await getSystemSettings(); // the cache is warm, as in a server that has just answered a request
         await tick();
-        // What a worker process does: its own write, which this process's settings cache never hears of.
-        // The server's own clock, not the database's now(): the database's may run ahead of it, which would leave the marker in the future for the tests after this one.
+        // What a worker process does: its own write, which this process's settings cache never hears of. The server's
+        // own clock, not the database's now(): the database's may run ahead of it, which would leave the marker in the
+        // future for the tests after this one.
         const { libraryChangedAt } = await prisma.systemSettings.update({ where: { id: "default" }, data: { libraryChangedAt: new Date() } });
         expect(await lastModified()).toBe(libraryChangedAt!.getTime());
     });

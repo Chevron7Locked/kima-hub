@@ -14,11 +14,9 @@ import { nameWords } from "../../nameFold";
 /** The most first-word sweeps (each loads every song of the artists holding the word) one import keeps. */
 const WORD_SWEEPS_KEPT = 16;
 
-/**
- * What one M3U import has read from the library, so an entry that asks what an earlier entry asked does not read it
- * again: an artist's songs (tier 3), the songs of a file name (tier 2), the songs of the artists holding a word (tier 4)
- * and the song a path names (tier 1). It lives as long as the import and is never shared with another.
- */
+// What one M3U import has read from the library, so an entry that asks what an earlier entry asked does not read it
+// again: an artist's songs (tier 3), the songs of a file name (tier 2), the songs of the artists holding a word (tier
+// 4) and the song a path names (tier 1). It lives as long as the import and is never shared.
 class M3UReads {
   private readonly fileName = new Remembered<
     {
@@ -37,14 +35,10 @@ class M3UReads {
   /** `everyReading` is every library path any entry of the import may stand for (libraryPathReadings of each). */
   constructor(private readonly everyReading: string[]) {}
 
-  /**
-   * The id of the playable song at each path any entry may stand for, by the path in lower case (`plain`) and by the
-   * path in lower case and composed Unicode form (`folded`), read once for the import and only when an exact path first
-   * misses: no index serves a case-blind compare, so one scan stands in for a scan per entry, and what it keeps is
-   * bounded by the playlist, not the library. Ids come in order and the first of a key keeps it. The database cannot
-   * normalise text (installs run on SQL_ASCII), so it is asked for each path in both Unicode forms and the keys are
-   * folded here.
-   */
+  // The id of the playable song at each path any entry may stand for, by the path in lower case (`plain`) and in lower
+  // case and composed Unicode form (`folded`), read once for the import and only when an exact path first misses: no
+  // index serves a case-blind compare, so one scan stands in for one per entry. Ids come in order; the first of a key
+  // keeps it. The database cannot normalise text (SQL_ASCII installs), so it is asked in both forms and folded here.
   private caseBlind(): Promise<{ plain: Map<string, string>; folded: Map<string, string> }> {
     this.caseBlindPaths ??= (async () => {
       const lowered = [...new Set(this.everyReading.flatMap((r) => [r, ...unicodeForms(r)]).flatMap((r) => [r.toLowerCase(), ...caseSpellings(r)]))];
@@ -66,12 +60,10 @@ class M3UReads {
     return this.caseBlindPaths;
   }
 
-  /**
-   * The playable song one of `readings` (library paths, most literal first) names, the first of these that does:
-   * a reading as written, a reading with the case of letters ignored, a reading in the other Unicode form (a Mac writes
-   * accented names decomposed, a Linux library stores them composed), then that with the case ignored too. A path stands
-   * for the same song to every entry that holds it, so the answer is kept by the readings.
-   */
+  // The playable song one of `readings` (library paths, most literal first) names, the first of these that does: as
+  // written, case ignored, the other Unicode form (a Mac writes accented names decomposed, a Linux library stores them
+  // composed), then that with case ignored too. A path stands for the same song to every entry that holds it, so the
+  // answer is kept by the readings.
   pathMatch(readings: string[]): Promise<{ id: string } | null> {
     return this.path.get(readings.join("\n"), async () => {
       const otherForms = [...new Set(readings.flatMap(unicodeForms))].filter((form) => !readings.includes(form));
@@ -89,9 +81,9 @@ class M3UReads {
       };
       const asWritten = exact(readings);
       if (asWritten) return asWritten;
-      // The exact paths missed: the same paths with a letter's case ignored (a library kept on a case-sensitive disk and
-      // a playlist written on a case-insensitive one). The first reading that names a song so wins; of songs whose paths
-      // differ by case alone, the lowest id.
+      // The exact paths missed: the same paths with a letter's case ignored (a library kept on a case-sensitive disk
+      // and a playlist written on a case-insensitive one). The first reading that names a song so wins; of songs whose
+      // paths differ by case alone, the lowest id.
       const { plain, folded } = await this.caseBlind();
       for (const reading of readings) {
         const id = plain.get(reading.toLowerCase());
@@ -107,13 +99,10 @@ class M3UReads {
     });
   }
 
-  /**
-   * The playable songs whose file is named `name` (the last part of the path, or the whole path of a song at the music
-   * root, which has no folder), in id order, the case of letters and the
-   * Unicode form ignored. The database matches the name loosely (its own case-blind compare folds ASCII only, and a
-   * wildcard in a name reaches further than it should) and the file names are compared here, so only a real match stays.
-   * The same name in another case or form is one read.
-   */
+  // The playable songs whose file is named `name` (the last part of the path, or the whole path of a song at the music
+  // root), in id order, case and Unicode form ignored. The database matches the name loosely (its case-blind compare
+  // folds ASCII only, and a wildcard in a name reaches further than it should) and the file names are compared here, so
+  // only a real match stays. The same name in another case or form is one read.
   songsNamed(name: string) {
     const folded = foldedForm(name);
     return this.fileName.get(folded, async () => {
@@ -139,10 +128,16 @@ class M3UReads {
   }
 }
 
-/** `text` with the case of letters and the Unicode form ignored: two paths that name the same file to a player fold alike. */
+/**
+ * `text` with the case of letters and the Unicode form ignored: two paths that name the same file to a player fold
+ * alike.
+ */
 const foldedForm = (text: string): string => text.normalize("NFC").toLowerCase();
 
-/** Whether `shownName`, an artist's edited name, is the artist `name` names: the rule `isArtistNamed` applies to the stored name. */
+/**
+ * Whether `shownName`, an artist's edited name, is the artist `name` names: the rule `isArtistNamed` applies to the
+ * stored name.
+ */
 const isShownAs = (shownName: string, name: string): boolean =>
   isArtistNamed({ name: shownName, identityKey: artistIdentityKey(shownName) }, name);
 
@@ -163,45 +158,27 @@ const ARTIST_SCORE_FLOOR = 80;
  */
 const CREDIT_SEPARATORS = /\s*&\s*|\s+and\s+|\s*,\s+|\s+[/+]\s+|(?<=[\p{L}\p{N}]{3})[/+](?=[\p{L}\p{N}]{3})/iu;
 
-/** An artist name as the words that tell it from another, for scoring: no case, accents, punctuation or leading "the". */
+/**
+ * An artist name as the words that tell it from another, for scoring: no case, accents, punctuation or leading "the".
+ */
 const artistWordsForScoring = (name: string): string => {
   return nameWords(withoutLeadingThe(normalizeArtistName(name)));
 };
 
-/**
- * The names a credit stands for, as scoring words: the whole credit, the artists `parseCredit` splits out of it
- * (primary and featured), and each of those cut at the separators above. "Jay-Z feat. Kanye West" is also "Jay-Z" and
- * "Kanye West"; "Simon & Garfunkel" is also "Simon" and "Garfunkel". A slash or plus sign between short words stays in
- * the name ("AC/DC"). Entry and library names are cut alike, so an entry naming one of the artists matches.
- */
+// The names a credit stands for, as scoring words: the whole credit, the artists `parseCredit` splits out of it
+// (primary and featured), and each of those cut at the separators above. "Jay-Z feat. Kanye West" is also "Jay-Z" and
+// "Kanye West"; a slash or plus sign between short words stays in the name ("AC/DC"). Entry and library names are cut
+// alike, so an entry naming one of the artists matches.
 const creditWords = (credit: string): string[] => {
   const { primary, featured } = parseCredit(credit);
   const names = [credit, primary, ...featured].flatMap((name) => [name, ...name.split(CREDIT_SEPARATORS)]);
   return [...new Set(names.map(artistWordsForScoring).filter(Boolean))];
 };
 
-/**
- * The best fuzzy score of the artist credit whose words are `entryWords` (creditWords of the entry's artist) against
- * the names given (a stored name and its edited one; a missing one counts for nothing), 0 when there is none. The best
- * of every entry credit against every credit of the name. `read` keeps the credit words of a name, so a name shared by
- * many songs is split once.
- *
- * Words in any order (token_sort_ratio), not subset (token_set_ratio): the subset score is 100 whenever one name's
- * words all appear in the other, so "Queen" took "Queen Latifah", "Pink" took "Pink Floyd" and "Kate Bush" took "Bush".
- * Measured 2026-11-15 on 19 true pairs (with "the", case, accents, punctuation, credits) and 16 wrong ones ("Queen" /
- * "Queen Latifah", "Pink" / "Pink Floyd", "Bush" / "Kate Bush", "Prince" / "Prince Royce", ...), counting what reaches
- * 80 combined with an exact title (artist >= 50) and with a title of 80 (artist >= 80):
- *
- *   scoring                                     true >=50  true >=80  wrong >=50  wrong >=80
- *   token_set_ratio (before)                      19/19      19/19      15/16       10/16
- *   token_sort_ratio, whole name                  17/19      16/19      11/16        0/16
- *   token_sort_ratio + credits by parseCredit     18/19      18/19      11/16        0/16
- *   token_sort_ratio + credits + & and , / +      19/19      19/19      11/16        0/16
- *
- * parseCredit never splits "&", so "Jay-Z" / "Jay-Z & Kanye West" (100 before, 35 after) needed the extra separators.
- * The wrong pairs top out at 70 ("Genesis" / "Genesis Owusu"), but at 56 an exact title still reaches 80 combined
- * (0.6 * 100 + 0.4 * 56 = 82), so the artist also has its own floor (ARTIST_SCORE_FLOOR).
- */
+// Best fuzzy score of the credit `entryWords` against the names given (stored and edited; a missing one counts for
+// nothing), 0 when none, over every credit of each name. Words in any order (token_sort_ratio), not subset
+// (token_set_ratio): the subset score is 100 whenever one name's words all appear in the other ("Queen" took "Queen
+// Latifah"). Credits split at `&`, `,`, `/`, `+`. ARTIST_SCORE_FLOOR is where wrong pairs stop and true ones stay.
 const bestArtistScore = (entryWords: string[], names: (string | null)[], read: Map<string, string[]>): number =>
   Math.max(
     0,
@@ -213,29 +190,18 @@ const bestArtistScore = (entryWords: string[], names: (string | null)[], read: M
     }),
   );
 
-/**
- * The best fuzzy score of the title `text` against the titles given (a stored one and its edited one; a missing one
- * counts for nothing), 0 when there is none.
- *
- * Words in any order (token_sort_ratio), not subset (token_set_ratio): the subset score is 100 whenever one title's
- * words all appear in the other, so "Love" took "Love Me Do". Measured 2026-11-15 on 14 true pairs ("Hey Jude" /
- * "Hey Jude (Remastered 2015)", "Mr Brightside" / "Mr. Brightside", ...) and 14 wrong ones ("Love" / "Love Me Do",
- * "Help" / "Help Me Rhonda", "One" / "One More Time", ...): token_set_ratio passed 14/14 true and 14/14 wrong;
- * token_sort_ratio over normalizeTrackTitle passed 12/14 true and 0/14 wrong, the wrong ones topping out at 64
- * ("Yesterday" / "Yesterday Once More"). With an exact artist a song needs a title score of 66.7 to reach 80 combined.
- * The two true misses were featured credits ("Stan" / "Stan (feat. Dido)" 44, "Get Lucky" / "Get Lucky (feat. Pharrell
- * ...)" 33), so the credit is taken off both sides first.
- */
+// Best fuzzy score of the title `text` against the titles given (stored and edited; a missing one counts for nothing),
+// 0 when none. Words in any order (token_sort_ratio), not subset (token_set_ratio): the subset score is 100 whenever
+// one title's words all appear in the other ("Love" took "Love Me Do"). The featured credit is taken off both sides.
+// With an exact artist a title needs 66.7 to reach 80.
 const bestTitleScore = (text: string, titles: (string | null)[]): number => {
   const words = titleWordsForScoring(text);
   return Math.max(0, ...titles.flatMap((title) => (title ? [fuzz.token_sort_ratio(words, titleWordsForScoring(title))] : [])));
 };
 
-/**
- * The library song each entry of an M3U file names, in the file's order (null for an entry with none), matched by file
- * path, then file name, then exact artist and title, then fuzzy metadata (0.6 title + 0.4 artist >= 80; see
- * bestTitleScore). The metadata tiers read the name a person edited an artist or song to as well as the stored one.
- */
+// The library song each entry of an M3U file names, in the file's order (null for an entry with none), matched by file
+// path, then file name, then exact artist and title, then fuzzy metadata (0.6 title + 0.4 artist >= 80; see
+// bestTitleScore). The metadata tiers read the name a person edited an artist or song to as well as the stored one.
 export async function matchM3UEntries(entries: M3UEntry[]): Promise<Array<{ id: string } | null>> {
   const musicRoot = config.music.musicPath;
   const found: Array<{ id: string } | null> = [];
@@ -251,16 +217,10 @@ export async function matchM3UEntries(entries: M3UEntry[]): Promise<Array<{ id: 
     // a music player reads it (see libraryPathReadings), then matched exactly, then by case alone.
     track = await reads.pathMatch(readingsOf[at]);
 
-    // Tier 2: Filename match (the name as typed, then as a player reads it: see libraryFileNames), the case of letters
-    // and the Unicode form ignored; a file of the name in exactly the case written comes before one in another case.
-    // A file name alone is weak (many folders hold "01 - intro.mp3"): when the entry names an artist or a title, the
-    // file's must agree, each compared as tier 3 compares it, by the stored or the edited name. An entry naming both
-    // needs both to agree; one naming a single field needs that one; a bare entry has nothing to disagree with.
-    // Of the songs that agree, the one sharing the most trailing folders with the entry's path wins, as Navidrome
-    // picks it (longestSuffixMatches); of equally long hits, the one in exactly the case written wins. Every reading
-    // of the file name is tried, the name as typed first: the first to name exactly one song is taken. The entry is
-    // skipped as ambiguous only when some reading names several songs and none names exactly one (the lowest id
-    // would be a guess), and no later tier guesses for it either.
+    // Tier 2: file name (as typed, then as a player reads it: libraryFileNames; the first reading to name exactly one
+    // song is taken), case and Unicode form ignored; exact case wins. A file name alone is weak: an entry naming an
+    // artist and a title needs both to agree, one naming a single field needs that one. Of those that agree, the most
+    // shared trailing folders win. Ambiguous (no later tier guesses) only when a reading names several songs.
     let ambiguous = false;
     const agrees = (t: { title: string; displayTitle: string | null; album: { artist: { name: string; identityKey: string; displayName: string | null } } }) =>
       (!entry.title || isTitled(t, entry.title)) && (!entry.artist || isByArtistNamed(t.album.artist, entry.artist));

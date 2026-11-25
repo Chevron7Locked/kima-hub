@@ -73,10 +73,10 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                 }}
                 placeholder="find a track or artist"
                 className="h-9 w-64 rounded-lg bg-white/[0.04] pl-8 pr-8 text-sm text-white placeholder-white/55 caret-[var(--color-brand)] outline-none transition-colors focus:bg-white/[0.07]"
-                aria-label="Search tracks or artists"
+                aria-label="search tracks or artists"
             />
             {query && (
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={clearSearch} className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full p-1 text-white/60 hover:text-white" aria-label="Clear search">
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={clearSearch} className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full p-1 text-white/60 hover:text-white" aria-label="clear search">
                     <X className="h-3.5 w-3.5" />
                 </button>
             )}
@@ -97,13 +97,13 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
 
     if (compact) {
         return (
-            <div className="absolute right-3 top-[7.25rem] z-(--z-scene) flex flex-col gap-2 landscape-short:right-3 landscape-short:top-[max(0.75rem,env(safe-area-inset-top))] landscape-short:flex-row" role="toolbar" aria-label="Map tools">
+            <div className="absolute right-3 top-[7.25rem] z-(--z-scene) flex flex-col gap-2 landscape-short:right-3 landscape-short:top-[max(0.75rem,env(safe-area-inset-top))] landscape-short:flex-row" role="toolbar" aria-label="map tools">
                 <button
                     type="button"
                     onClick={onPathMode}
                     aria-pressed={pathOn}
                     className={`${RAIL_TOOL} ${pathOn ? "text-[var(--color-brand)]" : "text-white/80"}`}
-                    aria-label="Song Path: build a queue that glides from one track to another"
+                    aria-label="song path: build a queue that glides from one track to another"
                 >
                     <Waypoints className="h-[18px] w-[18px]" />
                 </button>
@@ -112,12 +112,12 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                     onClick={onAlchemyMode}
                     aria-pressed={blendOn}
                     className={`${RAIL_TOOL} ${blendOn ? "text-[var(--color-brand)]" : "text-white/80"}`}
-                    aria-label="Blend: mix tracks you like (and ones you don't) into a new playlist"
+                    aria-label="blend: mix tracks you like (and ones you don't) into a new playlist"
                 >
                     <Blend className="h-[18px] w-[18px]" />
                 </button>
                 {mode !== "idle" && (
-                    <button type="button" onClick={onReset} className={`${RAIL_TOOL} text-white/80`} aria-label="Clear highlights and paths">
+                    <button type="button" onClick={onReset} className={`${RAIL_TOOL} text-white/80`} aria-label="clear highlights and paths">
                         <X className="h-[18px] w-[18px]" />
                     </button>
                 )}
@@ -134,7 +134,7 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                 aria-pressed={pathOn}
                 className={`${TOOL} ${pathOn ? "bg-white/15 text-white" : "text-white/75 hover:bg-white/[0.07] hover:text-white"}`}
                 title="song path: build a queue that glides from one track to another"
-                aria-label="Song Path: build a queue that glides from one track to another"
+                aria-label="song path: build a queue that glides from one track to another"
             >
                 <Waypoints className="h-4 w-4" />
                 <span>Song Path</span>
@@ -145,7 +145,7 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                 aria-pressed={blendOn}
                 className={`${TOOL} ${blendOn ? "bg-white/15 text-white" : "text-white/75 hover:bg-white/[0.07] hover:text-white"}`}
                 title="blend: mix tracks you like (and ones you don't) into a new playlist"
-                aria-label="Blend: mix tracks you like (and ones you don't) into a new playlist"
+                aria-label="blend: mix tracks you like (and ones you don't) into a new playlist"
             >
                 <Blend className="h-4 w-4" />
                 <span>Blend</span>
@@ -156,7 +156,7 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                     onClick={onReset}
                     className={`${TOOL} text-white/75 hover:bg-white/[0.07] hover:text-white`}
                     title="clear highlights and paths"
-                    aria-label="Clear highlights and paths"
+                    aria-label="clear highlights and paths"
                 >
                     <X className="h-4 w-4" />
                 </button>

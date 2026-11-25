@@ -1,4 +1,6 @@
-/** An in-memory stand-in for the app's Redis client: get, del and a multi() chain that applies setex and del on exec. */
+/**
+ * An in-memory stand-in for the app's Redis client: get, del and a multi() chain that applies setex and del on exec.
+ */
 export function memoryRedisMock(store: Map<string, string>) {
     return {
         redisClient: {

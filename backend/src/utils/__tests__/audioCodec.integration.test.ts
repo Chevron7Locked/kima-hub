@@ -1,8 +1,8 @@
 /**
- * What "lossless" means for a codec, written once (`utils/audioCodec.ts`): the library sweep chooses the better copy of a
- * song in SQL and the Subsonic listing estimates a bitrate in TypeScript, and both must call the same codecs lossless.
- * The codec strings are those the scanner stores (`metadata.format.codec`), and the mime types a client or an older
- * row may carry. Real suite database, so the SQL is judged by Postgres itself.
+ * What "lossless" means for a codec, written once (`utils/audioCodec.ts`): the library sweep chooses the better copy of
+ * a song in SQL and the Subsonic listing estimates a bitrate in TypeScript, and both must call the same codecs
+ * lossless. The codec strings are those the scanner stores (`metadata.format.codec`), and the mime types a client or an
+ * older row may carry. Real suite database, so the SQL is judged by Postgres itself.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";

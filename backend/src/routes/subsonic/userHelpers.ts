@@ -1,12 +1,9 @@
 import { Request, Response } from "express";
 import { subsonicError, SubsonicError } from "../../utils/subsonicResponse";
 
-/**
- * True, writing nothing, when the caller is an admin; otherwise writes the
- * Subsonic "Admin privileges required" error and returns false. Compose with
- * `&&` for routes that also allow a self-operation. The Express `requireAdmin`
- * middleware does not fit `wrap()`, which takes two arguments.
- */
+/** True, writing nothing, when the caller is an admin; otherwise writes the Subsonic "Admin privileges required" error
+ * and returns false. Compose with `&&` for routes that also allow a self-operation. Express `requireAdmin` does not
+ * fit `wrap()`, which takes two arguments. */
 export function requireSubsonicAdmin(req: Request, res: Response): boolean {
     if (req.user!.role !== "admin") {
         subsonicError(req, res, SubsonicError.NOT_AUTHORIZED, "Admin privileges required");

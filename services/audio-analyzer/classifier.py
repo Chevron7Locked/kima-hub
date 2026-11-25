@@ -99,12 +99,8 @@ def classify_failure(message: str) -> str:
 
 
 def classify_with_codec(message: str) -> tuple:
-    """As :func:`classify_failure` plus the attribution payload.
-
-    Returns ``(disp, codec_name)`` where ``codec_name`` is a short label usable
-    in UI copy ("UNSUPPORTED::dts -- ..."), or ``"unknown"`` when no codec token
-    is visible in the message.
-    """
+    """As :func:`classify_failure`, returning ``(disp, codec_name)``: a short codec label for UI
+    copy ("UNSUPPORTED::dts -- ..."), or ``"unknown"`` when the message names none."""
 
     disp = classify_failure(message)
     if disp == Disposition.UNSUPPORTED:

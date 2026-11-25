@@ -26,9 +26,8 @@ export interface LibraryMatches {
 const EMPTY: LibraryMatches = { ids: new Set(), count: 0, top: [] };
 
 /**
- * Find tracks by title or artist. Every word of the query must appear; accents
- * and case are ignored. Tracks whose title or artist starts with the first word
- * rank ahead of ones that only contain it.
+ * Find tracks by title or artist. Every word of the query must appear; accents and case are ignored. Tracks whose title
+ * or artist starts with the first word rank ahead of ones that only contain it.
  */
 export function searchLibrary(index: LibraryIndex, query: string, limit = 8): LibraryMatches {
     const words = fold(query).split(/\s+/).filter(Boolean);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties } from "react";
-import { Loader2 } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useLyricsSync } from "@/hooks/useLyricsSync";
 import { cn } from "@/lib/cn";
 
@@ -57,7 +57,7 @@ export function LyricsView({ variant }: { variant: keyof typeof VARIANTS }) {
     if (isLoading) {
         return (
             <div className={cn(v.frame, "flex items-center justify-center")}>
-                <Loader2 className="w-6 h-6 animate-spin text-[var(--text-muted)]" />
+                <GradientSpinner size="md" className="w-6 h-6" />
             </div>
         );
     }

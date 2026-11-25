@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { cn } from "@/lib/cn";
+import { formatTime } from "@/lib/format";
 
 interface SeekSliderProps {
     /** Current progress percentage (0-100) */
@@ -161,6 +162,25 @@ export function SeekSlider({
     const displayProgress =
         previewProgress !== null ? previewProgress : progress;
 
+    // Keys move the song like the audio element's own slider: arrows by 5 s, page keys by 30 s, Home and End to
+    // either end. The event stops here so the player's arrow shortcuts don't move it a second time.
+    const handleKeyDown = useCallback(
+        (e: React.KeyboardEvent<HTMLDivElement>) => {
+            if (!hasMedia || duration <= 0) return;
+            const now = (progress / 100) * duration;
+            const step: Record<string, number> = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 };
+            let target: number | null = null;
+            if (e.key in step) target = now + step[e.key];
+            else if (e.key === "Home") target = 0;
+            else if (e.key === "End") target = duration;
+            if (target === null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onSeek(Math.max(0, Math.min(duration, target)));
+        },
+        [hasMedia, duration, progress, onSeek]
+    );
+
     const getTooltipText = () => {
         if (!hasMedia) return undefined;
         return isDragging ? "release to seek" : "click or drag to seek";
@@ -191,7 +211,7 @@ export function SeekSlider({
         <div
             ref={sliderRef}
             className={cn(
-                "relative rounded-full transition-all",
+                "relative rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
                 styles.container,
                 styles.track,
                 hasMedia ? "cursor-pointer group" : "cursor-not-allowed",
@@ -203,7 +223,16 @@ export function SeekSlider({
             onTouchEnd={handleTouchEnd}
             onMouseDown={handleMouseDown}
             onClick={handleClick}
+            onKeyDown={handleKeyDown}
             title={getTooltipText()}
+            role="slider"
+            tabIndex={hasMedia ? 0 : -1}
+            aria-label="seek"
+            aria-disabled={!hasMedia || undefined}
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round((displayProgress / 100) * duration)}
+            aria-valuetext={`${formatTime((displayProgress / 100) * duration)} of ${formatTime(duration)}`}
         >
             <div
                 className={cn(
@@ -219,7 +248,7 @@ export function SeekSlider({
                             "absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-brand rounded-full transition-opacity ",
                             isDragging
                                 ? "opacity-100 scale-125"
-                                : "opacity-0 group-hover:opacity-100"
+                                : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
                         )}
                     />
                 )}

@@ -45,7 +45,10 @@ export function createRingMaterial(color: string, opacity: number) {
     });
 }
 
-/** The star a ring goes round: its world position, size and mood attributes, and where to read its live emphasis and mood preview. */
+/**
+ * The star a ring goes round: its world position, size and mood attributes, and where to read its live emphasis and
+ * mood preview.
+ */
 export interface RingStar {
     at: [number, number, number];
     size: number;
@@ -78,7 +81,10 @@ export function screenOf(at: [number, number, number], camera: THREE.Camera, wid
     return [((ndc.x + 1) / 2) * width, ((1 - ndc.y) / 2) * height];
 }
 
-/** Sizes `mesh` (a 2×2 plane with a ring material) so its ring sits `gap` CSS pixels outside the disc, `width` wide, times `swell`; returns the radius. */
+/**
+ * Sizes `mesh` (a 2×2 plane with a ring material) so its ring sits `gap` CSS pixels outside the disc, `width` wide,
+ * times `swell`; returns the radius.
+ */
 export function fitRing(
     mesh: THREE.Mesh,
     star: RingStar,

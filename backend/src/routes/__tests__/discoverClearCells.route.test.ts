@@ -330,7 +330,8 @@ describe("DISCOVER albums no suggestion covers", () => {
     it("keeps an album Lidarr cannot be asked about, and says so in the tray", async () => {
         expectLog("error");
         const orphan = await addAlbum({ key: "lid", rg: RG_ORPHAN });
-        // Discover's own finished download of it, last fetched through Lidarr: the record that makes it Discover's to clear.
+        // Discover's own finished download of it, last fetched through Lidarr: the record that makes it Discover's to
+        // clear.
         await addSoulseekJob(RG_ORPHAN, "Album lid", { currentSource: "lidarr" });
         const port = await deadPort();
         await useLidarr(`http://127.0.0.1:${port}`);
@@ -617,7 +618,8 @@ describe("which albums Kima deletes files of", () => {
 describe("an album the listener's library holds", () => {
     it("is left alone, with Lidarr never asked to delete it, when its suggestion is still ACTIVE", async () => {
         expectLog("error");
-        // An unlike that keeps the album in the library leaves the suggestion ACTIVE, recorded under another id and case.
+        // An unlike that keeps the album in the library leaves the suggestion ACTIVE, recorded under another id and
+        // case.
         const own = await addAlbum({
             key: "own",
             rg: `${P}_rg_own_scanned`,
@@ -685,7 +687,8 @@ describe("an error while clearing one album", () => {
 describe("an orphan album that was not deleted", () => {
     it("is reported to the listener whose record names it, not to the listener who cleared", async () => {
         const orphan = await addAlbum({ key: "theirs", rg: `${P}_rg_theirs` });
-        // The other listener's own failed Discover download names the album (it is not USER's to be wiped by this clear).
+        // The other listener's own failed Discover download names the album (it is not USER's to be wiped by this
+        // clear).
         const batch = await prisma.discoveryBatch.create({ data: { userId: OWNER, weekStart: WEEK, targetSongCount: 10, status: "completed" } });
         await prisma.downloadJob.create({
             data: { userId: OWNER, subject: `${ARTIST} - Album theirs`, type: "album", targetMbid: `${P}_rg_theirs`, status: "failed", discoveryBatchId: batch.id },

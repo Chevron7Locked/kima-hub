@@ -5,14 +5,9 @@ import { upstreamHeader } from "./upstreamHeaders";
 import { guardedAxios } from "./ssrf";
 import { upstreamFailure } from "./upstream";
 
-/**
- * Pipe a preview (a Deezer track preview, a podcast episode snippet) to the
- * client as same-origin media, honoring the client's Range header by
- * forwarding it upstream and mirroring the upstream's 206/416 so seeks land
- * on the right bytes. A host that has no such preview, or an address the
- * guard refuses, answers 404 with `notFoundMessage`; a host that is down or
- * throttling answers 502. Anything else is thrown to the caller.
- */
+/** Pipes a preview (a Deezer preview, a podcast snippet) to the client as same-origin media, forwarding `Range`
+ * upstream and mirroring its 206/416 so seeks land. No such preview, or an address the guard refuses, answers 404
+ * with `notFoundMessage`; a host that is down or throttling answers 502. Anything else is thrown. */
 export async function proxyPreviewStream(
     res: Response,
     previewUrl: string,

@@ -6,8 +6,7 @@ export const sharedFullscreenGeometry = (): BufferGeometry => (Pass as unknown a
 
 /**
  * The post-processing library draws every full-screen pass from one shared triangle, and each renderer that draws it
- * adds a "dispose" listener pointing back at the renderer. Disposing the triangle on the way out drops those
- * listeners, so a visit to the map does not keep its renderer (context, canvas, page elements) alive.
+ * adds a "dispose" listener pointing back at it. Disposing the triangle drops them, so the map's renderer is freed.
  */
 export function releaseSharedGeometry() {
     sharedFullscreenGeometry().dispose();

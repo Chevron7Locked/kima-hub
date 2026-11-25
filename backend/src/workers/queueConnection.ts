@@ -1,11 +1,9 @@
 import type { ConnectionOptions } from "bullmq";
 import { config } from "../config";
 
-/**
- * Connection settings for every BullMQ queue and worker, read from REDIS_URL as
+/** Connection settings for every BullMQ queue and worker, read from REDIS_URL as
  * the main Redis client reads it (database number, credentials, TLS), so a job
- * is queued on the same database its worker listens on.
- */
+ * is queued on the same database its worker listens on. */
 export function queueConnection(): ConnectionOptions {
     const url = new URL(config.redisUrl);
     return {

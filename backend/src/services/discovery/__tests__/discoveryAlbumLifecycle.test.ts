@@ -28,7 +28,8 @@ async function discoverAlbum() {
     await prisma.album.create({
         data: { id: `${P}_alb`, rgMbid: `${P}_rg`, artistId: `${P}_art`, identityKey: `${P}_ak`, title: `${P} Album`, primaryType: "Album", year: 2024, location: "DISCOVER" },
     });
-    // Discover's own download record, as createDiscoveryDownloadJob writes it: without it the album is not Discover's to delete.
+    // Discover's own download record, as createDiscoveryDownloadJob writes it: without it the album is not Discover's
+    // to delete.
     const batch = await prisma.discoveryBatch.create({ data: { userId: USER, weekStart: WEEK, targetSongCount: 10, status: "completed" } });
     await prisma.downloadJob.create({
         data: { userId: USER, subject: `${P} artist - ${P} Album`, type: "album", targetMbid: `${P}_rg`, status: "completed", discoveryBatchId: batch.id, metadata: { currentSource: "soulseek", downloadType: "discovery", artistName: `${P} artist`, albumTitle: `${P} Album` } },
@@ -161,7 +162,8 @@ describe("clearSuggestion", () => {
             });
             const [liked] = await Promise.all([like(), clearSuggestion(suggestion)]);
             const statuses = (await prisma.discoveryAlbum.findMany({ where: { userId: USER } })).map((r) => r.status);
-            // Lidarr is off, so the clear keeps the album and puts its claims back: the like then finds both, or neither.
+            // Lidarr is off, so the clear keeps the album and puts its claims back: the like then finds both, or
+            // neither.
             expect(statuses).toEqual(liked.count === 2 ? ["LIKED", "LIKED"] : ["ACTIVE", "ACTIVE"]);
         }
     });

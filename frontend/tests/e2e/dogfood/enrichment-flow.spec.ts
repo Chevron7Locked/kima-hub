@@ -15,8 +15,8 @@ import { completions, findOrderBreaks, mapLayouts, parseDockerLog, parseStageRow
  * - the moods and the vibe map come once, after the last sound vector;
  * - the rules every run keeps (fixtures/enrichmentOrder.ts) hold over this run's log and the stage records.
  *
- * It re-runs enrichment from audio analysis and needs an admin, so it runs only on a throwaway stack (KIMA_CONTAINER names its all-in-one
- * container, whose /music it adds two albums to and removes them from again).
+ * It re-runs enrichment from audio analysis and needs an admin, so it runs only on a throwaway stack (KIMA_CONTAINER
+ * names its all-in-one container, whose /music it adds two albums to and removes them from again).
  */
 
 const baseUrl = requireBaseUrl();

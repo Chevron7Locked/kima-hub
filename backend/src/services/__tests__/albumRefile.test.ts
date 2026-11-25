@@ -93,8 +93,8 @@ async function song(albumId: string, rel: string, common: Record<string, unknown
 }
 
 /**
- * A playable song on an album the re-file never reads (its tags are unreadable), so its artist outlives the move and the
- * prune removes nothing: what is left is the marker the re-file itself decides.
+ * A playable song on an album the re-file never reads (its tags are unreadable), so its artist outlives the move and
+ * the prune removes nothing: what is left is the marker the re-file itself decides.
  */
 async function staysWithCut(artistId: string) {
     const stays = await album(artistId, "Refile Stays Album");
@@ -179,7 +179,8 @@ describe("re-filing albums by their tags", () => {
 
         try {
             let result!: Awaited<ReturnType<typeof refileLibrary>>;
-            // The album that was moved before the stop is listed, so a client is told of it though the re-file did not finish.
+            // The album that was moved before the stop is listed, so a client is told of it though the re-file did not
+            // finish.
             expect(await markerMoves(async () => { armed = true; result = await refileLibrary(musicDir, { shouldStop: () => stop }); })).toBe(true);
 
             expect(result).toMatchObject({ stopped: true, albumsMoved: 1 });
@@ -714,8 +715,8 @@ describe("re-filing albums by their tags", () => {
         const credit = { album: "Refile Settle", albumartist: "Refile Cut and Band", musicbrainz_albumartistid: [FULL_ID] };
         await song(stray.id, "Refile Cut and Band/Refile Settle/01.flac", credit);
         await song(kept.id, "Refile Cut and Band/Refile Settle/02.flac", credit);
-        // What the delete owes (the owned-album index forgotten) runs once the row is gone for everyone reading, not inside
-        // the transaction (the run's end forgets it too, so there is more than one call).
+        // What the delete owes (the owned-album index forgotten) runs once the row is gone for everyone reading, not
+        // inside the transaction (the run's end forgets it too, so there is more than one call).
         const gone: Promise<number>[] = [];
         const forget = jest.spyOn(ownedIndexVersion, "forgetOwnedIndex").mockImplementation(() => {
             gone.push(prisma.album.count({ where: { id: stray.id } }));

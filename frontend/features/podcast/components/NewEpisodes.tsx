@@ -29,7 +29,7 @@ export function NewEpisodes({ rows }: { rows: ListeningRow[] }) {
                     >
                         <Link
                             href={pathFor("/podcasts", row.podcast.id)}
-                            className="relative size-12 shrink-0 overflow-hidden rounded-md bg-[var(--bg-secondary)]"
+                            className="art size-12 shrink-0 rounded-md"
                             aria-label={`open ${row.podcast.title}`}
                         >
                             {cover ? (

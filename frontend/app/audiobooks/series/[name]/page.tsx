@@ -46,7 +46,7 @@ export default function SeriesDetailPage() {
             } catch (error: unknown) {
                 if (!cancelled) {
                     console.error("Failed to load series:", error);
-                    notify.error("Failed to load series");
+                    notify.error("failed to load series");
                 }
             } finally {
                 if (!cancelled) setIsLoading(false);
@@ -142,7 +142,8 @@ export default function SeriesDetailPage() {
                                                             <Pause className="w-4 h-4 text-brand" />
                                                         ) : (
                                                             <>
-                                                                {/* The number until the row is hovered or the button focused; on touch screens, the play icon. */}
+                                                                {/* The number until hover or focus;
+                                                                    on touch screens, the play icon. */}
                                                                 <span className={`text-xs tabular-nums ${
                                                                     isCurrentBook ? "hidden" : "text-[var(--text-muted)] group-hover:hidden group-focus-visible/play:hidden [@media(hover:none)]:hidden"
                                                                 }`}>
@@ -160,7 +161,7 @@ export default function SeriesDetailPage() {
                                             </div>
 
                                             <Link href={pathFor("/audiobooks", book.id)}>
-                                                <div className="relative w-10 h-10 rounded overflow-hidden bg-[var(--bg-primary)] border border-white/10 shrink-0 cursor-pointer">
+                                                <div className="art w-10 h-10 rounded-md shrink-0 cursor-pointer">
                                                     {bookCover ? (
                                                         <CachedImage
                                                             src={bookCover}

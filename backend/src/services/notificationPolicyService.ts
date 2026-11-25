@@ -8,7 +8,9 @@ import { prisma } from "../utils/db";
 import { nameKey } from "./nameFold";
 import { SETTLED_STATUSES } from "./downloads/jobStatuses";
 
-/** A download's artist or album name as compared for duplicates: nameKey, or its plain text when that has no letters. */
+/**
+ * A download's artist or album name as compared for duplicates: nameKey, or its plain text when that has no letters.
+ */
 const duplicateKey = (name: unknown) =>
     typeof name === "string" ? nameKey(name) || name.toLowerCase().trim() : "";
 
@@ -25,11 +27,8 @@ const DUPLICATE_CHECK_WINDOW = 100;
 
 class NotificationPolicyService {
     /**
-     * Evaluate whether a notification should be sent for a download job.
-     *
-     * @param jobId - The download job ID
-     * @param eventType - The type of event (complete, failed, cancel, parked)
-     * @returns Decision on whether to send notification
+     * Decides whether a notification is sent for a download job (`jobId`) and an event type (complete, failed, cancel,
+     * parked).
      */
     async evaluateNotification(
         jobId: string,

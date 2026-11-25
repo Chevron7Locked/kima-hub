@@ -65,7 +65,7 @@ export default function DeviceLinkPage() {
             .then(setDevices)
             .catch((err) => {
                 console.error("Failed to load devices:", err);
-                notify.error("Failed to load linked devices");
+                notify.error("failed to load linked devices");
             })
             .finally(() => setIsLoadingDevices(false));
     }, []);
@@ -160,7 +160,7 @@ export default function DeviceLinkPage() {
             });
             setDevices((prev) => prev.filter((d) => d.id !== device.id));
         } catch {
-            notify.error("Couldn't unlink device", { message: `${device.name} is still linked. Try again.` });
+            notify.error("couldn't unlink device", { message: `${device.name} is still linked. try again.` });
         }
     };
 
@@ -316,7 +316,7 @@ export default function DeviceLinkPage() {
                                                                 ? "bg-success/20 text-success"
                                                                 : "bg-white/10 hover:bg-white/20 text-[var(--text-secondary)]"
                                                         )}
-                                                        aria-label={copied ? "Code copied" : "Copy code"}
+                                                        aria-label={copied ? "code copied" : "copy code"}
                                                     >
                                                         {copied ? (
                                                             <Check className="w-5 h-5" />
@@ -377,7 +377,7 @@ export default function DeviceLinkPage() {
                                             <button
                                                 onClick={() => setPendingRevoke(device)}
                                                 className="p-2 min-h-[44px] min-w-[44px] text-[var(--text-secondary)] hover:text-danger-light hover:bg-danger/10 rounded-lg transition-all flex items-center justify-center"
-                                                aria-label={`Unlink ${device.name}`}
+                                                aria-label={`unlink ${device.name}`}
                                             >
                                                 <Trash2 className="w-4 h-4" />
                                             </button>
@@ -426,9 +426,9 @@ export default function DeviceLinkPage() {
                 isOpen={pendingRevoke !== null}
                 onClose={() => setPendingRevoke(null)}
                 onConfirm={() => pendingRevoke && revokeDevice(pendingRevoke)}
-                title="Unlink this device?"
-                message={`${pendingRevoke?.name ?? "This device"} will be signed out and need a new code to link again.`}
-                confirmText="Unlink"
+                title="unlink this device?"
+                message={`${pendingRevoke?.name ?? "this device"} will be signed out and need a new code to link again.`}
+                confirmText="unlink"
                 variant="danger"
             />
         </div>

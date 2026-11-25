@@ -1,7 +1,7 @@
 /**
- * An import's title-only lookup reads at most 500 candidates, for a title with a non-ASCII letter too. Songs that cannot
- * play never use up those places: a song that plays still matches when more than 500 missing songs hold the same words
- * and sort ahead of it. Real database.
+ * An import's title-only lookup reads at most 500 candidates, for a title with a non-ASCII letter too. Songs that
+ * cannot play never use up those places: a song that plays still matches when more than 500 missing songs hold the same
+ * words and sort ahead of it. Real database.
  */
 import { prisma } from "../../utils/db";
 import { playlistImportService } from "../playlistImport";

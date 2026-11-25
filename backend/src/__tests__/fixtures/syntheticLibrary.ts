@@ -78,7 +78,10 @@ export interface LibraryHandle {
 
 const trackId = (prefix: string, i: number) => `${prefix}trk_${String(i).padStart(5, "0")}`;
 
-/** Writes the library under `prefix`, `tracks` songs (3,000 by default). Call `removeSyntheticLibrary(prefix)` when done. */
+/**
+ * Writes the library under `prefix`, `tracks` songs (3,000 by default). Call `removeSyntheticLibrary(prefix)` when
+ * done.
+ */
 export async function seedSyntheticLibrary(prefix: string, tracks = TRACK_COUNT): Promise<LibraryHandle> {
     // The similar-artist web below reaches artist 49, so the library needs 50 artists (1,200 songs).
     if (tracks < 1200) throw new Error(`seedSyntheticLibrary needs at least 1,200 tracks, not ${tracks}`);
@@ -246,11 +249,9 @@ export async function seedSyntheticLibrary(prefix: string, tracks = TRACK_COUNT)
     return { prefix, user1, user2 };
 }
 
-/**
- * Gives the `tracks` tracks under `prefix` a sound vector of the mood heads' model, its 22 learned mood scores (independent
- * normal logits, mean -1, SD 1.5) and a tempo confidence (uniform 0-4, none on a tenth of tracks), from a seed of its
- * own so `seedSyntheticLibrary`'s readings stay as they are. The library's mood statistics are left to the caller.
- */
+// Gives the `tracks` tracks under `prefix` a sound vector of the mood heads' model, 22 learned mood scores (independent
+// normal logits, mean -1, SD 1.5) and a tempo confidence (uniform 0-4, none on a tenth of tracks), from its own seed so
+// `seedSyntheticLibrary`'s readings stay put. The caller sets the library's mood statistics.
 export async function seedSyntheticMoods(prefix: string, tracks = TRACK_COUNT): Promise<void> {
     const rng = seededRandom(20261024);
     const r4 = (x: number) => Math.round(x * 10000) / 10000;
@@ -372,9 +373,8 @@ export async function loadRows(prefix: string, user1: string): Promise<Row[]> {
 }
 
 /**
- * Where `ids` sit among `matching` (the ids that satisfy a clause, in id
- * order): the lowest and highest position as a fraction of the match, and how
- * many distinct ids there were.
+ * Where `ids` sit among `matching` (the ids that satisfy a clause, in id order): the lowest and highest position as a
+ * fraction of the match, and how many distinct ids there were.
  */
 export function spanOf(ids: Iterable<string>, matching: string[]) {
     const pos = new Map(matching.map((id, i) => [id, i]));

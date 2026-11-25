@@ -1,5 +1,6 @@
 // A right device-link code does not hand out a key by itself: the app's request is held until the signed-in owner of
-// the code approves it. Real database, real routes, requests shaped as the iOS app sends them ({code, deviceName}, no auth).
+// the code approves it. Real database, real routes, requests shaped as the iOS app sends them ({code, deviceName}, no
+// auth).
 
 import express from "express";
 import request from "supertest";
@@ -43,7 +44,8 @@ const appVerify = (code: string, deviceName: unknown = "an iphone") =>
 // Sends the app's request now, instead of when it is first awaited.
 const startAppVerify = (code: string, deviceName?: unknown) => appVerify(code, deviceName).then((res) => res);
 
-// The one answer every refused code gets, so a guesser cannot tell a code that never existed from one that ran out or was used.
+// The one answer every refused code gets, so a guesser cannot tell a code that never existed from one that ran out or
+// was used.
 const REFUSED = { status: 400, error: "Invalid or expired code" };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

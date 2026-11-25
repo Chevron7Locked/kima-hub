@@ -3,9 +3,6 @@
  * their inputs changed, then every track's tags (services/moods/). The scheduler decides when the step runs and
  * in what order; everything the step does once it runs is here, and it is tried without the scheduler.
  *
- * Shape: a factory, because the step keeps one fact between calls (the unwritten note); a step with no such fact
- * is a plain function (similarity.ts).
- *
  * The step reads the scheduler's progress through `readProgress` and its Redis through `redis`, so it holds no
  * connection of its own. The one fact it keeps in this process is a note it could not yet write to Redis.
  */
@@ -24,30 +21,23 @@ export interface MoodStepDeps {
     redis: () => Pick<Redis, "get" | "set" | "del" | "scan">;
 }
 
-/**
- * The note in Redis that the moods changed and the cached mixes that depend on them are not dropped yet. It is kept
+/** The note in Redis that the moods changed and the cached mixes that depend on them are not dropped yet. It is kept
  * outside the process so a restart before the inputs settle still makes the drop, and it is not under `mixes:` so
- * the drop never deletes it.
- */
+ * the drop never deletes it. */
 const MOOD_MIXES_OWED_KEY = "enrichment:mood-mixes-owed";
 
-/**
- * The mood step, once analysis and sound vectors have finished for the whole library (the moods read the vectors, and
- * their statistics the whole library). Each call: mood scores for new or changed vectors, the mood statistics when
- * their inputs changed, then every track's tags. A change drops the cached mood mixes, and the drop stays owed
- * across a Redis failure or a restart. A failure is logged and stops the step (scores already committed stay).
- * The call returns how many tracks were scored.
- */
+/** The mood step, run once analysis and sound vectors are finished for the whole library. Each call scores new or
+ * changed vectors, refreshes the statistics when their inputs changed, then tags every track, and returns how many
+ * were scored. A change drops the cached mood mixes; the drop stays owed across a Redis failure or restart. A failure
+ * is logged and stops the step; scores already committed stay. */
 export function createMoodStep({ readProgress, redis }: MoodStepDeps): () => Promise<number> {
     // A change whose note could not be written to Redis, held here until it is: the moods are already committed,
     // so the next cycle will not see the change again.
     let owedNoteUnwritten = false;
 
-    /**
-     * Writes down that the moods changed (when they did) and, once the moods' inputs have settled, drops the cached
+    /** Writes down that the moods changed (when they did) and, once the moods' inputs have settled, drops the cached
      * mixes that depend on them. A Redis or database error is logged and goes no further: the mood tags are still
-     * written, and a note already written down stays for the next cycle.
-     */
+     * written, and a note already written down stays for the next cycle. */
     async function dropMixesIfOwed(changed: boolean): Promise<void> {
         if (changed) owedNoteUnwritten = true;
         try {

@@ -11,7 +11,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshOpenCount } from "./useVersionChip";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { X, Loader2, ChevronLeft, ChevronRight, Star } from "lucide-react";
+import { X, ChevronLeft, ChevronRight, Star } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { api } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import { useDialog } from "@/hooks/useDialog";
@@ -34,7 +35,9 @@ type WindowView =
 /** The main repository, which the star request asks people to star. */
 const KIMA_REPO = "https://github.com/Chevron7Locked/kima-hub";
 
-/** A click that replaces this page: a plain left click. Cmd, ctrl, shift or a middle click opens another tab or window. */
+/**
+ * A click that replaces this page: a plain left click. Cmd, ctrl, shift or a middle click opens another tab or window.
+ */
 export function opensHere(e: React.MouseEvent): boolean {
     return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
@@ -135,7 +138,7 @@ export function WhatsNewWindow({
     // A dialog like any other: focus starts on Done, Tab stays inside, and Escape (the newest dialog's alone, so a
     // confirm opened inside takes it first) leaves a page, or on the list closes the window through the same path as
     // the buttons.
-    useDialog(dialogRef, true, () => (view.pane !== "list" ? goBack() : void close()), doneRef);
+    useDialog(dialogRef, true, () => (view.pane !== "list" ? goBack() : void close()), { initialFocusRef: doneRef });
 
     const answer = async (key: string, enabled: boolean) => {
         setChoices((c) => ({ ...c, [key]: enabled }));
@@ -401,8 +404,8 @@ export function WhatsNewWindow({
                         </h2>
                         {starRequest}
                     </div>
-                    <Button variant="icon" onClick={close} disabled={closing} aria-label="Close" className="shrink-0 -mr-2">
-                        {closing ? <Loader2 className="w-5 h-5 animate-spin" /> : <X className="w-5 h-5" />}
+                    <Button variant="icon" onClick={close} disabled={closing} aria-label="close" className="shrink-0 -mr-2">
+                        {closing ? <GradientSpinner size="sm" className="w-5 h-5" /> : <X className="w-5 h-5" />}
                     </Button>
                 </header>
 

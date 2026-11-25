@@ -1,8 +1,8 @@
 /**
- * The library-changed marker a Subsonic client's `lastModified` reads (services/libraryChanged.ts) moves when the scan says
- * it changed what a client lists (the scan result's `libraryChanged`, or the scanner's own when the scan fails
- * part-way), and not when it found nothing to change or only touched Discover songs. The scanner is faked; the
- * marker is the real one on the suite database. What counts as a library change is musicScanner.libraryChanged.test.ts.
+ * The library-changed marker a Subsonic client's `lastModified` reads (services/libraryChanged.ts) moves when the scan
+ * says it changed what a client lists (the scan result's `libraryChanged`, or the scanner's own when the scan fails
+ * part-way), and not when it found nothing to change or only touched Discover songs. The scanner is faked; the marker
+ * is the real one on the suite database. What counts as a library change is musicScanner.libraryChanged.test.ts.
  */
 const mockScanLibrary = jest.fn();
 let mockScannerChangedLibrary = false;

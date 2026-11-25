@@ -1240,8 +1240,8 @@ describe("a page that is closing or going to the background", () => {
     it("sends a change kept alive beside the save on its way as the page goes, and again behind it when neither finishes", async () => {
         await open();
         await wait(1500);
-        // The save already on its way is cancelled with the page (here: it fails), so the flush sends the change itself,
-        // kept alive at once and, should that fail too, in the ordinary way behind the first.
+        // The save already on its way is cancelled with the page (here: it fails), so the flush sends the change
+        // itself, kept alive at once and, should that fail too, in the ordinary way behind the first.
         server.saveFails = true;
         let release: () => void = () => undefined;
         server.saveGate = new Promise<void>((resolve) => { release = resolve; });

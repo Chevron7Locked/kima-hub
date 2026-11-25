@@ -1,8 +1,7 @@
 /**
  * Dismissing downloads from the activity list: only a settled job (completed or failed) can be dismissed, singly or in
- * bulk. A pending or processing job answers 409 and is left untouched; a bulk clear leaves running jobs alone. A download
- * that is not there, or is another person's, answers 404.
- * Real database and router.
+ * bulk. A pending or processing job answers 409 and is left untouched; a bulk clear leaves running jobs alone. A
+ * download that is not there, or is another person's, answers 404. Real database and router.
  */
 
 jest.mock("../../middleware/auth", () => ({

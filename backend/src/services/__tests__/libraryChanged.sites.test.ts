@@ -1,8 +1,8 @@
 /**
  * Every place outside a scan that moves an album between the library and Discover, or removes one, moves the
- * library-changed marker exactly when the library a client lists changed: a library album gained, lost or moved. Discover
- * albums are not listed, so moving or removing those leaves it. A prune of empty albums and artists moves it once when it
- * removes anything. Real database and the real marker (services/libraryChanged.ts).
+ * library-changed marker exactly when the library a client lists changed: a library album gained, lost or moved.
+ * Discover albums are not listed, so moving or removing those leaves it. A prune of empty albums and artists moves it
+ * once when it removes anything. Real database and the real marker (services/libraryChanged.ts).
  */
 jest.mock("../../utils/logger", () => require("./helpers/scannerMocks").loggerMock());
 jest.mock("../../workers/unifiedEnrichment", () => ({ triggerEnrichmentNow: jest.fn() }));

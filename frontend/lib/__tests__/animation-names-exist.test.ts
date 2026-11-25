@@ -1,8 +1,8 @@
 /**
  * Every animation the source names exists: each `animate-*` class is a Tailwind built-in, an --animate-* token or a
- * class in the stylesheets, and each of those names a @keyframes; inline animations are not used at all. A name that points at nothing (the Soulseek
- * rows once named a fadeSlideIn that never existed) silently does not animate. Names are written out in full, never
- * built at run time, so this scan can see every one.
+ * class in the stylesheets, and each of those names a @keyframes; inline animations are not used at all. A name that
+ * points at nothing silently does not animate. Names are written out in full, never built at run time, so this scan can
+ * see every one.
  */
 import { it, expect } from "vitest";
 import fs from "fs";

@@ -46,12 +46,10 @@ export type MoveClient = Pick<Prisma.TransactionClient, "album" | "ownedAlbum" |
 /** Which ownership source protects an artist best, most protective first; any other source ranks after these. */
 const OWNERSHIP_RANK = ["native_scan", "discovery_liked"];
 
-/**
- * Change an album's rgMbid in one transaction, and move every row keyed on the old id with it.
- * Ownership rows keep their source, whichever artist holds them; a clash keeps the more
- * protective source; none is created. `expectedOld` makes the change compare-and-set: false
- * when the album no longer has it, or already has the new id. A taken id throws DuplicateMbidError.
- */
+// Changes an album's rgMbid in one transaction and moves every row keyed on the old id with it. Ownership rows keep
+// their source, whichever artist holds them; a clash keeps the more protective source; none is created. `expectedOld`
+// makes it compare-and-set: false when the album no longer has it, or already has the new id. A taken id throws
+// DuplicateMbidError.
 export async function reassignAlbumRgMbid(
     albumId: string,
     newRgMbid: string,
@@ -106,16 +104,17 @@ export async function moveAlbumRgMbid(
     return true;
 }
 
-/** A source's place in `OWNERSHIP_RANK`, as SQL over an `OwnedAlbum` source column, so a clash is settled inside the write that meets it. */
+/**
+ * A source's place in `OWNERSHIP_RANK`, as SQL over an `OwnedAlbum` source column, so a clash is settled inside the
+ * write that meets it.
+ */
 const ownershipRankSql = (source: Prisma.Sql) =>
     Prisma.sql`(CASE ${source} ${Prisma.join(OWNERSHIP_RANK.map((name, rank) => Prisma.sql`WHEN ${name} THEN ${rank}::int`), " ")} ELSE ${OWNERSHIP_RANK.length}::int END)`;
 
-/**
- * One write for an ownership move: the rows are deleted and put back under their new key in a single statement. The
- * delete says what this writer took, so a row a concurrent writer removed or already moved hands nothing on and a second
- * call finds nothing. A row at the new key (held before, or written by another transaction meanwhile) is not an error:
- * the more protective source (`ownershipRankSql`) stands. `taken` is the CTE that names the rows deleted.
- */
+// One write for an ownership move: the rows are deleted and put back under their new key in a single statement. The
+// delete says what this writer took, so a row a concurrent writer removed or moved hands nothing on. A row at the new
+// key is not an error: the more protective source (`ownershipRankSql`) stands. `taken` is the CTE that names the rows
+// deleted.
 function moveOwnedRows(tx: Pick<MoveClient, "$executeRaw">, taken: Prisma.Sql, artistId: Prisma.Sql, rgMbid: string) {
     const held = Prisma.raw('"OwnedAlbum".source');
     const arriving = Prisma.raw("EXCLUDED.source");
@@ -127,7 +126,10 @@ function moveOwnedRows(tx: Pick<MoveClient, "$executeRaw">, taken: Prisma.Sql, a
         SET source = CASE WHEN ${ownershipRankSql(arriving)} < ${ownershipRankSql(held)} THEN EXCLUDED.source ELSE "OwnedAlbum".source END`;
 }
 
-/** Every artist's ownership row for the old id moves to the new one, keeping its source; on a clash the more protective stays. */
+/**
+ * Every artist's ownership row for the old id moves to the new one, keeping its source; on a clash the more protective
+ * stays.
+ */
 export async function moveOwnership(tx: Pick<MoveClient, "$executeRaw">, oldRgMbid: string, newRgMbid: string): Promise<void> {
     if (oldRgMbid === newRgMbid) return;
     await moveOwnedRows(
@@ -150,9 +152,8 @@ export async function moveOwnerArtist(tx: Pick<MoveClient, "$executeRaw">, fromA
 }
 
 /**
- * DiscoveryAlbum rows move to the new id. Rows whose (userId, weekStartDate, newRgMbid) slot is
- * taken are left and logged, since a unique violation would abort the transaction; a racing
- * insert still can, and identification retries later.
+ * DiscoveryAlbum rows move to the new id. Rows whose (userId, weekStartDate, newRgMbid) slot is taken are left and
+ * logged (a unique violation would abort the transaction); a racing insert still can, and identification retries.
  */
 export async function moveDiscoveryAlbums(tx: MoveClient, oldRgMbid: string, newRgMbid: string): Promise<void> {
     const staleRows = await tx.discoveryAlbum.findMany({
@@ -208,7 +209,7 @@ export async function moveDiscoverExclusions(tx: MoveClient, oldRgMbid: string, 
 
 /**
  * The artist's mbid change inside the caller's transaction (or on the plain client), so it commits with the rest of an
- * edit. It does not forget the owned index: whoever commits does, once. A missing artist throws P2025, as any update does.
+ * edit. It does not forget the owned index: whoever commits does, once. A missing artist throws P2025.
  */
 export async function moveArtistMbid(
     db: Pick<Prisma.TransactionClient, "artist">,

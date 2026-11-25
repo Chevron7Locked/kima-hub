@@ -1,9 +1,9 @@
 /**
  * The week's unavailable albums (suggestions no download found) leave the list once they turn up: a showing suggestion
  * of any week holds the release, an album with its release id exists, or an album of the same artist and title by the
- * shared name fold exists. Another edition ("Plain (Deluxe)" for "Plain") is not the album asked for. GET /discover/current hides those; POST
- * /discover/retry-unavailable deletes them instead of downloading them again. Both apply the same rule. Real database
- * and router; auth is passed through.
+ * shared name fold exists. Another edition ("Plain (Deluxe)" for "Plain") is not the album asked for. GET
+ * /discover/current hides those; POST /discover/retry-unavailable deletes them instead of downloading them again. Both
+ * apply the same rule. Real database and router; auth is passed through.
  */
 
 jest.mock("../../middleware/auth", () => ({
@@ -118,7 +118,9 @@ describe("a namesake's album does not mark an unavailable album as turned up", (
             .filter((id: string) => id.startsWith(`${MARK}-rg-ns`))
             .sort();
 
-    /** An unavailable album (artist id `wanted`) and a library album of the same name and title under artist id `held`. */
+    /**
+     * An unavailable album (artist id `wanted`) and a library album of the same name and title under artist id `held`.
+     */
     async function seedNamesake(wanted: string | null, held: string | null) {
         const artist = await prisma.artist.create({ data: { name: `${MARK} Twin`, identityKey: `${MARK}-twin`, mbid: held } });
         await prisma.album.create({

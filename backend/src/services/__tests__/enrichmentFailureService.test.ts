@@ -188,7 +188,7 @@ describe("EnrichmentFailureService", () => {
 
             await enrichmentFailureService.cleanupOrphanedFailures();
 
-            // Nothing writes these types any more; the sweep no longer reads the song's status columns for them.
+            // Nothing writes these types; the sweep does not read the song's status columns for them.
             expect(await open("audio", `${P}track`)).toBe(1);
             expect(await open("vibe", `${P}track`)).toBe(1);
         });

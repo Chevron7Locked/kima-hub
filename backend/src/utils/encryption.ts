@@ -1,9 +1,7 @@
-/**
- * At-rest encryption for the SystemSettings fields in ENCRYPTED_FIELDS and the
+/** At-rest encryption for the SystemSettings fields in ENCRYPTED_FIELDS and the
  * User 2FA secret, pending 2FA secret and recovery codes: XChaCha20-Poly1305 with a random 24-byte
  * nonce. `decrypt` fails closed; decryptSettings turns a throw into
- * null. Old AES-256-CBC values still read until rewritten; 2FA rows never are.
- */
+ * null. Old AES-256-CBC values still read until rewritten; 2FA rows never are. */
 import crypto from "crypto";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { logger } from "./logger";
@@ -53,12 +51,10 @@ function getEncryptionKey(): Buffer {
 // Validate encryption key on module load to fail fast
 const ENCRYPTION_KEY = getEncryptionKey();
 
-/**
- * The XChaCha key is a separate derivation from the same secret, not the same
+/** The XChaCha key is a separate derivation from the same secret, not the same
  * 32 bytes reused. One key, one cipher: an AES key and an AEAD key that happen
  * to be equal is the kind of coincidence that becomes a cross-protocol bug the
- * moment anything else starts using either.
- */
+ * moment anything else starts using either. */
 const V2_KEY = Buffer.from(
     crypto.hkdfSync("sha256", ENCRYPTION_KEY, Buffer.alloc(0), V2_INFO, 32)
 );
@@ -126,11 +122,9 @@ export function decrypt(text: string): string {
     );
 }
 
-/**
- * Every value Kima stored is text: valid UTF-8 with no control characters but tab and line breaks. AES-256-CBC has no
+/** Every value Kima stored is text: valid UTF-8 with no control characters but tab and line breaks. AES-256-CBC has no
  * MAC, so a wrong key passes the padding check about 1 time in 256; requiring stored text refuses the random bytes it
- * gives, so a wrong key is accepted about once in 31 million instead. A leading byte-order mark is kept, as before.
- */
+ * gives, so a wrong key is accepted about once in 31 million instead. A leading byte-order mark is kept, as before. */
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const NOT_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 

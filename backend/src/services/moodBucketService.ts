@@ -1,7 +1,8 @@
 /**
  * A track's moods from five learned moods: happy (Upbeat), sad (Melancholic), calm (Calm), aggressive (Intense), party
  * (Energetic). A track has a mood at RECIPE_LINE SD above the library's mean (as the mixes do); its library rank picks
- * the dominant label. The snapshot rebuilds when the statistics change. Each mood page's mix draws from its page recipe.
+ * the dominant label. The snapshot rebuilds when the statistics change. Each mood page's mix draws from its page
+ * recipe.
  */
 
 import { Prisma } from "@prisma/client";
@@ -19,7 +20,7 @@ import { MOOD_STATE_VERSION, loadMoodState, type MoodStats } from "./moods/state
  * `id` is the mood's id and `field` the name the vibe map and the apps key the mood on: both kept from the old
  * Essentia heads so no client breaks. `learned` is the learned mood behind it, `recipe` the mood page's recipe.
  */
-export const MOODS = [
+export const MOOD_BUCKETS = [
     { id: "happy", field: "moodHappy", learned: "happy", recipe: "upbeat", name: "Upbeat", color: "from-yellow-400 to-orange-500", icon: "Smile" },
     { id: "sad", field: "moodSad", learned: "sad", recipe: "melancholy", name: "Melancholic", color: "from-blue-600 to-indigo-700", icon: "CloudRain" },
     { id: "chill", field: "moodRelaxed", learned: "calm", recipe: "calm", name: "Calm", color: "from-teal-400 to-cyan-500", icon: "Wind" },
@@ -27,27 +28,25 @@ export const MOODS = [
     { id: "party", field: "moodParty", learned: "party", recipe: "energetic", name: "Energetic", color: "from-pink-500 to-rose-600", icon: "PartyPopper" },
 ] as const satisfies readonly (Record<string, string> & { learned: Mood })[];
 
-export type MoodType = (typeof MOODS)[number]["id"];
-export type MoodField = (typeof MOODS)[number]["field"];
-export const VALID_MOODS: MoodType[] = MOODS.map((m) => m.id);
-const MOOD_FIELDS: MoodField[] = MOODS.map((m) => m.field);
+export type MoodType = (typeof MOOD_BUCKETS)[number]["id"];
+export type MoodField = (typeof MOOD_BUCKETS)[number]["field"];
+export const VALID_MOODS: MoodType[] = MOOD_BUCKETS.map((m) => m.id);
+const MOOD_FIELDS: MoodField[] = MOOD_BUCKETS.map((m) => m.field);
 
 /** Analysed, but no mood stands out for this track. */
 export const NEUTRAL = "neutral";
 /** No current mood scores for this track (analysis, its sound vector or the mood step pending, or failed). */
 export const UNANALYZED = "unanalyzed";
 
-/**
- * How many served song ids a listener's mood memory keeps: the newest 300. A mix serves 15 songs (MOOD_MIX_LIMIT in
- * routes/mixesValidation.ts), so that is about twenty servings, a month of daily visits; the id array stays a few
- * kilobytes. A pool smaller than the memory still has songs to draw on: the pick skips the newest remembered ids as far
- * as MIN_MIX_TRACKS others remain and lets the oldest come back (pickPageTracks).
- */
+// How many served song ids a listener's mood memory keeps: the newest 300. A mix serves 15 songs (MOOD_MIX_LIMIT in
+// routes/mixesValidation.ts), so that is about twenty servings, a month of daily visits, a few kilobytes. A pool
+// smaller than the memory still has songs: the pick skips the newest remembered ids as far as MIN_MIX_TRACKS others
+// remain and lets the oldest come back (pickPageTracks).
 export const SERVED_MEMORY = 300;
 
-const MOOD_BY_ID: Record<MoodType, (typeof MOODS)[number]> = Object.fromEntries(
-    MOODS.map((m) => [m.id, m])
-) as Record<MoodType, (typeof MOODS)[number]>;
+const MOOD_BY_ID: Record<MoodType, (typeof MOOD_BUCKETS)[number]> = Object.fromEntries(
+    MOOD_BUCKETS.map((m) => [m.id, m])
+) as Record<MoodType, (typeof MOOD_BUCKETS)[number]>;
 
 /** A track's learned mood scores (logits), under the client-facing names. */
 export type MoodValues = { [F in MoodField]: number | null };
@@ -163,12 +162,10 @@ export interface MoodSnapshot {
 let snapshot: MoodSnapshot | null = null;
 let building: Promise<MoodSnapshot> | null = null;
 
-/**
- * The statistics' version and fingerprint, which change with any rescore, sound vector, reading or eligible track;
- * and how many present tracks are still waiting for mood scores: analysis running, or a sound vector the mood step
- * has not scored with the current weights. A vector the step can never score (the wrong length, or zero) is not
- * waiting, by the same rule as the step's progress (moodProgress).
- */
+// The statistics' version and fingerprint, which change with any rescore, sound vector, reading or eligible track; and
+// how many present tracks still wait for mood scores: analysis running, or a sound vector the step has not scored with
+// the current weights. A vector the step can never score (wrong length, or zero) is not waiting, by the same rule as
+// moodProgress.
 async function librarySignature(): Promise<{ signature: string; pending: number }> {
     const state = await prisma.moodState.findUnique({
         where: { id: "default" },
@@ -195,7 +192,7 @@ async function librarySignature(): Promise<{ signature: string; pending: number 
 async function buildSnapshot(signature: string, pending: number): Promise<MoodSnapshot> {
     const state = await loadMoodState();
     if (!state) return { signature: NO_STATISTICS, views: new Map(), pending };
-    const scores = Prisma.raw(MOODS.map((m) => `m."${m.learned}"::float8 AS "${m.field}"`).join(", "));
+    const scores = Prisma.raw(MOOD_BUCKETS.map((m) => `m."${m.learned}"::float8 AS "${m.field}"`).join(", "));
     const rows = await prisma.$queryRaw<Array<{ id: string } & MoodValues>>`
         SELECT t.id, ${scores}
         FROM track_moods m
@@ -203,7 +200,7 @@ async function buildSnapshot(signature: string, pending: number): Promise<MoodSn
         JOIN "Track" t ON t.id = m.track_id
         WHERE ${SCORED_SONGS_RULE}
     `;
-    const stats = Object.fromEntries(MOODS.map((m) => [m.field, state.moods[m.learned]])) as Record<MoodField, MoodStats>;
+    const stats = Object.fromEntries(MOOD_BUCKETS.map((m) => [m.field, state.moods[m.learned]])) as Record<MoodField, MoodStats>;
     const dist = new MoodDistribution(rows, stats);
     const views = new Map<string, MoodView>();
     for (const row of rows) {
@@ -238,9 +235,8 @@ export async function refreshMoodSnapshot(): Promise<{ snapshot: MoodSnapshot; c
 }
 
 /**
- * The last built snapshot (the mood snapshot worker refreshes it every cycle),
- * or a fresh one if none exists yet. For read paths that must not query the
- * library on every request.
+ * The last built snapshot (the mood snapshot worker refreshes it every cycle), or a fresh one if none exists yet, for
+ * read paths that must not query the library on every request.
  */
 export async function currentMoodSnapshot(): Promise<MoodSnapshot> {
     if (snapshot) return snapshot;
@@ -284,12 +280,10 @@ interface MoodMix {
 
 /** The mood pages' mixes, and each listener's saved one. */
 class MoodBucketService {
-    /**
-     * Get mood presets with track counts for the UI. A preset's count is how many songs its mood page draws from: the
-     * page recipe's members at the line (none when the library cannot rank it), not every track with the mood. `pendingTracks`
-     * is how many library tracks are still waiting for mood analysis, so the UI can say "not analysed yet" instead of
-     * showing an empty mood as final.
-     */
+    // Mood presets with track counts for the UI. A preset's count is how many songs its mood page draws from: the page
+    // recipe's members at the line (none when the library cannot rank it), not every track with the mood.
+    // `pendingTracks` is how many library tracks still wait for mood analysis, so the UI can say "not analysed yet"
+    // instead of showing an empty mood as final.
     async getMoodPresets(): Promise<
         {
             id: string;
@@ -301,10 +295,10 @@ class MoodBucketService {
         }[]
     > {
         const [counts, snap] = await Promise.all([
-            Promise.all(MOODS.map((m) => pageSongCount(m.recipe))),
+            Promise.all(MOOD_BUCKETS.map((m) => pageSongCount(m.recipe))),
             currentMoodSnapshot(),
         ]);
-        return MOODS.map((m, i) => ({
+        return MOOD_BUCKETS.map((m, i) => ({
             id: m.id,
             name: m.name,
             color: m.color,
@@ -353,12 +347,10 @@ class MoodBucketService {
         };
     }
 
-    /**
-     * Save the user's active mood mix: the given trackIds that are playable library songs (order kept,
-     * unknown, missing, corrupt and Discover ids dropped), or a fresh mix when none are given. Returns the mix, or null
-     * (the listener's previous mix is left as it was) when there is nothing to save: no song sent is playable, or the
-     * library has too few for a fresh mix.
-     */
+    // Save the user's active mood mix: the given trackIds that are playable library songs (order kept; unknown,
+    // missing, corrupt and Discover ids dropped), or a fresh mix when none are given. Returns the mix, or null (the
+    // previous mix left as it was) when there is nothing to save: no song sent is playable, or the library has too few
+    // for a fresh mix.
     async saveUserMoodMix(
         userId: string,
         mood: MoodType,
@@ -369,7 +361,8 @@ class MoodBucketService {
         const generatedAt = new Date();
 
         // The listener's own picks that exist, in their order; otherwise a fresh mix that skips what they were served.
-        // Either way the listener's turn for this mood is held, so a serving at the same time cannot draw the same songs.
+        // Either way the listener's turn for this mood is held, so a serving at the same time cannot draw the same
+        // songs.
         const result = await this.inTurn(userId, mood, async () => {
             let mixTrackIds: string[];
             let coverUrls: string[];
@@ -409,8 +402,8 @@ class MoodBucketService {
     }
 
     /**
-     * The listener's saved mood mix, for the home page. Its songs are read again: one deleted, corrupt, missing or moved
-     * to Discover since the mix was saved is not counted, and the covers are those of the songs left. Null when none is.
+     * The listener's saved mood mix, for the home page. Its songs are read again: one deleted, corrupt, missing or
+     * moved to Discover since is not counted, and the covers are those of the songs left. Null when none is.
      */
     async getUserMoodMix(userId: string): Promise<(MoodMix & { type: string }) | null> {
         const userMix = await prisma.userMoodMix.findUnique({
@@ -450,10 +443,8 @@ class MoodBucketService {
     }
 
     /**
-     * Track ids this user was already given for a mood: what that mood's
-     * servings remembered, plus the saved mix itself when it is for that mood.
-     * The next getMoodMix for that mood skips them, so regenerating doesn't
-     * replay the same tracks.
+     * Track ids this user was already given for a mood: what its servings remembered, plus the saved mix when it is for
+     * that mood. The next getMoodMix for that mood skips them.
      */
     async getRememberedTrackIds(
         userId: string,
@@ -467,15 +458,10 @@ class MoodBucketService {
         return Array.from(new Set([...(memory?.servedTrackIds ?? []), ...(mix?.mood === mood ? mix.trackIds : [])]));
     }
 
-    /**
-     * Add the ids a mix was served with to what this user was already served
-     * for that mood, so the next mix skips all of it, not just the last
-     * serving. A song served again moves to the newest place; the memory keeps
-     * the SERVED_MEMORY most recent. One statement, so two servings at once
-     * both land, the first ever included. Kept apart from the saved mix: a
-     * listener who browses without saving is remembered too, and saving a mix
-     * for another mood forgets nothing.
-     */
+    // Add the ids a mix was served with to what this user was already served for that mood, so the next mix skips all
+    // of it. A song served again moves to the newest place; the memory keeps the SERVED_MEMORY most recent. One
+    // statement, so two servings at once both land, the first ever included. Kept apart from the saved mix: a listener
+    // who browses without saving is remembered, and saving a mix for another mood forgets nothing.
     async recordServedTracks(
         userId: string,
         mood: MoodType,
@@ -504,12 +490,9 @@ class MoodBucketService {
         `;
     }
 
-    /**
-     * Draw a mood's mix for a listener and remember it as served, in one step. The listener's servings of that mood
-     * take turns: one that starts while another is drawing waits for it to be remembered, so two requests at once
-     * never draw the same songs. Servings of other moods, and of other listeners, do not wait. Null when the mood
-     * has no mix.
-     */
+    // Draw a mood's mix for a listener and remember it as served, in one step. A listener's servings of one mood take
+    // turns: one that starts while another is drawing waits for it to be remembered, so two requests at once never draw
+    // the same songs. Other moods and other listeners do not wait. Null when the mood has no mix.
     async serveMoodMix(userId: string, mood: MoodType, limit: number = 15): Promise<MoodMix | null> {
         return this.inTurn(userId, mood, async () => {
             const mix = await this.getMoodMix(mood, limit, await this.getRememberedTrackIds(userId, mood));
@@ -518,12 +501,9 @@ class MoodBucketService {
         });
     }
 
-    /**
-     * Run `work` once every earlier one for the same listener and mood has finished, so a draw and the record of it
-     * cannot interleave with another's. In this process only, and holding no database connection while it waits: the
-     * mood pages are served by the one server process, and a held connection per waiting request could use up the
-     * pool the draw itself needs.
-     */
+    // Run `work` once every earlier one for the same listener and mood has finished, so a draw and its record cannot
+    // interleave. In this process only (the mood pages are served by the one server process), holding no database
+    // connection while it waits: a held connection per waiting request could use up the pool the draw needs.
     private async inTurn<T>(userId: string, mood: MoodType, work: () => Promise<T>): Promise<T> {
         const key = `${userId}:${mood}`;
         const mine = (turns.get(key) ?? Promise.resolve()).then(work);

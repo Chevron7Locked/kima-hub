@@ -1,9 +1,9 @@
 /**
- * What a scan reports of the library a client lists (`libraryChanged`, read by workers/processors/scanProcessor.ts to move
- * the library-changed marker): true only when a song on a library album was added, changed, flagged missing, brought
- * back, flagged corrupt or retired. A scan that only filed or flagged Discover songs, found nothing to change, or failed
- * before filing anything reports false; one that fails after filing a library song keeps true on the scanner, since
- * its counts are lost with the throw. Real scanner, temp folder and test database; stand-in tags.
+ * What a scan reports of the library a client lists (`libraryChanged`, read by workers/processors/scanProcessor.ts to
+ * move the library-changed marker): true only when a song on a library album was added, changed, flagged missing,
+ * brought back, flagged corrupt or retired. A scan that only filed or flagged Discover songs, found nothing to change,
+ * or failed before filing anything reports false; one that fails after filing a library song keeps true on the scanner,
+ * since its counts are lost with the throw. Real scanner, temp folder and test database; stand-in tags.
  */
 
 jest.mock("../../utils/logger", () => require("./helpers/scannerMocks").loggerMock());

@@ -13,18 +13,14 @@ import { resolveWithinMusicRoot } from "./trackPath";
 /** Number of amplitude buckets returned to the client. */
 export const PEAK_COUNT = 400;
 
-/**
- * Sample rate for the PCM decode pass.  4 kHz mono is more than enough for
+/** Sample rate for the PCM decode pass.  4 kHz mono is more than enough for
  * waveform visualisation and keeps the data volume small (~1.8 MB for a 1-hour
- * track vs ~34 MB at 44.1 kHz).
- */
+ * track vs ~34 MB at 44.1 kHz). */
 const SAMPLE_RATE = 4000;
 
-/**
- * Mini-block size (samples).  We accumulate max-abs over blocks of this size
+/** Mini-block size (samples).  We accumulate max-abs over blocks of this size
  * while streaming PCM, then redistribute into PEAK_COUNT buckets at the end.
- * 100 samples @ 4 kHz = 25 ms per mini-block — fine resolution before downsampling.
- */
+ * 100 samples @ 4 kHz = 25 ms per mini-block — fine resolution before downsampling. */
 const MINI_BLOCK = 100;
 
 /** Redis TTL for cached waveform data (30 days).  Waveform is stable as long
@@ -58,11 +54,8 @@ function inFlightKey(trackId: string, mtime: Date): string {
 }
 
 /**
- * Spawn ffmpeg, decode the audio file to raw 4 kHz mono s16le PCM, and
- * return PEAK_COUNT normalised amplitude values (0.0–1.0, max-abs per bucket).
- *
- * The implementation is streaming: only the per-block maximums (one number per
- * MINI_BLOCK samples) are kept in memory, not the raw PCM.
+ * Decodes the file with ffmpeg to raw 4 kHz mono s16le PCM and returns PEAK_COUNT amplitudes (0.0-1.0, max-abs per
+ * bucket). It streams: only one maximum per MINI_BLOCK samples is kept, not the PCM.
  */
 export function computeWaveformPeaks(filePath: string): Promise<number[]> {
     return new Promise((resolve, reject) => {
@@ -173,11 +166,9 @@ export function computeWaveformPeaks(filePath: string): Promise<number[]> {
     });
 }
 
-/**
- * Return cached peaks if available, otherwise compute and cache them.
+/** Return cached peaks if available, otherwise compute and cache them.
  * Concurrent requests for the same track share a single computation via the
- * in-flight map.
- */
+ * in-flight map. */
 async function getOrComputeWaveform(
     trackId: string,
     absoluteFilePath: string,

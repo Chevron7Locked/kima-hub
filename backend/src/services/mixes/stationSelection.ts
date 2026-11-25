@@ -35,19 +35,17 @@ async function recipeStationPage(recipe: string, request: StationRequest): Promi
 }
 
 /** Which of these ids are still playable songs: a station paging through its order skips any that stopped being one. */
-export async function stillPlayable(ids: string[]): Promise<Set<string>> {
+async function stillPlayable(ids: string[]): Promise<Set<string>> {
   const rows = await prisma.track.findMany({ where: { id: { in: ids }, ...PLAYABLE_SONG }, select: { id: true } });
   return new Set(rows.map((t) => t.id));
 }
 
-export const BAD_STATION_REQUEST = "A station's offset needs its seed, and a seed is 1 to 128 letters, digits, - or _";
+const BAD_STATION_REQUEST = "A station's offset needs its seed, and a seed is 1 to 128 letters, digits, - or _";
 
-/**
- * A mood, Wildcard or workout station plays every matching song in one order that spreads each artist's songs
- * (stationOrder.ts): a player that sends the same `seed` with `offset` set to the `next` of its last refill hears each
- * song once before the station starts over. Without a seed every refill is a fresh order. Null when the query's seed
- * or offset cannot be used; the other radios do not read them.
- */
+// A mood, Wildcard or workout station plays every matching song in one order that spreads each artist's songs
+// (stationOrder.ts): a player that sends the same `seed` with `offset` set to the `next` of its last refill hears each
+// song once before the station starts over. Without a seed every refill is a fresh order. Null when the query's seed or
+// offset cannot be used; the other radios do not read them.
 function parseStationRequest(query: Record<string, unknown>, limit: number, listener?: string): StationRequest | null {
   const { seed, offset } = query;
   if (seed !== undefined && (typeof seed !== "string" || !SEED_PATTERN.test(seed))) return null;
@@ -82,8 +80,7 @@ export interface RadioReply {
 
 /**
  * The playable songs a station would play for `listener`, up to about `limit`. `station` is true for the stations that
- * play every matching song in their own order; the other radios' ids still want shuffling and cutting to `limit`. `next`
- * is the position to ask from next, for a station asked with a seed.
+ * play every matching song in their own order; other radios' ids are shuffled and cut. `next` is where to ask next.
  */
 export async function selectRadioTracks(
   type: unknown,
@@ -165,9 +162,9 @@ export async function selectRadioTracks(
 
     case "genre": {
       const genreValue = (value as string) || "";
-      // Every spelling of the genre plays, and genres that contain it ("hip hop" plays "alternative hip-hop"). A name made
-      // only of spaces and punctuation ("-", "") is no genre and plays nothing. A song counts by the genres it shows
-      // (songGenreFilterSql): its own tags when it has a usable one, else its album's.
+      // Every spelling of the genre plays, and genres that contain it ("hip hop" plays "alternative hip-hop"). A name
+      // made only of spaces and punctuation ("-", "") is no genre and plays nothing. A song counts by the genres it
+      // shows (songGenreFilterSql): its own tags when it has a usable one, else its album's.
       const genreFilter = await songGenreFilterSql(genreValue, "t", "al", "contains");
       const genreTracks = await prisma.$queryRaw<{ id: string }[]>`
         SELECT t.id FROM "Track" t JOIN "Album" al ON al.id = t."albumId"
@@ -407,9 +404,9 @@ export async function selectRadioTracks(
         0,
         originalCount,
       );
-      // Tracks with a closeness score are drawn in proportion to it. Those without one are drawn uniformly, with the share of
-      // slots their share of the candidates is, rounded to a whole track. A track scoring exactly 0 has no weight and is taken
-      // only when too few weighted tracks are left.
+      // Tracks with a closeness score are drawn in proportion to it. Those without one are drawn uniformly, with the
+      // share of slots their share of the candidates is, rounded to a whole track. A track scoring exactly 0 has no
+      // weight and is taken only when too few weighted tracks are left.
       let selectedSimilar: typeof similarTracks = [];
       if (similarCount >= 1) {
         const scoreOf = (t: unknown) => (t as { vibeScore?: number }).vibeScore;

@@ -64,7 +64,8 @@ afterAll(async () => {
 });
 
 describe("tier 2: the file name, with the entry's artist or title agreeing by the shown name", () => {
-    // The same file name in two folders; the decoy's id sorts first, and neither its artist nor its title is the entry's.
+    // The same file name in two folders; the decoy's id sorts first, and neither its artist nor its title is the
+    // entry's.
     const seedTwoFolders = async (key: string, shownArtist: boolean, shownTitle: boolean) => {
         await seedArtist(`${key}-decoy`, `${P}-${key}-decoy band`, undefined, [
             { id: `${P}-${key}-a-decoy`, title: `${P} ${key} decoy`, filePath: `/${P}/${key}/decoy/01 qz ${key}.mp3` },
@@ -97,8 +98,8 @@ describe("tier 2: the file name, with the entry's artist or title agreeing by th
 });
 
 describe("tier 3: exact artist and title", () => {
-    // The wanted song's id sorts after a namesake of the same artist whose title is a near miss: the fuzzy tier would take
-    // the namesake, so only the exact tier finds the wanted song.
+    // The wanted song's id sorts after a namesake of the same artist whose title is a near miss: the fuzzy tier would
+    // take the namesake, so only the exact tier finds the wanted song.
     it.each([
         ["stored artist, shown title", false, true],
         ["shown artist, stored title", true, false],

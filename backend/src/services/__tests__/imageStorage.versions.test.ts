@@ -1,7 +1,7 @@
 /**
- * A stored cover's address carries a version set when the cover is stored: a short digest of the bytes, so it changes when
- * the picture does and not when the same picture is stored again. The address still finds its file without the version,
- * and an address without one (stored before versions) still works. Real files in a temp folder.
+ * A stored cover's address carries a version set when the cover is stored: a short digest of the bytes, so it changes
+ * when the picture does and not when the same picture is stored again. The address still finds its file without the
+ * version, and an address without one (stored before versions) still works. Real files in a temp folder.
  */
 
 import { randomBytes } from "crypto";

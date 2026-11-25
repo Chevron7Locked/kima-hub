@@ -1,9 +1,7 @@
-/**
- * The enrichment scheduler: artist metadata, per-track identification,
+/** The enrichment scheduler: artist metadata, per-track identification,
  * audio analysis, CLAP embeddings, fingerprints and podcast refresh, driven
  * from TrackStage records on a self-rescheduling cycle, then the learned moods
- * and the similarity step from the stored sound vectors.
- */
+ * and the similarity step from the stored sound vectors. */
 
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -86,8 +84,8 @@ async function takeHeavyRun(stage: "analysis" | "embedding"): Promise<void> {
 }
 
 /**
- * CLAP has the run and still has a library track's vector in flight or due by the same rule the offer uses (getNextWork).
- * A CLAP that is not running or is paused holds nothing, nor does a vector waiting out a retry delay.
+ * CLAP has the run and still has a library track's vector in flight or due by the same rule the offer uses
+ * (getNextWork). A CLAP that is not running or is paused holds nothing, nor does a vector waiting out a retry delay.
  */
 async function clapHasTheRun(now: Date): Promise<boolean> {
     if (await bothAtOnce()) return false;
@@ -109,12 +107,10 @@ async function clapHasTheRun(now: Date): Promise<boolean> {
     return row.owed;
 }
 
-/**
- * MusiCNN and CLAP run one at a time across the library, never side by side, so each has the machine (CPU and
+/** MusiCNN and CLAP run one at a time across the library, never side by side, so each has the machine (CPU and
  * GPU) to itself. Sound vectors start once no track's analysis is owed, due a retry or in flight (unless CLAP
  * already has the run: clapHasTheRun); an analyzer that is paused or not running holds nothing back, and an
- * analysis waiting out a retry delay does not hold the vectors.
- */
+ * analysis waiting out a retry delay does not hold the vectors. */
 export async function analysisStillRunning(now: Date): Promise<boolean> {
     if (await bothAtOnce()) return false;
     if (await sourcePauseController.isPaused(STAGE_SOURCE.analysis, now)) return false;
@@ -133,23 +129,21 @@ export async function analysisStillRunning(now: Date): Promise<boolean> {
     return row.open;
 }
 
-/**
- * The other half of one at a time: analysis that comes due while sound vectors are being made (songs added
+/** The other half of one at a time: analysis that comes due while sound vectors are being made (songs added
  * mid-run, a retry whose delay ran out) waits until CLAP has finished its run, not just its current batch. A
- * CLAP analyzer that is not running holds nothing back.
- */
+ * CLAP analyzer that is not running holds nothing back. */
 export async function vectorsInFlight(now = new Date()): Promise<boolean> {
     if (await bothAtOnce()) return false;
     if (!(await featureDetection.clapRunning())) return false;
     if (await clapHasTheRun(now)) return true;
     // The count the CLAP worker publishes as a job starts and ends. A re-run resets the embedding stage rows to pending
-    // while CLAP is still computing its batch, so only the published count shows that work. A key the worker never wrote
-    // counts as nothing running.
+    // while CLAP is still computing its batch, so only the published count shows that work. A key the worker never
+    // wrote counts as nothing running.
     const inflight = await getRedis().get("clap:worker:inflight");
     if (inflight !== null && Number(inflight) > 0) return true;
-    // A dispatched job whose CLAP worker has not started is counted by neither check above, but its stage row holds a live
-    // lease, so it keeps analysis waiting through the handoff. One whose lease ran out died and holds nothing; the embedding
-    // stage re-offers it once analysis is done.
+    // A dispatched job whose CLAP worker has not started is counted by neither check above, but its stage row holds a
+    // live lease, so it keeps analysis waiting through the handoff. One whose lease ran out died and holds nothing; the
+    // embedding stage re-offers it once analysis is done.
     const [row] = await prisma.$queryRaw<Array<{ busy: boolean }>>`
         SELECT EXISTS (
             SELECT 1 FROM "TrackStage"
@@ -160,11 +154,9 @@ export async function vectorsInFlight(now = new Date()): Promise<boolean> {
     return row.busy;
 }
 
-/**
- * The work owed for each stage: records with no answer or a due retry, whose
+/** The work owed for each stage: records with no answer or a due retry, whose
  * prerequisite has answered for the same track. Selection reads TrackStage,
- * never Track status columns, so one failed track cannot hold the rest back.
- */
+ * never Track status columns, so one failed track cannot hold the rest back. */
 export async function getNextWork(
     limit: number,
     stageFilter?: StageName,
@@ -299,22 +291,17 @@ const ENRICHMENT_INTERVAL_MS = 5 * 1000; // 5 seconds - rate limiter handles API
 // 5 seconds forever against the pool that also serves audio streaming.
 const ENRICHMENT_IDLE_INTERVAL_MS = 60 * 1000;
 
-/**
- * One enrichment cycle at a time across processes, so a second backend cannot
+/** One enrichment cycle at a time across processes, so a second backend cannot
  * double-dispatch stage records. The TTL outlives the longest real cycle, so a
- * crash releases the lock by expiry.
- */
+ * crash releases the lock by expiry. */
 const CYCLE_LOCK_KEY = "enrichment:cycle-lease";
 // Renewed while a cycle runs, so a process that dies or restarts frees it within this time.
 const CYCLE_LOCK_TTL_MS = 90 * 1000;
 
-/**
- * What the scheduler is doing: running, paused, stopping or stopped, whether a cycle is in flight, whether a
+/** What the scheduler is doing: running, paused, stopping or stopped, whether a cycle is in flight, whether a
  * trigger is waiting, and whether the worker is closed. It changes only through the named moves in
- * workers/enrichment/runState.ts. The closed latch is distinct from "no timer pending": while a cycle is
- * executing there is no pending timer either, and treating a running cycle as a closed worker is what allowed a
- * second timer chain to be armed alongside the one the cycle was about to arm itself.
- */
+ * workers/enrichment/runState.ts. The closed latch is distinct from "no timer pending": a running cycle has no
+ * pending timer either, and reading it as a closed worker would arm a second timer chain. */
 const run = createRunState();
 let enrichmentInterval: NodeJS.Timeout | null = null;
 let redis: Redis | null = null;
@@ -331,11 +318,9 @@ let lastOrphanedFailuresCleanup: Date | null = null;
 // Timestamp for once-per-day resolved failure record cleanup (>30 days old)
 let lastResolvedCleanup: Date | null = null;
 
-/**
- * Resume the BullMQ workers, the vibe queuing bridge, the Python analysis gate
+/** Resume the BullMQ workers, the vibe queuing bridge, the Python analysis gate
  * and the pub/sub resume signal. Leaves the local pause/stop flags alone, so
- * it can run from the cycle and from hang recovery without undoing a user's stop.
- */
+ * it can run from the cycle and from hang recovery without undoing a user's stop. */
 async function resumeInfrastructure(): Promise<void> {
     await Promise.all(activeEnrichmentWorkers.map((w) => w.resume())).catch(() => {});
     resumeVibeQueuing();
@@ -349,11 +334,9 @@ async function resumeInfrastructure(): Promise<void> {
     }
 }
 
-/**
- * The most answers a stage may have in flight. Recording is held under
+/** The most answers a stage may have in flight. Recording is held under
  * MusicBrainz's ~1 request/s; all three are held lower when they drain slowly
- * (`inFlightCap`); fingerprinting is uncapped.
- */
+ * (`inFlightCap`); fingerprinting is uncapped. */
 export const STAGE_IN_FLIGHT_CAP: Partial<Record<StageName, number>> = {
     recording: 30,
     analysis: 200,
@@ -363,12 +346,10 @@ export const STAGE_IN_FLIGHT_CAP: Partial<Record<StageName, number>> = {
 /** The span over which a stage's drain rate is measured. */
 const DRAIN_WINDOW_MS = 2 * 60 * 1000;
 
-/**
- * How many answers a stage may have in flight now: its measured drain rate times
+/** How many answers a stage may have in flight now: its measured drain rate times
  * half the claim lease, so no queued job outlives its claim and runs twice on a
  * slow machine. Never fewer than two per worker, so each worker has its next track
- * queued, and never more than the ceiling.
- */
+ * queued, and never more than the ceiling. */
 export async function inFlightCap(stage: StageName): Promise<number | undefined> {
     return stage === "fingerprint" ? undefined : drainCap(stage);
 }
@@ -474,7 +455,6 @@ export async function startUnifiedEnrichmentWorker() {
         if (existingState && existingState.status !== "idle") {
             await enrichmentStateService.clear();
         }
-        // Initialize state
         await enrichmentStateService.initializeState();
     }
 
@@ -581,11 +561,9 @@ function bumpScheduleToFastInterval(): void {
 /** How long a stop waits for the cycle in flight before it gives up and goes on closing. */
 const STOP_WAIT_MS = 30_000;
 
-/**
- * Closes the worker and returns once no cycle of this process is running. A cycle in flight is asked to stop at
+/** Closes the worker and returns once no cycle of this process is running. A cycle in flight is asked to stop at
  * its next phase and awaited, so nothing it does lands after this returns; a cycle stuck in a phase is waited for
- * STOP_WAIT_MS, then left (with a warning naming the phase) so a shutdown is not held up by it.
- */
+ * STOP_WAIT_MS, then left (with a warning naming the phase) so a shutdown is not held up by it. */
 export async function stopUnifiedEnrichmentWorker() {
     run.close();
     if (enrichmentInterval) {
@@ -673,7 +651,10 @@ const STAGE_PRODUCERS: Record<StageName, (item: StageWork) => Promise<void>> = {
     },
 };
 
-/** The `fingerprint` question, in its own batch so busier stages cannot starve it: its own work is in enrichment/fingerprint.ts. */
+/**
+ * The `fingerprint` question, in its own batch so busier stages cannot starve it: its own work is in
+ * enrichment/fingerprint.ts.
+ */
 export async function executeFingerprintPhase(): Promise<number> {
     return runFingerprints(offerFor("fingerprint"));
 }
@@ -698,11 +679,9 @@ export async function retryFailedAndBlocked(
     return work;
 }
 
-/**
- * "Re-decide everything": reopen every stage question, answered or not, for
+/** "Re-decide everything": reopen every stage question, answered or not, for
  * when the answers are known to be wrong. A track that already has a
- * recordingMbid keeps its recording answer. No answer rows are deleted.
- */
+ * recordingMbid keeps its recording answer. No answer rows are deleted. */
 export async function redecideEverything(): Promise<{ reopened: number }> {
     // The records and the status columns that show them move together; the missing-file closure after it closes (and
     // mirrors) the records of songs whose file is gone.
@@ -1006,7 +985,6 @@ async function runEnrichmentCycle(): Promise<EnrichmentCycleResult> {
                 );
             }
 
-            // Update state with progress
             await enrichmentStateService.updateState({
                 artists: {
                     total: progress.artists.total,
@@ -1106,11 +1084,9 @@ async function runEnrichmentCycle(): Promise<EnrichmentCycleResult> {
     };
 }
 
-/**
- * Check if enrichment should stop and handle state cleanup if stopping.
+/** Check if enrichment should stop and handle state cleanup if stopping.
  * Returns true if cycle should halt (a stop, or a pause). A stop seen here settles to stopped, so the next timer tick
- * does not start work again. A cycle a person ran by hand past an earlier stop is not halted by that stop.
- */
+ * does not start work again. A cycle a person ran by hand past an earlier stop is not halted by that stop. */
 async function shouldHaltCycle(): Promise<boolean> {
     const mode = run.mode();
     if ((mode === "stopping" || mode === "stopped") && run.haltRequested()) {
@@ -1284,8 +1260,8 @@ export async function executeVibePhase(): Promise<number> {
 }
 
 /**
- * What a stage job asks of the scheduler: its window, the work owed to it, and the claim-and-queue dispatch. The
- * heavy stages (analysis, embedding) move at the rate their answers drain; recording and fingerprint take a fixed batch.
+ * What a stage job asks of the scheduler: its window, the work owed to it, and the claim-and-queue dispatch. The heavy
+ * stages (analysis, embedding) move at the rate their answers drain; recording and fingerprint take a fixed batch.
  */
 function offerFor(stage: StageName): StageOffer {
     return {

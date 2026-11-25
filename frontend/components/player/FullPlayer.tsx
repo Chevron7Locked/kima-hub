@@ -74,12 +74,19 @@ export function FullPlayer() {
         setVolume(newVolume);
     };
 
+    // One quiet round target for every icon control on the strip; colour carries state, nothing scales.
+    const iconButton =
+        "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent";
+    const idle = "text-[var(--text-secondary)] hover:text-white";
+    const on = "text-brand hover:text-brand-light";
+    // The 30 sits inside the arrow's circle, small enough to clear its stroke.
+    const skipLabel = "pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-[45%] text-[8px] font-bold leading-none tabular-nums";
+
     return (
         <div className="relative flex-shrink-0" role="region" aria-label="now playing">
-            <div className="bg-black border-t border-white/[0.08] h-24">
-                <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent" />
-                <div className="flex items-center h-full px-6 gap-6">
-                    <div className="flex items-center gap-4 w-80">
+            <div className="h-24 border-t border-white/[0.08] bg-black">
+                <div className="grid h-full grid-cols-[minmax(17rem,1fr)_minmax(18rem,40rem)_minmax(17rem,1fr)] items-center gap-6 px-6">
+                    <div className="flex min-w-0 items-center gap-4">
                         <PlayerCover
                             href={mediaLink}
                             coverUrl={coverUrl}
@@ -139,21 +146,16 @@ export function FullPlayer() {
                                 </span>
                             )}
                         </div>
-                        <SleepTimer />
                     </div>
 
-                    <div className="flex-1 flex flex-col items-center gap-2">
-                        <div className="flex items-center gap-5" role="group" aria-label="Playback controls">
+                    <div className="flex min-w-0 flex-col items-center gap-1.5">
+                        {/* Shuffle, the transport, repeat: the order of play, with the modes at its ends. */}
+                        <div className="flex items-center gap-1" role="group" aria-label="playback controls">
                             <button
                                 onClick={toggleShuffle}
-                                className={cn(
-                                    "transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
-                                    isShuffle
-                                        ? "text-brand hover:text-brand-light"
-                                        : "text-[var(--text-secondary)] hover:text-white"
-                                )}
+                                className={cn(iconButton, "mr-2", isShuffle ? on : idle)}
                                 disabled={!shuffle.enabled}
-                                aria-label="Shuffle"
+                                aria-label="shuffle"
                                 aria-pressed={isShuffle}
                                 title={shuffle.title}
                             >
@@ -162,85 +164,68 @@ export function FullPlayer() {
 
                             <button
                                 onClick={() => skipBackward(30)}
-                                className={cn(
-                                    "transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
-                                    hasMedia
-                                        ? "text-[var(--text-secondary)] hover:text-white"
-                                        : "text-[var(--text-muted)]"
-                                )}
+                                className={cn(iconButton, "relative", idle)}
                                 disabled={!hasMedia}
-                                aria-label="Rewind 30 seconds"
+                                aria-label="rewind 30 seconds"
                                 title="rewind 30 seconds"
                             >
-                                <RotateCcw className="w-4 h-4" />
-                                <span className="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-                                    30
-                                </span>
+                                <RotateCcw className="w-5 h-5" strokeWidth={1.75} />
+                                <span aria-hidden="true" className={skipLabel}>30</span>
                             </button>
 
                             <button
                                 onClick={previous}
-                                className="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(iconButton, idle)}
                                 disabled={!hasMedia || playbackType !== "track"}
-                                aria-label="Previous track"
+                                aria-label="previous track"
                                 title="previous track"
                             >
-                                <SkipBack className="w-5 h-5" />
+                                <SkipBack className="w-5 h-5" fill="currentColor" />
                             </button>
 
-                            <PlayPauseButton
-                                isPlaying={isPlaying}
-                                isBuffering={isBuffering}
-                                audioError={audioError}
-                                onPlay={resumeWithGesture}
-                                onPause={pause}
-                                disabled={!hasMedia}
-                                glow
-                            />
+                            <span className="mx-2">
+                                <PlayPauseButton
+                                    isPlaying={isPlaying}
+                                    isBuffering={isBuffering}
+                                    audioError={audioError}
+                                    onPlay={resumeWithGesture}
+                                    onPause={pause}
+                                    disabled={!hasMedia}
+                                    glow
+                                />
+                            </span>
 
                             <button
                                 onClick={next}
-                                className="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
+                                className={cn(iconButton, idle)}
                                 disabled={!hasMedia || (playbackType !== "track" && playbackType !== "podcast")}
-                                aria-label={playbackType === "podcast" ? "next episode" : "Next track"}
+                                aria-label={playbackType === "podcast" ? "next episode" : "next track"}
                                 title={playbackType === "podcast" ? "next episode" : "next track"}
                             >
-                                <SkipForward className="w-5 h-5" />
+                                <SkipForward className="w-5 h-5" fill="currentColor" />
                             </button>
 
                             <button
                                 onClick={() => skipForward(30)}
-                                className={cn(
-                                    "transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
-                                    hasMedia
-                                        ? "text-[var(--text-secondary)] hover:text-white"
-                                        : "text-[var(--text-muted)]"
-                                )}
+                                className={cn(iconButton, "relative", idle)}
                                 disabled={!hasMedia}
-                                aria-label="Forward 30 seconds"
+                                aria-label="forward 30 seconds"
                                 title="forward 30 seconds"
                             >
-                                <RotateCw className="w-4 h-4" />
-                                <span className="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-                                    30
-                                </span>
+                                <RotateCw className="w-5 h-5" strokeWidth={1.75} />
+                                <span aria-hidden="true" className={skipLabel}>30</span>
                             </button>
 
                             <button
                                 onClick={toggleRepeat}
-                                className={cn(
-                                    "transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
-                                    repeatMode !== "off"
-                                        ? "text-brand hover:text-brand-light"
-                                        : "text-[var(--text-secondary)] hover:text-white"
-                                )}
+                                className={cn(iconButton, "ml-2", repeatMode !== "off" ? on : idle)}
                                 disabled={!hasMedia || playbackType !== "track"}
                                 aria-label={
                                     repeatMode === "off"
-                                        ? "Repeat off"
+                                        ? "repeat off"
                                         : repeatMode === "all"
-                                        ? "Repeat all"
-                                        : "Repeat one"
+                                        ? "repeat all"
+                                        : "repeat one"
                                 }
                                 aria-pressed={repeatMode !== "off"}
                                 title={
@@ -257,39 +242,12 @@ export function FullPlayer() {
                                     <Repeat className="w-4 h-4" />
                                 )}
                             </button>
-
-                            <VibeToggleButton
-                                unavailable={!hasMedia || playbackType !== "track"}
-                                className="transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
-                                iconClassName="w-4 h-4"
-                                idleClassName="text-[var(--text-secondary)] hover:text-brand"
-                                activeClassName="text-brand hover:text-brand-hover"
-                            />
-
-                            {playbackType === "track" && (
-                                <button
-                                    onClick={handleLyricsToggle}
-                                    className={cn(
-                                        "transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
-                                        !hasMedia
-                                            ? "text-[var(--text-muted)]"
-                                            : isLyricsActive
-                                            ? "text-brand hover:text-brand-hover"
-                                            : "text-[var(--text-secondary)] hover:text-brand"
-                                    )}
-                                    disabled={!hasMedia}
-                                    aria-label="Toggle lyrics"
-                                    title="show lyrics"
-                                >
-                                    <MicVocal className="w-4 h-4" />
-                                </button>
-                            )}
                         </div>
 
                         <div className="w-full flex items-center gap-3">
                             <span
                                 className={cn(
-                                    "text-xs text-right tabular-nums font-medium",
+                                    "text-xs text-right tabular-nums font-medium shrink-0",
                                     hasMedia
                                         ? "text-[var(--text-secondary)]"
                                         : "text-[var(--text-muted)]",
@@ -308,7 +266,7 @@ export function FullPlayer() {
                             />
                             <span
                                 className={cn(
-                                    "text-xs tabular-nums font-medium",
+                                    "text-xs tabular-nums font-medium shrink-0",
                                     hasMedia
                                         ? "text-[var(--text-secondary)]"
                                         : "text-[var(--text-muted)]",
@@ -320,27 +278,51 @@ export function FullPlayer() {
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-3 w-52 justify-end">
-                        <button
-                            onClick={toggleMute}
-                            className="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110"
-                            aria-label={volume === 0 ? "Unmute" : "Mute"}
-                        >
-                            {isMuted || volume === 0 ? (
-                                <VolumeX className="w-5 h-5" />
-                            ) : (
-                                <Volume2 className="w-5 h-5" />
-                            )}
-                        </button>
+                    {/* The extras, quieter and out of the transport: vibe, lyrics, sleep, then volume and the view. */}
+                    <div className="flex min-w-0 items-center justify-end gap-1">
+                        <VibeToggleButton
+                            unavailable={!hasMedia || playbackType !== "track"}
+                            className={iconButton}
+                            iconClassName="w-4 h-4"
+                            idleClassName="text-[var(--text-secondary)] hover:text-white"
+                            activeClassName="text-brand hover:text-brand-hover"
+                        />
 
-                        <div className="relative flex-1">
+                        {playbackType === "track" && (
+                            <button
+                                onClick={handleLyricsToggle}
+                                className={cn(iconButton, isLyricsActive && hasMedia ? "text-brand hover:text-brand-hover" : idle)}
+                                disabled={!hasMedia}
+                                aria-label="toggle lyrics"
+                                aria-pressed={isLyricsActive}
+                                title="show lyrics"
+                            >
+                                <MicVocal className="w-4 h-4" />
+                            </button>
+                        )}
+
+                        <SleepTimer />
+
+                        <div className="group/volume ml-3 flex items-center gap-1">
+                            <button
+                                onClick={toggleMute}
+                                className={cn(iconButton, idle)}
+                                aria-label={volume === 0 ? "unmute" : "mute"}
+                                title={isMuted || volume === 0 ? "unmute" : "mute"}
+                            >
+                                {isMuted || volume === 0 ? (
+                                    <VolumeX className="w-4 h-4" />
+                                ) : (
+                                    <Volume2 className="w-4 h-4" />
+                                )}
+                            </button>
                             <input
                                 type="range"
                                 min="0"
                                 max="100"
                                 value={volume * 100}
                                 onChange={handleVolumeChange}
-                                aria-label="Volume"
+                                aria-label="volume"
                                 aria-valuemin={0}
                                 aria-valuemax={100}
                                 aria-valuenow={Math.round(volume * 100)}
@@ -348,24 +330,21 @@ export function FullPlayer() {
                                 style={{
                                     background: isMuted
                                         ? "rgba(255,255,255,0.15)"
-                                        : `linear-gradient(to right, #fca200 ${volume * 100}%, rgba(255,255,255,0.15) ${volume * 100}%)`
+                                        : `linear-gradient(to right, var(--color-brand) ${volume * 100}%, rgba(255,255,255,0.15) ${volume * 100}%)`
                                 }}
-                                className="w-full h-1 rounded-full appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-brand [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110"
+                                className="player-volume w-16 xl:w-24 h-1 rounded-full appearance-none cursor-pointer"
                             />
                         </div>
 
-                        <KeyboardShortcutsTooltip />
+                        <span className="hidden xl:block">
+                            <KeyboardShortcutsTooltip />
+                        </span>
 
                         <button
                             onClick={openOverlay}
-                            className={cn(
-                                "transition-all duration-200 border-l border-white/[0.08] pl-3",
-                                hasMedia
-                                    ? "text-[var(--text-secondary)] hover:text-white hover:scale-110"
-                                    : "text-[var(--text-muted)] cursor-not-allowed"
-                            )}
+                            className={cn(iconButton, idle)}
                             disabled={!hasMedia}
-                            aria-label="Expand player"
+                            aria-label="expand player"
                             title="expand to full screen"
                         >
                             <Maximize2 className="w-4 h-4" />

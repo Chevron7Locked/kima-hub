@@ -3,12 +3,10 @@ export type RangeParseResult =
     | { ok: false; status: 416; reason: "unsatisfiable" }
     | { ok: false; status: 200; reason: "multi" };
 
-/**
- * Parse a Range header into byte offsets: standard, open-ended and suffix
+/** Parse a Range header into byte offsets: standard, open-ended and suffix
  * (bytes=-N) ranges, with the end clamped to the file (RFC 7233 §2.1).
  * Multi-range requests return reason "multi" and callers serve the whole file
- * as 200, which RFC 9110 §14.2 permits.
- */
+ * as 200, which RFC 9110 §14.2 permits. */
 export function parseRangeHeader(
     rangeHeader: string,
     fileSize: number

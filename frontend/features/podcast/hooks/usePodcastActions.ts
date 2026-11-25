@@ -39,7 +39,7 @@ export function usePodcastActions(podcastId: string) {
                     router.push(pathFor("/podcasts", response.podcast.id));
                 }
             } catch (error: unknown) {
-                notify.error("Couldn't subscribe to this podcast", { message: error instanceof Error ? error.message : undefined });
+                notify.error("couldn't subscribe to this podcast", { message: error instanceof Error ? error.message : undefined });
             } finally {
                 setIsSubscribing(false);
             }
@@ -53,7 +53,7 @@ export function usePodcastActions(podcastId: string) {
             refreshFollowedShows(queryClient);
             router.push("/podcasts");
         } catch (error) {
-            notify.error("Couldn't remove this podcast", { message: error instanceof Error ? error.message : undefined });
+            notify.error("couldn't remove this podcast", { message: error instanceof Error ? error.message : undefined });
         }
     }, [podcastId, router, queryClient]);
 
@@ -95,7 +95,7 @@ export function usePodcastActions(podcastId: string) {
 
                 dispatchQueryEvent("podcast-progress-updated");
             } catch (error) {
-                notify.error("Couldn't mark the episode as played", { message: error instanceof Error ? error.message : undefined });
+                notify.error("couldn't mark the episode as played", { message: error instanceof Error ? error.message : undefined });
             }
         },
         [podcastId, queryClient]
@@ -108,7 +108,7 @@ export function usePodcastActions(podcastId: string) {
             queryClient.invalidateQueries({ queryKey: queryKeys.podcast(podcastId) });
             return result;
         } catch (error) {
-            notify.error("Couldn't refresh this podcast", { message: error instanceof Error ? error.message : undefined });
+            notify.error("couldn't refresh this podcast", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setIsRefreshing(false);
         }

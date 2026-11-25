@@ -122,7 +122,8 @@ describe("the shutdown's drain and a backfill an admin started", () => {
 
     it("holds the drain while the artist recount's batch is under way", async () => {
         const count = held();
-        // Bound after beforeEach's scopeArtists, so this is the scoped count: the recount's own query stays scoped to P.
+        // Bound after beforeEach's scopeArtists, so this is the scoped count: the recount's own query stays scoped to
+        // P.
         const realCount = prisma.artist.count.bind(prisma.artist) as (...args: unknown[]) => Promise<number>;
         jest.spyOn(prisma.artist, "count").mockImplementationOnce((async (...args: unknown[]) => {
             count.reach();

@@ -1,23 +1,13 @@
-# CLAP Audio Analyzer Service - LAION CLAP embeddings for vibe similarity
-#
-# ONNX only, and buildable from a fresh clone. This mirrors the published
-# all-in-one image (the repo-root Dockerfile) step for step: both towers of
-# LAION-CLAP's music checkpoint are exported in a builder stage from the PUBLIC
-# lukewys/laion_clap file, the Hugging Face tokenizer files the runtime needs
-# are baked into a cache, and every file is sha-gated. Nothing is COPY'd from
-# models/ -- that directory is gitignored, so an image that needed it could only
-# be built on a machine that already had the weights.
-# If the root Dockerfile's CLAP pins change, change them here too.
+# CLAP analyzer (LAION-CLAP embeddings for vibe similarity), ONNX only and buildable from a fresh clone. It mirrors
+# the all-in-one image (repo-root Dockerfile) step for step: towers exported in a builder stage, tokenizer files baked
+# into a cache, every file sha-gated, nothing copied from the gitignored models/. If the root Dockerfile's CLAP pins
+# change, change them here too.
 
-# ============================================================
-# CLAP ONNX BUILDER STAGE
-# Exports music_audio.onnx (sha256 ab1bf5eba067b246198c630f153f774e8f1c3169b3924d4d6a4dc247bd73de97)
-# and music_text.onnx (sha256 6dbba074b27f8973d84c5c7ae9acd0b9139a6cd9dd82bea6e87954dc3b835956)
-# from the public checkpoint with the pinned toolchain in requirements-export.txt. The same pins
-# gave these bytes on linux/arm64, linux/amd64 and macOS arm64; the sha gate fails the build on
-# any drift (the checkpoint, the toolchain, the export script, or the roberta-base config that
-# laion_clap fetches by name). The checkpoint (2.4 GB) stays in this stage.
-FROM python:3.11-slim AS clap-onnx-builder
+# CLAP ONNX builder: exports music_audio.onnx and music_text.onnx from the public checkpoint with the toolchain
+# pinned in requirements-export.txt (the same bytes on linux arm64/amd64 and macOS arm64). The sha gate below fails the
+# build on any drift: checkpoint, toolchain, export script, or the roberta-base config laion_clap fetches by name.
+# The 2.4 GB checkpoint stays in this stage.
+FROM python:3.11-slim-trixie AS clap-onnx-builder
 WORKDIR /build
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
 
@@ -38,7 +28,7 @@ RUN python3 export_music_onnx.py --ckpt ckpt/music_audioset_epoch_15_esc_90.14.p
 
 # ============================================================
 # RUNTIME
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=UTC
@@ -53,7 +43,8 @@ ENV OMP_NUM_THREADS=1 \
 # the non-root runtime user reads the same cache the build wrote.
 ENV HF_HOME=/app/hf-cache
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Current Debian updates first, as the all-in-one image takes them.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsndfile1 \
     curl \
@@ -65,6 +56,9 @@ WORKDIR /app
 # Torch-free: requirements.txt carries the ONNX stack only, pinned.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
+RUN pip install --no-cache-dir 'setuptools==80.10.2'
 
 # Application code -- ALL of the runtime modules. analyzer.py imports
 # onnx_backend at module load, which loads music_clap_mel and music_clap_onnx.
@@ -98,13 +92,9 @@ RUN ROB='https://huggingface.co/roberta-base/resolve/e2da8e2f811d1448a5b465c236f
     && curl -fsSL --retry 5 --retry-all-errors -o "$RS/tokenizer_config.json" "$ROB/tokenizer_config.json" \
     && echo '994f46754c5bf4014f1aa92d34b1374319c3a6b3f702105cd5b742beaecd18ce  '"$RS"'/tokenizer_config.json' | sha256sum -c -
 
-# ============================================================
-# BUILD-TIME PARITY GATE
-# Embed the tracked fixtures through this image's own runtime stack, offline,
-# and require cosine >= 0.999 against laion_clap's own embeddings of them
-# (expected_music_embeddings.npy); also runs the text encoder end to end. Any
-# preprocessing/toolchain drift fails the build here instead of shipping an
-# image that embeds into a different space.
+# Build-time parity gate: embed the tracked fixtures offline and require cosine >= 0.999 against laion_clap's own
+# embeddings (expected_music_embeddings.npy), and run the text encoder end to end. Drift fails the build here instead
+# of shipping an image that embeds into a different space.
 RUN HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python verify_runtime.py
 
 # /gpu-onnx is where compose mounts the shared GPU runtime volume; a new or empty volume takes this folder's owner.

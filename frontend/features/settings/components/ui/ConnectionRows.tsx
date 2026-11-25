@@ -30,7 +30,7 @@ export function ConnectionRows({
             </SettingsRow>
 
             <SettingsRow label="API Key">
-                <SettingsInput type="password" value={apiKey} onChange={onApiKey} placeholder="Enter API key" className="w-64" />
+                <SettingsInput type="password" value={apiKey} onChange={onApiKey} placeholder="enter api key" className="w-64" />
             </SettingsRow>
 
             <div className="pt-2">

@@ -14,13 +14,16 @@ import { ChoiceButton } from "./ChoiceButton";
 import { refreshOpenCount } from "./useVersionChip";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Check, Loader2 } from "lucide-react";
+import { Check } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { api, type MoodMixDecision, type MoodMixReleaseState } from "@/lib/api";
 import { opensHere } from "./WhatsNewWindow";
 
 type Busy = "save" | MoodMixDecision | null;
 
-/** `onNavigate` puts the window off for this tab when the user follows the playlist link, as the window's own links do. */
+/**
+ * `onNavigate` puts the window off for this tab when the user follows the playlist link, as the window's own links do.
+ */
 export function MoodMixChoice({ onNavigate }: { onNavigate?: () => void }) {
     const queryClient = useQueryClient();
     const [state, setState] = useState<MoodMixReleaseState | null>(null);
@@ -46,7 +49,11 @@ export function MoodMixChoice({ onNavigate }: { onNavigate?: () => void }) {
         );
     }
     if (!state) {
-        return <Loader2 className="w-4 h-4 animate-spin text-[var(--text-muted)]" aria-label="Loading" />;
+        return (
+            <span role="status" aria-label="loading" className="inline-flex">
+                <GradientSpinner size="sm" />
+            </span>
+        );
     }
 
     const { mix, decision, playlist } = state;
@@ -118,7 +125,7 @@ export function MoodMixChoice({ onNavigate }: { onNavigate?: () => void }) {
             </p>
             {savedNote ?? (hasSongsToSave && (
                 <Button onClick={save} disabled={busy !== null} data-testid="moodmix-save" className="self-start">
-                    {busy === "save" && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {busy === "save" && <GradientSpinner size="sm" />}
                     {busy === "save" ? "Saving..." : "Save as playlist"}
                 </Button>
             ))}

@@ -159,7 +159,6 @@ router.get("/discover", async (req, res) => {
             }
         }
 
-        // Build parallel promises for independent external calls
         const promiseMap: Record<string, Promise<any>> = {};
 
         if (type === "music" || type === "all") {
@@ -281,11 +280,9 @@ router.get("/discover", async (req, res) => {
     }
 });
 
-/**
- * GET /search/discover/similar?artist=name&mbid=xxx
+/** GET /search/discover/similar?artist=name&mbid=xxx
  * Fetch musically similar artists (ListenBrainz, then Deezer).
- * Separate from discover so main search results return immediately; cached for an hour.
- */
+ * Separate from discover so main search results return immediately; cached for an hour. */
 router.get("/discover/similar", async (req, res) => {
     try {
         const { artist = "", mbid = "" } = req.query;

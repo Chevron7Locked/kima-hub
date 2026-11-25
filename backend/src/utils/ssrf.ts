@@ -8,11 +8,9 @@ import { Agent } from "undici";
 import { logger } from "./logger";
 import { errorChain } from "./errorChain";
 
-/**
- * Addresses a fetch on behalf of a feed or a user must never reach: this machine, private and shared networks,
+/** Addresses a fetch on behalf of a feed or a user must never reach: this machine, private and shared networks,
  * link-local (cloud metadata) and multicast. An IPv4-mapped IPv6 address (::ffff:a.b.c.d, in either spelling) is
- * matched against the IPv4 rules by BlockList itself.
- */
+ * matched against the IPv4 rules by BlockList itself. */
 const BLOCKED = new net.BlockList();
 for (const [range, bits] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
@@ -180,24 +178,22 @@ function refusingInternalIps<T extends new (...args: any[]) => http.Agent>(Base:
 const GuardedHttpAgent = refusingInternalIps(http.Agent);
 const GuardedHttpsAgent = refusingInternalIps(https.Agent);
 
-/**
- * axios options for an address that came from a feed or a user. Every connection's address is checked as it is
+/** axios options for an address that came from a feed or a user. Every connection's address is checked as it is
  * made, the first one and each redirect's: a name through guardedLookup, also after it changes its answer; an IP
- * written as the host before connecting.
- */
+ * written as the host before connecting. */
 export const guardedAxios = {
   httpAgent: new GuardedHttpAgent({ lookup: guardedLookup }),
   httpsAgent: new GuardedHttpsAgent({ lookup: guardedLookup }),
 };
 
-/** Node's fetch connecting only through guardedLookup, so a name that answers differently after the check is refused. */
+/**
+ * Node's fetch connecting only through guardedLookup, so a name that answers differently after the check is refused.
+ */
 const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
 
-/**
- * Node's fetch for an address that came from a feed, a user or a metadata source: follows up to five redirects
+/** Node's fetch for an address that came from a feed, a user or a metadata source: follows up to five redirects
  * itself and checks each address first, and every connection's address is checked again as it is made; past five
- * redirects, the last redirect is the answer (not ok, so callers treat it as a failed fetch).
- */
+ * redirects, the last redirect is the answer (not ok, so callers treat it as a failed fetch). */
 export async function fetchChecked(url: string, init: RequestInit = {}, maxRedirects = 5): Promise<Response> {
   let current = url;
   for (let hop = 0; ; hop++) {

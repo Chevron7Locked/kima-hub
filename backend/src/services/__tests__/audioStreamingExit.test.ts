@@ -1,8 +1,7 @@
 /**
- * The streaming service's cache eviction runs every six hours for as long as the server runs, and never keeps a
- * process alive by itself: the server is kept up by what it serves. A process that made the service and has nothing
- * else to do exits. Before, the timer held it, and a test file that streamed a song kept Jest running, holding the
- * suite's lock, until someone killed it.
+ * The streaming module's cache eviction runs every six hours for as long as the server runs, and never keeps a
+ * process alive by itself: the server is kept up by what it serves. A process that made the module and has nothing
+ * else to do exits, so a test file that streams a song does not keep Jest running.
  */
 import { spawnSync } from "child_process";
 import os from "os";

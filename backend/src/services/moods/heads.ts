@@ -15,9 +15,8 @@ export const MOODS = [
 export type Mood = (typeof MOODS)[number];
 
 /**
- * Moods the heads still score (moodHeads.json and the stored scores and statistics are unchanged, so nothing is
- * retrained) that no tag, recipe or definition may use. Night is each person's own night plays now, not a sound
- * (mixes/nightPlays.ts).
+ * Moods the heads still score (moodHeads.json and the stored scores and statistics are unchanged) that no tag, recipe
+ * or definition may use. Night is each person's own night plays now, not a sound (mixes/nightPlays.ts).
  */
 export const RETIRED_MOODS: readonly Mood[] = ["night"];
 

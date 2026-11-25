@@ -20,7 +20,7 @@ export function BottomNavigation() {
         <nav
             className="fixed bottom-0 left-0 right-0 z-(--z-nav) bg-black border-t border-white/10"
             role="navigation"
-            aria-label="Main navigation"
+            aria-label="main navigation"
             style={{
                 paddingBottom: 'var(--standalone-safe-area-bottom, 0px)'
             }}

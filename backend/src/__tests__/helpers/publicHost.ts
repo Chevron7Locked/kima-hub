@@ -1,11 +1,9 @@
 import dnsPromises from "dns/promises";
 import http from "http";
 
-/**
- * A made-up public host for tests whose upstream is a local server. The fetch guard refuses every internal
- * address, the local server's included, so tests reach it under this name: the name is checked as a public
- * address, and a connection to it lands on 127.0.0.1 at the URL's port (the one stand-in, for the internet).
- */
+// A made-up public host for tests whose upstream is a local server. The fetch guard refuses every internal address, the
+// local server's included, so tests reach it under this name: the guard sees a public address, and the connection lands
+// on 127.0.0.1 at the URL's port.
 const PUBLIC_HOST = "public.test";
 const PUBLIC_ADDRESS = "93.184.216.34";
 

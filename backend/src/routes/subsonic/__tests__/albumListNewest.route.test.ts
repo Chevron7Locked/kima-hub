@@ -70,8 +70,8 @@ describe.each(['/getAlbumList2.view', '/getAlbumList.view'])('%s', (path) => {
 });
 
 /**
- * The two calls answer two shapes: getAlbumList2 lists AlbumID3 (`name`, `songCount`, `duration`), and the legacy
- * getAlbumList lists albums as Child folders (`title`, `parent`, `isDir`) under their artist, as getMusicDirectory does.
+ * getAlbumList2 lists AlbumID3 (`name`, `songCount`, `duration`); the legacy getAlbumList lists albums as Child folders
+ * (`title`, `parent`, `isDir`) under their artist, as getMusicDirectory does.
  */
 describe('the shape of an album in the list', () => {
     const entry = async (path: string, key: 'albumList' | 'albumList2') => {
@@ -83,7 +83,8 @@ describe('the shape of an album in the list', () => {
         expect(await entry('/getAlbumList2.view', 'albumList2')).toMatchObject({ name: id('c'), artistId: `${P}-ar`, songCount: 1 });
     });
 
-    // Express routes a call whatever its letter case, so the shape follows the route that answered, not the path's text.
+    // Express routes a call whatever its letter case, so the shape follows the route that answered, not the path's
+    // text.
     it('is an AlbumID3 for getAlbumList2 however its name is cased', async () => {
         expect(await entry('/getalbumlist2.view', 'albumList2')).toMatchObject({ name: id('c'), songCount: 1 });
     });

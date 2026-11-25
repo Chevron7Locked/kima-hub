@@ -2,9 +2,8 @@ import * as THREE from "three";
 import { DISC_EDGE, STAR_MAX_PX, STAR_MIN_PX, STAR_SIZE_SCALE, overlayMaterial, type StarUniforms } from "./starShader";
 
 /**
- * The play queue as a sky chart's constellation: a stipple from each song to the next,
- * stopping short of both stars; a long jump shows only where it leaves and lands.
- * Dot spacing stays even on screen (each dot has a level; nearer shows finer levels).
+ * The play queue as a sky chart's constellation: a stipple from each song to the next, stopping short of both stars; a
+ * long jump shows only where it leaves and lands. Dot spacing stays even on screen (nearer shows finer levels).
  */
 const VERT = /* glsl */ `
 uniform float uPixelRatio;
@@ -115,7 +114,7 @@ function aheadAlpha(order: number) {
 
 /**
  * The stipple for a queue resolved to map positions, in play order; `playing` is the playing song's index (or -1).
- * `end(i)` gives star i's size scale and the pixels kept clear beyond its disc; `reach`, how far a jump shows from each end.
+ * `end(i)` gives star i's size scale and the pixels kept clear beyond its disc; `reach`, how far a jump shows.
  */
 export function buildQueueChart(
     stars: Array<{ id: string; at: [number, number, number]; size: number; mood: number }>,

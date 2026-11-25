@@ -13,9 +13,8 @@ export const BOTH_AT_ONCE_DESCRIPTION =
     "Off: Kima analyses your songs first, then makes their sound vectors, so each job has the machine to itself.";
 
 /**
- * The admin switch for running both heavy enrichment jobs side by side. Turning it on asks first, because both
- * then share the processor and the graphics card for the whole run; turning it off saves at once. Settings and the
- * release window show the same switch and share its state.
+ * The admin switch for running both heavy enrichment jobs side by side. Turning it on asks first (both then share the
+ * processor and the graphics card); turning it off saves at once. Settings and the release window share it.
  */
 export function BothAtOnceSwitch({ id }: { id: string }) {
     const queryClient = useQueryClient();
@@ -52,15 +51,15 @@ export function BothAtOnceSwitch({ id }: { id: string }) {
                         setAsking(false);
                         save.mutate(true);
                     }}
-                    title="Run both at the same time?"
+                    title="run both at the same time?"
                     message={
-                        "Audio analysis and sound vectors are the two heaviest jobs Kima runs. At the same time, " +
+                        "audio analysis and sound vectors are the two heaviest jobs kima runs. at the same time, " +
                         "they share your processor and graphics card for the whole run, so your server works much " +
                         "harder: music, other apps on it and the machine itself can slow down, and it runs hotter " +
-                        "and louder until the run finishes. You can turn this off any time."
+                        "and louder until the run finishes. you can turn this off any time."
                     }
-                    confirmText="Run both at once"
-                    cancelText="Keep one at a time"
+                    confirmText="run both at once"
+                    cancelText="keep one at a time"
                     variant="warning"
                 />
             )}

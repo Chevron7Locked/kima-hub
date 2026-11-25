@@ -20,9 +20,8 @@ export interface PlacedTracks {
 }
 
 /**
- * Multiplication by the centred matrix whose rows are [sound; 0.25·feel; w_g·genre], the vector the formula is
- * the dot product of (genre counted for an artist's own tracks too), without building it: each artist's genre
- * vector is its sparse TF-IDF entries less the library mean, over its norm.
+ * Multiplication by the centred matrix whose rows are [sound; 0.25·feel; w_g·genre], the formula's dot-product vector,
+ * unbuilt: an artist's genre vector is its sparse TF-IDF entries less the library mean, over its norm.
  */
 function centredRows(tracks: MatchTrack[], model: GenreModel, genreWeight: number) {
     const n = tracks.length;

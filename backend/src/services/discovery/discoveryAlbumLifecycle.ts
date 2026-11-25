@@ -32,11 +32,9 @@ const CLEAR_TURN_POLL_MS = 250;
 /** How long a weekly generation waits for a clear the person started. A clear rarely runs past a few minutes. */
 const GENERATION_CLEAR_WAIT_MS = 15 * 60_000;
 
-/**
- * Runs `work` in the person's clear turn, so it never runs during a clear of their Discover (an unlike in the middle of
- * a clear could leave its album in Discover with no suggestion to show it). A running clear makes it throw LockHeldError.
- * `work` gets a signal that aborts if the turn is lost; long work checks it between steps.
- */
+// Runs `work` in the person's clear turn, so it never runs during a clear of their Discover (an unlike in the middle of
+// a clear could leave its album in Discover with no suggestion to show it). A running clear makes it throw
+// LockHeldError. `work` gets a signal that aborts if the turn is lost; long work checks it between steps.
 export function inClearTurn<T>(userId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     return distributedLock.withLock(clearTurnKey(userId), CLEAR_TURN_TTL_MS, work);
 }
@@ -60,9 +58,8 @@ interface DiscoveryAlbumInfo {
 
 class DiscoveryAlbumLifecycle {
     /**
-     * Moves a LIKED suggestion's DISCOVER album to the LIBRARY (takeIntoLibrary) and marks the suggestion MOVED. The album is
-     * found the way a clear finds it, so a listener's own copy of the same name is never the one moved. Returns whether
-     * an album moved.
+     * Moves a LIKED suggestion's DISCOVER album to the LIBRARY and marks the suggestion MOVED. The album is found the
+     * way a clear finds it, so a listener's own copy of the same name is never moved. Returns whether an album moved.
      */
     async moveLikedAlbumToLibrary(album: DiscoveryAlbumInfo): Promise<boolean> {
         const dbAlbum = await findDiscoverAlbum(album);
@@ -78,11 +75,10 @@ class DiscoveryAlbumLifecycle {
         return dbAlbum !== null;
     }
 
-    /**
-     * Clears this listener's Discover down to what they liked: liked albums move to the library, every other suggestion is
-     * cleared, then the downloads, albums, unavailable list, failed downloads and 30-day-old records. Lidarr artists are
-     * not touched here: their removal is slow and runs after (discoverArtistCleanup). An album Lidarr did not delete stays and is reported (`lidarrFailed`; `unnamedFailed` for orphans no record names).
-     */
+    // Clears this listener's Discover down to what they liked: liked albums move to the library, every other suggestion
+    // is cleared, then the downloads, albums, unavailable list, failed downloads and 30-day-old records. Lidarr artists
+    // are removed after (discoverArtistCleanup): that is slow. An album Lidarr did not delete stays and is reported
+    // (`lidarrFailed`; `unnamedFailed` for orphans no record names).
     async clearDiscover(userId: string, options: { waitMs?: number } = {}): Promise<ClearSummary> {
         // One clear per person at a time. Without `waitMs` a running clear makes this one throw LockHeldError; with it,
         // this one waits that long for its turn (the weekly generation does, so it never fails over a clear).
@@ -168,9 +164,8 @@ class DiscoveryAlbumLifecycle {
     }
 
     /**
-     * Before a new generation, Discover is cleared (clearDiscover); what Lidarr kept is reported in the tray. The weekly
-     * job is already in the background, so the artist removal runs here, inside the generation's artists turn, before
-     * the new week sends anything to Lidarr.
+     * Before a new generation, Discover is cleared (clearDiscover); what Lidarr kept is reported in the tray. The
+     * artist removal runs here, inside the generation's artists turn, before the new week sends anything to Lidarr.
      */
     async processBeforeGeneration(userId: string, artistsTurn: ArtistsTurn): Promise<void> {
         const { lidarrFailed } = await this.clearDiscover(userId, { waitMs: GENERATION_CLEAR_WAIT_MS });
@@ -208,8 +203,7 @@ export async function takeIntoLibrary(album: { id: string; artistId: string; rgM
 
 /**
  * An unliked Discover album goes back to Discover, with the ownership its like gave it, unless another listener's like
- * still keeps it. `suggestedAs` is the release-group id the suggestion carries, which can differ from the scanned
- * album's.
+ * still keeps it. `suggestedAs` is the release-group id the suggestion carries, which can differ from the album's.
  */
 export async function returnToDiscover(
     album: { id: string; artistId: string; rgMbid: string },

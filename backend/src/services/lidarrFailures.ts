@@ -55,9 +55,8 @@ function isSingleTrackPost(title: string): boolean {
 export type QueueVerdict = { action: "reject" | "owned" | "junk" | "parked"; reason: string };
 
 /**
- * What a queue item needs: a single-track post is turned away (not an attempt); an album the
- * library already holds closes its job; junk is removed so Lidarr tries the next release; anything
- * else Lidarr stopped on, missing tracks above all, is parked for a person. Null while it is running.
+ * What a queue item needs: a single-track post is turned away (not an attempt); an album the library holds closes its
+ * job; junk is removed so Lidarr tries the next release; anything else Lidarr stopped on is parked for a person.
  */
 export function judgeQueueItem(item: LidarrQueueItem, now = Date.now()): QueueVerdict | null {
     if (isSingleTrackPost(item.title ?? "")) return { action: "reject", reason: "Single-track post" };
@@ -95,7 +94,10 @@ export async function rejectSingleTrackPost(downloadId: string, releaseTitle?: s
     return true;
 }
 
-/** Whether Kima removes junk downloads itself (Settings, under Sources > Lidarr), or leaves them to the user's own setup. */
+/**
+ * Whether Kima removes junk downloads itself (Settings, under Sources > Lidarr), or leaves them to the user's own
+ * setup.
+ */
 async function removesJunk(): Promise<boolean> {
     return (await getSystemSettings())?.lidarrRemoveJunk ?? true;
 }

@@ -29,9 +29,8 @@ function cleanup() {
 }
 
 /**
- * A user, an artist/album/track chain, and nothing else. `duration` is 200 s by
- * default, so the dedupe window is 200 s and a play dated a day earlier sits far
- * outside it: the late-sync case.
+ * A user, an artist/album/track chain, and nothing else. `duration` is 200 s by default, so the dedupe window is 200 s
+ * and a play dated a day earlier sits far outside it: the late-sync case.
  */
 async function fixture(label: string, duration = 200) {
     const { track, user } = await createTrackChain(PREFIX, label, { duration });

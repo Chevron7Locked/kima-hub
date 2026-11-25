@@ -43,11 +43,11 @@ describe("delete user", () => {
 
 describe("revoke token", () => {
     it("sends the token's id as one path segment", async () => {
-        api.get.mockResolvedValue({ apiKeys: [{ id: ODD_ID, name: "phone", createdAt: "2026-01-01", lastUsed: null }] });
+        api.get.mockResolvedValue({ apiKeys: [{ id: ODD_ID, name: "phone", createdAt: "2026-01-01", lastUsed: null, tokenLogin: true }] });
         await act(async () => dom.root.render(<SubsonicSection />));
 
         await act(async () => button("Revoke").click());
-        await act(async () => button("Revoke").click());
+        await act(async () => button("revoke").click());
 
         expect(api.delete).toHaveBeenCalledWith(`/api-keys/${ENCODED}`);
     });

@@ -29,11 +29,9 @@ export type AccessFamily = "public" | "signed-in" | "admin" | "internal" | "webh
 
 export interface Access {
     family: AccessFamily;
-    /**
-     * `signed-in` and `admin`: a token in the query string counts, as it does on streaming URLs. `true` for every
+    /** `signed-in` and `admin`: a token in the query string counts, as it does on streaming URLs. `true` for every
      * route of the mount, or the routes ("METHOD /path" as the router writes it) that take one; the rest want a
-     * session, key or header.
-     */
+     * session, key or header. */
     urlToken?: boolean | string[];
     /** Routes whose family differs from the mount's: "METHOD /path" exactly as the router writes it. */
     routes?: Record<string, AccessFamily>;
@@ -77,7 +75,7 @@ export function parseRouteKey(key: string): { method: string; path: string } {
 }
 
 /** What a mount declares for one route. */
-export interface Declared {
+interface Declared {
     family: AccessFamily;
     /** A token in the query string counts on this route. */
     urlToken: boolean;
@@ -220,7 +218,10 @@ interface StackLayer {
     regexp: { fast_slash?: boolean };
 }
 
-/** A concrete address for a route path, so the resolver can match it: parameters become "x", a pattern written after one included. */
+/**
+ * A concrete address for a route path, so the resolver can match it: parameters become "x", a pattern written after one
+ * included.
+ */
 function concretePath(path: string): string {
     return path.replace(/:[A-Za-z0-9_]+(\([^)]*\))?\??/g, "x").replace(/\*/g, "x") || "/";
 }

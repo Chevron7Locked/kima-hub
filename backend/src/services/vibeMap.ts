@@ -8,7 +8,7 @@ import { prisma } from "../utils/db";
 import { playableSongSql } from "../utils/playableSong";
 import { featureDetection } from "./featureDetection";
 import { MATCHING_MODEL } from "./matching/state";
-import { MOODS, currentMoodSnapshot, moodOutput } from "./moodBucketService";
+import { MOOD_BUCKETS, currentMoodSnapshot, moodOutput } from "./moodBucketService";
 
 interface MapTrack {
     id: string;
@@ -69,7 +69,9 @@ const MAP_TRACKS = Prisma.sql`
         JOIN "Artist" ar ON ar.id = a."artistId"
         WHERE te.model_version = ${MATCHING_MODEL} AND ${playableSongSql("t", "a")}`;
 
-/** True when no track is laid out yet but the library has songs and sound vectors are on: the first layout is pending. */
+/**
+ * True when no track is laid out yet but the library has songs and sound vectors are on: the first layout is pending.
+ */
 async function layoutPending(): Promise<boolean> {
     const { vibeEmbeddings } = await featureDetection.getFeatures();
     const [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: boolean }>>`
@@ -138,8 +140,8 @@ export interface MoodSummary {
     artists: Record<string, string>;
 }
 
-/** The legend's order: the moods as MOODS lists them, "neutral" after them all. */
-export const LEGEND: string[] = MOODS.map((m) => m.field);
+/** The legend's order: the moods as MOOD_BUCKETS lists them, "neutral" after them all. */
+export const LEGEND: string[] = MOOD_BUCKETS.map((m) => m.field);
 const legendPosition = (key: string) => (LEGEND.includes(key) ? LEGEND.indexOf(key) : LEGEND.length);
 
 /**

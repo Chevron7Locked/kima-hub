@@ -75,9 +75,8 @@ function toIdentification(
 }
 
 /**
- * Read the file's identity tags, the first identification step and the only
- * one that needs no network. Returns null when the stored path is unusable or
- * the file cannot be parsed; the caller then proceeds as if it had no tags.
+ * Read the file's identity tags, the first identification step and the only one that needs no network. Null when the
+ * stored path is unusable or the file cannot be parsed; the caller then proceeds as if it had no tags.
  */
 export async function readIdentityTags(
     track: IdentifiableTrack
@@ -117,11 +116,9 @@ export async function readIdentityTags(
     }
 }
 
-/**
- * AcoustID for a track whose tags do not name its recording, from the tagged or stored fingerprint; a reply saved by
- * `prefetchAcoustidReplies` answers without a request. `tags` is the caller's read (null: unreadable); the file is read
- * only when it is left out. `permanent` means no fingerprint or no client key.
- */
+// AcoustID for a track whose tags do not name its recording, from the tagged or stored fingerprint; a reply saved by
+// `prefetchAcoustidReplies` answers without a request. `tags` is the caller's read (null: unreadable); the file is read
+// only when it is left out. `permanent` means no fingerprint or no client key.
 export async function identifyTrackByAcoustid(
     track: IdentifiableTrack,
     tags?: IdentityTags | null,
@@ -161,17 +158,13 @@ export async function identifyTrackByAcoustid(
 }
 
 /**
- * The tags of a file, read once while the file is unchanged (`fileModified`, and the length the tags are read
- * against): the album vote comes back to the same files every few minutes and must not open them each time.
- * An unreadable file is not remembered, so it is tried again.
+ * The tags of a file, read once while the file is unchanged (`fileModified` and the length the tags are read against),
+ * so the album vote does not reopen files every few minutes. An unreadable file is not remembered.
  */
 const tagsReadOf = new Map<string, { modified: number; duration: number; tags: IdentityTags }>();
-/**
- * At most this many files are remembered, the one used longest ago forgotten first: enough for a large library's
- * whole pass (a pass over more would read every file again). An entry is mostly the file's fingerprint tag, about
- * 3 KB (2.3 to 3.5 KB in the recorded album fixture), so at worst about 75 MB; a file without the tag costs a few
- * hundred bytes.
- */
+// At most this many files are remembered, the one used longest ago forgotten first: enough for a large library's whole
+// pass (a longer pass would read every file again). An entry is mostly the file's fingerprint tag, about 3 KB (2.3 to
+// 3.5 KB in the recorded album fixture), so at worst about 75 MB; a file without the tag costs a few hundred bytes.
 export const TAGS_CACHE_LIMIT = 25_000;
 export async function readIdentityTagsOnce(
     track: IdentifiableTrack & { fileModified: Date },
@@ -235,10 +228,8 @@ async function askAcoustid(
 }
 
 /**
- * Persist the fingerprint behind an identification for intra-library
- * duplicate/version detection. A failed write throws with its real error:
- * the caller records a genuine failure on the stage record and keeps the
- * question open.
+ * Persist the fingerprint behind an identification for intra-library duplicate/version detection. A failed write throws
+ * with its real error: the caller records a genuine failure on the stage record and keeps the question open.
  */
 export async function persistAcoustidFingerprint(
     trackId: string,
@@ -250,14 +241,14 @@ export async function persistAcoustidFingerprint(
     });
 }
 
-/** Tracks whose tags name their recording, by the file's modified time: never asked about while the file is unchanged. */
+/**
+ * Tracks whose tags name their recording, by the file's modified time: never asked about while the file is unchanged.
+ */
 const namedByTags = new Map<string, number>();
 
-/**
- * Ask AcoustID about a batch of songs before their jobs run, so each job answers from the saved reply, using the
- * fingerprint and length `identifyTrackByAcoustid` will use. Songs with a saved reply or whose tags name their recording
- * are skipped, and an unchanged file that names its recording is not read again. Returns how many were asked.
- */
+// Ask AcoustID about a batch of songs before their jobs run, so each job answers from the saved reply (same fingerprint
+// and length `identifyTrackByAcoustid` will use). Songs with a saved reply or whose tags name their recording are
+// skipped, and an unchanged file that names its recording is not read again. Returns how many were asked.
 export async function prefetchAcoustidReplies(
     tracks: Array<IdentifiableTrack & { acoustidFingerprint: string | null; fileModified: Date }>
 ): Promise<number> {

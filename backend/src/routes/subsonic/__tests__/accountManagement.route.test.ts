@@ -1,5 +1,5 @@
 /**
- * Subsonic no longer manages accounts: changePassword, createUser, updateUser and deleteUser answer the standard
+ * Subsonic does not manage accounts: changePassword, createUser, updateUser and deleteUser answer the standard
  * Subsonic error (code 0, the generic one, the same answer as other actions this server does not support) and change
  * nothing, for an admin as much as for anyone. getUser and getUsers still answer. Real HTTP and Postgres.
  */

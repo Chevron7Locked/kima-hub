@@ -34,7 +34,8 @@ afterAll(async () => {
 });
 
 describe("the queue dashboard", () => {
-    // index.ts: the routes, the slot for the dashboard, the error handler last, and the dashboard once the workers are up.
+    // index.ts: the routes, the slot for the dashboard, the error handler last, and the dashboard once the workers are
+    // up.
     const serverWithDashboard = (board: Router) => {
         const app = express();
         mountApi(app, { health, publicVibe: false });

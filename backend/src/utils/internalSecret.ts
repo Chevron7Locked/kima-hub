@@ -1,8 +1,6 @@
-/**
- * The secret the analyzers send with their reports. Each server makes its own at random and keeps it in
+/** The secret the analyzers send with their reports. Each server makes its own at random and keeps it in
  * Redis, which the backend and the analyzers already share, so no install runs with a value anyone knows.
- * Whichever side needs it first makes it; a Redis that lost it gets a new one the same way.
- */
+ * Whichever side needs it first makes it; a Redis that lost it gets a new one the same way. */
 import { randomBytes, timingSafeEqual } from "crypto";
 import { redisClient } from "./redis";
 

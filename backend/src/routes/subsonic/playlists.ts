@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
+import type { Playlist } from "@prisma/client";
 import { rankForPosition } from "../../utils/lexoRank";
 import { allocateAppendRanks, deletePlaylist, lockPlaylist, replaceItems } from "../../services/playlistService";
 import { prisma } from "../../utils/db";
@@ -16,6 +17,26 @@ export const playlistRouter = Router();
  * all leave the others out. They stay in the playlist (the web marks them unavailable) and return when their file does.
  */
 const SHOWN = { track: PLAYABLE_SONG } as const;
+
+/** The playlist a client named in `param` when it is the caller's. Replies itself, and gives null, when `param` is
+ * missing, the playlist is not there, or it is another person's. */
+async function ownPlaylist(req: Request, res: Response, param: "id" | "playlistId"): Promise<Playlist | null> {
+    const id = one(req, param);
+    if (!id) {
+        subsonicError(req, res, SubsonicError.MISSING_PARAM, `${param} is required`);
+        return null;
+    }
+    const playlist = await prisma.playlist.findUnique({ where: { id } });
+    if (!playlist) {
+        subsonicError(req, res, SubsonicError.NOT_FOUND, "Playlist not found");
+        return null;
+    }
+    if (playlist.userId !== req.user!.id) {
+        subsonicError(req, res, SubsonicError.NOT_AUTHORIZED, "Access denied");
+        return null;
+    }
+    return playlist;
+}
 
 // ===================== PLAYLISTS =====================
 
@@ -101,7 +122,9 @@ playlistRouter.all("/getPlaylist.view", wrap(async (req, res) => {
     return subsonicOk(req, res, { playlist: await playlistReply(playlist) });
 }));
 
-/** Whether every id names a playable song: a playlist change naming one that does not is refused whole, as not found. */
+/**
+ * Whether every id names a playable song: a playlist change naming one that does not is refused whole, as not found.
+ */
 async function allSongsPlayable(ids: string[]): Promise<boolean> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return true;
@@ -143,13 +166,15 @@ playlistRouter.all("/createPlaylist.view", wrap(async (req, res) => {
                 })
             ).map((item) => item.trackId);
             // rank is the playlist order and must be unique per playlist; a song named twice is two entries. The
-            // entries an import still waits for keep their ranks, which the client never saw, and the songs go around them.
+            // entries an import still waits for keep their ranks, which the client never saw, and the songs go around
+            // them.
             return replaceItems(tx, playlistId, songIds, hidden);
         });
         resolvedPlaylistId = playlistId;
         changed = written;
     } else if (name) {
-        // One write: the playlist exists with all its songs or not at all. A song named twice is kept twice, in the order given.
+        // One write: the playlist exists with all its songs or not at all. A song named twice is kept twice, in the
+        // order given.
         const playlist = await prisma.playlist.create({
             data: {
                 userId,
@@ -180,18 +205,9 @@ playlistRouter.all("/createPlaylist.view", wrap(async (req, res) => {
 }));
 
 playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
-    const playlistId = one(req, "playlistId");
-    if (!playlistId) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "playlistId is required");
-    }
-
-    const playlist = await prisma.playlist.findUnique({ where: { id: playlistId } });
-    if (!playlist) {
-        return subsonicError(req, res, SubsonicError.NOT_FOUND, "Playlist not found");
-    }
-    if (playlist.userId !== req.user!.id) {
-        return subsonicError(req, res, SubsonicError.NOT_AUTHORIZED, "Access denied");
-    }
+    const playlist = await ownPlaylist(req, res, "playlistId");
+    if (!playlist) return;
+    const playlistId = playlist.id;
 
     const updateData: { name?: string; isPublic?: boolean } = {};
 
@@ -267,7 +283,8 @@ playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
             count += added;
             songRows += added;
         }
-        // A write to the songs moves the playlist's changed time with it (a rename or a visibility change already does).
+        // A write to the songs moves the playlist's changed time with it (a rename or a visibility change already
+        // does).
         if (songRows > 0) await tx.playlist.update({ where: { id: playlistId }, data: { updatedAt: new Date() } });
         return count;
     });
@@ -277,18 +294,9 @@ playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
 }));
 
 playlistRouter.all("/deletePlaylist.view", wrap(async (req, res) => {
-    const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "id is required");
-    }
-
-    const playlist = await prisma.playlist.findUnique({ where: { id } });
-    if (!playlist) {
-        return subsonicError(req, res, SubsonicError.NOT_FOUND, "Playlist not found");
-    }
-    if (playlist.userId !== req.user!.id) {
-        return subsonicError(req, res, SubsonicError.NOT_AUTHORIZED, "Access denied");
-    }
+    const playlist = await ownPlaylist(req, res, "id");
+    if (!playlist) return;
+    const id = playlist.id;
 
     await deletePlaylist(id);
     announcePlaylistChange(req.user!.id, id, true);

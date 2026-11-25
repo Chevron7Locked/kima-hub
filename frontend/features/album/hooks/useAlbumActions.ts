@@ -32,7 +32,7 @@ export function useAlbumActions() {
     const { addPendingDownload, isPendingByMbid } = useDownloadContext();
 
     const requireAlbum = (album: Album | null): album is Album => {
-        if (!album) notify.error("Album data not available");
+        if (!album) notify.error("album data not available");
         return !!album;
     };
 
@@ -67,7 +67,7 @@ export function useAlbumActions() {
 
         const mbid = [album.rgMbid, album.mbid].find(isMbid);
         if (!mbid) {
-            notify.error("Can't download this album", { message: "It has no MusicBrainz ID." });
+            notify.error("can't download this album", { message: "it has no musicbrainz id." });
             return;
         }
 
@@ -81,7 +81,7 @@ export function useAlbumActions() {
                 mbid
             );
         } catch {
-            notify.error("Failed to start album download");
+            notify.error("failed to start album download");
         }
     };
 

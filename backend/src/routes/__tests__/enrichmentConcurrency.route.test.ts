@@ -1,6 +1,6 @@
 /**
- * PUT /enrichment/concurrency saves the setting through the settings save (so whoever reads it is told), clamps it
- * to 1-5, and sets the rate limiter's multiplier. Real router and database; the engine and the limiter are stood in for.
+ * PUT /enrichment/concurrency saves the setting through the settings save (so whoever reads it is told), clamps it to
+ * 1-5, and sets the rate limiter's multiplier. Real router and database; the engine and the limiter are stood in for.
  */
 jest.mock("../../middleware/auth", () => ({
     requireAuth: (_req: any, _res: any, next: any) => next(),

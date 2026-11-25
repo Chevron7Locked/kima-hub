@@ -45,11 +45,11 @@ export function NowPlayingTab() {
     return (
         <div className="flex-1 overflow-y-auto p-4">
             <div className="flex items-start gap-3">
-                <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-[#181818]">
+                <div className="art h-24 w-24 shrink-0">
                     {coverUrl ? (
                         <CachedImage
                             src={coverUrl}
-                            alt={currentTrack.album?.title || "Album art"}
+                            alt={currentTrack.album?.title || "album art"}
                             fill
                             sizes="96px"
                             className="object-cover"

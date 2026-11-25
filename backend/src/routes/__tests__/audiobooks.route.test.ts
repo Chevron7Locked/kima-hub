@@ -257,7 +257,8 @@ describe("GET /audiobooks/:id", () => {
         (audiobookCacheService.getAudiobook as jest.Mock).mockResolvedValue(synced);
     });
 
-    it("returns sections and tracks from DB cache without hitting ABS", async () => {
+    it("returns the sections and tracks of the book the cache module answers with", async () => {
+        (audiobookCacheService.getAudiobook as jest.Mock).mockResolvedValue(fellowship);
         const res = await request(app).get(`/audiobooks/${WITH_TRACKS}`);
 
         expect(res.status).toBe(200);
@@ -266,10 +267,10 @@ describe("GET /audiobooks/:id", () => {
         expect(res.body.tracksUnavailable).toBeUndefined();
         expect(res.body.chapters).toBeUndefined();
         expect(res.body.audioFiles).toBeUndefined();
-        expect(audiobookCacheService.getAudiobook).not.toHaveBeenCalled();
+        expect(audiobookCacheService.getAudiobook).toHaveBeenCalledWith(WITH_TRACKS);
     });
 
-    it("triggers resync via audiobookCacheService when sectionsJson is null", async () => {
+    it("shows the book the cache module synced for a bare row", async () => {
         const res = await request(app).get(`/audiobooks/${NO_TRACKS}`);
 
         expect(res.status).toBe(200);
@@ -485,6 +486,194 @@ describe("POST /audiobooks/sync", () => {
     });
 });
 
+
+describe("audiobook progress with Audiobookshelf off", () => {
+    const app = createApp();
+    const SAVED = `${P}off_saved`;
+    const NEW = `${P}off_new`;
+    let createdUser = false;
+
+    beforeAll(async () => {
+        createdUser = !(await prisma.user.findUnique({ where: { id: "user-1" } }));
+        await prisma.user.upsert({
+            where: { id: "user-1" },
+            create: { id: "user-1", username: `${P}off_user`, passwordHash: "x" },
+            update: {},
+        });
+        await prisma.audiobookProgress.create({
+            data: { userId: "user-1", audiobookshelfId: SAVED, title: SAVED, currentTime: 60, duration: 600 },
+        });
+    });
+    afterAll(async () => {
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: { startsWith: `${P}off_` } } });
+        if (createdUser) await prisma.user.deleteMany({ where: { id: "user-1" } });
+    });
+    beforeEach(() => {
+        jest.clearAllMocks();
+        (getSystemSettings as jest.Mock).mockResolvedValue({ audiobookshelfEnabled: false });
+    });
+
+    it("refuses a save with 400, as sync does, and stores nothing", async () => {
+        const res = await request(app).post(`/audiobooks/${NEW}/progress`).send({ currentTime: 5, duration: 10 });
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: "Audiobookshelf not enabled" });
+        expect(audiobookshelfService.updateProgress).not.toHaveBeenCalled();
+        expect(await prisma.audiobookProgress.count({ where: { audiobookshelfId: NEW } })).toBe(0);
+    });
+
+    it("refuses a clear with 400 and leaves the stored progress", async () => {
+        const res = await request(app).delete(`/audiobooks/${SAVED}/progress`);
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: "Audiobookshelf not enabled" });
+        expect(audiobookshelfService.updateProgress).not.toHaveBeenCalled();
+        expect(await prisma.audiobookProgress.count({ where: { audiobookshelfId: SAVED } })).toBe(1);
+    });
+});
+
+describe("audiobook progress isFinished", () => {
+    const app = createApp();
+    const BOOK = `${P}fin_book`;
+    let createdUser = false;
+
+    beforeAll(async () => {
+        createdUser = !(await prisma.user.findUnique({ where: { id: "user-1" } }));
+        await prisma.user.upsert({
+            where: { id: "user-1" },
+            create: { id: "user-1", username: `${P}fin_user`, passwordHash: "x" },
+            update: {},
+        });
+    });
+    afterAll(async () => {
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: { startsWith: `${P}fin_` } } });
+        if (createdUser) await prisma.user.deleteMany({ where: { id: "user-1" } });
+    });
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        (getSystemSettings as jest.Mock).mockResolvedValue(enabledSettings);
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: BOOK } });
+    });
+
+    const stored = () => prisma.audiobookProgress.findFirst({ where: { audiobookshelfId: BOOK } });
+    const save = (body: object) => request(app).post(`/audiobooks/${BOOK}/progress`).send({ duration: 600, ...body });
+
+    it("stores finished only for the boolean true", async () => {
+        const res = await save({ currentTime: 600, isFinished: true });
+        expect(res.status).toBe(200);
+        expect(res.body.progress.isFinished).toBe(true);
+        expect((await stored())?.isFinished).toBe(true);
+    });
+
+    it("stores not finished for false and for a missing isFinished", async () => {
+        for (const body of [{ isFinished: false }, {}]) {
+            const res = await save({ currentTime: 5, ...body });
+            expect(res.status).toBe(200);
+            expect((await stored())?.isFinished).toBe(false);
+        }
+        expect(audiobookshelfService.updateProgress).toHaveBeenLastCalledWith(BOOK, 5, 600, false);
+    });
+
+    it.each([["true"], ["false"], [1], [0], [null], [{}], [[]]])(
+        "refuses %p as isFinished with 400 and stores nothing",
+        async (isFinished) => {
+            const res = await save({ currentTime: 5, isFinished });
+            expect(res.status).toBe(400);
+            expect(res.body).toEqual({ error: "isFinished must be true or false" });
+            expect(audiobookshelfService.updateProgress).not.toHaveBeenCalled();
+            expect(await stored()).toBeNull();
+        },
+    );
+});
+
+describe("audiobook progress currentTime", () => {
+    const app = createApp();
+    const BOOK = `${P}time_book`;
+    let createdUser = false;
+
+    beforeAll(async () => {
+        createdUser = !(await prisma.user.findUnique({ where: { id: "user-1" } }));
+        await prisma.user.upsert({
+            where: { id: "user-1" },
+            create: { id: "user-1", username: `${P}time_user`, passwordHash: "x" },
+            update: {},
+        });
+    });
+    afterAll(async () => {
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: { startsWith: `${P}time_` } } });
+        if (createdUser) await prisma.user.deleteMany({ where: { id: "user-1" } });
+    });
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        (getSystemSettings as jest.Mock).mockResolvedValue(enabledSettings);
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: BOOK } });
+    });
+
+    const stored = () => prisma.audiobookProgress.findFirst({ where: { audiobookshelfId: BOOK } });
+    const save = (body: object) => request(app).post(`/audiobooks/${BOOK}/progress`).send(body);
+
+    it.each([[-5], ["30"], [null], [{}], [true]])("refuses %p as currentTime with 400 and stores nothing", async (t) => {
+        const res = await save({ currentTime: t, duration: 600 });
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: "currentTime must be a number of seconds, 0 or more" });
+        expect(audiobookshelfService.updateProgress).not.toHaveBeenCalled();
+        expect(await stored()).toBeNull();
+    });
+
+    it("clamps a time past the book's length to the length, in the store and in Audiobookshelf", async () => {
+        const res = await save({ currentTime: 700, duration: 600 });
+        expect(res.status).toBe(200);
+        expect((await stored())?.currentTime).toBe(600);
+        expect(res.body.progress.currentTime).toBe(600);
+        expect(audiobookshelfService.updateProgress).toHaveBeenCalledWith(BOOK, 600, 600, false);
+    });
+
+    it("clamps to a length it already knows when the request names none", async () => {
+        await save({ currentTime: 10, duration: 600 });
+        const res = await save({ currentTime: 900 });
+        expect(res.status).toBe(200);
+        expect((await stored())?.currentTime).toBe(600);
+    });
+
+    it("keeps a time inside the book, and a time with no known length", async () => {
+        await save({ currentTime: 100, duration: 600 });
+        expect((await stored())?.currentTime).toBe(100);
+        await prisma.audiobookProgress.deleteMany({ where: { audiobookshelfId: BOOK } });
+        const res = await save({ currentTime: 900 });
+        expect(res.status).toBe(200);
+        expect((await stored())?.currentTime).toBe(900);
+    });
+
+    it("refuses a save with no time with 400, finished or not, and stores nothing", async () => {
+        for (const body of [{ duration: 600 }, { duration: 600, isFinished: true }, {}]) {
+            const res = await save(body);
+            expect(res.status).toBe(400);
+            expect(res.body).toEqual({ error: "currentTime must be a number of seconds, 0 or more" });
+        }
+        expect(audiobookshelfService.updateProgress).not.toHaveBeenCalled();
+        expect(await stored()).toBeNull();
+    });
+
+    it("clamps to the length the library holds for the book, not to a longer one the request names", async () => {
+        await prisma.audiobook.create({ data: row(BOOK, { duration: 600 }) });
+        try {
+            const res = await save({ currentTime: 650, duration: 700 });
+            expect(res.status).toBe(200);
+            expect((await stored())?.currentTime).toBe(600);
+            expect((await stored())?.duration).toBe(600);
+            expect(audiobookshelfService.updateProgress).toHaveBeenLastCalledWith(BOOK, 600, 600, false);
+        } finally {
+            await prisma.audiobook.deleteMany({ where: { id: BOOK } });
+        }
+    });
+
+    it("does not hold a length an earlier save stored against the player's, when the library holds none", async () => {
+        await save({ currentTime: 10, duration: 300 });
+        const res = await save({ currentTime: 500, duration: 600 });
+        expect(res.status).toBe(200);
+        expect((await stored())?.currentTime).toBe(500);
+        expect((await stored())?.duration).toBe(600);
+        expect(audiobookshelfService.updateProgress).toHaveBeenLastCalledWith(BOOK, 500, 600, false);
+    });
+});
 
 describe("an audiobook id", () => {
     const app = createApp();

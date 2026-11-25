@@ -2,8 +2,8 @@
  * The end of a Discover batch removes the Discover artists in Lidarr that nothing keeps, sparing the artists this batch
  * downloaded. It reads Lidarr the way the queued artist job does, so a Lidarr it cannot read, or an artist Lidarr
  * refuses, reaches every admin's tray instead of passing as "no artists". Real database and Redis; Lidarr is a mock in
- * which every artist has no files, so a removal is Lidarr forgetting it. The batch here downloaded one album of artist 1,
- * scanned into Discover, so the build makes its playlist and then goes through the artists.
+ * which every artist has no files, so a removal is Lidarr forgetting it. The batch here downloaded one album of artist
+ * 1, scanned into Discover, so the build makes its playlist and then goes through the artists.
  */
 import { discoverWeeklyService } from "../../discoverWeekly";
 import { prisma } from "../../../utils/db";

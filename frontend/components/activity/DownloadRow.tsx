@@ -74,7 +74,7 @@ export function DownloadRow({
             <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-3 px-2 py-2">
                 <div
                     className={cn(
-                        "relative size-12 overflow-hidden rounded-lg border border-white/10 bg-[var(--color-type-album)]/15",
+                        "art size-12 rounded-md",
                         tone === "failed" && "grayscale"
                     )}
                 >

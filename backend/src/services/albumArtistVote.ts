@@ -32,7 +32,10 @@ export interface ArtistCandidate {
 }
 
 export interface FileCredit {
-    /** The songs that are one album: the album folder (a disc subfolder counts as its parent) plus the album tag's identity key; a song with no album tag is its own. */
+    /**
+     * The songs that are one album: the album folder (a disc subfolder counts as its parent) plus the album tag's
+     * identity key; a song with no album tag is its own.
+     */
     groupKey: string;
     albumTitle: string;
     /** The release-group id the file's tags carry, or null. */

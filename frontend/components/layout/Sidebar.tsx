@@ -30,7 +30,9 @@ import { mosaicCovers } from "@/features/playlist/coverMosaic";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { SideTooltip } from "@/components/ui/SideTooltip";
-import { CoverArt } from "@/components/cards/MediaCard";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
+import { MediaCard } from "@/components/cards/MediaCard";
+import { plural } from "@/lib/format";
 import { MobileSidebar } from "./MobileSidebar";
 import { NAV, isCurrentNav, type NavItem } from "./navItems";
 import { panelCurrentBar, panelIconButton } from "./panelChrome";
@@ -58,7 +60,10 @@ const libraryAction =
 const COLLAPSE_KEY = "kima:library-collapsed";
 const OPEN_WIDTH = 280;
 const CLOSED_WIDTH = 80;
-/** The collapsed handle's width (its `w-6`); the panel slides to exactly this far from the rail so its edge travels with the box's. */
+/**
+ * The collapsed handle's width (its `w-6`); the panel slides to exactly this far from the rail so its edge travels with
+ * the box's.
+ */
 const HANDLE_WIDTH = 24;
 /** The library panel's own width beside the 56px rail: fixed, so a slide never squeezes it. */
 const PANEL_WIDTH = OPEN_WIDTH - 56;
@@ -267,7 +272,7 @@ export function Sidebar() {
                     isActive && panelCurrentBar
                 )}
             >
-                <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-white/[0.05] transition-[filter] duration-150 group-hover:brightness-110">
+                <span className="art h-10 w-10 shrink-0 rounded-md">
                     {cover ? (
                         <CachedImage
                             src={api.getCoverArtUrl(cover, 96)}
@@ -338,53 +343,34 @@ export function Sidebar() {
             aria-label="refresh today's mixes"
             className={cn(panelIconButton, "-my-1 h-6 w-6")}
         >
-            <RefreshCw
-                aria-hidden="true"
-                className={cn("h-3 w-3", isRefreshingMixes && "animate-spin text-brand")}
-            />
+            {isRefreshingMixes ? (
+                <GradientSpinner size="sm" className="h-3 w-3" />
+            ) : (
+                <RefreshCw aria-hidden="true" className="h-3 w-3" />
+            )}
         </button>
     );
 
-    // The same artwork as the home page's mixes: the covers of the mix's albums, as one cover or a 2x2 mosaic.
+    // The same card as the home page's mixes.
     const mixTiles = (items: Mix[]) => (
         <div className="grid grid-cols-2 gap-x-2 gap-y-2.5 pb-1 pt-0.5">
-            {items.map((mix) => {
-                const isActive = pathname === pathFor("/mix", mix.id);
-                return (
-                    <Link
-                        key={mix.id}
-                        href={pathFor("/mix", mix.id)}
-                        prefetch={false}
-                        aria-current={isActive ? "page" : undefined}
-                        title={(mix.description || mix.name).toLowerCase()}
-                        className="group min-w-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
-                    >
-                        <span
-                            className={cn(
-                                "relative flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-white/[0.04] transition-[filter] duration-150 group-hover:brightness-110",
-                            )}
-                        >
-                            <CoverArt
-                                key={mix.id}
-                                imageUrl={(mix.coverUrls ?? []).slice(0, 4).map((url) => api.getCoverArtUrl(url, 200))}
-                                title=""
-                                sizes="112px"
-                                FallbackIcon={Music}
-                            />
-                        </span>
-                        <span
-                            className={cn(
-                                "mt-1.5 line-clamp-2 text-xs font-medium leading-[1.25] transition-colors duration-150",
-                                isActive
-                                    ? "text-brand"
-                                    : "text-[var(--text-secondary)] group-hover:text-white"
-                            )}
-                        >
-                            {mix.name}
-                        </span>
-                    </Link>
-                );
-            })}
+            {items.map((mix, index) => (
+                <MediaCard
+                    key={mix.id}
+                    href={pathFor("/mix", mix.id)}
+                    title={mix.name}
+                    description={mix.description}
+                    subtitle={plural(mix.trackCount, "track")}
+                    imageUrl={(mix.coverUrls ?? []).slice(0, 4).map((url) => api.getCoverArtUrl(url, 200))}
+                    fallbackIcon={Music}
+                    type="track"
+                    index={index}
+                    sizes="112px"
+                    prefetch={false}
+                    current={pathname === pathFor("/mix", mix.id)}
+                    className="min-w-0"
+                />
+            ))}
         </div>
     );
 
@@ -703,9 +689,9 @@ export function Sidebar() {
 
             {!isMobileOrTablet && (
                 <div
-                    // This placeholder's width pushes and pulls the page beside the sidebar, on the same curve and timing as
-                    // the visible box below, so the page follows the slide; the box sits above the page's raised content
-                    // and under the top bar.
+                    // This placeholder's width pushes and pulls the page beside the sidebar, on the same curve and
+                    // timing as the visible box below, so the page follows the slide; the box sits above the page's
+                    // raised content and under the top bar.
                     className="relative z-(--z-scene-panel) shrink-0 transition-[width] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none"
                     style={{ width: collapsed ? CLOSED_WIDTH : OPEN_WIDTH }}
                 >

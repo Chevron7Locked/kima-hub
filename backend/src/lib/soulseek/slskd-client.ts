@@ -19,7 +19,10 @@ let SLSKD_URL = process.env.SLSKD_URL || 'http://gluetun-slsk:5030'
 let SLSKD_API_KEY = process.env.SLSKD_API_KEY || ''
 let SLSKD_DOWNLOADS = process.env.SLSKD_DOWNLOADS || '/soulseek-downloads'
 
-/** Overrides the slskd connection settings; an empty url or downloads path is ignored so it never clobbers a working default. */
+/**
+ * Overrides the slskd connection settings; an empty url or downloads path is ignored so it never clobbers a working
+ * default.
+ */
 export function configureSlskd(opts: { url?: string | null; apiKey?: string | null; downloads?: string | null }): void {
   if (opts.url) SLSKD_URL = opts.url
   if (opts.apiKey != null) SLSKD_API_KEY = opts.apiKey

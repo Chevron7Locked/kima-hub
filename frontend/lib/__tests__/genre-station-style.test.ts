@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_STYLE, buildGenreStations } from "@/features/home/radioData";
 
-// The server lists one station per genre under whichever spelling most songs carry (#235); its colour follows the
+// The server lists one station per genre under whichever spelling most songs carry; its colour follows the
 // genre, not the spelling.
 describe("genre station colours", () => {
     const style = (genre: string) => buildGenreStations([{ genre, count: 20 }])[0];

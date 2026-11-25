@@ -25,7 +25,8 @@ import {
 } from "./audio-state-context";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useAudioPlayback } from "./audio-playback-context";
-import { api, getApiBaseUrl } from "@/lib/api";
+import { api, audiobookshelfOff, getApiBaseUrl } from "@/lib/api";
+import { createProgressSaves, isNotFound } from "@/lib/progress-saves";
 import { useAudioController } from "./audio-controller-context";
 import { dispatchQueryEvent } from "@/lib/query-events";
 import { notify } from "@/lib/notify";
@@ -35,6 +36,7 @@ import { freshQueueKeys, indexOfEntry, withQueueKeys } from "@/lib/queue-key";
 import { refillAndResume, startStationSession, type StationSession } from "@/lib/station-refill";
 import { shuffleArray } from "@/lib/shuffle";
 import { playbackLength } from "@/lib/format";
+import { vibeTrackToTrack } from "@/lib/vibe-track";
 
 /** The track ids the active vibe operation holds, under whichever field its kind uses. */
 function operationTrackIds(operation: VibeOperation): string[] {
@@ -212,11 +214,8 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const isShuffleRef = useRef(playMode.isShuffle);
     const shuffleIndicesRef = useRef(queueState.shuffleIndices);
     const consecutiveErrorCountRef = useRef(0);
-    // The item last saved as finished. While its file still sits at its end, a later save (a pause the engine
-    // reports after the end, closing the page) would only record it as not finished again, so none is sent.
-    const finishedRef = useRef<string | null>(null);
+    const [progressSaves] = useState(createProgressSaves);
     const lastManualAdvanceAtRef = useRef(0);
-    const lastSaveTimeRef = useRef(0);
     const errorClassifyingRef = useRef(false);
     // The queue key of the entry last prewarmed.
     const prewarmedKeyRef = useRef<string | null>(null);
@@ -382,7 +381,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 session = await BookSession.open(audiobook);
             } catch (err) {
                 if (err instanceof Error) {
-                    notify.error("Couldn't load audiobook -- Audiobookshelf is unreachable");
+                    notify.error("couldn't load audiobook -- audiobookshelf is unreachable");
                 }
                 return;
             }
@@ -414,7 +413,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const playAudiobookAt = useCallback(
         (audiobook: Audiobook, bookTime: number) => {
-            startAudiobookSession(audiobook, bookTime).catch(() => notify.error("Couldn't start the audiobook"));
+            startAudiobookSession(audiobook, bookTime).catch(() => notify.error("couldn't start the audiobook"));
         },
         [startAudiobookSession]
     );
@@ -496,7 +495,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             try {
                 session = await BookSession.open(persisted);
             } catch {
-                notify.error("Couldn't load audiobook -- Audiobookshelf is unreachable");
+                notify.error("couldn't load audiobook -- audiobookshelf is unreachable");
                 return false;
             }
             bookSessionRef.current = session;
@@ -1030,18 +1029,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 ...response.tracks.map((t) => t.id),
             ];
 
-            const vibeTracks: Track[] = response.tracks.map((t) => ({
-                id: t.id,
-                title: t.title,
-                displayTitle: t.displayTitle,
-                duration: t.duration,
-                artist: { name: t.artist.name, id: t.artist.id },
-                album: {
-                    title: t.album.title,
-                    coverArt: t.album.coverUrl || undefined,
-                    id: t.album.id,
-                },
-            }));
+            const vibeTracks = response.tracks.map(vibeTrackToTrack);
 
             const newOp: VibeOperation = {
                 type: 'vibe',
@@ -1098,40 +1086,49 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const audiobook = currentAudiobookRef.current;
             if (!audiobook) return;
             if (controllerRef.current?.isTransitioning) return;
-            if (!isFinished && finishedRef.current === audiobook.id && controllerRef.current?.hasEnded()) return;
-            if (isFinished) finishedRef.current = audiobook.id;
-
             const trackOffset = audiobook.trackOffset ?? 0;
             const withinTrackTime = controllerRef.current?.getCurrentTime() || 0;
             const totalBookTime = trackOffset + withinTrackTime;
             const bookDuration = audiobook.duration || 0;
 
-            if (totalBookTime === lastSaveTimeRef.current && !isFinished) return;
-            lastSaveTimeRef.current = totalBookTime;
-
-            try {
-                await api.updateAudiobookProgress(
-                    audiobook.id,
-                    isFinished ? bookDuration : totalBookTime,
-                    bookDuration,
-                    isFinished
-                );
-                setters.setCurrentAudiobook((prev) => {
-                    if (!prev || prev.id !== audiobook.id) return prev;
-                    const dur = prev.duration || 0;
-                    return { ...prev, progress: progressAt(isFinished ? dur : totalBookTime, dur, isFinished) };
-                });
-                dispatchQueryEvent("audiobook-progress-updated");
-            } catch (err) {
-                // Same as podcasts: gone means gone, so stop trying to save against it.
-                if ((err as { status?: number } | null)?.status === 404) {
-                    setters.setCurrentAudiobook(null);
-                    return;
-                }
-                console.error("[AudioControls] Failed to save audiobook progress:", err);
-            }
+            await progressSaves.run({
+                id: audiobook.id,
+                asked: isFinished,
+                atEnd: controllerRef.current?.hasEnded() ?? false,
+                position: totalBookTime,
+                skip: "same-position",
+                send: (finishing) =>
+                    api.updateAudiobookProgress(
+                        audiobook.id,
+                        finishing ? bookDuration : totalBookTime,
+                        bookDuration,
+                        finishing
+                    ),
+                saved: (_answer, finishing) => {
+                    setters.setCurrentAudiobook((prev) => {
+                        if (!prev || prev.id !== audiobook.id) return prev;
+                        const dur = prev.duration || 0;
+                        return { ...prev, progress: progressAt(finishing ? dur : totalBookTime, dur, finishing) };
+                    });
+                    dispatchQueryEvent("audiobook-progress-updated");
+                },
+                failed: (err) => {
+                    // Same as podcasts: gone means gone, so stop trying to save against it.
+                    if (isNotFound(err)) {
+                        setters.setCurrentAudiobook((prev) => (prev?.id === audiobook.id ? null : prev));
+                        return;
+                    }
+                    // The server refuses saves while Audiobookshelf is off: tell the listener it is not being kept.
+                    if (audiobookshelfOff(err)) {
+                        notify.error("progress is not being saved -- audiobookshelf is off", {
+                            groupKey: "audiobook-progress-refused",
+                        });
+                    }
+                    console.error("[AudioControls] Failed to save audiobook progress:", err);
+                },
+            });
         },
-        [setters]
+        [progressSaves, setters]
     );
 
     const savePodcastProgress = useCallback(
@@ -1139,53 +1136,57 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const podcast = currentPodcastRef.current;
             if (!podcast) return;
             if (controllerRef.current?.isTransitioning) return;
-            if (!isFinished && finishedRef.current === podcast.id && controllerRef.current?.hasEnded()) return;
-            if (isFinished) finishedRef.current = podcast.id;
-
             const currentTime = controllerRef.current?.getCurrentTime() || 0;
             // The audio's own length, once the player knows it; the server judges "nearly done" from it alone.
             // The feed's length stands in only for the local display.
             const measured = controllerRef.current?.getDuration() || 0;
             const duration = measured || podcast.duration;
-            if (currentTime <= 0 && !isFinished) return;
+            const [podcastId, episodeId] = podcast.id.split(":");
 
-            try {
-                const [podcastId, episodeId] = podcast.id.split(":");
-                const answer = await api.updatePodcastEpisodeProgress(
-                    podcastId,
-                    episodeId,
-                    isFinished ? duration : currentTime,
-                    measured || undefined,
-                    isFinished
-                );
-                // The server decides "finished" (it also counts the last 5% as finished).
-                const finished = answer?.progress?.isFinished ?? isFinished;
-                const saved = {
-                    currentTime: isFinished ? duration : currentTime,
-                    progress: duration > 0 ? Math.min(100, ((isFinished ? duration : currentTime) / duration) * 100) : 0,
-                    isFinished: finished,
-                    lastPlayedAt: new Date(),
-                };
-                setters.setCurrentPodcast((prev) => {
-                    if (!prev || prev.id !== podcast.id) return prev;
-                    const dur = prev.duration || 0;
-                    return { ...prev, progress: progressAt(isFinished ? dur : currentTime, dur, finished) };
-                });
-                // The episode and what was saved, so a page showing it updates that row alone.
-                dispatchQueryEvent("podcast-progress-updated", { podcastId, episodeId, progress: saved });
-            } catch (err) {
-                // A 404 means the podcast is no longer subscribed or no longer exists.
-                // Progress for it can never be saved again, so stop the player rather
-                // than repeating the request every few seconds for the rest of the
-                // session -- which is what happens if you unsubscribe while listening.
-                if ((err as { status?: number } | null)?.status === 404) {
-                    setters.setCurrentPodcast(null);
-                    return;
-                }
-                console.error("[AudioControls] Failed to save podcast progress:", err);
-            }
+            await progressSaves.run({
+                id: podcast.id,
+                asked: isFinished,
+                atEnd: controllerRef.current?.hasEnded() ?? false,
+                position: currentTime,
+                skip: "at-start",
+                send: (finishing) =>
+                    api.updatePodcastEpisodeProgress(
+                        podcastId,
+                        episodeId,
+                        finishing ? duration : currentTime,
+                        measured || undefined,
+                        finishing
+                    ),
+                saved: (answer, finishing) => {
+                    // The server decides "finished" (it also counts the last 5% as finished).
+                    const finished = answer?.progress?.isFinished ?? finishing;
+                    const saved = {
+                        currentTime: finishing ? duration : currentTime,
+                        progress:
+                            duration > 0 ? Math.min(100, ((finishing ? duration : currentTime) / duration) * 100) : 0,
+                        isFinished: finished,
+                        lastPlayedAt: new Date(),
+                    };
+                    setters.setCurrentPodcast((prev) => {
+                        if (!prev || prev.id !== podcast.id) return prev;
+                        const dur = prev.duration || 0;
+                        return { ...prev, progress: progressAt(finishing ? dur : currentTime, dur, finished) };
+                    });
+                    // The episode and what was saved, so a page showing it updates that row alone.
+                    dispatchQueryEvent("podcast-progress-updated", { podcastId, episodeId, progress: saved });
+                },
+                failed: (err) => {
+                    // A 404 means the podcast is no longer subscribed or no longer exists: stop the player rather
+                    // than repeating the request every few seconds.
+                    if (isNotFound(err)) {
+                        setters.setCurrentPodcast((prev) => (prev?.id === podcast.id ? null : prev));
+                        return;
+                    }
+                    console.error("[AudioControls] Failed to save podcast progress:", err);
+                },
+            });
         },
-        [setters]
+        [progressSaves, setters]
     );
 
     const saveAudiobookProgressRef = useRef(saveAudiobookProgress);
@@ -1517,7 +1518,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     }
 
                     if (result === "rejected") {
-                        notify.error("Session expired -- sign in again");
+                        notify.error("session expired -- sign in again");
                     }
                     doTeardown();
                 } finally {
@@ -1567,7 +1568,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 // Any non-playing status stops the interval.
                 stop();
                 // For pause-like exits (paused/error/blocked), save progress; after a natural end the save
-                // functions send nothing (finishedRef).
+                // functions send nothing (see progress-saves.ts).
                 if (status === "paused" || status === "error" || status === "blocked") {
                     if (playbackTypeRef.current === "audiobook") saveAudiobookProgressRef.current();
                     else if (playbackTypeRef.current === "podcast") savePodcastProgressRef.current();
@@ -1728,9 +1729,9 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             {children}
             <ConfirmDialog
                 isOpen={pendingReplacement !== null}
-                title={`Replace ${operationName(pendingReplacement?.currentOpName)}?`}
-                message={`Start ${operationName(pendingReplacement?.newOpName)} instead. The current queue will be replaced.`}
-                confirmText="Replace"
+                title={`replace ${operationName(pendingReplacement?.currentOpName)}?`}
+                message={`start ${operationName(pendingReplacement?.newOpName)} instead. the current queue will be replaced.`}
+                confirmText="replace"
                 variant="info"
                 onConfirm={() => pendingReplacement?.resolve(true)}
                 onClose={() => pendingReplacement?.resolve(false)}

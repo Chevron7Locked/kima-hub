@@ -5,6 +5,84 @@ All notable changes to Kima will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Songs in your collection (the tracks tab) now look like song rows on album and playlist pages: borderless, with the playing song's moving note. On phones, add to queue, add to playlist and delete sit behind one ⋯ button per song, so song titles have room again.
+- The answer buttons in What's new and the mood mix choice use the standard button look: a border, a bolder label, and dimmed while they can't be used.
+- On the radio page, the "by mood" note sits closer to its heading. On a podcast you don't follow, there is less space under the "latest episodes" note.
+
+## [1.13.1] - 2026-11-24
+
+> [!IMPORTANT]
+> ### Upgrading to 1.13.1
+> - **1.13.1 can't be rolled back to 1.13.0 once it has started.** Redis 8 rewrites its file in a format 1.13.0 can't read, and 1.13.0 then fails to start. To go back anyway, restore `/data/redis` from a backup made before upgrading, or remove it (everyone signs in again). The example `docker-compose.yml` moves its Redis to 8.0 too, so the same applies there: restore or remove its Redis volume.
+> - **Subsonic apps that sign in with a token and a salt (`t=` and `s=`) need a new app key.** Keys made before 1.13.1 can't be used that way; make a new one in Settings under You > Apps and use it as the app's password. The apps list marks the keys that need replacing.
+
+### Security
+- The web interface runs on Next.js 16.4.6, which fixes seven moderate advisories in 16.4.1. Two server libraries (an XML parser and an address parser) are updated for denial-of-service fixes.
+- Every image moves from Debian 12 to Debian 13, which fixes 7 of the image's 9 critical security findings and nearly half of its high ones. Debian has no fix yet for the rest. ffmpeg moves from 5.1 to 7.1 and Redis from 7.0 to 8.0. Redis 8 is licensed under the AGPL or source-available licenses, not BSD. Postgres stays at 16.16, and analysis results are unchanged.
+- The Python build tool in the images (setuptools) moves to 80.10.2, which removes two high findings in older copies of other packages it carried.
+- The separate backend, frontend and analyzer images now take Debian's latest updates when they are built, as the all-in-one image already did. This fixes a zlib finding in the analyzer images.
+- The separate backend and frontend images no longer carry npm, as the all-in-one image already did, and start the server with node directly. This removes six high findings in the copy of npm that came with Node.
+
+### Changed
+- Every busy indicator (confirm dialog, inline status, cards, the play button, the vibe toggle, lyrics, the mood mixer, what's new, the activity tabs) now shows the same gradient spinner as the rest of Kima.
+- Playlist and album song rows share one look: the play button is named after its song, the drag handle sits with the row's other buttons, and the song's length shows in the last cell.
+- Primary buttons, the play button and the search box use one dark text colour on amber and one hover and hint colour.
+- The new-playlist panel's public/private switch is a standard button.
+- The top-bar search box is a shade darker, so it lights up on hover like the buttons beside it.
+- The top bar's buttons (sync, activity, settings, logout, and the phone menu) are now one round shape, with logout marked in red, and the mood legend's hover preview clears when you move off it or close it.
+- The sync, retry and refresh-mixes buttons show the same spinner as the rest of Kima while they work.
+- A share link opens with a large heading carrying the shared item's name, above its card.
+- **Artwork has a fine edge and a slight dim that lifts when you point at it.** Artist pictures are soft squares like album covers, not circles.
+- **Controls that sit together share one shape.** The collection's tabs, sort and filter controls are matching pills.
+- **The player bar is calmer and easier to read.** Shuffle, the skips, play and repeat sit together in the middle; vibe, lyrics, the sleep timer, volume and full screen move to the right. The 30-second skips show their number clearly, play and pause are solid, and the volume handle shows only when you point at it, like the progress bar's.
+- **Page titles are cleaner.** Album, artist, playlist, mix, podcast and audiobook pages drop the small label above the title, the title scales with the window, and the details under it are separated evenly. A playlist's buttons sit right under its title, and an empty playlist says how to add songs.
+- **Section headers stay on one line.** Their buttons (refresh, the mood mixer, episode order) are plain quiet icons with their name on hover, sorting and "show all" are the same quiet text, and on a phone the small source label steps aside so the title fits.
+- **Album pages mark the playing song like every other list,** with a plain highlight instead of a coloured edge.
+- **Cards keep their play button out of the artwork until you point at or tab to them.** On touch screens it is always there.
+- **A mix's buttons sit right under its title,** and a mix with no colour of its own sits on the plain page.
+- **Discover's page before the first playlist is simpler:** what it does, then one button to build it.
+- **The progress bar can be moved with the keyboard:** arrows skip 5 seconds, Page Up and Page Down 30, Home and End go to either end.
+- **Pages that built their own copy of a common control now use the shared one, and look like it:**
+  - Refresh, sync and retry buttons (audiobooks, podcasts, playlists, Discover) show the app's usual spinner while they work.
+  - A share link's item and the sidebar's daily mixes are normal Kima cards; daily mixes show what the mix is on hover, on the home page too.
+  - Search results, Discover's unavailable albums and browsed Deezer playlists use the usual song row. A song or album with no preview is dimmed with "no preview available".
+  - Album and artist pages have the same download button. On an artist page, "download all" keeps its name on a phone.
+  - Sign-in and setup forms share one input and error style, and errors are read out by screen readers. Activity rows (notifications and imports) share one row: actions show on hover, and the import progress uses the usual bar. The TV search box is round like the top-bar search. Settings and vibe progress bars match.
+  - The library refine sheet and the vibe mood list now work like Kima's other dialogs: Tab stays inside, the page behind doesn't scroll, and they close on Escape or a press outside.
+  - Play, close, mute, back, sync and logout buttons use the shared buttons: a share link's play button is brand amber, the audiobook page has the usual play disc with round reset and "mark as completed" buttons (no longer green), and Discover's "build this week's playlist" button has the usual button shape.
+
+### Fixed
+- The separate backend image, started on a database from before migrations were tracked, now applies every database update after the initial one, as the all-in-one image does. It used to mark them all applied without running them, leaving such a database without later tables and columns.
+- Deleting an album now removes its emptied folder, wherever it is filed, along with any cover art, `.nfo` or other leftovers and nested disc folders, the way deleting an artist does. Before, the folder stayed unless it was named after the album's artist and title and was completely empty.
+- An album, artist, playlist, mix or Discover play button whose queue is loaded and paused now says "resume", including after a reload, because pressing it picks the queue up where it was, with any songs you added. Before, the album, artist, mix and Discover buttons said "play" but resumed anyway.
+- A server error while checking a password, on the web or in a Subsonic app, no longer counts as one of the 20 wrong tries that lock an account for 15 minutes.
+- Podcast episodes from some hosts (such as The Daily) no longer sit at 0:00 the first time they play: those hosts refused the name Kima asked under.
+- Song lists are one tab stop per song (the play button) instead of two.
+- Pressing Enter on a focused song row (the TV remote) plays it on the artist page's popular songs, as it already did on albums.
+- On the search page, the TV remote can now select a song row to play it.
+- Dialog titles are now read out in lowercase by screen readers, matching the rest of the interface.
+- Audiobook and podcast progress that fails to save is tried again at the same spot, and a book's first save is never skipped. A failed "finished" save is sent again later for each book or episode, until the server takes it, refuses it, or a newer save of that item works; timeouts and rate limits keep retrying. The server refuses a progress save with no time, a time that is negative or not a number, or a finished flag that is not true or false. A book's time is held to its length in the library, and a podcast's to the length the player sent.
+- Starting a library scan says "only an admin can scan the library" only when the server actually refuses for that reason, not for any error that mentions an admin.
+- Soulseek downloads no longer leave stray connections open, two downloads from the same person share one connection, and a peer that never answers is given up on after 10 seconds.
+- Placeholders, confirmation dialog buttons and messages, and notification text are lowercase everywhere, like the rest of the app.
+- A spinner no longer draws blank when another spinner of the same size is hidden.
+- Saving or clearing audiobook progress while Audiobookshelf is off now fails with a clear error instead of looking saved. The API answers 400, as sync already did.
+- Shared songs in .ape and .wv play with the right audio type, and a shared file with an unknown extension is sent as audio instead of a download. Deleting a song whose file is already gone no longer logs a failure.
+- Soulseek downloads no longer lose a live peer connection when an older connection to the same peer closes, and a stray peer socket error no longer goes unhandled or tells the peer a false "cannot connect".
+- Buttons inside forms no longer send the form by accident. The full-screen player's previous, rewind, forward, shuffle and repeat buttons have names for screen readers, and the mood legend tells a screen reader it is a dialog.
+- A failed playlist rename closes the editor, keeps the old name and warns once, whether you pressed Enter or clicked away.
+- Pressing Enter to confirm typed text in an input method (such as Japanese or Chinese) no longer plays a song row or saves a playlist rename.
+- Soulseek tells the network when a connection to a peer fails, including a file transfer that never connects, so the next source is tried sooner.
+- Audiobook and podcast progress saved just as your session expired is kept and sent again after you sign in.
+- Podcast progress from a player that sends no length, or a length of 0, is saved, and the episode's known length is kept.
+- Deleting a song, album or artist now says how many files could not be removed from disk, instead of only logging it.
+- The apps list in Settings marks each app key made before 1.13.1 with "replace for token login", so you know which keys Subsonic apps using token login can't sign in with.
+- **Subsonic apps that use token login (Tempo, Navic, AmpSonic and others) can sign in with an app key.** They were refused with "token authentication is not supported". Kima now keeps an encrypted copy of each new app key so the app's hash of the key and a salt can be checked. Your account password still can't be used this way, and wrong tries count toward the same limit as wrong passwords.
+- **Kima starts again after the disk filled up.** A full disk could damage Redis's saved file so that Redis refused to start and nobody could sign in until an admin repaired the file by hand. The all-in-one image now checks the file at every start. A damaged file is repaired, with a copy of the damaged one kept in a dated `aof-damaged-` folder inside `/data/redis`, and the start log says so. If it can't be repaired, the damaged files are kept in that folder, Redis starts empty and everyone signs in again. Old copies are never deleted, so remove them when you no longer need them.
+
 ## [1.13.0] - 2026-11-20
 
 > [!IMPORTANT]

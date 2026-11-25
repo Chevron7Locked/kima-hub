@@ -24,7 +24,8 @@ export function KeyboardShortcutsTooltip() {
                 onMouseEnter={() => setIsVisible(true)}
                 onMouseLeave={() => setIsVisible(false)}
                 onClick={() => setIsVisible(!isVisible)}
-                className="p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-white"
+                className="flex size-9 items-center justify-center rounded-full transition-colors duration-200 text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-white"
+                aria-label="keyboard shortcuts"
                 title="keyboard shortcuts"
             >
                 <Info className="w-3.5 h-3.5" />

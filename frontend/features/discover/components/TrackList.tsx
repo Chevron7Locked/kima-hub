@@ -21,7 +21,8 @@ export function TrackList({
     onLike,
 }: TrackListProps) {
     const { isPlaying, playRow } = usePlayRow();
-    // The song that is current pauses or resumes; any other starts the playlist from it. A double click or tap never pauses.
+    // The song that is current pauses or resumes; any other starts the playlist from it. A double click or tap never
+    // pauses.
     const activate = (index: number, gesture: "press" | "double" = "press") =>
         playRow(currentTrack?.id === tracks[index]?.id, () => onPlayTrack(index), gesture);
     const onTouchEnd = useDoubleTapList((index) => activate(index, "double"));

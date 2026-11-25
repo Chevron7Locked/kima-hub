@@ -14,9 +14,8 @@ import { stripTitleNotes } from "../utils/normalization";
 import { DuplicateMbidError, REPLACEABLE_SOURCES, isKimaChosen, reassignAlbumRgMbid } from "./mbidReassign";
 
 /**
- * Titles too generic to identify a release group on their own. A cross-artist
- * match on any of these is almost certainly two different albums that happen to
- * share a name.
+ * Titles too generic to identify a release group alone: a cross-artist match on one is almost certainly two different
+ * albums that share a name.
  */
 const GENERIC_TITLES = new Set([
     "unknown album",
@@ -38,9 +37,8 @@ const GENERIC_TITLES = new Set([
 ]);
 
 /**
- * The album's dedupe key within its artist: case, punctuation, accents and
- * unicode variants fold; edition markers stay. "Il Pozzo D'Amor" -> "ilpozzodamor",
- * "Playing the Angel (Deluxe)" -> "playingtheangel(deluxe)".
+ * The album's dedupe key within its artist: case, punctuation, accents and unicode variants fold; edition markers stay.
+ * "Il Pozzo D'Amor" -> "ilpozzodamor", "Playing the Angel (Deluxe)" -> "playingtheangel(deluxe)".
  */
 export function albumIdentityKey(title: string | null | undefined): string {
     if (title == null) return "";
@@ -48,18 +46,16 @@ export function albumIdentityKey(title: string | null | undefined): string {
 }
 
 /**
- * The key that decides whether owning one title covers another: edition markers
- * drop, so "Antics (Deluxe)" covers "Antics". Compare whole keys, never
- * substrings: owning "Trance" must not cover "Trust In Trance".
+ * The key that decides whether owning one title covers another: edition markers drop, so "Antics (Deluxe)" covers
+ * "Antics". Whole keys are compared, never substrings: owning "Trance" must not cover "Trust In Trance".
  */
 export function editionlessKey(title: string | null | undefined): string {
     return albumIdentityKey(stripAlbumEdition(title ?? ""));
 }
 
 /**
- * Is this title too generic to be matched across artists? Compared casefolded, so
- * "The Best Of" is caught alongside "best of"; edition markers are kept, so
- * "Best Of (Deluxe)" and "Best Of" are distinct titles.
+ * Is this title too generic to match across artists? Casefolded, so "The Best Of" is caught with "best of"; edition
+ * markers are kept, so "Best Of (Deluxe)" and "Best Of" are distinct titles.
  */
 export function isGenericAlbumTitle(title: string | null | undefined): boolean {
     if (title == null) return true;
@@ -81,15 +77,13 @@ export interface ResolveAlbumInput {
     rgMbid?: string | null;
     year?: number | null;
     /**
-     * True when the tags say this is a compilation. Only then may an album be
-     * shared across artists -- that is the case the cross-artist fallback was
-     * written for, and the only one where it is safe.
+     * True when the tags say this is a compilation. Only then may an album be shared across artists (the cross-artist
+     * fallback).
      */
     isCompilation?: boolean;
     /**
-     * Extra fields for a NEW row. A function is accepted so a caller whose
-     * create-only work is expensive -- the scanner runs several queries to
-     * decide DISCOVER vs LIBRARY -- does not pay for it on a lookup hit.
+     * Extra fields for a NEW row. A function is accepted so a caller whose create-only work is expensive (the scanner's
+     * queries to decide DISCOVER vs LIBRARY) does not pay for it on a lookup hit.
      */
     createData?:
         | Omit<Prisma.AlbumUncheckedCreateInput, "artistId" | "title" | "rgMbid" | "identityKey">
@@ -101,10 +95,8 @@ export interface ResolveAlbumInput {
 type AlbumClient = Pick<Prisma.TransactionClient, "album">;
 
 /**
- * The ONLY place an album row is looked up or created.
- *
- * Order: release-group id first (authoritative), then the identity key scoped
- * to the artist, then -- for compilations only -- a cross-artist match.
+ * The ONLY place an album row is looked up or created. Order: release-group id first (authoritative), then the identity
+ * key scoped to the artist, then, for compilations only, a cross-artist match.
  */
 export async function resolveAlbum(
     db: AlbumClient,

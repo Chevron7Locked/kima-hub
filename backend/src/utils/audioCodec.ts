@@ -1,6 +1,7 @@
 /**
  * Which codecs are lossless, the one place it is written. A song's `Track.mime` holds the codec string the scanner read
- * (`metadata.format.codec`: "FLAC", "ALAC", "PCM", "MPEG 1 Layer 3"), or a mime type such as "audio/flac" on an older row.
+ * (`metadata.format.codec`: "FLAC", "ALAC", "PCM", "MPEG 1 Layer 3"), or a mime type such as "audio/flac" on an older
+ * row.
  *
  * Two readers ask: the library sweep prefers a lossless copy of a song in SQL (`losslessCodecSql`), and the Subsonic
  * listing estimates a bitrate in TypeScript (`isLosslessCodec`). Both match the same names as whole words, so "ape" is

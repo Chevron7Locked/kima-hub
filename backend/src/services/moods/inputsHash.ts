@@ -24,12 +24,10 @@ export async function hashInputs(tx: Prisma.TransactionClient): Promise<{ n: num
     return row;
 }
 
-/**
- * Moves when a track is added, removed, rewritten, marked corrupt or missing, or finishes analysis; when an album moves
- * between Discover and the library; or when a sound vector or its scores are written. Reads Track's `updatedAt`,
- * `analyzedAt`, `analysisStatus`, `missingSince`, `corrupt`; the vectors' `analyzed_at`; the scores' `embedded_at`; and a
- * count and `hashtext(id)` sum of LIBRARY albums (albums have no update time). Each part reads one table, none joins.
- */
+// Moves when a track is added, removed, rewritten, marked corrupt or missing, or finishes analysis; when an album moves
+// between Discover and the library; or when a sound vector or its scores are written. Reads Track's `updatedAt`,
+// `analyzedAt`, `analysisStatus`, `missingSince`, `corrupt`; the vectors' `analyzed_at`; the scores' `embedded_at`; and
+// a count and `hashtext(id)` sum of LIBRARY albums (no update time). One table per part, no joins.
 export async function changeSignal(tx: Prisma.TransactionClient): Promise<string> {
     const [row] = await tx.$queryRaw<Array<{ s: string }>>`
         SELECT concat_ws('|',

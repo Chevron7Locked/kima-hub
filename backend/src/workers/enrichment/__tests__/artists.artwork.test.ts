@@ -362,8 +362,8 @@ describe("an artist row holding another artist's MusicBrainz id", () => {
 });
 
 /**
- * A picture the worker finds or replaces for a listed artist or album is a change a Subsonic client shows: the library marker
- * moves once (services/shownChanges.ts), and only when what is shown really changed. Real database, real marker.
+ * A picture the worker finds or replaces for a listed artist or album is a change a Subsonic client shows: the library
+ * marker moves once (services/shownChanges.ts), and only when what is shown really changed. Real database, real marker.
  */
 describe("the enrichment worker's found pictures and the library marker", () => {
     beforeEach(async () => {
@@ -384,7 +384,10 @@ describe("the enrichment worker's found pictures and the library marker", () => 
         await flushShownChanges();
     });
 
-    /** The artist with one album (cover `coverUrl`) and one song on it; `location` DISCOVER makes it a Discover album no client lists. */
+    /**
+     * The artist with one album (cover `coverUrl`) and one song on it; `location` DISCOVER makes it a Discover album no
+     * client lists.
+     */
     async function arrange(coverUrl: string | null, location: "LIBRARY" | "DISCOVER" = "LIBRARY", artistData: { heroUrl?: string; userHeroUrl?: string } = {}) {
         const artist = await seedArtist("1", artistData);
         const album = await seedAlbum(artist.id, "1", "Dangerous Days", coverUrl);

@@ -69,10 +69,8 @@ const PROBE_BODY = "if you can read this, the traversal worked";
 const probeFile = path.join(os.tmpdir(), `kima-cover-traversal-${process.pid}.jpg`);
 
 /**
- * The id that reaches outside. Built from the real temp path rather than
- * hardcoded, so this works wherever os.tmpdir() points. encodeURIComponent
- * turns the separators into %2F, which is the whole trick: Express matches
- * `/:id/cover` on the still-encoded segment, then decodes it for the handler.
+ * The id that reaches outside, built from the real temp path. encodeURIComponent turns the separators into %2F:
+ * Express matches `/:id/cover` on the encoded segment, then decodes it for the handler.
  */
 function traversingId(): string {
     const withoutExt = probeFile.replace(/\.jpg$/, "");
@@ -252,7 +250,8 @@ describe("GET /audiobooks/:id/cover", () => {
         it("is a 404 when Audiobookshelf does not answer within ten seconds, so a stalled upstream cannot hold the request", async () => {
             expectLog("error");
             const timeout = jest.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
-            // Like a stalled server: with no signal the call never settles; with an aborted one it rejects, as fetch does.
+            // Like a stalled server: with no signal the call never settles; with an aborted one it rejects, as fetch
+            // does.
             fetchSpy = jest.spyOn(global, "fetch").mockImplementation(((_url: unknown, init?: RequestInit) =>
                 init?.signal?.aborted ? Promise.reject(init.signal.reason) : new Promise(() => undefined)) as typeof fetch);
 

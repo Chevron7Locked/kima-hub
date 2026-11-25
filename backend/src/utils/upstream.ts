@@ -20,18 +20,14 @@ function unreachedByFetch(e: unknown): boolean {
     );
 }
 
-/**
- * How an upstream's failure (Apple, a feed's host, a preview's host) is answered, never as Kima's own 500:
- * - "missing": the address guard refused it, or the upstream's 4xx says it has no such thing (gone, forbidden, an
- *   expired link) — 429 is not one of those, it only says "not now";
- * - "down": throttled, an outage, a timeout, a host that cannot be reached, or a reply that is not what was asked for;
- * - null: not an upstream failure.
- */
 /** What an upstream's own HTTP status says: a 4xx (bar 429) means it has no such thing; a 429 or 5xx, try later. */
 export function upstreamStatusFailure(status: number): "missing" | "down" {
     return status >= 400 && status < 500 && status !== 429 ? "missing" : "down";
 }
 
+/** How an upstream's failure (Apple, a feed's host, a preview's host) is answered, never as Kima's own 500:
+ * "missing" (the address guard refused it, or a 4xx other than 429 says it has no such thing), "down" (throttled, an
+ * outage, a timeout, unreachable, or a reply that is not what was asked for), or null (not an upstream failure). */
 export function upstreamFailure(error: unknown): "missing" | "down" | null {
     if (isBlockedFetch(error)) return "missing";
     let upstream = false;

@@ -2,9 +2,10 @@
  * Two-factor sign-in end to end: setup keeps a pending secret on the server for ten minutes; turning it on checks a
  * code against that secret (never one the client sends) and hands out ten one-time recovery codes; signing in then
  * needs a current code or one recovery code, once; turning it off, or replacing the recovery codes, needs the password
- * and a current code or a recovery code; an admin can turn it off for someone whose secret cannot be read. A code is spent by use (RFC 6238 section 5.2): the same code, or an earlier step's, is refused
- * a second time, wherever it is sent. Real database, real encryption, real codes from the secret; the clock is fixed
- * and moved a step at a time, so which 30-second step a code belongs to never depends on when the test runs.
+ * and a current code or a recovery code; an admin can turn it off for someone whose secret cannot be read. A code is
+ * spent by use (RFC 6238 section 5.2): the same code, or an earlier step's, is refused a second time, wherever it is
+ * sent. Real database, real encryption, real codes from the secret; the clock is fixed and moved a step at a time, so
+ * which 30-second step a code belongs to never depends on when the test runs.
  */
 jest.mock("../../middleware/rateLimiter", () => {
     const pass = (_req: any, _res: any, next: any) => next();
@@ -52,7 +53,10 @@ const codeNow = () => codeAt(0);
 const nextStep = () => { clock += STEP_MS; };
 const codeFor = (base32: string) => speakeasy.totp({ secret: base32, encoding: "base32", time: clock / 1000 });
 
-/** Runs `change` once, after a route has read the account and before the transaction that spends its code and changes it. */
+/**
+ * Runs `change` once, after a route has read the account and before the transaction that spends its code and changes
+ * it.
+ */
 function beforeTheTransaction(change: () => Promise<unknown>): jest.SpyInstance {
     const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
     let done = false;
@@ -64,7 +68,10 @@ function beforeTheTransaction(change: () => Promise<unknown>): jest.SpyInstance 
         return real(...args);
     }) as never);
 }
-/** Another request turns 2FA off (leaving the secret and the recovery list where they were, as a half-done change would). */
+/**
+ * Another request turns 2FA off (leaving the secret and the recovery list where they were, as a half-done change
+ * would).
+ */
 const turnedOffMeanwhile = () => prisma.user.update({ where: { id: USER }, data: { twoFactorEnabled: false } });
 
 /** Puts the account where setup leaves it: `secret` waiting, made now, for the code to be proved. */
@@ -1249,7 +1256,8 @@ describe("an admin turning off someone's 2FA", () => {
             where: { id: USER },
             data: { twoFactorEnabled: true, twoFactorSecret: cannotOpen, twoFactorRecoveryCodes: cannotOpen, twoFactorLastStep: 5 },
         });
-        // Until an admin resets it, the stored value is kept as it is: a sign-in, a disable and a new setup do not wipe it.
+        // Until an admin resets it, the stored value is kept as it is: a sign-in, a disable and a new setup do not wipe
+        // it.
         expect((await login()).status).toBe(401);
         await disable("123456").expect(409);
         await setup().expect(400);

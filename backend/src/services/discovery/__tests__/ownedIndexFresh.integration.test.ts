@@ -1,7 +1,7 @@
 /**
  * The owned-album snapshot behind Discover's fuzzy ownership check is rebuilt after whatever changes it: an album taken
- * into the library, an unlike, an artist's MusicBrainz id backfilled or reassigned. Each test reads the answer once (so the
- * snapshot is cached), makes the change through the real writer, and asks again. Real database; no Lidarr set up.
+ * into the library, an unlike, an artist's MusicBrainz id backfilled or reassigned. Each test reads the answer once (so
+ * the snapshot is cached), makes the change through the real writer, and asks again. Real database; no Lidarr set up.
  */
 import { prisma } from "../../../utils/db";
 import { discoverySeeding } from "../discoverySeeding";

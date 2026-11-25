@@ -11,7 +11,6 @@ router.get("/limit", async (_req, res) => {
     res.json({ maxQueueLength: await queueLimit() });
 });
 
-// Get current playback state for the authenticated user
 router.get("/", async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -22,7 +21,6 @@ router.get("/", async (req, res) => {
     }
 });
 
-// Update current playback state for the authenticated user
 router.post("/", async (req, res) => {
     try {
         const userId = req.user!.id;

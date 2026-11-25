@@ -35,7 +35,10 @@ interface AddOutcome {
 
 const songCount = (n: number) => `${n} song${n === 1 ? "" : "s"}`;
 
-/** Asks what to do with songs the playlist already holds: one song or all of them get add again / skip, a mix gets add all / add new ones. */
+/**
+ * Asks what to do with songs the playlist already holds: one song or all of them get add again / skip, a mix gets add
+ * all / add new ones.
+ */
 function RepeatPrompt({
     question,
     busy,
@@ -89,7 +92,8 @@ export function PlaylistSelector({
     const [outcome, setOutcome] = useState<AddOutcome | null>(null);
     // What the add in progress has done so far, across the repeat question's answers.
     const tally = useRef<AddOutcome>({ added: 0, rejected: 0 });
-    // The id of the playlist this dialog made for these songs and could not finish adding to: a retry adds to it, whatever the form says now.
+    // The id of the playlist this dialog made for these songs and could not finish adding to: a retry adds to it,
+    // whatever the form says now.
     const createdId = useRef<string | null>(null);
     // A create goes out with a key (see usePlaylistCreate), fresh for each set of songs and each time the dialog opens.
     const { create: createWithKey, forget: forgetCreateKey } = usePlaylistCreate();
@@ -119,7 +123,8 @@ export function PlaylistSelector({
 
     // Each load takes a number; only the newest load's answer is used, so an older answer never replaces a newer list.
     const loads = useRef(0);
-    // Shows the list. The first load of a session shows a spinner (set when the dialog opens); a refresh keeps the list on screen.
+    // Shows the list. The first load of a session shows a spinner (set when the dialog opens); a refresh keeps the list
+    // on screen.
     const loadPlaylists = () => {
         const load = ++loads.current;
         return api
@@ -143,7 +148,8 @@ export function PlaylistSelector({
     // Counts the times the dialog has opened. A create or add still in flight from an earlier opening finishes quietly:
     // it neither closes the new opening nor reports into it nor lifts its guards.
     const session = useRef(0);
-    // Nothing closes the dialog while an add or create is in flight: its late result would still call onAdded and onClose.
+    // Nothing closes the dialog while an add or create is in flight: its late result would still call onAdded and
+    // onClose.
     const requestClose = () => {
         if (adding.current || creating.current) return;
         onClose();
@@ -174,8 +180,8 @@ export function PlaylistSelector({
         else startAfresh();
     }, [songsKey, startAfresh]);
     /**
-     * An add or create has settled. If the songs changed meanwhile, a request that went through is over and the next one
-     * starts afresh; one that failed keeps its key and playlist, so the retry is the same request and makes no second playlist.
+     * An add or create has settled. If the songs changed meanwhile, a request that went through is over and the next
+     * starts afresh; one that failed keeps its key and playlist, so the retry makes no second playlist.
      */
     const settled = (wentThrough: boolean) => {
         if (adding.current || creating.current || !songsChanged.current) return;
@@ -258,7 +264,10 @@ export function PlaylistSelector({
         });
     };
 
-    /** One add at a time: a second click while one is in flight does nothing. A failure is reported and the dialog stays. */
+    /**
+     * One add at a time: a second click while one is in flight does nothing. A failure is reported and the dialog
+     * stays.
+     */
     const whileAdding = async (work: () => Promise<void>): Promise<boolean> => {
         if (adding.current) return false;
         adding.current = true;
@@ -296,10 +305,8 @@ export function PlaylistSelector({
     };
 
     /**
-     * Adds the songs. Without `allowRepeats` the server skips songs the playlist holds and names them: the read
-     * before the add can be stale or have failed, so those are put to the person now, and the dialog stays open.
-     * With `ownPlaylist` (a playlist this dialog made) a named repeat was put there by this dialog's own earlier try:
-     * it counts as added and is not asked about.
+     * Adds the songs. Without `allowRepeats` the server skips and names songs the playlist holds, so those are put to
+     * the person and the dialog stays open. With `ownPlaylist` a named repeat is this dialog's own earlier try: added.
      */
     const addSongs = async (playlistId: string, ids: string[], allowRepeats: boolean, ownPlaylist = false) => {
         let result: { added: number; duplicateIds?: string[]; rejected: string[] };
@@ -486,7 +493,8 @@ export function PlaylistSelector({
                             value={newPlaylistName}
                             onChange={(e) => setNewPlaylistName(e.target.value)}
                             onKeyDown={(e) =>
-                                // Enter that confirms an IME composition is not a submit (Safari reports it as keyCode 229).
+                                // Enter that confirms an IME composition is not a submit (Safari reports it as keyCode
+                                // 229).
                                 e.key === "Enter" &&
                                 !e.nativeEvent.isComposing &&
                                 e.nativeEvent.keyCode !== 229 &&

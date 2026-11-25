@@ -1,8 +1,6 @@
-/**
- * The answer to a question asked of an external source (MusicBrainz,
+/** The answer to a question asked of an external source (MusicBrainz,
  * AcoustID, ListenBrainz, Deezer, …). One of five kinds, always: a failed
- * call is never allowed to look like "the source has nothing".
- */
+ * call is never allowed to look like "the source has nothing". */
 
 type OutcomeError = {
     /** Stable machine code, e.g. "TIMEOUT", "HTTP_500", "MALFORMED". */

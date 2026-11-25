@@ -6,14 +6,14 @@ front end (the candidate), on the same decoded audio.
 
 Stages, each writing into --work:
   decode   (any venv with librosa)  pick the clips, decode every window once, save them
-  ref      (torch + laion_clap venv) reference vectors, the model loaded as v1.10.0 did
+  ref      (torch + laion_clap venv) reference vectors, the model loaded as the analyzer loaded it
   cand     (torch-free venv)         candidate vectors, and the general model's for comparison
   compare  (any venv)                the parity table, written to --work/report.json
   fixture  (torch + laion_clap venv) test_fixtures/expected_music_embeddings.npy for verify_runtime.py
            (writes no --work)
 
 Two window recipes, both reported:
-  1.10  v1.10.0 analyzer.py:151-188, 223-229: the middle 60 s (all of a shorter song) as one
+  1.10  the earlier single-clip recipe: the middle 60 s (all of a shorter song) as one
         clip, which laion_clap cuts to a random 10 s (rand_trunc) and embeds once.
   1.11  analyzer.py compute_window_offsets + _load_window: up to five 10 s windows, each embedded,
         averaged, L2-normalised.
@@ -48,8 +48,7 @@ GENERAL_POOL = os.path.join(KIMA_EMBED_CACHE, 'onnx-v1-laion-clap-htsat-unfused'
 JULY_MEMO = os.path.join(DATA, 'memo2496', 'memo2496_emb.npz')
 JULY_DEAM = os.path.join(DATA, 'deam', 'deam_clap.npz')
 
-# Kima's prompts: analyzer.py PROMPTS (the same 24 v1.10.0 used), test_text_parity.py's, then
-# search-style queries of every length, one past the 77-token cut.
+# Kima's prompts (analyzer.py PROMPTS), then search-style queries of every length, one past the 77-token cut.
 SEARCH_PROMPTS = [
     'synthwave', 'solo piano', 'country music with banjo', 'a song with vocals and singing',
     'an instrumental track with no vocals',
@@ -181,7 +180,7 @@ def stage_decode(work):
     for i, c in enumerate(clips):
         path = c['path']
         c['id'] = i
-        # 1.10: v1.10.0 analyzer.py:151-188, 223-229 (librosa.get_duration then one load).
+        # Single-clip recipe: librosa.get_duration, then one load of the middle 60 s.
         duration = librosa.get_duration(path=path)
         if duration > V110_SECONDS:
             v110, _ = librosa.load(path, sr=SR, offset=(duration - V110_SECONDS) / 2,
@@ -197,7 +196,7 @@ def stage_decode(work):
             w, _ = librosa.load(path, sr=SR, offset=start, duration=(take if take > 0 else None),
                                 mono=True)
             v111.append(w)
-        # July engine (vibe_engine/ear): whole decode, five windows centred at 10..90 %.
+        # July engine recipe: whole decode, five windows centred at 10..90 % of the song.
         whole, _ = librosa.load(path, sr=SR, mono=True)
         if len(whole) <= WIN:
             ear = [whole]
@@ -206,7 +205,7 @@ def stage_decode(work):
             for frac in EAR_FRACTIONS:
                 st = int(np.clip(int(frac * len(whole)) - WIN // 2, 0, len(whole) - WIN))
                 ear.append(whole[st:st + WIN])
-        # deam_clap.npz (~/kima-vibe-local/work/embed_deam.py): back-to-back windows from 0 s.
+        # deam_clap.npz recipe: up to five back-to-back windows from 0 s, each WIN samples; fewer for a short song.
         nwin = min(5, max(1, len(whole) // WIN))
         deam = [whole[k * WIN:(k + 1) * WIN] for k in range(nwin)]
         c.update(duration=duration, offsets=[float(o) for o in offsets],
@@ -253,7 +252,7 @@ def stage_ref(work, ckpt, threads):
     import laion_clap
     torch.set_num_threads(threads)
     model = laion_clap.CLAP_Module(enable_fusion=False, amodel='HTSAT-base', device='cpu')
-    model.load_ckpt(ckpt, verbose=False)  # v1.10.0 analyzer.py:111-115
+    model.load_ckpt(ckpt, verbose=False)  # loaded as the analyzer loads it
     model = model.eval()
     clips = json.load(open(os.path.join(work, 'clips.json')))
 
@@ -372,15 +371,15 @@ def stage_cand(work, onnx_dir, threads, general_audio, general_text, july_model)
         gt = onnx_backend.OnnxTextCLAPBackend(general_text)
         extra['general_text'] = gt.embed_text(prompts)
     if july_model:
-        # The July engine's model file (vibe_engine/ear), fed one quantized 480000-sample window per
-        # run as Ear._embed_window does, and also as a batch, as embed_deam.py did.
+        # The July engine's model file, fed one quantized 480000-sample window per run (a window shorter than that is
+        # tiled, then cut), and also as one batch.
         import onnxruntime as ort
         from music_clap_mel import quantize
         js = ort.InferenceSession(july_model, providers=['CPUExecutionProvider'])
 
         def july_input(w):
             q = quantize(w)
-            if len(q) < WIN:  # Ear._embed_window: tile, then cut
+            if len(q) < WIN:  # tile, then cut
                 q = np.tile(q, int(np.ceil(WIN / len(q))))
             return q[:WIN].astype(np.float32)
 

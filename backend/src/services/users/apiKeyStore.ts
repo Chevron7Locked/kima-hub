@@ -7,14 +7,33 @@
 import crypto from "crypto";
 
 import { prisma } from "../../utils/db";
+import { decrypt, encrypt } from "../../utils/encryption";
+import { logger } from "../../utils/logger";
 
-/** Fields safe to hand back for an existing key -- never `key` itself. */
-const PUBLIC_FIELDS = {
+/** Fields read for an existing key. `keyEncrypted` only decides `tokenLogin`; it is never handed back. */
+const LISTED_FIELDS = {
     id: true,
     name: true,
     lastUsed: true,
     createdAt: true,
+    keyEncrypted: true,
+    keyHash: true,
 } as const;
+
+/**
+ * The key inside an encrypted copy, or null when there is no copy or this server's encryption key cannot read it.
+ * A copy counts only when it hashes to the key's own hash: a wrong encryption key can decrypt to some other text.
+ */
+function readCopy({ keyEncrypted, keyHash }: { keyEncrypted: string | null; keyHash: string }): string | null {
+    if (!keyEncrypted) return null;
+    let key: string;
+    try {
+        key = decrypt(keyEncrypted);
+    } catch {
+        return null;
+    }
+    return key && hashApiKey(key) === keyHash ? key : null;
+}
 
 const MAX_DEVICE_NAME = 100;
 
@@ -33,9 +52,8 @@ function generateApiKeyValue(): string {
 }
 
 /**
- * SHA-256, deterministic and unsalted: a 256-bit server-generated token has no
- * dictionary to defend against, and every request needs an indexed lookup.
- * Must match the pgcrypto digest() used by the apikey_hash_at_rest migration.
+ * SHA-256, deterministic and unsalted: a 256-bit server-generated token has no dictionary to defend against, and every
+ * request needs an indexed lookup. Must match the pgcrypto digest() used by the apikey_hash_at_rest migration.
  */
 export function hashApiKey(key: string): string {
     return crypto.createHash("sha256").update(key).digest("hex");
@@ -51,7 +69,10 @@ export interface CreatedApiKey {
     key: string;
 }
 
-/** Mint a key for a user; only its hash is stored. */
+// Mints a key for a user. Stored as its hash, which every lookup by key uses, and as a copy encrypted with the settings
+// encryption key, which only Subsonic token login (`t = md5(key + s)`) reads: the server must hold the key to recompute
+// that. The plaintext is never stored. The copy is kept on purpose: a leaked database or backup still gives no working
+// key without SETTINGS_ENCRYPTION_KEY.
 export async function createApiKey(userId: string, name: string): Promise<CreatedApiKey> {
     const key = generateApiKeyValue();
     const row = await prisma.apiKey.create({
@@ -59,18 +80,27 @@ export async function createApiKey(userId: string, name: string): Promise<Create
             userId,
             name,
             keyHash: hashApiKey(key),
+            keyEncrypted: encrypt(key),
         },
     });
     return { id: row.id, userId: row.userId, name: row.name, lastUsed: row.lastUsed, createdAt: row.createdAt, key };
 }
 
-/** A user's keys without the secret: newest first for the settings screen, most recently used first for linked devices. */
-export function listApiKeys(userId: string, orderBy: "createdAt" | "lastUsed" = "createdAt") {
-    return prisma.apiKey.findMany({
+/**
+ * A user's keys without the secret: newest first for the settings screen, most recently used first for linked devices.
+ * `tokenLogin` says whether Subsonic token login can use the key: its copy is present and readable with the current
+ * encryption key. Keys made before the copy existed, and unreadable credentials, are false and left as they are.
+ */
+export async function listApiKeys(userId: string, orderBy: "createdAt" | "lastUsed" = "createdAt") {
+    const rows = await prisma.apiKey.findMany({
         where: { userId },
-        select: PUBLIC_FIELDS,
+        select: LISTED_FIELDS,
         orderBy: { [orderBy]: "desc" },
     });
+    return rows.map(({ keyEncrypted, keyHash, ...shown }) => ({
+        ...shown,
+        tokenLogin: readCopy({ keyEncrypted, keyHash }) !== null,
+    }));
 }
 
 /** Deletes the key only if the caller owns it; false when there was nothing of theirs to delete. */
@@ -103,4 +133,40 @@ export async function findApiKeyUser(
     if (!row) return null;
     touchApiKey(row.id);
     return row.user;
+}
+
+/** Keys whose unreadable copy has been logged, so a client retrying every few seconds does not flood the log. */
+const reportedUnreadable = new Set<string>();
+
+// Whether `token` is `md5(key + salt)` for one of this person's keys that has a readable copy. A match records the key
+// as used. Keys made before the copy existed have none and never match. A copy this server's key cannot decrypt is an
+// unreadable credential: skipped here, never rewritten or cleared, and logged without its value.
+export async function matchesAppKeyToken(userId: string, token: string, salt: string): Promise<boolean> {
+    // md5 is 32 hex characters; anything else cannot match, and the length check keeps the compare below constant-time.
+    if (!/^[0-9a-f]{32}$/i.test(token)) return false;
+    const wanted = Buffer.from(token, "hex");
+
+    const rows = await prisma.apiKey.findMany({
+        where: { userId, keyEncrypted: { not: null } },
+        select: { id: true, keyEncrypted: true, keyHash: true },
+    });
+
+    let matched: string | null = null;
+    for (const row of rows) {
+        const key = readCopy(row);
+        if (key === null) {
+            if (row.keyEncrypted && !reportedUnreadable.has(row.id)) {
+                reportedUnreadable.add(row.id);
+                logger.warn(`[Subsonic] App key ${row.id} has a copy this server's encryption key cannot read; skipped for token login`);
+            }
+            continue;
+        }
+        const expected = crypto.createHash("md5").update(key + salt).digest();
+        // Every readable copy is compared, so the time taken does not say which key matched.
+        if (crypto.timingSafeEqual(expected, wanted) && matched === null) matched = row.id;
+    }
+
+    if (matched === null) return false;
+    touchApiKey(matched);
+    return true;
 }

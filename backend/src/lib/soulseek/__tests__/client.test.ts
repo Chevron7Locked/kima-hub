@@ -6,7 +6,7 @@ describe("Soulseek download events", () => {
             events: new EventEmitter(),
         };
 
-        // Attach default error listener (the fix)
+        // A default error listener, so an error event on the download never throws
         download.events.on("error", () => {});
 
         let threw = false;
@@ -47,7 +47,7 @@ describe("Soulseek download events", () => {
                 }
             };
 
-            // Service-layer listener (mirrors the fix in soulseek.ts)
+            // Listener as in soulseek.ts
             events.on("error", (err: any) => {
                 if (resolved) return;
                 cleanup();

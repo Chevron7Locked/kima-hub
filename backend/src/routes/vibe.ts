@@ -69,11 +69,9 @@ router.get("/map", async (req, res) => {
     }
 });
 
-/**
- * GET /api/vibe/mood-summary: just what the collection page needs from the map: each mood's share of the analysed
+/** GET /api/vibe/mood-summary: just what the collection page needs from the map: each mood's share of the analysed
  * tracks and the mood each album and artist shares with its tracks. A few KB where the map is megabytes; 202 while
- * the first layout is pending, like the map.
- */
+ * the first layout is pending, like the map. */
 router.get("/mood-summary", async (_req, res) => {
     try {
         const state = await getMoodSummary();
@@ -141,11 +139,9 @@ router.post("/path", async (req, res) => {
     }
 });
 
-/**
- * POST /api/vibe/alchemy
+/** POST /api/vibe/alchemy
  * Tracks matching a blend on the matching formula: the add tracks weighted
- * 1/|add| each, the subtract tracks weighted -1/|subtract| each.
- */
+ * 1/|add| each, the subtract tracks weighted -1/|subtract| each. */
 router.post("/alchemy", async (req, res) => {
     try {
         const { add, subtract, limit: requestedLimit } = req.body;
@@ -278,10 +274,8 @@ function distanceToSimilarity(distance: number): number {
 }
 
 /**
- * POST /api/vibe/search
- * Search for tracks using natural language text via CLAP text embeddings.
- * Returns the nearest `limit` tracks, best first, with no similarity cut-off
- * (see searchTracksByText for why a fixed or per-query floor does not work).
+ * POST /api/vibe/search: tracks by natural-language text via CLAP text embeddings. Returns the nearest `limit`, best
+ * first, with no similarity cut-off (see searchTracksByText for why a floor does not work).
  */
 router.post("/search", async (req, res) => {
     try {

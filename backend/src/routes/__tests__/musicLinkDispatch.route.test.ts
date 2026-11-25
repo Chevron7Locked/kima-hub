@@ -44,8 +44,9 @@ let processImport: jest.SpyInstance;
 const jobIds: string[] = [];
 
 beforeAll(async () => {
-    // With a Lidarr configured, a preview asks MusicBrainz about songs with no album, and this file stubs no MusicBrainz.
-    // An earlier file on the worker may have left one configured; start from that case so the file's pin is what is tested.
+    // With a Lidarr configured, a preview asks MusicBrainz about songs with no album, and this file stubs no
+    // MusicBrainz. An earlier file on the worker may have left one configured; start from that case so the file's pin
+    // is what is tested.
     await useLidarr("http://lidarr.invalid:8686");
     await useNoLidarr();
     await prisma.user.deleteMany({ where: { id: USER } });
@@ -101,7 +102,9 @@ async function preview(url: string): Promise<{ status: string; preview?: { playl
     throw new Error("preview never finished");
 }
 
-/** Queue a quick import through the route, then run what the queue worker runs for it (it reads the job's own `url`). */
+/**
+ * Queue a quick import through the route, then run what the queue worker runs for it (it reads the job's own `url`).
+ */
 async function quickImport(url: string) {
     const queued = await request(app).post("/spotify/import/quick").send({ url }).expect(200);
     const jobId: string = queued.body.jobId;

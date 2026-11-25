@@ -1,5 +1,5 @@
 /**
- * #215: with an external slskd, Kima finds a finished download in slskd's download folder as Kima's container sees it.
+ * With an external slskd, Kima finds a finished download in slskd's download folder as Kima's container sees it.
  * That folder is set in Settings (soulseekDownloadPath); with it empty, it is SLSKD_DOWNLOADS or /soulseek-downloads.
  * Connecting applies it, so a changed or cleared setting takes effect on the next connection. The slskd client is
  * stood in for (no network); the settings reader returns what each case needs.

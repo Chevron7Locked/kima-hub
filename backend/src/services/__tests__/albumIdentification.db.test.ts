@@ -148,7 +148,8 @@ describe("identifyAlbumsBySound", () => {
 
     it("moves the library marker once when it stores a cover for a listed album, and not when the person's own cover shows", async () => {
         await seedAlbum();
-        // The year and genres it fills show nothing new here (the person set both), so only the cover can move the marker.
+        // The year and genres it fills show nothing new here (the person set both), so only the cover can move the
+        // marker.
         const ownYearAndGenres = { displayYear: 2014, userGenres: ["synthwave"] };
         await prisma.album.update({ where: { id: id("alb") }, data: ownYearAndGenres });
         expect(await markerMoves(() => identifyAlbumsBySound([id("alb")]))).toBe(true);

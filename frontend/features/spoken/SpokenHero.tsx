@@ -1,28 +1,25 @@
 "use client";
 
 import { Book, Mic2 } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { ColorPalette } from "@/hooks/useImageColor";
-import { MediaHero } from "@/components/ui/MediaHero";
+import { MediaHero, MetaLine } from "@/components/ui/MediaHero";
 import { cn } from "@/lib/cn";
 
 const AUDIOBOOKS = {
     backHref: "/audiobooks",
     backLabel: "Audiobooks",
-    dot: "bg-type-audiobook",
     Icon: Book,
     fallback: ["#2a1e0a", "#1a140a"] as [string, string],
 };
 
 const KINDS = {
-    audiobook: { ...AUDIOBOOKS, label: "Audiobook" },
-    series: { ...AUDIOBOOKS, label: "Series" },
+    audiobook: AUDIOBOOKS,
+    series: AUDIOBOOKS,
     podcast: {
         backHref: "/podcasts",
         backLabel: "Podcasts",
-        label: "Podcast",
-        dot: "bg-type-podcast",
         Icon: Mic2,
         fallback: ["#251a33", "#120e18"] as [string, string],
     },
@@ -68,7 +65,7 @@ export function SpokenHero({
     colors,
     children,
 }: SpokenHeroProps) {
-    const { backHref, backLabel, label, dot, Icon, fallback } = KINDS[kind];
+    const { backHref, backLabel, Icon, fallback } = KINDS[kind];
 
     return (
         <MediaHero
@@ -77,24 +74,20 @@ export function SpokenHero({
             colors={colors}
             tint="spoken"
             fallback={fallback}
-            shape="square"
             fallbackIcon={<Icon className="w-16 h-16 text-[var(--text-muted)]" />}
             coverBgClass="bg-[var(--bg-primary)]"
-            eyebrowDotClass={dot}
-            eyebrowLabel={label}
             title={title}
             back={{ href: backHref, label: backLabel }}
             description={description ? truncateDescription(description, 200) : undefined}
             meta={
-                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-                    <span className="font-bold text-white tracking-tight text-sm">{author}</span>
-                    {details.map(({ text, className }) => (
-                        <Fragment key={text}>
-                            <span className="text-[var(--text-muted)]">|</span>
-                            <span className={className}>{text}</span>
-                        </Fragment>
-                    ))}
-                </div>
+                <MetaLine
+                    items={[
+                        <span key="author" className="font-medium text-white">{author}</span>,
+                        ...details.map(({ text, className }) => (
+                            <span key={text} className={cn("tabular-nums", className)}>{text}</span>
+                        )),
+                    ]}
+                />
             }
             metaExtra={
                 tags.length > 0 ? (

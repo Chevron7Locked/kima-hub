@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useMemo, useState, useRef } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { MOOD_COLORS, isMood, moodLabel } from "./mapUtils";
 import type { MapTrack } from "./types";
 import { cn } from "@/lib/cn";
+import { useDialog } from "@/hooks/useDialog";
 
 interface MoodLegendProps {
     tracks: MapTrack[];
@@ -34,30 +35,14 @@ export function MoodLegend({ tracks, trackCount, activeMood, compact = false, on
     const chipRef = useRef<HTMLButtonElement>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key !== "Escape" || event.defaultPrevented) return;
-            event.preventDefault();
-            setOpen(false);
-        };
-        // A press anywhere but the chip or the dialog closes it, the way a
-        // popover behaves; the chip is excluded so its own toggle still works.
-        const onPointerDown = (event: PointerEvent) => {
-            const target = event.target as Node | null;
-            if (dialogRef.current?.contains(target) || chipRef.current?.contains(target)) return;
-            setOpen(false);
-        };
-        dialogRef.current?.focus();
-        const chip = chipRef.current;
-        document.addEventListener("keydown", onKey);
-        document.addEventListener("pointerdown", onPointerDown, true);
-        return () => {
-            document.removeEventListener("keydown", onKey);
-            document.removeEventListener("pointerdown", onPointerDown, true);
-            chip?.focus();
-        };
-    }, [open]);
+    // Closing drops the hover preview: the list's mood chips go with it and fire no mouse leave.
+    const close = () => {
+        setOpen(false);
+        onPreview(null);
+    };
+
+    // Escape, a press outside, Tab kept inside, a still page behind, and focus back to the chip.
+    useDialog(dialogRef, open, close, { initialFocusRef: dialogRef, anchorRef: chipRef });
 
     const chip = ([mood, count]: [string, number]) => {
         const [r, g, b] = MOOD_COLORS[mood] ?? MOOD_COLORS.neutral;
@@ -69,7 +54,7 @@ export function MoodLegend({ tracks, trackCount, activeMood, compact = false, on
                 aria-pressed={on}
                 onClick={() => {
                     onToggle(mood);
-                    if (compact) setOpen(false);
+                    if (compact) close();
                 }}
                 onMouseEnter={() => onPreview(mood)}
                 onFocus={() => onPreview(mood)}
@@ -99,10 +84,10 @@ export function MoodLegend({ tracks, trackCount, activeMood, compact = false, on
                 <button
                     ref={chipRef}
                     type="button"
-                    aria-label="Moods"
+                    aria-label="moods"
                     aria-expanded={open}
                     aria-haspopup="dialog"
-                    onClick={() => setOpen((value) => !value)}
+                    onClick={() => (open ? close() : setOpen(true))}
                     className="vibe-glass flex h-11 items-center gap-2 rounded-full px-3.5 text-[11px] text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                 >
                     <span
@@ -119,16 +104,18 @@ export function MoodLegend({ tracks, trackCount, activeMood, compact = false, on
                     <div
                         ref={dialogRef}
                         role="dialog"
-                        aria-label="Moods in your library"
+                        aria-modal="true"
+                        aria-label="moods in your library"
                         tabIndex={-1}
+                        onMouseLeave={() => onPreview(null)}
                         className="vibe-glass vibe-glass--solid absolute left-0 top-full z-(--z-dropdown) mt-2 w-[min(19rem,calc(100vw-1.5rem))] rounded-xl p-2 outline-none"
                     >
                         <div className="mb-1.5 flex items-center justify-between px-1">
                             <span className="text-[11px] text-white/60">{trackCount.toLocaleString()} tracks</span>
                             <button
                                 type="button"
-                                onClick={() => setOpen(false)}
-                                aria-label="Close moods"
+                                onClick={close}
+                                aria-label="close moods"
                                 className="flex h-7 w-7 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
                             >
                                 <X className="h-3.5 w-3.5" />
@@ -149,7 +136,7 @@ export function MoodLegend({ tracks, trackCount, activeMood, compact = false, on
                 className="flex flex-wrap gap-1.5"
                 onMouseLeave={() => onPreview(null)}
                 role="group"
-                aria-label="Moods in your library"
+                aria-label="moods in your library"
             >
                 {moods.map(chip)}
             </div>

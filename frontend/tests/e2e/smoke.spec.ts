@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { loginAsTestUser, skipIfEmptyLibrary, getAudioCurrentTime } from "./fixtures/test-helpers";
+import { pagePlay } from "./fixtures/shared";
 
 test("core smoke: login → play album → play/pause/next/prev", async ({ page }) => {
     await loginAsTestUser(page);
@@ -16,7 +17,7 @@ test("core smoke: login → play album → play/pause/next/prev", async ({ page 
     await firstAlbum.click();
 
     // Start playback
-    await page.getByLabel("Play all").click();
+    await pagePlay(page).click();
 
     // Wait for playback to start before asserting transport state: a freshly-booted
     // container can lag the first audio load past the locator's default wait.

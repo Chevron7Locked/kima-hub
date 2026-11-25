@@ -1,5 +1,5 @@
-// An artist whose recount fails still counts as looked at: progress is the artists attempted (counted plus failed), so a
-// recount with a failure still reaches 100%, and never goes past it when artists arrive mid-run. Real database, with
+// An artist whose recount fails still counts as looked at: progress is the artists attempted (counted plus failed), so
+// a recount with a failure still reaches 100%, and never goes past it when artists arrive mid-run. Real database, with
 // the recount's reads scoped to this file's artists.
 import { prisma } from "../../utils/db";
 import { backfillAllArtistCounts, getBackfillProgress } from "../artistCountsService";
@@ -52,7 +52,8 @@ it("reports artists attempted, failures included, so a recount with a failure st
 });
 
 it("never reports more than 100% when artists arrive after the total was read", async () => {
-    // The recount reads its total first. An artist added right after that read is found by its batches but not in the total.
+    // The recount reads its total first. An artist added right after that read is found by its batches but not in the
+    // total.
     const readTotal: any = prisma.artist.count.bind(prisma.artist);
     jest.spyOn(prisma.artist, "count").mockImplementationOnce((async (args?: any) => {
         const total = await readTotal(args);

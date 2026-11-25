@@ -14,7 +14,10 @@ interface PlaybackSectionProps {
     onMaxQueueLength?: (value: number) => void;
 }
 
-/** The same bounds the server validates against (routes/systemSettings.ts), so the field cannot offer a value it will not keep. */
+/**
+ * The same bounds the server validates against (routes/systemSettings.ts), so the field cannot offer a value it will
+ * not keep.
+ */
 export const QUEUE_MIN = 100;
 export const QUEUE_MAX = 100000;
 
@@ -33,9 +36,8 @@ const SAMPLE_TRACK = {
 };
 
 /**
- * The queue-limit box. Clamps on blur, not per keystroke, so typing is never
- * rewritten mid-number. Values pass up unclamped as typed; the server's
- * validation is the authority on range.
+ * The queue-limit box. Clamps on blur, not per keystroke, so typing is never rewritten mid-number. Values pass up
+ * unclamped as typed; the server's validation is the authority on range.
  */
 export function QueueLimitInput({
     value,

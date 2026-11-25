@@ -245,7 +245,7 @@ function ImportPlaylistPageContent() {
 
     useEffect(() => {
         if (failedPreview) {
-            notify.error("Failed to generate preview", { message: failedPreview.error ?? undefined });
+            notify.error("failed to generate preview", { message: failedPreview.error ?? undefined });
         }
     }, [failedPreview]);
 
@@ -291,20 +291,13 @@ function ImportPlaylistPageContent() {
         }
     }
 
-    // The preview answers with a job id; the finished preview arrives over the event stream.
-    const handleFetchPreview = async () => {
-        if (!url.trim()) return;
-
+    // One loading flag and one failure notice for every way an import starts.
+    const startWithLoading = async (failureTitle: string, start: () => Promise<void>) => {
         setIsLoading(true);
         try {
-            const { jobId } = await api.post<{ jobId: string }>(
-                "/spotify/preview/start",
-                { url }
-            );
-            setPreviewJobId(jobId);
-            setStep("previewing");
+            await start();
         } catch (err) {
-            notify.error("Failed to start preview", {
+            notify.error(failureTitle, {
                 message: err instanceof Error ? err.message : undefined,
             });
         } finally {
@@ -312,11 +305,24 @@ function ImportPlaylistPageContent() {
         }
     };
 
+    // The preview answers with a job id; the finished preview arrives over the event stream.
+    const handleFetchPreview = async () => {
+        if (!url.trim()) return;
+
+        await startWithLoading("failed to start preview", async () => {
+            const { jobId } = await api.post<{ jobId: string }>(
+                "/spotify/preview/start",
+                { url }
+            );
+            setPreviewJobId(jobId);
+            setStep("previewing");
+        });
+    };
+
     const handleQuickImport = async () => {
         if (!url.trim()) return;
 
-        setIsLoading(true);
-        try {
+        await startWithLoading("failed to start import", async () => {
             const { jobId } = await api.post<{ jobId: string }>(
                 "/spotify/import/quick",
                 { url }
@@ -324,21 +330,14 @@ function ImportPlaylistPageContent() {
 
             setImportJob(pendingImportJob(jobId));
             setStep("importing");
-        } catch (err) {
-            notify.error("Failed to start import", {
-                message: err instanceof Error ? err.message : undefined,
-            });
-        } finally {
-            setIsLoading(false);
-        }
+        });
     };
 
     const handleStartImport = async () => {
         if (!preview) return;
 
-        setIsLoading(true);
         setRefreshStatusMessage(null);
-        try {
+        await startWithLoading("failed to start import", async () => {
             // Convert index-based selection keys back to album identifiers
             // Deduplicate MBIDs since the backend merges groups with the same MBID
             const selectedMbids = new Set(
@@ -359,9 +358,10 @@ function ImportPlaylistPageContent() {
                 }
             );
 
-            // The server failed the import before queuing it: say why here, do not wait on a page that has nothing to follow.
+            // The server failed the import before queuing it: say why here, do not wait on a page that has nothing to
+            // follow.
             if (response.status === "failed") {
-                notify.error("Failed to start import", { message: response.message });
+                notify.error("failed to start import", { message: response.message });
                 return;
             }
 
@@ -372,13 +372,7 @@ function ImportPlaylistPageContent() {
                 tracksDownloadable: preview.summary.downloadable,
             }));
             setStep("importing");
-        } catch (err) {
-            notify.error("Failed to start import", {
-                message: err instanceof Error ? err.message : undefined,
-            });
-        } finally {
-            setIsLoading(false);
-        }
+        });
     };
 
     const toggleAlbum = (albumMbid: string) => {
@@ -433,7 +427,7 @@ function ImportPlaylistPageContent() {
 
             queryClient.invalidateQueries({ queryKey: ["notifications"] });
         } catch (err) {
-            notify.error("Failed to cancel import", {
+            notify.error("failed to cancel import", {
                 message: err instanceof Error ? err.message : undefined,
             });
         } finally {
@@ -445,13 +439,9 @@ function ImportPlaylistPageContent() {
         <div className="min-h-screen">
             <div className="max-w-3xl mx-auto px-6 pt-6 page-end">
                 <div className="flex items-center gap-4 mb-6">
-                    <button
-                        onClick={() => router.back()}
-                        className="p-2 hover:bg-white/5 rounded-full transition-colors"
-                        aria-label="Back"
-                    >
-                        <ArrowLeft className="w-5 h-5 text-[var(--text-secondary)]" />
-                    </button>
+                    <Button variant="icon" onClick={() => router.back()} aria-label="back">
+                        <ArrowLeft className="w-5 h-5" />
+                    </Button>
                     <div>
                         <h1 className="t-page-title">
                             Import Playlist
@@ -543,20 +533,20 @@ function ImportPlaylistPageContent() {
                     <div className="space-y-4">
                         <div className="flex items-start gap-4 p-4 bg-white/5 rounded-lg">
                             {preview.playlist.imageUrl ? (
-                                <div className="relative w-20 h-20">
+                                <div className="art w-20 h-20 rounded-md">
                                     <CachedImage
                                         src={preview.playlist.imageUrl}
                                         alt={preview.playlist.name}
                                         fill
                                         sizes="80px"
-                                        className="rounded-md object-cover"
+                                        className="object-cover"
                                     />
                                 </div>
                             ) : (
                                 <div className="w-20 h-20 rounded-md bg-white/10 flex items-center justify-center">
                                     <Image
                                         src="/assets/images/SpotIcon.png"
-                                        alt="Spotify"
+                                        alt="spotify"
                                         width={32}
                                         height={32}
                                     />
@@ -745,13 +735,13 @@ function ImportPlaylistPageContent() {
                                                                 className="w-4 h-4 rounded border-white/20 bg-transparent text-spotify focus:ring-spotify focus:ring-offset-0"
                                                             />
                                                             {album.coverUrl && (
-                                                                <div className="relative w-10 h-10">
+                                                                <div className="art w-10 h-10 rounded-md">
                                                                     <CachedImage
                                                                         src={album.coverUrl}
                                                                         alt={album.albumName}
                                                                         fill
                                                                         sizes="40px"
-                                                                        className="rounded object-cover"
+                                                                        className="object-cover"
                                                                     />
                                                                 </div>
                                                             )}
@@ -793,7 +783,7 @@ function ImportPlaylistPageContent() {
                                 onChange={(e) =>
                                     setPlaylistName(e.target.value)
                                 }
-                                placeholder="Enter playlist name"
+                                placeholder="enter playlist name"
                                 className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-spotify/50 focus:border-spotify transition-colors"
                             />
                         </div>

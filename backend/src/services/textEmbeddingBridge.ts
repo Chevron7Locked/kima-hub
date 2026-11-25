@@ -102,10 +102,8 @@ async function ensureSubscriber(): Promise<RedisConn> {
 }
 
 /**
- * Request a text embedding from the Python CLAP analyzer via Redis pub/sub.
- * Uses long-lived shared subscriber + publisher connections (separate, because a
- * subscriber-mode connection cannot publish) configured to ride out a cold or
- * reconnecting Redis.
+ * Requests a text embedding from the Python CLAP analyzer via Redis pub/sub, on long-lived shared subscriber and
+ * publisher connections (a subscriber-mode connection cannot publish) set to ride out a cold or reconnecting Redis.
  */
 async function getTextEmbedding(text: string): Promise<number[]> {
     await ensureSubscriber();
@@ -168,12 +166,9 @@ export interface TextSearchRow {
     artistName: string;
 }
 
-/**
- * Text search over CLAP embeddings: the `limit` nearest tracks, best first,
- * shared by /api/vibe/search and the public copy. No similarity cut-off:
- * text-to-audio cosine is comparable only within one query, and no threshold
- * measured on the full library separated "nothing matches" from "many match".
- */
+// Text search over CLAP embeddings: the `limit` nearest tracks, best first, shared by /api/vibe/search and the public
+// copy. No similarity cut-off: text-to-audio cosine is comparable only within one query, and no threshold measured on
+// the full library separated "nothing matches" from "many match".
 export async function searchTracksByText(
     query: string,
     limit: number,
@@ -203,11 +198,9 @@ function searchableSql(vector: string): Prisma.Sql {
     `;
 }
 
-/**
- * The ranking half of searchTracksByText: the vector index (scanning on past filtered-out vectors, utils/knn.ts),
- * and where that comes back short, an exact read of every searchable track's distance, so the answer is full at any
- * library size. That read runs after the index's transaction, outside Prisma's 5-second interactive limit.
- */
+// The ranking half of searchTracksByText: the vector index (scanning on past filtered-out vectors, utils/knn.ts), and
+// where that comes back short, an exact read of every searchable track's distance, so the answer is full at any library
+// size. That read runs after the index's transaction, outside Prisma's 5-second interactive limit.
 export async function searchTracksByEmbedding(
     embedding: number[],
     limit: number,

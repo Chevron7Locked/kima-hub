@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Check, X, Loader2 } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { cn } from "@/lib/cn";
 
 export type StatusType = "idle" | "loading" | "success" | "error";
@@ -65,7 +66,7 @@ export function InlineStatus({
                 <>
                     {status === "success" && <Check className="w-4 h-4" />}
                     {status === "error" && <X className="w-4 h-4" />}
-                    {status === "loading" && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {status === "loading" && <GradientSpinner size="sm" />}
                 </>
             )}
             {message && <span>{message}</span>}

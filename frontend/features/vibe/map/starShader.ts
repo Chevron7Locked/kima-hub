@@ -1,6 +1,9 @@
 import * as THREE from "three";
 
-/** World-to-pixel size factor, smallest and largest point in device pixels, and the crisp disc's edge as a share of the point's radius. */
+/**
+ * World-to-pixel size factor, smallest and largest point in device pixels, and the crisp disc's edge as a share of the
+ * point's radius.
+ */
 export const STAR_SIZE_SCALE = 118;
 export const STAR_MIN_PX = 2.2;
 export const STAR_MAX_PX = 40;
@@ -16,16 +19,17 @@ export function focusScale(mood: number, u: StarUniforms) {
     return mood >= 0 && Math.abs(mood - u.uFocusMood.value) < 0.5 ? 1 + u.uFocusMix.value * 0.25 : 1;
 }
 
-/** CSS-pixel radius of a star's crisp disc at this view depth, given its whole size scale, as the shaders below draw it. */
+/**
+ * CSS-pixel radius of a star's crisp disc at this view depth, given its whole size scale, as the shaders below draw it.
+ */
 export function starDiscRadius(size: number, scale: number, depth: number, pixelRatio: number) {
     const ps = (size * STAR_SIZE_SCALE * pixelRatio * scale) / Math.max(depth, 0.001);
     return (THREE.MathUtils.clamp(ps, STAR_MIN_PX, STAR_MAX_PX) / pixelRatio / 2) * DISC_EDGE;
 }
 
 /**
- * One point shader for every star, tracks and sky: a crisp disc in a faint halo,
- * sized by distance, twinkling. Each star ignites at its aReveal second of the
- * load-in as a white flash; while uFocusMix > 0, stars of uFocusMood take uFocusColor.
+ * One point shader for every star, tracks and sky: a crisp disc in a faint halo, sized by distance, twinkling. Each
+ * star ignites at its aReveal second of the load-in as a white flash; uFocusMood stars take uFocusColor when focused.
  */
 const VERT = /* glsl */ `
 uniform float uSizeScale;

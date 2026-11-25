@@ -14,7 +14,10 @@ function ownedCode(code: string, userId: string) {
     return prisma.deviceLinkCode.findFirst({ where: { code: code.toUpperCase(), userId } });
 }
 
-/** The one answer for every refused code, so a guesser cannot tell a code that never existed from one that ran out or was used. */
+/**
+ * The one answer for every refused code, so a guesser cannot tell a code that never existed from one that ran out or
+ * was used.
+ */
 const refusedCode = (res: Response) => res.status(400).json({ error: "Invalid or expired code" });
 
 // Generate a random 6-character alphanumeric code
@@ -39,7 +42,8 @@ router.post("/generate", async (req, res) => {
             DELETE FROM "DeviceLinkCode" WHERE "userId" = ${userId} AND "usedAt" IS NULL RETURNING "id"`;
         for (const { id } of replaced) withdraw(id);
 
-        // The unique index is the check: a draw another request took first fails the create, and the next draw is tried.
+        // The unique index is the check: a draw another request took first fails the create, and the next draw is
+        // tried.
         const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
         let linkCode;
         for (let draw = 1; !linkCode; draw++) {
@@ -74,7 +78,6 @@ router.post("/verify", async (req, res) => {
             return refuseRequest(req, res, "code: a string required");
         }
 
-        // Find the code
         const linkCode = await prisma.deviceLinkCode.findUnique({
             where: { code: code.toUpperCase() },
             include: { user: true },

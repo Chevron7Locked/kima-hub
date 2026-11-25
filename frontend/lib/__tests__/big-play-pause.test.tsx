@@ -84,7 +84,9 @@ beforeEach(() => {
 const disc = () => dom.host.querySelector<HTMLButtonElement>("button")!;
 const press = () => act(async () => disc().click());
 
-/** What the disc does in each state. `mount()` renders the thing; `source` is the queue source that means "this one". */
+/**
+ * What the disc does in each state. `mount()` renders the thing; `source` is the queue source that means "this one".
+ */
 function behaves(source: string, mount: () => void, started: () => number) {
     it("pauses what sounds when it is the one on the page, and does not start it again", async () => {
         audio.currentTrack = { id: "a" };
@@ -104,7 +106,7 @@ function behaves(source: string, mount: () => void, started: () => number) {
         audio.isPlaying = false;
         audio.queueSource = source;
         mount();
-        expect(disc().getAttribute("aria-label")).toMatch(/play/i);
+        expect(disc().getAttribute("aria-label")).toMatch(/^resume/);
 
         await press();
 

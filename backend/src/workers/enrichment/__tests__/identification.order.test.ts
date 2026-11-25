@@ -567,7 +567,8 @@ describe("AcoustID paused", () => {
 
         expect(result).toBe("deferred");
         expect(mockIdentifyTrackByAcoustid).not.toHaveBeenCalled();
-        // Parked pending with the cause, and the attempt and failure counts of the record that was there stay as they were.
+        // Parked pending with the cause, and the attempt and failure counts of the record that was there stay as they
+        // were.
         const parked = await recordingStage();
         expect(parked).toMatchObject({ status: "pending", lastErrorCode: "RATE_LIMITED", attempt: 2, failures: 0 });
         pause.mockRestore();

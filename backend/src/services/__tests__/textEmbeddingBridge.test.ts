@@ -24,7 +24,10 @@ const RESPONSE_PREFIX = "audio:text:embed:response:";
 
 const P = "zz-textEmbed-";
 const id = (name: string) => `${P}${name}`;
-/** What the analyzer answers for the query text: the unit vector along axis 0, so a song's distance is 1 minus its `cos`. */
+/**
+ * What the analyzer answers for the query text: the unit vector along axis 0, so a song's distance is 1 minus its
+ * `cos`.
+ */
 const QUERY_EMBEDDING = unitVectorValues(1, 1);
 
 async function wipe() {

@@ -1,7 +1,7 @@
 /**
- * Discover's evidence for an album (discoverEvidence, over loadDiscoverRecords) matches a record by artist and title with
- * the one artist-identity rule: two real MusicBrainz ids that differ are a namesake and never match; a missing or `temp-`
- * id on either side still matches by name. A release-group id match needs no artist. Real database.
+ * Discover's evidence for an album (discoverEvidence, over loadDiscoverRecords) matches a record by artist and title
+ * with the one artist-identity rule: two real MusicBrainz ids that differ are a namesake and never match; a missing or
+ * `temp-` id on either side still matches by name. A release-group id match needs no artist. Real database.
  */
 import { prisma } from "../../../utils/db";
 import { discoverDownloaded, discoverEvidence, loadDiscoverRecords } from "../discoverEvidence";
@@ -56,7 +56,10 @@ const suggestion = (artistMbid: string | null, status: "ACTIVE" | "LIKED") =>
         },
     });
 
-/** The album, as the scanner or the sort knows it: another release-group id than the record's, so only the names can match. */
+/**
+ * The album, as the scanner or the sort knows it: another release-group id than the record's, so only the names can
+ * match.
+ */
 const album = (artistMbid: string | null, artistName = "Ed O'Brien") => ({
     artistName,
     artistMbid,

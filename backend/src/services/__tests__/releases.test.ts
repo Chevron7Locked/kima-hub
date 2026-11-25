@@ -9,7 +9,7 @@ import { GPU_CHOICE_KEY } from "../releases/catalog";
 import * as catalog from "../releases/catalog";
 import { prisma } from "../../utils/db";
 
-jest.mock("../releases/moodMixes", () => ({ MOOD_MIX_RELEASE: "1.11.0", moodMixState: jest.fn() }));
+jest.mock("../releases/moodMixes", () => ({ moodMixState: jest.fn() }));
 // The GPU choice is part of the tested catalog; pin the platform answer so the
 // suite sees it on arm/macOS runners too, as on the linux/x86_64 target.
 jest.mock("../gpuRuntime", () => ({ gpuSupported: () => true }));
@@ -64,7 +64,8 @@ const ASKING = {
 let settingsBefore: { createdAt: Date; albumsRefiledAt: Date | null } | null = null;
 
 async function wipe() {
-    await prisma.user.deleteMany({ where: { id: { in: [USER, MEMBER] } } }); // acknowledgements, choices and the mix go too
+    // acknowledgements, choices and the mix go too
+    await prisma.user.deleteMany({ where: { id: { in: [USER, MEMBER] } } });
     await prisma.track.deleteMany({ where: { id: TRACK } });
     await prisma.album.deleteMany({ where: { id: { startsWith: P } } });
     await prisma.artist.deleteMany({ where: { id: { startsWith: P } } });

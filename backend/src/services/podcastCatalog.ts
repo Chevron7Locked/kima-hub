@@ -77,17 +77,15 @@ export async function isCategory(id: number): Promise<boolean> {
 }
 
 /**
- * Kima's requests to Apple share one queue per server, one request every 3 s. A request a person is waiting on
- * (a show page, the top shows, "for you") goes first; work that can wait (the podcasts page's category rows, the
- * category fill-in at start) goes after it.
+ * Kima's requests to Apple share one queue per server, one request every 3 s. A request a person is waiting on (a show
+ * page, the top shows, "for you") goes first; work that can wait (category rows, the category fill-in) goes after it.
  */
 export type ApplePriority = "interactive" | "background";
 const QUEUE_PRIORITY: Record<ApplePriority, number> = { interactive: INTERACTIVE_PRIORITY, background: 0 };
 
 /**
- * Loads still waiting on Apple, by cache key: a later asker (another row, a retry, another user) shares the first
- * one's request instead of sending its own. A person joining background work raises it to the front, so they never
- * wait behind the rows and Apple is still asked once.
+ * Loads still waiting on Apple, by cache key: a later asker (another row, a retry, another user) shares the first one's
+ * request. A person joining background work raises it to the front, and Apple is still asked once.
  */
 const inFlight = new Map<string, { loading: Promise<unknown>; ticket: QueueTicket }>();
 
@@ -185,12 +183,10 @@ export async function chart(categoryId: number | null, priority: ApplePriority =
 
 const SEARCH_DEADLINE_MS = 5000;
 
-/**
- * Apple's podcast search for a term, as Apple answers it (the caller shapes and caches the shows). It queues with
- * Kima's other Apple requests, ahead of background work, so a search counts against Apple's limit like the rest.
- * The whole search, queue wait included, gets 5 s; past that it gives up and is never sent, and a rate-limited
- * search fails at once rather than waiting out a backoff.
- */
+// Apple's podcast search for a term, as Apple answers it (the caller shapes and caches the shows). It queues with
+// Kima's other Apple requests, ahead of background work, so a search counts against Apple's limit like the rest. The
+// whole search, queue wait included, gets 5 s; past that it gives up and is never sent, and a rate-limited search fails
+// at once rather than waiting out a backoff.
 export async function searchShows(term: string, limit: number): Promise<any[]> {
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new Error("Apple podcast search took longer than 5 s")), SEARCH_DEADLINE_MS);

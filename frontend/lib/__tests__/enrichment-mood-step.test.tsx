@@ -115,9 +115,9 @@ describe("the enrichment steps", () => {
             select.dispatchEvent(new Event("change", { bubbles: true }));
         });
         await act(async () => rerunButton.click());
-        expect(document.body.textContent).toContain("The vibe map stays as it is.");
-        expect(document.body.textContent).not.toContain("The vibe map is laid out again");
-        const cancel = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Cancel")!;
+        expect(document.body.textContent).toContain("the vibe map stays as it is.");
+        expect(document.body.textContent).not.toContain("the vibe map is laid out again");
+        const cancel = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "cancel")!;
         await act(async () => cancel.click());
 
         await act(async () => {
@@ -126,7 +126,7 @@ describe("the enrichment steps", () => {
         });
         await act(async () => rerunButton.click());
         expect(document.body.textContent).toContain("then the moods and the vibe map");
-        expect(document.body.textContent).toContain("The vibe map is laid out again when it finishes.");
+        expect(document.body.textContent).toContain("the vibe map is laid out again when it finishes.");
         expect(rerun).not.toHaveBeenCalled();
     });
 });
@@ -139,10 +139,10 @@ describe("re-filing albums", () => {
         refile.mockResolvedValue({ message: "Re-filing albums by their tags" });
         await render();
         await act(async () => refileButton()!.click());
-        expect(document.body.textContent).toContain("Albums you edited and Discover's albums stay where they are.");
+        expect(document.body.textContent).toContain("albums you edited and discover's albums stay where they are.");
         expect(refile).not.toHaveBeenCalled();
 
-        const confirm = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Re-file Albums")!;
+        const confirm = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "re-file albums")!;
         await act(async () => confirm.click());
         await settle();
         expect(refile).toHaveBeenCalledTimes(1);
@@ -153,7 +153,7 @@ describe("re-filing albums", () => {
         refile.mockRejectedValue(new Error("Albums are already being re-filed"));
         await render();
         await act(async () => refileButton()!.click());
-        const confirm = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Re-file Albums")!;
+        const confirm = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "re-file albums")!;
         await act(async () => confirm.click());
         await settle();
         expect(container.textContent).toContain("Albums are already being re-filed");

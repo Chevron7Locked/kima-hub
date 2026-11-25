@@ -1,8 +1,8 @@
 /**
- * What each release tells and asks the user; edit this when cutting a release. The window opens on the release's
- * `note` (the maintainer's own words), then lists every item by its one-line `summary`; each item opens on its own page.
- * A `note` item informs, an `action` offers something to run, a `choice` asks and defaults to false. Dismissing
- * records untouched choices at their default (`decidedBy: DISMISSED`), so silence is never consent.
+ * What each release tells and asks the user; edit this when cutting a release. The window opens on the release's `note`
+ * (the maintainer's own words), then lists every item by its one-line `summary`; each item opens on its own page. A
+ * `note` item informs, an `action` offers something to run, a `choice` asks and defaults to false. Dismissing records
+ * untouched choices at their default (`decidedBy: DISMISSED`), so silence is never consent.
  */
 
 /** An in-app page an item points to. */
@@ -25,7 +25,10 @@ interface ItemBase {
 export type ReleaseItem =
     | (ItemBase & {
           kind: "note";
-          /** Show only when the library holds enrichment from before this release's date (an upgrade, not a fresh install). */
+          /**
+           * Show only when the library holds enrichment from before this release's date (an upgrade, not a fresh
+           * install).
+           */
           olderLibraryOnly?: boolean;
       })
     | (ItemBase & {
@@ -47,7 +50,10 @@ export type ReleaseItem =
            * under a current mood, "retiredMoodMix" one under a mood that no longer exists, "admin" an admin.
            */
           requires?: "savedMoodMix" | "retiredMoodMix" | "admin";
-          /** Show only when the library holds enrichment from before this release's date (an upgrade, not a fresh install). */
+          /**
+           * Show only when the library holds enrichment from before this release's date (an upgrade, not a fresh
+           * install).
+           */
           olderLibraryOnly?: boolean;
           /**
            * Show only on a server set up before this release's date. Unlike olderLibraryOnly it stays true after the
@@ -111,13 +117,34 @@ const KEVIN_1_11 = [
 
 export const RELEASES: Release[] = [
     {
-        // The date is the release day; it decides who counts as upgrading from 1.12.
-        version: "1.13.0",
+        // 1.13 and its fixes share one window. The date stays 1.13's: it decides who counts as upgrading from 1.12.
+        version: "1.13.1",
         title: "Kima 1.13",
         summary:
             "Listening history that survives a song leaving, playlists that mark songs that can't play, stats for your library only, two-factor recovery, and a large round of fixes.",
         date: "2026-11-20",
         items: [
+            {
+                kind: "note",
+                key: "hotfix.1131",
+                title: "1.13.1: security updates, token login and a calmer look",
+                summary: "Security updates on Debian 13, token login for Subsonic apps, a start that survives a full disk, a tidier interface and many fixes.",
+                body:
+                    "1.13.1 moves Kima onto Debian 13 and updates Next.js and two server libraries, which fixes 7 of the image's 9 " +
+                    "critical security findings and nearly half of its high ones. Redis moves to 8.0.\n\n" +
+                    "Once 1.13.1 has started, Kima can't go back to 1.13.0 unless /data/redis is restored from a backup made " +
+                    "before upgrading, or removed (everyone signs in again).\n\n" +
+                    "Subsonic apps that use token login (Tempo, Navic, AmpSonic and others) now sign in with an app key. Keys made " +
+                    "before 1.13.1 need replacing for those apps; the apps list in settings marks them.\n\n" +
+                    "If a full disk damages Redis's saved file, Kima repairs it at the next start instead of refusing to start.\n\n" +
+                    "The interface is calmer: matching controls, a reorganised player bar, cleaner page titles and one spinner " +
+                    "everywhere. Audiobook and podcast progress saves retry when they fail, and Soulseek downloads keep their " +
+                    "connections better.",
+                links: [
+                    { label: "Open your apps", href: "/settings#subsonic" },
+                    { label: "Full changelog", href: "/changelog" },
+                ],
+            },
             {
                 kind: "note",
                 key: "ios.app",

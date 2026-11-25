@@ -1,7 +1,8 @@
 /**
- * The Subsonic cover route serves a cover held at another site as Kima's own, so a page of covers must not become a page
- * of fetches: a picture is kept in memory, per address and width, for a few hours, within a small bound on how many
- * pictures and how many bytes. An address that failed is remembered for a few minutes, within a bound. The fetch itself (`fetchPicture`) is replaced; the scaling is real.
+ * The Subsonic cover route serves a cover held at another site as Kima's own, so a page of covers must not become a
+ * page of fetches: a picture is kept in memory, per address and width, for a few hours, within a small bound on how
+ * many pictures and how many bytes. An address that failed is remembered for a few minutes, within a bound. The fetch
+ * itself (`fetchPicture`) is replaced; the scaling is real.
  */
 
 jest.mock("../imageStorage", () => ({

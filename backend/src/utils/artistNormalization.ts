@@ -6,7 +6,9 @@ export const VARIOUS_ARTISTS_CANONICAL = "Various Artists";
 /** The artist the scanner files a song under when it has no artist tags and no folder artist (musicScanner.ts). */
 export const UNKNOWN_ARTIST = "Unknown Artist";
 
-/** Whether a name is a placeholder the scanner files songs under (Unknown Artist, Various Artists), not a real artist. */
+/**
+ * Whether a name is a placeholder the scanner files songs under (Unknown Artist, Various Artists), not a real artist.
+ */
 export function isPlaceholderArtistName(name: string): boolean {
     const trimmed = name.trim();
     return trimmed.toLowerCase() === UNKNOWN_ARTIST.toLowerCase() || canonicalizeVariousArtists(trimmed) === VARIOUS_ARTISTS_CANONICAL;
@@ -32,11 +34,9 @@ export function canonicalizeVariousArtists(name: string): string {
     return name;
 }
 
-/**
- * Strip characters that PostgreSQL rejects in UTF-8 text columns.
+/** Strip characters that PostgreSQL rejects in UTF-8 text columns.
  * Removes null bytes and ASCII control characters (C0 range) while
- * preserving all legitimate Unicode including accented chars, CJK, emoji.
- */
+ * preserving all legitimate Unicode including accented chars, CJK, emoji. */
 export function sanitizeTagString(value: string | null | undefined): string {
     if (value == null) return "";
     return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").trim();
@@ -78,11 +78,9 @@ export function stripAlbumEdition(title: string): string {
         .trim();
 }
 
-/**
- * Artist name from a folder name: "Artist - Album (Year) FLAC" -> "Artist",
+/** Artist name from a folder name: "Artist - Album (Year) FLAC" -> "Artist",
  * "Artist.Name-Album.Name-24BIT-FLAC-2023-GROUP" -> "Artist Name". Null when
- * no pattern fits.
- */
+ * no pattern fits. */
 export function parseArtistFromPath(folderName: string): string | null {
     if (!folderName || folderName.trim() === '') {
         return null;

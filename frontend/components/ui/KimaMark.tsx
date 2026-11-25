@@ -8,7 +8,7 @@ export function KimaMark({ size, className = "" }: { size: number; className?: s
     return (
         <span
             role="img"
-            aria-label="Kima"
+            aria-label="kima"
             className={`kima-mark inline-block shrink-0 ${className}`}
             style={{ width: size, height: size, background: BRAND_GRADIENT_CSS }}
         />

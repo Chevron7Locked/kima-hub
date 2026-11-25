@@ -294,8 +294,8 @@ describe("a Subsonic queue save with a current song or index that is sent but is
 });
 
 describe("a Subsonic queue save and the songs a queue may hold", () => {
-    // "Discover is only Discover": a Discover song is never stored in a queue. A library song whose file is gone, or that
-    // was read as corrupt, is stored (it may come back) and hidden when the queue is read.
+    // "Discover is only Discover": a Discover song is never stored in a queue. A library song whose file is gone, or
+    // that was read as corrupt, is stored (it may come back) and hidden when the queue is read.
     it.each([
         ["savePlayQueue", "/savePlayQueue.view", (current: string) => ({ current })],
         ["savePlayQueueByIndex", "/savePlayQueueByIndex.view", (current: string) => ({ currentIndex: String([song(0), DISCOVER_SONG, MISSING_SONG, CORRUPT_SONG, song(1)].indexOf(current)) })],
@@ -387,7 +387,8 @@ describe("a Subsonic queue save holds only the songs it stores", () => {
 });
 
 describe("a Subsonic queue save and the queue limit read", () => {
-    // A save holding a pooled connection must not wait for a second one: the limit is read before the transaction opens.
+    // A save holding a pooled connection must not wait for a second one: the limit is read before the transaction
+    // opens.
     it.each([
         ["savePlayQueue", "/savePlayQueue.view", { id: [song(0)], current: song(0) }],
         ["savePlayQueueByIndex", "/savePlayQueueByIndex.view", { id: [song(0)], currentIndex: "0" }],

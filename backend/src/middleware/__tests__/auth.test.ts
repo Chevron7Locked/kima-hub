@@ -154,7 +154,8 @@ describe('requireAuth', () => {
     it('returns 401 when tokenVersion in token does not match DB (password was changed)', async () => {
         // Token has tokenVersion: 1, DB has tokenVersion: 2 (password was changed)
         const staleToken = validToken(USER, 1);
-        await prisma.user.update({ where: { id: USER }, data: { tokenVersion: 2 } }); // incremented when password changed
+        // incremented when password changed
+        await prisma.user.update({ where: { id: USER }, data: { tokenVersion: 2 } });
 
         const req = mockReq({ headers: { authorization: `Bearer ${staleToken}` } });
         const { res, status, json } = mockRes();

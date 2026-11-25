@@ -1,6 +1,6 @@
 /**
  * The collection's refine controls. On a phone, a sheet whose choices are radio groups: it says what is changed, resets
- * in one step, and closes when focus leaves it. Beside a phone, the same choices on the toolbar line.
+ * in one step, and closes on Escape or a press outside. Beside a phone, the same choices on the toolbar line.
  */
 import { describe, it, expect, vi } from "vitest";
 import React, { act } from "react";
@@ -74,7 +74,7 @@ describe("RefinePanel", () => {
         expect([...panel()!.querySelectorAll("button")].some((b) => b.textContent === "Reset")).toBe(false);
 
         const { onReset } = show({ filter: "all", itemsPerPage: 80 });
-        expect(trigger().getAttribute("aria-label")).toBe("Refine, changed: All, 80 per page");
+        expect(trigger().getAttribute("aria-label")).toBe("refine, changed: all, 80 per page");
         const reset = [...panel()!.querySelectorAll("button")].find((b) => b.textContent === "Reset")!;
         act(() => reset.click());
         expect(onReset).toHaveBeenCalledTimes(1);
@@ -95,46 +95,56 @@ describe("RefinePanel", () => {
         expect(trigger().getAttribute("aria-label")).not.toMatch(/changed/);
     });
 
-    it("closes when focus moves out of it, and stays open while focus moves inside", () => {
-        show();
-        open();
-        const [first, second] = radios(group("Sort by"));
-        act(() => {
-            first.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: second }));
-        });
-        expect(panel()).not.toBeNull();
-        const outside = document.createElement("button");
-        document.body.appendChild(outside);
-        act(() => {
-            first.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: outside }));
-        });
-        expect(panel()).toBeNull();
-        expect(trigger().getAttribute("aria-expanded")).toBe("false");
-        outside.remove();
-    });
-
-    it("takes focus to the chosen sort on open, and gives it back to the button when Tab leaves either end", () => {
+    it("takes focus to the chosen sort on open", () => {
         show({ sortBy: "name-desc" });
         open();
         expect(document.activeElement?.textContent).toBe("Name (Z–A)");
+    });
+
+    it("keeps Tab inside while open: past either end it wraps, only the checked choice of a group being a stop", () => {
+        show({ sortBy: "name-desc" });
+        open();
+        const stops = [...panel()!.querySelectorAll<HTMLElement>("button")].filter((b) => b.getAttribute("tabindex") !== "-1");
         const tab = (shiftKey: boolean) =>
             act(() => {
-                document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true }));
+                document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
             });
-        // Shift+Tab from the chosen sort stays inside: reset (and on a phone, close) come before it. From reset, the first
-        // stop, it leaves.
-        tab(true);
+        stops[stops.length - 1].focus();
+        tab(false);
         expect(panel()).not.toBeNull();
-        [...panel()!.querySelectorAll("button")].find((b) => b.textContent === "Reset")!.focus();
+        expect(document.activeElement).toBe(stops[0]);
         tab(true);
+        expect(document.activeElement).toBe(stops[stops.length - 1]);
+    });
+
+    it("closes on Escape and on a press outside, giving focus back to the button, and not on a press inside", () => {
+        show();
+        open();
+        act(() => {
+            radios(group("Sort by"))[0].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        });
+        expect(panel()).not.toBeNull();
+
+        act(() => {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        });
         expect(panel()).toBeNull();
         expect(document.activeElement).toBe(trigger());
 
         open();
-        radios(group("Per page")).find((r) => r.tabIndex === 0)!.focus();
-        tab(false);
+        act(() => {
+            document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        });
         expect(panel()).toBeNull();
-        expect(document.activeElement).toBe(trigger());
+        expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("holds the page still while open", () => {
+        show();
+        open();
+        expect(document.body.style.overflow).toBe("hidden");
+        act(() => trigger().click());
+        expect(document.body.style.overflow).not.toBe("hidden");
     });
 
     it("builds each arrow press on the focused choice, when the address has not caught up with the last one", () => {
@@ -178,7 +188,7 @@ describe("RefinePanel", () => {
         open();
         expect(panel()!.getAttribute("role")).toBe("dialog");
         expect(panel()!.getAttribute("aria-modal")).toBe("true");
-        const close = panel()!.querySelector<HTMLButtonElement>('[aria-label="Close refine panel"]')!;
+        const close = panel()!.querySelector<HTMLButtonElement>('[aria-label="close refine panel"]')!;
         act(() => close.click());
         expect(panel()).toBeNull();
         expect(document.activeElement).toBe(trigger());

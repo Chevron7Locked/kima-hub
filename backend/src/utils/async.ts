@@ -27,3 +27,19 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 3, delayMs =
     throw new Error("unreachable");
 }
 
+/**
+ * Resolves when a set of tracked promises has emptied, work added while waiting included, or after `timeoutMs` when one
+ * is given. The set's owner removes each promise as it ends; a failed one is waited for, not thrown.
+ */
+export async function whenDrained(tracked: Set<Promise<unknown>>, timeoutMs?: number): Promise<void> {
+    let abandoned = false;
+    const drained = (async () => {
+        while (!abandoned && tracked.size > 0) await Promise.allSettled([...tracked]);
+    })();
+    if (timeoutMs === undefined) return drained;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([drained, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))]);
+    abandoned = true;
+    clearTimeout(timer);
+}
+

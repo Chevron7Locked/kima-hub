@@ -85,8 +85,10 @@ test.describe("Vibe", () => {
         // Wait for loading to settle: either the track count appears (map loaded with data)
         // or the no-data placeholder appears (library has no vibe embeddings yet).
         // "Computing music map" is a transient loading state -- do not assert on it.
-        const trackCount = page.locator("text=/ tracks$/");
-        const noData = page.locator("text=/No tracks with vibe/i");
+        // The sidebar's mix cards also end in " tracks", so the count is looked for in the page itself.
+        const main = page.locator("#main-content");
+        const trackCount = main.getByText(/ tracks$/);
+        const noData = main.getByText(/No tracks with vibe/i);
 
         await expect(trackCount.or(noData)).toBeVisible({ timeout: 35_000 });
     });
@@ -106,7 +108,7 @@ test.describe("Vibe", () => {
 
         await expect(page.locator('[title^="song path"]')).toBeVisible({ timeout: 5_000 });
         await expect(page.locator('[title^="blend"]')).toBeVisible({ timeout: 5_000 });
-        await expect(page.locator('[aria-label="Search tracks or artists"]')).toBeVisible({ timeout: 5_000 });
+        await expect(page.locator('[aria-label="search tracks or artists"]')).toBeVisible({ timeout: 5_000 });
     });
 
     // ---- API contract -------------------------------------------------------
@@ -178,11 +180,11 @@ test.describe("Vibe", () => {
         await Promise.race([canvas.waitFor({ timeout: 35_000 }), noData.waitFor({ timeout: 35_000 })]);
         if ((await noData.count()) > 0) { test.skip(); return; }
 
-        const searchInput = page.locator('[aria-label="Search tracks or artists"]');
+        const searchInput = page.locator('[aria-label="search tracks or artists"]');
         await searchInput.fill("the");
         await page.waitForTimeout(400); // debounce
 
-        const clearBtn = page.locator('[aria-label="Clear search"]');
+        const clearBtn = page.locator('[aria-label="clear search"]');
         if (await clearBtn.isVisible()) await clearBtn.click();
         await page.waitForTimeout(200);
 

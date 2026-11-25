@@ -32,11 +32,9 @@ export async function pushToAnalyzer(list: AnalysisList, item: StageWork): Promi
     );
 }
 
-/**
- * Offer the songs whose analysis is owed and queue them. The window is its own, as deep as the stage may hold in
+/** Offer the songs whose analysis is owed and queue them. The window is its own, as deep as the stage may hold in
  * flight, so analysis overlaps network-bound identification and every worker always has its next track queued.
- * Nothing here flushes the analysis list or rewrites columns, which would let a queued job and its record disagree.
- */
+ * Nothing here flushes the analysis list or rewrites columns, which would let a queued job and its record disagree. */
 export async function runAudioAnalysis(offer: StageOffer, list: AnalysisList): Promise<number> {
     const work = await offer.nextWork(await offer.window());
     return offer.dispatch(work, (item) => pushToAnalyzer(list, item));

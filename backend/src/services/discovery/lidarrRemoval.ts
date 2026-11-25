@@ -15,9 +15,8 @@ import { RUNNING_BATCH, couldBeArtist, sameArtist, sameName } from "./discoverEv
 import type { LidarrAlbum, LidarrArtist } from "../../types/lidarr";
 
 /**
- * What names the album being removed, beyond the id Lidarr was asked about. An artist name comes with its title and its
- * MusicBrainz id (null when the artist is known by name only), so no caller falls back to name-only matching by leaving
- * the id out.
+ * What names the album being removed, beyond the id Lidarr was asked about: its title and the artist's MusicBrainz id
+ * (null when known by name only), so no caller falls back to name-only matching by leaving the id out.
  */
 export type RemovalNames = { rgMbids?: string[] } & (
     | { artistName?: undefined; albumTitle?: undefined; artistMbid?: undefined }
@@ -43,7 +42,10 @@ async function libraryHolds(rgMbids: string[], names: RemovalNames): Promise<boo
     return ofArtist.some((a) => sameName(a.title, albumTitle) && sameArtist({ artistMbid: a.artist.mbid, artistName }, { artistMbid, artistName }));
 }
 
-/** What Kima's records can name a Lidarr album by: the Lidarr id Discover got back when it added it, and MusicBrainz ids. */
+/**
+ * What Kima's records can name a Lidarr album by: the Lidarr id Discover got back when it added it, and MusicBrainz
+ * ids.
+ */
 interface AlbumKeys {
     lidarrAlbumIds: number[];
     rgMbids: string[];
@@ -55,6 +57,16 @@ const keysOf = (album: { id: number; foreignAlbumId?: string }): AlbumKeys => ({
     rgMbids: album.foreignAlbumId ? [album.foreignAlbumId] : [],
 });
 
+/** Suggestions that carry any of these keys. */
+const suggestionWithKeys = (keys: AlbumKeys) => ({
+    OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { rgMbid: { in: keys.rgMbids } }],
+});
+
+/** Download jobs that carry any of these keys. */
+const jobWithKeys = (keys: AlbumKeys) => ({
+    OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { targetMbid: { in: keys.rgMbids } }],
+});
+
 /**
  * Which Lidarr albums Discover's own records name, by Lidarr id or by the MusicBrainz id Discover asked for: a
  * suggestion, or a Discover download job. A placeholder id from untagged files never matches Lidarr's.
@@ -62,14 +74,11 @@ const keysOf = (album: { id: number; foreignAlbumId?: string }): AlbumKeys => ({
 async function discoverNamed(keys: AlbumKeys): Promise<(album: { id: number; foreignAlbumId?: string }) => boolean> {
     const [albums, jobs] = await Promise.all([
         prisma.discoveryAlbum.findMany({
-            where: { OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { rgMbid: { in: keys.rgMbids } }] },
+            where: suggestionWithKeys(keys),
             select: { lidarrAlbumId: true, rgMbid: true },
         }),
         prisma.downloadJob.findMany({
-            where: {
-                OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { targetMbid: { in: keys.rgMbids } }],
-                discoveryBatchId: { not: null },
-            },
+            where: { ...jobWithKeys(keys), discoveryBatchId: { not: null } },
             select: { lidarrAlbumId: true, targetMbid: true },
         }),
     ]);
@@ -80,24 +89,17 @@ async function discoverNamed(keys: AlbumKeys): Promise<(album: { id: number; for
 
 /**
  * Whether a listener has made any of these albums theirs, by Lidarr id or MusicBrainz id: marked as theirs (a scan, a
- * like, a repair), a liked or moved suggestion, or their own download request. Any one keeps Discover's hands off the
- * files.
+ * like, a repair), a liked or moved suggestion, or their own download request. Any one keeps Discover off the files.
  */
 async function listenerClaims(keys: AlbumKeys): Promise<boolean> {
     const [owned, liked, requests] = await Promise.all([
         prisma.ownedAlbum.findFirst({ where: { rgMbid: { in: keys.rgMbids } }, select: { rgMbid: true } }),
         prisma.discoveryAlbum.findFirst({
-            where: {
-                OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { rgMbid: { in: keys.rgMbids } }],
-                status: { in: ["LIKED", "MOVED"] },
-            },
+            where: { ...suggestionWithKeys(keys), status: { in: ["LIKED", "MOVED"] } },
             select: { id: true },
         }),
         prisma.downloadJob.findMany({
-            where: {
-                OR: [{ lidarrAlbumId: { in: keys.lidarrAlbumIds } }, { targetMbid: { in: keys.rgMbids } }],
-                discoveryBatchId: null,
-            },
+            where: { ...jobWithKeys(keys), discoveryBatchId: null },
             select: { metadata: true },
         }),
     ]);
@@ -119,8 +121,7 @@ async function keepReason(
 
 /**
  * Puts Discover's tag back on the artist of an album Discover is about to delete, when an earlier cleanup took it off
- * and the artist is Discover's (`ensureDiscoverTag`), so the artist run can remove the artist later. Best effort: the
- * album goes whatever Lidarr says here.
+ * and the artist is Discover's, so the artist run can remove it later. Best effort.
  */
 async function restoreArtistTag(album: LidarrAlbum): Promise<void> {
     try {
@@ -135,9 +136,8 @@ async function restoreArtistTag(album: LidarrAlbum): Promise<void> {
 }
 
 /**
- * What Lidarr did with a Discover album, in words a listener can be shown. `reason`
- * says why Lidarr did not delete it, and is null when it did. `gone` marks an album
- * Lidarr no longer has.
+ * What Lidarr did with a Discover album, in words a listener can be shown. `reason` says why Lidarr did not delete it
+ * (null when it did). `gone` marks an album Lidarr no longer has.
  */
 export interface LidarrRemovalResult {
     removed: boolean;
@@ -145,12 +145,9 @@ export interface LidarrRemovalResult {
     gone?: true;
 }
 
-/**
- * Delete a Discover album and its files. Anything that fails the identity check
- * is only unmonitored. Returns what happened, so a caller can keep the album where
- * Lidarr did not delete it; an album Lidarr no longer has is not removed, as its files
- * may still be on disk, and says so with `gone`.
- */
+// Delete a Discover album and its files. Anything that fails the identity check is only unmonitored. Returns what
+// happened, so a caller can keep the album where Lidarr did not delete it; an album Lidarr no longer has is not
+// removed, as its files may still be on disk, and says so with `gone`.
 export async function removeDiscoveryAlbum(
     lidarrAlbumId: number,
     rgMbid: string,
@@ -195,9 +192,8 @@ export async function removeDiscoveryAlbum(
 }
 
 /**
- * Whether a listener kept a suggestion of this Lidarr artist (LIKED or MOVED): by its MusicBrainz id, or by name only
- * when the suggestion's own artist id is missing or a `temp-` placeholder. A suggestion with a real id for another
- * artist is a namesake.
+ * Whether a listener kept a suggestion of this Lidarr artist (LIKED or MOVED): by MusicBrainz id, or by name only when
+ * the suggestion's artist id is missing or a `temp-` placeholder. A real id for another artist is a namesake.
  */
 async function keptSuggestion(mbid: string, artistName: string): Promise<boolean> {
     const kept = await prisma.discoveryAlbum.findMany({
@@ -208,9 +204,8 @@ async function keptSuggestion(mbid: string, artistName: string): Promise<boolean
 }
 
 /**
- * Whether another current suggestion still needs Discover's tag on this Lidarr artist: one with its MusicBrainz id, or,
- * when that suggestion's artist id is missing or a `temp-` placeholder, its name. `kept` is the suggestion a listener
- * is keeping, which does not count; `artist` is Lidarr's, when it could be read.
+ * Whether another current suggestion still needs Discover's tag on this Lidarr artist: by its MusicBrainz id, or, when
+ * its artist id is missing or a `temp-` placeholder, its name. `kept` is the suggestion being kept.
  */
 export async function otherSuggestionNeedsTag(
     kept: { id: string; artistMbid: string | null; artistName: string },
@@ -224,12 +219,10 @@ export async function otherSuggestionNeedsTag(
     return others.some((o) => sameArtist(o, identity));
 }
 
-/**
- * Whose a Lidarr artist is by Kima's records: "theirs" when a listener liked, holds or asked for any of its albums
- * (including a request still downloading, which has no files yet); "discover" when it has files and every album with
- * files is one Discover's records name; "unsure" otherwise, including when the artist has no files. `albums` is what
- * Lidarr listed, when it was read, each with its file count (`withFileCounts`).
- */
+// Whose a Lidarr artist is by Kima's records: "theirs" when a listener liked, holds or asked for any of its albums (a
+// request still downloading included); "discover" when it has files and every album with files is one Discover's
+// records name; "unsure" otherwise, including no files. `albums` is what Lidarr listed, when read, each with its file
+// count (`withFileCounts`).
 async function artistOwner(
     artist: LidarrArtist,
 ): Promise<{ owner: "theirs" | "discover" | "unsure"; albums: LidarrAlbum[] }> {
@@ -260,9 +253,8 @@ async function artistOwner(
 }
 
 /**
- * Lidarr's albums, each with a file count: Lidarr's album listing can leave the count out (an album it has not yet
- * refreshed), so Lidarr is asked once for the artist's files. Errors throw: an album whose files cannot be counted may
- * hold some, so nothing is decided on a guess.
+ * Lidarr's albums, each with a file count: its album listing can leave the count out, so Lidarr is asked once for the
+ * artist's files. Errors throw: an album whose files cannot be counted may hold some, so nothing is decided on a guess.
  */
 async function withFileCounts(artistId: number, albums: LidarrAlbum[]): Promise<LidarrAlbum[]> {
     if (albums.every((album) => typeof album.statistics?.trackFileCount === "number")) return albums;
@@ -274,12 +266,9 @@ async function withFileCounts(artistId: number, albums: LidarrAlbum[]): Promise<
     );
 }
 
-/**
- * Makes sure an artist carries Discover's tag, putting it back when an earlier cleanup took it off and Kima's records
- * show the artist is Discover's (`artistOwner`). Only Kima tags artists, so a missing tag on such an artist is Kima's
- * own mistake. The artist passed in is never changed; the outcome is the answer. "refused" when the artist is
- * Discover's but Lidarr would not take the tag.
- */
+// Makes sure an artist carries Discover's tag, putting it back when an earlier cleanup took it off and Kima's records
+// show the artist is Discover's (`artistOwner`); only Kima tags artists, so a missing tag there is Kima's own mistake.
+// The artist passed in is never changed; the outcome is the answer: "refused" when Lidarr would not take the tag.
 export async function ensureDiscoverTag(
     artist: LidarrArtist,
     tagId: number,
@@ -291,13 +280,10 @@ export async function ensureDiscoverTag(
     return "tagged";
 }
 
-/**
- * "delete" only for a Discover-tagged artist whose every album with files was fetched by Discover and claimed by no
- * listener, with nothing in the library and nothing liked; "forget" for one with no files at all, which Lidarr drops
- * without touching its folder. "theirs" when a listener has made it theirs, so the tag comes off; "unsure" when Kima
- * cannot tell, so the artist and its tag stay. "in use" while any listener's current week suggests one of its albums or
- * a Discover batch is still downloading one: the artist and its tag stay for a later clear to decide.
- */
+// "delete" only for a Discover-tagged artist whose every album with files was fetched by Discover and claimed by no
+// listener, with nothing in the library or liked; "forget" for one with no files (Lidarr drops it, folder untouched);
+// "theirs" when a listener has made it theirs (the tag comes off); "unsure" when Kima cannot tell (artist and tag
+// stay); "in use" while a current suggestion or Discover batch holds one of its albums (they stay for a later clear).
 export async function discoveryArtistVerdict(
     artist: LidarrArtist,
 ): Promise<"delete" | "forget" | "theirs" | "unsure" | "in use"> {
@@ -308,9 +294,9 @@ export async function discoveryArtistVerdict(
     const { owner, albums } = await artistOwner(artist);
     if (owner === "theirs") return "theirs";
     const withFiles = albums.filter((a) => (a.statistics?.trackFileCount ?? 0) > 0).map((a) => a.foreignAlbumId);
-    // By artist id, by album, or by name: an album still downloading has no files in Lidarr yet, and a suggestion's artist
-    // id can be missing or a `temp-` placeholder, the only case where its name stands in for it. A suggestion with a real
-    // artist id for another artist is a namesake and holds nothing.
+    // By artist id, by album, or by name: an album still downloading has no files in Lidarr yet, and a suggestion's
+    // artist id can be missing or a `temp-` placeholder, the only case where its name stands in for it. A suggestion
+    // with a real artist id for another artist is a namesake and holds nothing.
     const [current, running] = await Promise.all([
         prisma.discoveryAlbum.findMany({
             where: { status: "ACTIVE" },
@@ -338,13 +324,10 @@ export async function discoveryArtistVerdict(
     return "unsure";
 }
 
-/**
- * Forget Discover's finished downloads of an artist Lidarr just deleted, so no clear reports its albums again. Only
- * downloads Lidarr fetched (a recorded Lidarr album id) go, and not one whose album Kima scanned: that album's files
- * are still Kima's to clear, and its record is what shows it is Discover's. A failure here is logged, as the artist is
- * already gone. A record with the artist's MusicBrainz id is its; one with no real id is, when its artist name is the
- * artist's (sameArtist). "In use" left no running Discover download of it.
- */
+// Forget Discover's finished downloads of an artist Lidarr just deleted, so no clear reports its albums again. Only
+// downloads Lidarr fetched (a recorded Lidarr album id) go, and not one whose album Kima scanned: that album's files
+// are still Kima's to clear. A failure is logged, as the artist is already gone. A record with the artist's MusicBrainz
+// id is its; one with no real id is, when its artist name is the artist's (sameArtist).
 async function forgetArtistDownloads(artist: LidarrArtist): Promise<void> {
     try {
         const candidates = await prisma.downloadJob.findMany({
@@ -376,8 +359,7 @@ export type ArtistRemoval = { outcome: "removed" } | { outcome: "kept" } | { out
 
 /**
  * Delete a Discover artist with its files when the verdict allows, then Discover's finished download records of the
- * artist, so no clear reports its albums again. When a listener has made it theirs the Discover tag comes off, so the
- * artist stays in Lidarr as theirs; when Kima cannot tell, the artist and its tag stay as they are.
+ * artist. A listener's artist loses the tag and stays in Lidarr; when Kima cannot tell, artist and tag stay.
  */
 export async function removeDiscoveryArtist(artist: LidarrArtist): Promise<ArtistRemoval> {
     try {

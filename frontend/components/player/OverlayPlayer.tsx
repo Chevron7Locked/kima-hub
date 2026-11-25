@@ -21,6 +21,7 @@ import { formatTime, formatMediaDuration } from "@/lib/format";
 import { shuffleState } from "@/lib/shuffle";
 import { cn } from "@/lib/cn";
 import { PlayPauseButton } from "./PlayPauseButton";
+import { Button } from "@/components/ui/Button";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import { SeekSlider } from "./SeekSlider";
 import { SleepTimer } from "./SleepTimer";
@@ -72,6 +73,7 @@ export function OverlayPlayer() {
     const canSkip = playbackType === "track";
     // A podcast moves on to the show's next episode.
     const canNext = canSkip || playbackType === "podcast";
+    const repeatLabel = `repeat ${repeatMode}`;
     const shuffle = shuffleState(hasMedia, playbackType, activeOperation.type);
 
     // A sideways swipe on the artwork skips the track; the seek bar and other
@@ -125,19 +127,21 @@ export function OverlayPlayer() {
                 className="flex items-center justify-between px-4 py-3 flex-shrink-0"
                 style={{ paddingTop: "calc(12px + env(safe-area-inset-top))" }}
             >
-                <button
+                <Button
+                    variant="icon"
                     onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         closeOverlay();
                     }}
-                    className="text-[var(--text-secondary)] hover:text-white transition-colors p-2 -ml-2 rounded-full hover:bg-white/10"
+                    className="-ml-2"
+                    aria-label="close"
                     title="close"
                 >
                     <ChevronDown className="w-7 h-7" />
-                </button>
+                </Button>
                 <span className="text-xs text-[var(--text-muted)] font-medium">
-                    Now Playing
+                    now playing
                 </span>
                 <div className="w-11" aria-hidden="true" />
             </div>
@@ -169,7 +173,7 @@ export function OverlayPlayer() {
                         />
 
                         <div className={cn(
-                            "relative w-full h-full bg-gradient-to-br from-[#2a2a2a] to-[#1a1a1a] rounded-2xl overflow-hidden transition-transform duration-300",
+                            "art w-full h-full transition-transform duration-300",
                             isPlaying && "scale-[1.03]"
                         )}>
                         {coverUrl ? (
@@ -267,6 +271,7 @@ export function OverlayPlayer() {
                             <button
                                 onClick={() => skipBackward(30)}
                                 className="text-[var(--text-primary)] hover:text-white transition-all hover:scale-110 relative"
+                                aria-label="rewind 30 seconds"
                                 title="rewind 30 seconds"
                             >
                                 <RotateCcw className="w-7 h-7" />
@@ -284,6 +289,7 @@ export function OverlayPlayer() {
                                     "opacity-30 cursor-not-allowed hover:scale-100"
                             )}
                             disabled={!canSkip}
+                            aria-label="previous"
                             title={canSkip ? "previous" : "skip only for music"}
                         >
                             <SkipBack className="w-8 h-8" />
@@ -316,6 +322,7 @@ export function OverlayPlayer() {
                             <button
                                 onClick={() => skipForward(30)}
                                 className="text-[var(--text-primary)] hover:text-white transition-all hover:scale-110 relative"
+                                aria-label="forward 30 seconds"
                                 title="forward 30 seconds"
                             >
                                 <RotateCw className="w-7 h-7" />
@@ -340,6 +347,7 @@ export function OverlayPlayer() {
                                     ? "text-brand"
                                     : "text-[var(--text-muted)] hover:text-white"
                             )}
+                            aria-label="shuffle"
                             title={shuffle.title}
                         >
                             <Shuffle className="w-5 h-5" />
@@ -356,13 +364,8 @@ export function OverlayPlayer() {
                                     ? "text-brand"
                                     : "text-[var(--text-muted)] hover:text-white"
                             )}
-                            title={
-                                repeatMode === "one"
-                                    ? "repeat one"
-                                    : repeatMode === "all"
-                                    ? "repeat all"
-                                    : "repeat off"
-                            }
+                            aria-label={repeatLabel}
+                            title={repeatLabel}
                         >
                             {repeatMode === "one" ? (
                                 <Repeat1 className="w-5 h-5" />
@@ -391,7 +394,7 @@ export function OverlayPlayer() {
                                         : "text-[var(--text-muted)] hover:text-brand"
                                 )}
                                 disabled={!hasMedia}
-                                aria-label="Toggle lyrics"
+                                aria-label="toggle lyrics"
                                 title="show lyrics"
                             >
                                 <MicVocal className="w-5 h-5" />

@@ -114,7 +114,8 @@ describe("POST /playlists/:id/pending/:trackId/retry", () => {
 
     it("downloads the best match, completes the job with the file and asks for a scan", async () => {
         const pt = await pending("Sunflower");
-        // A job that reads completed has had its scan asked for: the scan goes first, so nothing sees one without the other.
+        // A job that reads completed has had its scan asked for: the scan goes first, so nothing sees one without the
+        // other.
         let statusWhenScanAsked = "";
         mockScan.mockImplementation(async () => {
             statusWhenScanAsked = (await prisma.downloadJob.findFirstOrThrow({ where: { userId: OWNER } })).status;

@@ -173,7 +173,8 @@ describe("GET /api/playback-state", () => {
         expect((await get()).body.trackId).toBe(`${P}ok2`);
     });
 
-    // Books and podcasts keep the music queue underneath: the queue is shown, the track they carry is not music playback.
+    // Books and podcasts keep the music queue underneath: the queue is shown, the track they carry is not music
+    // playback.
     it.each(["podcast", "audiobook"])("a %s state returns the track as stored, over a music queue it keeps underneath", async (playbackType) => {
         await prisma.playbackState.create({
             data: { userId: USER, playbackType, trackId: `${P}ok3`, queue: [entry(`${P}ok1`), entry(`${P}ok2`)], currentIndex: 1 },

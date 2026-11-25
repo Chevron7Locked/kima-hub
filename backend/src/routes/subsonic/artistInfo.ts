@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { normalizeArtistName } from "../../services/artistIdentity";
 import { prisma } from "../../utils/db";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { wrap, parseIntParam, coverArtId, artistPicture, artistPictureAddress } from "./mappers";
 import { one } from "../../utils/subsonicParams";
 
@@ -11,7 +11,7 @@ export const artistInfoRouter = Router();
 // decided by the route it is mounted on, not by the request's path text (a router matches any letter case).
 const artistInfoRoute = (infoKey: "artistInfo2" | "artistInfo") => wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (!id) return missingParam(req, res, "id");
 
     const count = Math.min(parseIntParam(one(req, "count"), 20), 50);
 

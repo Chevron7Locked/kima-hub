@@ -2,53 +2,48 @@
  * A download job's status, through ten moves: create, start, grab, hold, resume, complete, fail, cancel, retry, park.
  * No other code writes a job's status.
  *
- * Each move runs in one statement and only from a state it can leave, so a job two
- * paths reach is settled once and told once: start and complete leave pending or
- * processing, fail and cancel the same, retry leaves failed. Each
- * merges its metadata into what the row holds (a null value clears a field), so a
- * webhook that wrote in between keeps what it wrote. The moves that end a job tell
- * the user through the notification policy, and the Discover batch and the Spotify
- * import the job belongs to; retry tells nobody, because nothing has finished. Park keeps a job
- * running while Lidarr holds its download for a person, and tells the user once. A job's attempt
- * count is kept through a retry: start sets it to 1 only for a job that has none. Create opens a job
- * (pending, or processing for a download already under way), in the caller's transaction when it has
- * one. Grab gives the jobs waiting for an album the Lidarr download that took it, hold puts a job back
- * to pending while Lidarr is away, and resume claims a held job for its next start. Three writes leave the
- * status alone and still belong here, because they change what the job holds: `countFailedRelease` and
+ * Each move runs in one statement and only from a state it can leave, so a job two paths reach is settled once and told
+ * once: start and complete leave pending or processing, fail and cancel the same, retry leaves failed. Each merges its
+ * metadata into what the row holds (a null value clears a field), so a webhook that wrote in between keeps what it
+ * wrote. The moves that end a job tell the user through the notification policy, and the Discover batch and the Spotify
+ * import the job belongs to; retry tells nobody, because nothing has finished. Park keeps a job running while Lidarr
+ * holds its download for a person, and tells the user once. A job's attempt count is kept through a retry: start sets
+ * it to 1 only for a job that has none. Create opens a job (pending, or processing for a download already under way),
+ * in the caller's transaction when it has one. Grab gives the jobs waiting for an album the Lidarr download that took
+ * it, hold puts a job back to pending while Lidarr is away, and resume claims a held job for its next start. Three
+ * writes leave the status alone and still belong here, because they change what the job holds: `countFailedRelease` and
  * `releaseDownload` (a job's download and the releases it has used) and `noteArtist`.
  *
- * A move answers once the rows and the user's notice are written. The Discover batch's
- * and the import's completion checks run after it, detached (a batch check can wait
- * 60 s for Lidarr), one at a time per batch and per import, with a failure logged. This
- * module imports neither: each owner registers its check through `onOwnerSettled` at start (`owners.ts`).
- * `whenIdle` waits for them, and for any move that tells (park, complete, fail, cancel) still writing or
- * telling, for tests and shutdown. `withoutFailureMarks` is the metadata of a job with what a failure left
- * on it removed, for a retry or a re-queue.
+ * A move answers once the rows and the user's notice are written, and returns the jobs it settled with their metadata
+ * as it now is. The Discover batch's and the import's completion checks run after it, detached (a batch check can wait
+ * 60 s for Lidarr), one at a time per batch and per import, with a failure logged. This module imports neither: each
+ * owner registers its check through `onOwnerSettled` at start (`owners.ts`). `whenIdle` waits for them, and for any
+ * move that tells (park, complete, fail, cancel) still writing or telling, for tests and shutdown.
+ * `withoutFailureMarks` is the metadata of a job with what a failure left on it removed, for a retry or a re-queue.
  *
  * Around the moves: `findActive` is the one dedupe lookup, asking what the active-job unique indexes enforce (person,
  * kind, album or song id and Discover batch, a dismissed job included; albums and pending-song retries have one each);
- * `createOnce` opens a job unless that lookup finds one running; `retryOnce` clears a failed job and makes its replacement
- * in one transaction, or answers the job already running, or that another retry was here first; `dismiss` and `dismissAllSettled` take settled jobs off the
- * list and leave running ones; `remove` cancels running ones and deletes the rows once the checks that read them have.
+ * `createOnce` opens a job unless that lookup finds one running; `retryOnce` clears a failed job and makes its
+ * replacement in one transaction, or answers the job already running, or that another retry was here first; `dismiss`
+ * and `dismissAllSettled` take settled jobs off the list and leave running ones; `remove` cancels running ones and
+ * deletes the rows once the checks that read them have.
  *
- * Whether a job is tried again is answered here, apart from the replacement of a retried pending song, which the
- * retry route still makes through `retryOnce` because its pending-track rows live outside this module. A person's retry of a failed job: `findRetryable`
- * finds it, `planRetry` says what the retry is (or why it cannot be), and `retryAlbum` makes the replacement through
- * `retryOnce`. A release Lidarr gave up on: `countFailedRelease` uses one attempt, and says when the person's limit is
- * reached and the job must fail. A request to download an album that has just failed waits: `recentlyFailed`. The
- * status groups and their predicates (`isActive`, `isFailed`, `isSettled`, `isCompleted`) are the one way to ask of a
- * job's status; a group's `includes` is not.
+ * Whether a job is tried again is answered here, apart from the replacement of a retried pending song, which the retry
+ * route makes through `retryOnce` because its pending-track rows live outside this module. A person's retry of a failed
+ * job: `findRetryable` finds it, `planRetry` says what the retry is (or why it cannot be), and `retryAlbum` makes the
+ * replacement through `retryOnce`. A release Lidarr gave up on: `countFailedRelease` uses one attempt, and says when
+ * the person's limit is reached and the job must fail. A request to download an album that has just failed waits:
+ * `recentlyFailed`. The status groups and their predicates (`isActive`, `isFailed`, `isSettled`, `isCompleted`) are the
+ * one way to ask of a job's status; a group's `includes` is not.
  *
  * Lidarr and slskd are not talked to here: that stays with the download manager.
- * The move returns the jobs it settled, with the metadata as it now is, so a caller
- * can see which of its jobs it was that settled.
  */
 
 import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
-import { yieldToEventLoop } from "../../utils/async";
+import { whenDrained, yieldToEventLoop } from "../../utils/async";
 import { eventBus } from "../eventBus";
 import { notificationService } from "../notificationService";
 import { notificationPolicyService } from "../notificationPolicyService";
@@ -81,7 +76,6 @@ export {
     JOB_STATUSES, ACTIVE_STATUSES, FAILED_STATUSES, SETTLED_STATUSES,
     isActive, isFailed, isSettled, isCompleted, isJobStatus,
 } from "./jobStatuses";
-export type { JobStatus } from "./jobStatuses";
 
 /** Whether a settled job ended because the user stopped it, not because the download failed. */
 export function isCancelled(job: { metadata: Prisma.JsonValue }): boolean {
@@ -109,7 +103,10 @@ export function create(input: CreateInput, db: Pick<Prisma.TransactionClient, "d
     });
 }
 
-/** What the active-album index calls one album: the same person, kind of job, album and Discover batch (none for a library job). */
+/**
+ * What the active-album index calls one album: the same person, kind of job, album and Discover batch (none for a
+ * library job).
+ */
 export type ActiveKey = {
     userId: string;
     type: string;
@@ -119,11 +116,9 @@ export type ActiveKey = {
 
 type JobDb = Pick<Prisma.TransactionClient, "downloadJob">;
 
-/**
- * The pending or running job an active-job unique index (album or track) would collide with, or null. It asks the
- * index's own question: a dismissed job still counts (the index ignores `cleared`), and a library job, a Discover
- * batch's job and a track job of one album id are different jobs. Every dedupe before a create asks this.
- */
+// The pending or running job an active-job unique index (album or track) would collide with, or null. It asks the
+// index's own question: a dismissed job still counts (the index ignores `cleared`), and a library job, a Discover
+// batch's job and a track job of one album id are different jobs.
 export function findActive(key: ActiveKey, db: JobDb = prisma) {
     return db.downloadJob.findFirst({
         where: {
@@ -142,11 +137,9 @@ export type CreateOnceOutcome =
     | { created: Awaited<ReturnType<typeof create>> }
     | { running: NonNullable<Awaited<ReturnType<typeof findActive>>> };
 
-/**
- * Opens a job for an album or song unless one is already pending or running for it (the person, kind, id and Discover
- * batch `findActive` asks about), and answers that one instead. Two calls at once make one job: the loser's insert meets
- * the active-job unique index (albums and songs each have one) and it answers the winner. Needs a `targetMbid`.
- */
+// Opens a job for an album or song unless one is already pending or running for it (what `findActive` asks), and
+// answers that one instead. Two calls at once make one job: the loser's insert meets the active-job unique index and it
+// answers the winner. Needs a `targetMbid`.
 export async function createOnce(input: CreateInput & { targetMbid: string }): Promise<CreateOnceOutcome> {
     const key = { userId: input.userId, type: input.type, targetMbid: input.targetMbid, discoveryBatchId: input.discoveryBatchId };
     const running = await findActive(key);
@@ -166,9 +159,8 @@ export async function createOnce(input: CreateInput & { targetMbid: string }): P
 export type DismissResult = "dismissed" | "running" | "missing";
 
 /**
- * Takes a settled job (completed or failed) off the person's list. A job still pending or processing stays: it is
- * someone's download, and dismissing it would hide it while it works. Not a status move: `cleared` is only a
- * flag on the list.
+ * Takes a settled job (completed or failed) off the person's list. A job still pending or processing stays, so
+ * dismissing cannot hide a download while it works. Not a status move: `cleared` is only a list flag.
  */
 export async function dismiss(userId: string, id: string): Promise<DismissResult> {
     const settled = { where: { id, userId, status: { in: SETTLED_STATUSES } }, data: { cleared: true } };
@@ -192,25 +184,17 @@ export async function dismissAllSettled(userId: string): Promise<number> {
 
 /**
  * What a retry made: the job already downloading the album, `alreadyRetried` when another retry cleared the failed job
- * first and nothing is running now (the caller has nothing to start and nothing to report as started), or the replacement.
+ * first and nothing is running now (nothing to start or report), or the replacement.
  */
 export type RetryOutcome<T> =
     | { running: NonNullable<Awaited<ReturnType<typeof findActive>>> }
     | { alreadyRetried: true }
     | { replacement: T };
 
-/**
- * Retries a failed download once. In one transaction the failed job leaves the list (the first retry to clear it wins),
- * and then either the replacement is made or nothing is. `sameAlbum` names what the replacement would be (its kind of
- * job and album id), or null when it has no album id to collide on; the failed job's person and Discover batch complete
- * the key, so the lookup is the index's own. A failed job is cleared whenever a job for its album is running, so an answer
- * of "already running" leaves no stale entry behind. A retry that loses the claim and finds nothing running answers
- * `alreadyRetried`: the job was dismissed or already retried, and its replacement has ended. `createReplacement` makes the
- * replacement in the same transaction, and should copy the failed job's `discoveryBatchId`, so the user sees the failed
- * job or its replacement, never neither. When the insert meets the album's one active job (another retry, of another
- * failed job, committed first), the transaction rolls back whole, the running job is read again and answered, and nothing
- * is created a second time.
- */
+// Retries a failed download once: in one transaction the failed job leaves the list (the first to clear it wins),
+// then the replacement is made or nothing is. `sameAlbum`: its kind and album id (null: none). Losing the claim with
+// nothing running answers `alreadyRetried`; an insert meeting the album's one active job rolls back and answers it.
+// `createReplacement` should copy `discoveryBatchId`, so the user always sees the failed job or its replacement.
 export async function retryOnce<T>(
     failedJob: { id: string; userId: string; discoveryBatchId: string | null },
     sameAlbum: { type: string; targetMbid: string } | null,
@@ -219,7 +203,8 @@ export async function retryOnce<T>(
     const key = sameAlbum && { userId: failedJob.userId, discoveryBatchId: failedJob.discoveryBatchId, ...sameAlbum };
     try {
         return await prisma.$transaction(async (tx): Promise<RetryOutcome<T>> => {
-            // The claim comes before anything is created: a second retry waits here for the first to commit, then finds the job cleared.
+            // The claim comes before anything is created: a second retry waits here for the first to commit, then finds
+            // the job cleared.
             const claimed = await tx.downloadJob.updateMany({ where: { id: failedJob.id, cleared: false }, data: { cleared: true } });
             const running = key ? await findActive(key, tx) : null;
             if (running) return { running };
@@ -254,16 +239,16 @@ export function findRetryable(userId: string, id: string) {
 /** What trying a failed job again means, or why it cannot be tried. `refused` is the reason to give the person. */
 export type RetryPlan =
     | { kind: "pending-track"; playlistId: string; pendingTrackId: string }
-    /** A Spotify import album: Soulseek first, then Lidarr when `targetMbid` is a real album id (null when it has none). */
+    /**
+     * A Spotify import album: Soulseek first, then Lidarr when `targetMbid` is a real album id (null when it has none).
+     */
     | { kind: "import"; artistName: string; albumTitle: string; targetMbid: string | null }
     | { kind: "album"; targetMbid: string; artistName: string; albumTitle: string }
     | { refused: string };
 
-/**
- * Reads a failed job and says what a retry of it is. A retry of a playlist's pending song needs the song; a Spotify
- * import album needs its names; a library album needs its album id, and takes its artist and title from its own record,
- * or else from its "Artist - Album" subject, split at the first " - " (a job from before the record was kept).
- */
+// Reads a failed job and says what a retry of it is. A pending song needs the song; a Spotify import album needs its
+// names; a library album needs its album id, and takes its artist and title from its own record, else from its "Artist
+// - Album" subject split at the first " - " (a job from before the record was kept).
 export function planRetry(job: { subject: string; targetMbid: string | null; metadata: Prisma.JsonValue }): RetryPlan {
     const metadata = job.metadata && typeof job.metadata === "object" && !Array.isArray(job.metadata) ? job.metadata : {};
     const text = (key: string) => (typeof metadata[key] === "string" && metadata[key] ? (metadata[key] as string) : undefined);
@@ -294,11 +279,9 @@ export function planRetry(job: { subject: string; targetMbid: string | null; met
     };
 }
 
-/**
- * Retries a failed album job once (`retryOnce`), making its replacement from the plan. A library copy waits pending for
- * the download manager to start it. A Spotify import copy is already running, because the caller searches Soulseek for
- * it at once. Either copy keeps the failed job's metadata less the marks of its failure.
- */
+// Retries a failed album job once (`retryOnce`), making its replacement from the plan. A library copy waits pending for
+// the download manager to start it; a Spotify import copy is already running, because the caller searches Soulseek at
+// once. Either keeps the failed job's metadata less the marks of its failure.
 export function retryAlbum(
     failed: {
         id: string;
@@ -338,9 +321,8 @@ export function retryAlbum(
 const RECENT_FAILURE_MS = 30_000;
 
 /**
- * Whether the person's library job for this target failed in the last 30 seconds, so a request to download it
- * again waits. It locks the row it finds, skipping rows another transaction holds, so two requests at once agree. Pass
- * the transaction's client.
+ * Whether the person's library job for this target failed in the last 30 seconds, so a request to download it again
+ * waits. It locks the row it finds, skipping rows another transaction holds. Pass the transaction's client.
  */
 export async function recentlyFailed(key: ActiveKey, db: Pick<Prisma.TransactionClient, "$queryRaw">): Promise<boolean> {
     const found = await db.$queryRaw<{ id: string }[]>`
@@ -396,9 +378,8 @@ async function settle(
 }
 
 /**
- * The job starts: it was pending or already running, and now holds an album in
- * Lidarr. A job counts as a library download unless it already says otherwise.
- * Returns false when the job was not in a state to start.
+ * The job starts: it was pending or already running, and now holds an album in Lidarr. A job counts as a library
+ * download unless it already says otherwise. Returns false when the job was not in a state to start.
  */
 export async function start(id: string, started: StartInput):Promise<boolean> {
     const now = new Date();
@@ -421,11 +402,9 @@ export async function start(id: string, started: StartInput):Promise<boolean> {
     return count > 0;
 }
 
-/**
- * Lidarr parked the jobs' download for a person (tracks missing, or an import it only half did): the jobs stay
- * running and wait. A job parks once, however many paths reach it, and tells the user once, through the notification
- * policy, when it first waits. Returns the jobs it parked.
- */
+// Lidarr parked the jobs' download for a person (tracks missing, or an import it only half did): the jobs stay running
+// and wait. A job parks once however many paths reach it, and tells the user once, through the notification policy,
+// when it first waits. Returns the jobs it parked.
 export function park(jobs: JobRef[], reason: string): Promise<SettledJob[]> {
     return moving(async () => {
         const why = reason.trim() || "Lidarr is holding it";
@@ -468,11 +447,9 @@ export async function resume(jobs: JobRef[]): Promise<SettledJob[]> {
     );
 }
 
-/**
- * Lidarr grabbed a release: the jobs still waiting for its album take the download. A job that is settled, or that
- * already has a download, is left alone, so two grabs of one album do not both claim it. A job waiting for missing
- * tracks follows the new download instead (its park and status text go), and a bundle, once seen, stays on record.
- */
+// Lidarr grabbed a release: the jobs still waiting for its album take the download. A settled job, or one that already
+// has a download, is left alone, so two grabs of one album do not both claim it. A job waiting for missing tracks
+// follows the new download instead (its park and status text go), and a bundle, once seen, stays on record.
 export async function grab(
     jobs: JobRef[],
     grabbed: { downloadId: string; lidarrAlbumId: number; albumMbid: string; bundle: boolean }
@@ -501,16 +478,10 @@ export async function grab(
 /** What `countFailedRelease` found: the job as the row now has it, and whether this was the last release it may try. */
 export type ReleaseCount = { attempts: number; metadata: Prisma.JsonValue; exhausted: boolean; counted: boolean };
 
-/**
- * Counts a failed release against a running job: it lets go of the download (`downloadId`, which it keeps on record
- * among its previous ones), uses one of its attempts and says why in its status text. A job already at the person's
- * attempt limit (`attemptLimit`) keeps its count and its start time and answers `exhausted`: it has no release left
- * to try, and the caller fails it. The row is locked and judged in one statement, so two failed releases at once
- * cannot both take the last attempt. A report of a release the job already counted writes nothing and answers
- * `counted: false`, and the job goes on being tried; a job that is no longer running answers null. The fields merge
- * into the metadata as the row holds it, so a webhook that wrote in between keeps what it wrote. Pass the
- * transaction's client to count inside one.
- */
+// Counts a failed release against a running job: it lets go of the download (`downloadId`, kept in its history),
+// uses one attempt, says why in its status and keeps its start time. A job at the person's limit (`attemptLimit`)
+// keeps its count and answers `exhausted`. One locked statement judges it, so two failed releases cannot both take
+// the last attempt. A counted release writes nothing (`counted: false`); a stopped job answers null.
 export async function countFailedRelease(
     job: { id: string; userId: string },
     release: { downloadId: string; reason: string },
@@ -552,9 +523,8 @@ export async function countFailedRelease(
 }
 
 /**
- * Moves a running job off the download it holds (`downloadId`) onto `next` (none, when it is let go), recording the
- * download among its previous ones. Only while the job still holds it, so a job another path already moved is left
- * alone. Returns whether this call moved it.
+ * Moves a running job off the download it holds (`downloadId`) onto `next` (none, when let go), recording it among its
+ * previous ones. Only while the job still holds it. Returns whether this call moved it.
  */
 export async function releaseDownload(id: string, downloadId: string, next: string | null = null): Promise<boolean> {
     const released = await prisma.$executeRaw`
@@ -612,12 +582,9 @@ export function fail(jobs: JobRef[], error: string, patch: Record<string, unknow
     });
 }
 
-/**
- * The user (or a cleanup on their behalf) stops the jobs. They end as failed with
- * the reason, marked cancelled in their metadata. The user is not told: the
- * notification policy keeps quiet for a cancel, as it asked for it. The caller does
- * the Lidarr side (the download manager's cancelJobs).
- */
+// The user (or a cleanup on their behalf) stops the jobs. They end as failed with the reason, marked cancelled in their
+// metadata. The user is not told: the notification policy keeps quiet for a cancel. The caller does the Lidarr side
+// (the download manager's cancelJobs).
 export function cancel(jobs: JobRef[], reason = "Cancelled by user"): Promise<SettledJob[]> {
     return moving(async () => {
         const settled = await settle(
@@ -631,12 +598,10 @@ export function cancel(jobs: JobRef[], reason = "Cancelled by user"): Promise<Se
     });
 }
 
-/**
- * Removes jobs for good: running ones are cancelled first (`cancel`, which tells their batch or import), then the rows
- * go off the person's list at once and are deleted. A batch or import check reads its jobs when it starts, so a row
- * that belongs to one is deleted in that batch's or import's lane, after the checks already queued there have read
- * it; the caller does not wait for them. Returns how many rows it took off the list. The caller stops the Lidarr side first.
- */
+// Removes jobs for good: running ones are cancelled first (`cancel`, which tells their batch or import), then the rows
+// go off the person's list at once and are deleted. A batch or import check reads its jobs when it starts, so a row
+// that belongs to one is deleted in that lane after the checks already queued there have read it; the caller does not
+// wait. Returns how many rows it took off the list. The caller stops the Lidarr side first.
 export async function remove(jobs: JobRef[]): Promise<number> {
     const ids = jobs.map((job) => job.id);
     if (ids.length === 0) return 0;
@@ -678,9 +643,8 @@ export async function remove(jobs: JobRef[]): Promise<number> {
 }
 
 /**
- * A failed job goes back to pending to be run again. Its metadata stays, less the
- * marks of its failure, so its next outcome tells the user afresh. Starting it again
- * is the caller's: the download manager's startDownload, or a Soulseek search.
+ * A failed job goes back to pending to be run again. Its metadata stays, less the marks of its failure, so its next
+ * outcome tells the user afresh. Starting it again is the caller's (startDownload, or a Soulseek search).
  */
 export async function retry(jobs: JobRef[], patch: Record<string, unknown> = {}): Promise<SettledJob[]> {
     return settle(
@@ -734,11 +698,9 @@ async function tell(settled: SettledJob[], outcome: Outcome, error?: string): Pr
  */
 const inFlight = new Set<Promise<void>>();
 
-/**
- * Runs a move that ends or parks jobs and holds it in `inFlight` until it answers, so `whenIdle` also waits for a
- * move that has written its rows but not yet told anyone. The batch and import checks it starts join `inFlight`
- * before it answers, so the set is never empty between the move and its checks.
- */
+// Runs a move that ends or parks jobs and holds it in `inFlight` until it answers, so `whenIdle` also waits for a
+// move that has written its rows but not yet told anyone. The checks it starts join `inFlight` before it answers, so
+// the set is never empty between.
 async function moving<T>(move: () => Promise<T>): Promise<T> {
     const run = move();
     const held = run.then(() => undefined, () => undefined);
@@ -752,13 +714,7 @@ async function moving<T>(move: () => Promise<T>): Promise<T> {
  * given. For tests and for shutdown (before the database closes).
  */
 export async function whenIdle(timeoutMs?: number): Promise<void> {
-    const idle = (async () => {
-        while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
-    })();
-    if (timeoutMs === undefined) return idle;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([idle, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))]);
-    clearTimeout(timer);
+    await whenDrained(inFlight, timeoutMs);
 }
 
 /** What a job can belong to, and is told of when the job settles: a Discover batch, or a playlist import. */
@@ -780,15 +736,16 @@ export function onOwnerSettled(owner: JobOwner, check: (ownerId: string) => Prom
 
 const OWNER_NAMES: Record<JobOwner, string> = { discoverBatch: "batch", import: "import" };
 
-/** The lane an owner's checks run in; a delete of its jobs queues in the same lane, behind any check that reads them. */
+/**
+ * The lane an owner's checks run in; a delete of its jobs queues in the same lane, behind any check that reads them.
+ */
 function ownerLane(owner: JobOwner, ownerId: string): string {
     return `${OWNER_NAMES[owner]}:${ownerId}`;
 }
 
 /**
- * Runs the owner's check in its lane. A check that throws, or one never registered, is logged: the job has settled.
- * A sweep that finds an owner still waiting on jobs that have all settled calls it again, since a check that threw is
- * not retried here.
+ * Runs the owner's check in its lane. A check that throws, or one never registered, is logged: the job has settled. A
+ * sweep that finds an owner still waiting on settled jobs calls it again, since a check that threw is not retried here.
  */
 export function tellOwner(owner: JobOwner, ownerId: string): Promise<void> {
     const name = OWNER_NAMES[owner];
@@ -835,11 +792,9 @@ function inLane(key: string, task: () => Promise<void>): Promise<void> {
     return next;
 }
 
-/**
- * One tray row per album, when the notification policy says the user needs it. A complete or failed job claims
- * `notificationSent` first, in one conditional write, and tells only if it won, so two settlers that both passed the
- * policy tell once. A claim whose tray row could not be made is given back. A parked job's claim is its parking.
- */
+// One tray row per album, when the notification policy says the user needs it. A complete or failed job claims
+// `notificationSent` first, in one conditional write, and tells only if it won, so two settlers tell once. A claim
+// whose tray row could not be made is given back. A parked job's claim is its parking.
 async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Promise<void> {
     let claimed = false;
     try {

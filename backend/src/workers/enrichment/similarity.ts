@@ -1,9 +1,7 @@
-/**
- * The similarity step of the enrichment cycle, after the moods: feel for new sound vectors and the library's
+/** The similarity step of the enrichment cycle, after the moods: feel for new sound vectors and the library's
  * matching state when its inputs changed (services/matching/state.ts), then the vibe map, laid out or extended
  * with new tracks (services/matching/map.ts). The scheduler decides when the step runs; what it does once it
- * runs is here, and it is tried without the scheduler.
- */
+ * runs is here, and it is tried without the scheduler. */
 
 import { logger } from "../../utils/logger";
 import { featureDetection } from "../../services/featureDetection";
@@ -16,11 +14,9 @@ export interface SimilarityInputs extends SoundInputs {
     artists: { owed: number };
 }
 
-/**
- * Waits for the same settled analysis and sound vectors as the moods, then builds feel and the map. The map's
+/** Waits for the same settled analysis and sound vectors as the moods, then builds feel and the map. The map's
  * one-time layout also waits for the artist genres the formula reads. Returns how many tracks got feel or a
- * map position.
- */
+ * map position. */
 export async function runSimilarityStep(readProgress: () => Promise<SimilarityInputs>): Promise<number> {
     const features = await featureDetection.getFeatures();
     if (!features.vibeEmbeddings) {

@@ -5,7 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Trash2, RotateCcw } from "lucide-react";
 import { api } from "@/lib/api";
 import { GradientSpinner } from "../ui/GradientSpinner";
-import { cn } from "@/lib/cn";
 import { useDownloadHistory, type DownloadHistoryItem } from "@/hooks/useNotifications";
 import { DownloadRow, RowAction } from "./DownloadRow";
 import { usePublicConfig } from "@/hooks/useQueries";
@@ -100,7 +99,7 @@ export function HistoryTab() {
                                                 onClick={() => handleRetry(item.id)}
                                                 disabled={retrying.has(item.id)}
                                             >
-                                                <RotateCcw className={cn("size-4", retrying.has(item.id) && "animate-spin")} />
+                                                {retrying.has(item.id) ? <GradientSpinner size="sm" /> : <RotateCcw className="size-4" />}
                                             </RowAction>
                                         )}
                                         <RowAction label={`remove ${item.subject} from history`} onClick={() => handleClear(item.id)} danger>

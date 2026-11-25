@@ -13,16 +13,17 @@ const ALBUM_IMAGES_DIR = "albums";
 /** The largest picture stored: a download or a local file over it is skipped, so one cannot fill memory or disk. */
 export const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
 
-/**
- * What a stored cover is served with. An address that carries a version (`native:albums/<id>.jpg?v=<version>`) names one
- * picture for good, because a changed cover is stored under a new version, so clients keep it for a year. An address with
- * none (stored before versions) can still change under it, so clients ask again each time (answered 304 while unchanged).
- */
+// What a stored cover is served with. An address with a version (`native:albums/<id>.jpg?v=<version>`) names one
+// picture for good (a changed cover is stored under a new version), so clients keep it for a year. An address with none
+// (stored before versions) can still change, so clients ask again each time (304 while unchanged).
 export function coverCacheControl(version: string | null): string {
     return version ? "public, max-age=31536000, immutable" : "public, no-cache";
 }
 
-/** A short digest of a stored cover's bytes: it changes when the picture does, and not when the same picture is stored again. */
+/**
+ * A short digest of a stored cover's bytes: it changes when the picture does, and not when the same picture is stored
+ * again.
+ */
 function coverVersion(bytes: Buffer): string {
     return createHash("sha1").update(bytes).digest("hex").slice(0, 10);
 }
@@ -70,11 +71,9 @@ export function coverAddressWhere<C extends string>(
     };
 }
 
-/**
- * The address clients load an audiobook's cover from, or null when the book has none. Its version is the digest of the
- * picture, taken when the sync stores the cover, so the address changes when the picture does and not when the book is
- * synced again. A book with no stored version yet (its cover is only at Audiobookshelf) has an address without one.
- */
+// The address clients load an audiobook's cover from, or null when the book has none. Its version is the digest of the
+// picture, taken when the sync stores the cover, so the address changes when the picture does, not on each sync. A book
+// with no stored version yet (its cover is only at Audiobookshelf) has an address without one.
 export function audiobookCoverAddress(book: { id: string; localCoverPath: string | null; coverUrl: string | null; coverVersion: string | null }): string | null {
     if (!book.localCoverPath && !book.coverUrl) return null;
     return book.coverVersion ? `/audiobooks/${book.id}/cover/${book.coverVersion}` : `/audiobooks/${book.id}/cover`;
@@ -113,11 +112,9 @@ export function resolveInCoversDir(relativePath: string): string | null {
     return fullPath;
 }
 
-/**
- * The picture as JPEG bytes: a JPEG that needs no turning as it came, anything else converted (turned upright by its
- * orientation tag, any transparency laid on white), null when the bytes are no picture. Every stored image is a `.jpg`
- * (readers look the file up by that name), so the bytes must be a JPEG, whatever the server's content type claimed.
- */
+// The picture as JPEG bytes: a JPEG that needs no turning as it came, anything else converted (turned upright by its
+// orientation tag, transparency laid on white), null when the bytes are no picture. Every stored image is a `.jpg`
+// (readers look the file up by that name), so the bytes must be a JPEG whatever the server's content type claimed.
 async function asJpeg(bytes: Buffer): Promise<Buffer | null> {
     try {
         const sharp = (await import("sharp")).default;
@@ -134,13 +131,18 @@ async function asJpeg(bytes: Buffer): Promise<Buffer | null> {
 /** A write that crashed leaves its temporary file; one this old cannot belong to a write still going. */
 const ORPHAN_PART_AGE_MS = 10 * 60 * 1000;
 
-/** Each folder is swept once per start, the first time it is written to; the promise is what a second write waits on. */
+/**
+ * Each folder is swept once per start, the first time it is written to; the promise is what a second write waits on.
+ */
 const sweptFolders = new Map<string, Promise<void>>();
 
 /** A smaller copy's name, `<cover name>_w<width>.jpg`: the cover's own name is the first group. */
 const RESIZED_COPY_NAME = /^(.+)_w\d+\.jpg$/;
 
-/** A cover is stored as `.jpg`; an old artist picture may still be `.png` or `.webp`, and its smaller copy is named after it. */
+/**
+ * A cover is stored as `.jpg`; an old artist picture may still be `.png` or `.webp`, and its smaller copy is named
+ * after it.
+ */
 const COVER_EXTENSIONS = ["jpg", "png", "webp"];
 
 /**
@@ -184,12 +186,10 @@ export interface FileVersion {
     size: number;
 }
 
-/**
- * Written under a temporary name and renamed into place, so a crash or a failed write never leaves half a file under
- * the final name, and a reader never finds one. The folder's orphan temporary files are swept before its first write.
- * With `readAs`, the file is replaced only if it still looks as it did then, else nothing changes and the answer
- * is false: a pass holding old bytes must not overwrite a newer write.
- */
+// Written under a temporary name and renamed into place, so a crash or failed write never leaves half a file under the
+// final name. The folder's orphan temporary files are swept before its first write. With `readAs`, the file is replaced
+// only if it still looks as it did then, else nothing changes and the answer is false: a pass holding old bytes must
+// not overwrite a newer write.
 async function writeAtomically(filePath: string, bytes: Buffer, readAs?: FileVersion): Promise<boolean> {
     const staged = await stageFile(filePath, bytes);
     try {
@@ -209,13 +209,18 @@ async function writeAtomically(filePath: string, bytes: Buffer, readAs?: FileVer
     }
 }
 
-/** A file written under a temporary name beside its final one: `publish` renames it into place, `discard` removes it. */
+/**
+ * A file written under a temporary name beside its final one: `publish` renames it into place, `discard` removes it.
+ */
 interface StagedFile {
     publish(): Promise<void>;
     discard(): Promise<void>;
 }
 
-/** Writes `bytes` under a temporary name beside `filePath`, sweeping the folder's orphans first. Throws, leaving nothing, when the write fails. */
+/**
+ * Writes `bytes` under a temporary name beside `filePath`, sweeping the folder's orphans first. Throws, leaving
+ * nothing, when the write fails.
+ */
 async function stageFile(filePath: string, bytes: Buffer): Promise<StagedFile> {
     await sweepOrphanParts(path.dirname(filePath));
     const partial = `${filePath}.${process.pid}.${randomUUID()}.part`;
@@ -240,8 +245,7 @@ async function stageFile(filePath: string, bytes: Buffer): Promise<StagedFile> {
 
 /**
  * A stored picture written under a temporary name, not yet in place: the file under the final name is untouched until
- * `publish`, so a caller can first check that nothing changed meanwhile, and `discard` when it did. `version` is what
- * the stored picture's version will be.
+ * `publish`, so a caller can first check that nothing changed, and `discard` when it did. `version` is its version.
  */
 export interface StagedPicture {
     version: string;
@@ -249,7 +253,10 @@ export interface StagedPicture {
     discard(): Promise<void>;
 }
 
-/** `bytes` as a JPEG (converted unless already one) staged for `filePath`. Null (writing nothing) when the bytes are no picture; throws when the write fails. */
+/**
+ * `bytes` as a JPEG (converted unless already one) staged for `filePath`. Null (writing nothing) when the bytes are no
+ * picture; throws when the write fails.
+ */
 export async function stageAsJpeg(filePath: string, bytes: Buffer): Promise<StagedPicture | null> {
     const picture = await asJpeg(bytes);
     if (!picture) return null;
@@ -266,8 +273,7 @@ export async function stageAsJpeg(filePath: string, bytes: Buffer): Promise<Stag
 
 /**
  * The one way a stored picture is written in place: `bytes` as a JPEG (converted unless already one), atomically.
- * Answers the stored picture's version, and null (writing nothing) when the bytes are no picture; throws when the write
- * fails, leaving no partial file.
+ * Answers the picture's version, or null (writing nothing) when the bytes are no picture; throws when the write fails.
  */
 export async function storeAsJpeg(filePath: string, bytes: Buffer): Promise<string | null> {
     const staged = await stageAsJpeg(filePath, bytes);
@@ -277,9 +283,8 @@ export async function storeAsJpeg(filePath: string, bytes: Buffer): Promise<stri
 }
 
 /**
- * Removes the smaller copies (`<name>_w<width>.jpg`) of the cover stored at `filePath`, and no other file: they were
- * made from the cover's earlier bytes. A failure only leaves them, and `coverFileForWidth` makes a new copy whenever the
- * one on disk is older than its cover.
+ * Removes the smaller copies (`<name>_w<width>.jpg`) of the cover stored at `filePath`, and no other file. A failure
+ * only leaves them: `coverFileForWidth` remakes a copy whenever the one on disk is older than its cover.
  */
 export async function dropResizedCopies(filePath: string): Promise<void> {
     const { dir, name } = path.parse(filePath);
@@ -340,12 +345,10 @@ function pictureTypeOf(response: Response): string | null {
     return type && PROXIED_PICTURE_TYPES.has(type) ? type : null;
 }
 
-/**
- * A picture a route proxies from another host: its bytes (read through `readCapped`) and its type, without parameters.
- * Null when it is over the cap or the host named no picture type, so the route answers not found rather than send a
- * stranger's page or an unbounded body to a browser under Kima's address. Only the types a browser draws as a plain
- * image are read: an SVG is a document that can carry script, and would run under Kima's address.
- */
+// A picture a route proxies from another host: its bytes (read through `readCapped`) and its type, without parameters.
+// Null when over the cap or the host named no picture type, so the route answers not found rather than send a
+// stranger's page or an unbounded body under Kima's address. Only the types a browser draws as a plain image are read:
+// an SVG can carry script, which would run under Kima's address.
 export async function readPicture(response: Response): Promise<{ bytes: Buffer; contentType: string } | null> {
     const contentType = pictureTypeOf(response);
     if (!contentType) {
@@ -356,11 +359,9 @@ export async function readPicture(response: Response): Promise<{ bytes: Buffer; 
     return bytes ? { bytes, contentType } : null;
 }
 
-/**
- * A picture at an outside address, for a route that serves it as its own: fetched through the address guard with a time
- * limit and read as `readPicture` does. Null (with a warning) when the host cannot be reached or refuses, answers with
- * an error, is over the size cap or names no image type.
- */
+// A picture at an outside address, for a route that serves it as its own: fetched through the address guard with a time
+// limit and read as `readPicture` does. Null (with a warning) when the host cannot be reached or refuses, answers with
+// an error, is over the size cap or names no image type.
 export async function fetchPicture(url: string, timeoutMs = 15_000): Promise<{ bytes: Buffer; contentType: string } | null> {
     try {
         const response = await fetchChecked(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
@@ -391,7 +392,10 @@ export async function replaceWithJpeg(
     return (await writeAtomically(filePath, picture, readAs)) ? "replaced" : "changed";
 }
 
-/** A downloaded picture staged for its stored name: `address` is what the row will hold once `publish` has put it in place. */
+/**
+ * A downloaded picture staged for its stored name: `address` is what the row will hold once `publish` has put it in
+ * place.
+ */
 export interface StagedImage {
     address: string;
     publish(): Promise<void>;
@@ -432,7 +436,8 @@ export async function stageDownloadedImage(
             return null;
         }
 
-        // The types a route may proxy and no more: sharp decodes SVG, TIFF and ICO too, and a stored copy is no reason to widen what it reads.
+        // The types a route may proxy and no more: sharp decodes SVG, TIFF and ICO too, and a stored copy is no reason
+        // to widen what it reads.
         const contentType = response.headers.get("content-type") ?? "";
         if (!pictureTypeOf(response)) {
             logger.debug(`[ImageStorage] Not a picture type taken: ${contentType}`);
@@ -623,7 +628,10 @@ export function getResizedImagePath(nativePath: string, width: number): string |
     return resolveInCoversDir(path.join(parsed.dir, `${parsed.name}_w${width}.jpg`));
 }
 
-/** The width a client's `size` (the raw query value) asks for: a whole number from 16 to 2048, else null (the whole picture). */
+/**
+ * The width a client's `size` (the raw query value) asks for: a whole number from 16 to 2048, else null (the whole
+ * picture).
+ */
 export function coverWidthOf(size: string | undefined): number | null {
     const width = size ? parseInt(size, 10) : 0;
     return width >= 16 && width <= 2048 ? width : null;
@@ -631,8 +639,7 @@ export function coverWidthOf(size: string | undefined): number | null {
 
 /**
  * The file to serve for a stored cover when a client sends `size` (the raw query value): the cover itself unless `size`
- * is a whole width from 16 to 2048, else `coverFileForWidth`. The one place those limits live for every route that serves
- * a stored cover. A copy that cannot be made leaves the cover itself, with a warning.
+ * is a whole width from 16 to 2048, else `coverFileForWidth`. The one place those limits live.
  */
 export async function coverFileForSize(coverPath: string, relativePath: string, size: string | undefined): Promise<string> {
     const width = coverWidthOf(size);
@@ -646,9 +653,8 @@ export async function coverFileForSize(coverPath: string, relativePath: string, 
 }
 
 /**
- * The file to serve for a stored cover at a width: a smaller copy, written beside it once, when the cover is wider;
- * the cover itself when it is no wider (a copy would only duplicate it) or a copy's path would leave the covers folder.
- * A copy older than its cover was made from earlier bytes and is made again.
+ * The file to serve for a stored cover at a width: a smaller copy, made once beside it, when the cover is wider; else
+ * the cover itself, also when a copy's path would leave the covers folder. A copy older than its cover is remade.
  */
 export async function coverFileForWidth(coverPath: string, relativePath: string, width: number): Promise<string> {
     const resizedPath = getResizedImagePath(`native:${relativePath}`, width);

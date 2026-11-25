@@ -9,7 +9,7 @@
 import { test, expect, Browser, Page, BrowserContext, APIRequestContext, request } from "@playwright/test";
 import { DogfoodSession, navigateByClick, openAlbumById } from "./session";
 import { LibraryPicker } from "../fixtures/picker";
-import { readPlayer, settle } from "../fixtures/shared";
+import { pagePlay, readPlayer, settle } from "../fixtures/shared";
 import { dismissWhatsNew, getAuthToken, loginAsTestUser } from "../fixtures/test-helpers";
 import { destructiveVerdict, ownedPlaylistNames, requireBaseUrl } from "../fixtures/target";
 
@@ -25,10 +25,10 @@ const GPU_INSTALL_MS = 25 * 60_000;
  * word for word, so this block is updated with each release; the older releases stay, since the changelog keeps them.
  */
 const NEWEST = {
-    version: "1.13.0",
+    version: "1.13.1",
     heading: "Kima 1.13",
-    items: ["ios.app", "upgrade.13", "plays.kept", "playlists.unavailable", "stats.library", "twofactor.recovery", "subsonic.13", "fixes.13"],
-    changelogText: /two-factor recovery/i,
+    items: ["hotfix.1131", "ios.app", "upgrade.13", "plays.kept", "playlists.unavailable", "stats.library", "twofactor.recovery", "subsonic.13", "fixes.13"],
+    changelogText: /token login/i,
 };
 
 /** GET /api<path> as the holder of `token`, expecting 200, and parse the body. */
@@ -178,7 +178,8 @@ test.describe("Dogfood: tray, scrobbling, public feed, GPU, release window", () 
             const tab = panel.getByRole("tab", { name: /^alerts/ });
             await tab.click();
             await expect(tab).toHaveAttribute("aria-selected", "true");
-            // A row reads "new: Library scan finished" to a screen reader until it is read, so match the row, not its text.
+            // A row reads "new: Library scan finished" to a screen reader until it is read, so match the row, not its
+            // text.
             const rows = panel.getByRole("listitem").filter({ hasText: /library scan finished/i });
             await expect(rows.first()).toBeVisible({ timeout: 10_000 });
             expect(await rows.count()).toBe(1);
@@ -204,7 +205,7 @@ test.describe("Dogfood: tray, scrobbling, public feed, GPU, release window", () 
             await navigateByClick(page, "/settings");
             await settle(page, 1500);
             await page.locator("#lb-token").scrollIntoViewIfNeeded();
-            await expect(page.locator("#lb-token")).toHaveAttribute("placeholder", "Paste your LB user token");
+            await expect(page.locator("#lb-token")).toHaveAttribute("placeholder", "paste your lb user token");
         });
 
         await session.step("save a token", async () => {
@@ -212,7 +213,7 @@ test.describe("Dogfood: tray, scrobbling, public feed, GPU, release window", () 
             await page.getByRole("button", { name: "Save token" }).click();
             await expect(page.getByText("Scrobbling on")).toBeVisible({ timeout: 10_000 });
             await expect.poll(hasToken).toBe(true);
-            await expect(page.locator("#lb-token")).toHaveAttribute("placeholder", "Token saved — type to replace");
+            await expect(page.locator("#lb-token")).toHaveAttribute("placeholder", "token saved — type to replace");
             const body = JSON.stringify(await getJson("/settings"));
             expect(body, "the token must never come back from the server").not.toContain("dogfood-");
         });
@@ -286,7 +287,7 @@ test.describe("Dogfood: tray, scrobbling, public feed, GPU, release window", () 
             const album = await new LibraryPicker(page.request, token).albumWithTracks(1);
             expect(album, "no library album has a playable song, so nothing can play on the feed").toBeTruthy();
             await openAlbumById(page, album!.id);
-            await page.getByLabel("Play all").click();
+            await pagePlay(page).click();
             await page.getByTitle("pause", { exact: true }).first().waitFor({ timeout: 15_000 });
             trackId = await playingTrackId();
             expect(trackId, "the player has no track source").toBeTruthy();

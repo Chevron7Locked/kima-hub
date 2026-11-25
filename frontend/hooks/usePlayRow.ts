@@ -2,17 +2,13 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { useAudioPlayback, useAudioControls } from "@/lib/audio-context";
 
 /**
- * What pressing play on a song row does. On the row that is current it pauses what is sounding, or resumes what was
- * paused from the same point; on any other row `start` runs, which starts the list from there. Rows of a memoised
- * list may hold an older copy of the callback, so whether audio is sounding is read from a ref, never from the render
- * the callback came from.
- *
- * A double click or double tap is "play this one": on the current row it resumes a paused song and leaves a sounding
- * one alone (it never pauses, which a click, a click and a double click in a row would otherwise do).
+ * What pressing play on a song row does: on the current row it pauses or resumes; on any other row `start` runs. A
+ * double click or tap resumes a paused current row and never pauses, as click, click, double click would.
  */
 export function usePlayRow() {
     const { isPlaying } = useAudioPlayback();
     const { pause, resumeWithGesture } = useAudioControls();
+    // A ref, not the render: rows of a memoised list may hold a stale copy of the callback.
     const playingRef = useRef(isPlaying);
     useLayoutEffect(() => {
         playingRef.current = isPlaying;
@@ -31,5 +27,16 @@ export function usePlayRow() {
         [pause, resumeWithGesture],
     );
 
-    return { isPlaying, playRow };
+    // Named by what `playRow` does when pressed; `name` names what pauses or resumes. A queue restored after a reload
+    // counts as current, so it says resume.
+    const playLabel = useCallback(
+        (isCurrent: boolean, startLabel: string, name?: string) => {
+            if (!isCurrent) return startLabel;
+            const verb = isPlaying ? "pause" : "resume";
+            return name ? `${verb} ${name}` : verb;
+        },
+        [isPlaying],
+    );
+
+    return { isPlaying, playRow, playLabel };
 }

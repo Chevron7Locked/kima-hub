@@ -76,7 +76,7 @@ export function ScrobblingSection({
                     type="password"
                     value={token}
                     onChange={setToken}
-                    placeholder={configured ? "Token saved — type to replace" : "Paste your LB user token"}
+                    placeholder={configured ? "token saved — type to replace" : "paste your lb user token"}
                     className="w-64"
                 />
             </SettingsRow>

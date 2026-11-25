@@ -201,9 +201,8 @@ describe("scan with a vanished file", () => {
 });
 
 /**
- * A missing file takes its open questions with it, and a returned file takes
- * them back, so no consumer of the progress count has to remember an exception
- * for records that stay `pending`.
+ * A missing file takes its open questions with it, and a returned file takes them back, so no consumer of the progress
+ * count has to remember an exception for records that stay `pending`.
  */
 describe("stage records follow the file", () => {
     async function putStage(

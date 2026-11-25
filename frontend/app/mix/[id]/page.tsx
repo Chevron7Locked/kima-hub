@@ -3,6 +3,7 @@
 import { pathFor } from "@/lib/paths";
 import { useState, useMemo } from "react";
 import { TrackRow } from "@/components/ui/TrackRow";
+import { Button } from "@/components/ui/Button";
 import { MediaActionButton, PlayDisc } from "@/components/ui/MediaActionBar";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
@@ -18,6 +19,8 @@ import { useDoubleTapList } from "@/hooks/useDoubleTap";
 import { usePlayRow } from "@/hooks/usePlayRow";
 import { CoverArt } from "@/components/cards/MediaCard";
 import { PageMessage } from "@/components/ui/PageMessage";
+import { heroTitle, MetaLine } from "@/components/ui/MediaHero";
+import { cn } from "@/lib/cn";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { shownTitle } from "@/lib/track-title";
 import { queueSource, useQueueFrom } from "@/lib/queue-source";
@@ -46,7 +49,7 @@ export default function MixPage() {
     const { currentTrack } = useCurrentMedia();
     const { isPlaying } = useAudioPlayback();
     const { playTracks, addToQueue } = useAudioControls();
-    const { playRow } = usePlayRow();
+    const { playRow, playLabel } = usePlayRow();
 
     const { data: mix, isLoading, error, refetch } = useMixQuery(mixId);
     const [isSaving, setIsSaving] = useState(false);
@@ -127,7 +130,7 @@ export default function MixPage() {
             console.error("Failed to save mix as playlist:", error);
             const err = error as { status?: number; data?: { playlistId?: string } };
             if (err?.status === 409) {
-                notify.info("You've already saved this mix as a playlist.");
+                notify.info("you've already saved this mix as a playlist.");
                 const existingId = err?.data?.playlistId;
                 if (existingId) {
                     setTimeout(() => {
@@ -135,7 +138,7 @@ export default function MixPage() {
                     }, 1000);
                 }
             } else {
-                notify.error("Failed to save mix as playlist", {
+                notify.error("failed to save mix as playlist", {
                     message: error instanceof Error ? error.message : undefined,
                 });
             }
@@ -172,15 +175,12 @@ export default function MixPage() {
     return (
         <div className="min-h-screen">
             <div
-                className="relative pt-16 pb-10 page-shell"
-                style={{
-                    background: mix.color
-                        ? `${mix.color}, linear-gradient(to bottom, transparent, #1a1a1a)`
-                        : 'linear-gradient(to bottom, rgba(88, 28, 135, 0.4), #1a1a1a, transparent)'
-                }}
+                className="relative pt-16 pb-4 page-shell"
+                // A mix with no colour of its own sits on the page's plain sheet.
+                style={mix.color ? { background: `${mix.color}, linear-gradient(to bottom, transparent, #1a1a1a)` } : undefined}
             >
                 <div className="flex items-end gap-6">
-                        <div className="relative flex items-center justify-center w-[140px] h-[140px] md:w-[192px] md:h-[192px] bg-[#282828] rounded shrink-0 overflow-hidden">
+                        <div className="art flex items-center justify-center w-[140px] h-[140px] md:w-[192px] md:h-[192px] shrink-0">
                             <CoverArt
                                 key={mix.id}
                                 imageUrl={(mix.coverUrls ?? []).map((url: string) => api.getCoverArtUrl(url, 300))}
@@ -191,8 +191,7 @@ export default function MixPage() {
                         </div>
 
                         <div className="flex-1 min-w-0 pb-1">
-                            <p className="text-xs font-medium text-[var(--text-primary)] mb-1">Mix</p>
-                            <h1 className="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2">
+                            <h1 className={cn(heroTitle, "mb-2")}>
                                 {mix.name}
                             </h1>
                             {mix.description && (
@@ -200,24 +199,22 @@ export default function MixPage() {
                                     {mix.description}
                                 </p>
                             )}
-                            <div className="flex items-center gap-1 text-sm text-[var(--text-secondary)]">
-                                <span>{plural(mix.trackCount || mix.tracks?.length || 0, "song")}</span>
-                                {totalDuration > 0 && (
-                                    <span>, {formatTotalDuration(totalDuration)}</span>
-                                )}
+                            <div className="flex flex-wrap items-center gap-1 text-sm tabular-nums text-[var(--text-secondary)]">
+                                <MetaLine
+                                    items={[
+                                        <span key="songs">{plural(mix.trackCount || mix.tracks?.length || 0, "song")}</span>,
+                                        totalDuration > 0 && <span>{formatTotalDuration(totalDuration)}</span>,
+                                    ]}
+                                />
                             </div>
                     </div>
                 </div>
-            </div>
-
-            <div className="bg-gradient-to-b from-[#1a1a1a]/60 to-transparent page-shell py-4">
-                <div className="flex items-center gap-4">
+                <div className="mt-6 flex flex-wrap items-center gap-3">
                     {mix.tracks && mix.tracks.length > 0 && (
                         <PlayDisc
                             showPause={isThisMixCurrent && isPlaying}
                             onClick={handlePlayMix}
-                            shape="circle"
-                            label={isThisMixCurrent && isPlaying ? `pause ${mix.name}` : `play ${mix.name}`}
+                            label={playLabel(isThisMixCurrent, `play ${mix.name}`, mix.name)}
                         />
                     )}
 
@@ -226,20 +223,21 @@ export default function MixPage() {
                             icon={<Shuffle className="w-5 h-5" />}
                             label={`shuffle play ${mix.name}`}
                             onClick={handleShuffle}
-                            shape="circle"
                         />
                     )}
 
-                    <button
+                    <Button
+                        variant="secondary"
+                        size="sm"
                         onClick={handleSaveAsPlaylist}
                         disabled={isSaving}
-                        className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium bg-white/5 hover:bg-white/10 text-[var(--text-primary)] hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        aria-label={isSaving ? "saving as a playlist" : "save as playlist"}
                     >
                         <Save className="w-4 h-4" />
                         <span className="hidden sm:inline">
-                            {isSaving ? "Saving..." : "Save as Playlist"}
+                            {isSaving ? "saving" : "save as playlist"}
                         </span>
-                    </button>
+                    </Button>
                 </div>
             </div>
 
@@ -280,7 +278,7 @@ export default function MixPage() {
                                                     e.stopPropagation();
                                                     handleAddToQueue(track);
                                                 }}
-                                                aria-label={`Add ${shownTitle(track)} to queue`}
+                                                aria-label={`add ${shownTitle(track)} to queue`}
                                             >
                                                 <ListPlus className="w-4 h-4" />
                                             </button>

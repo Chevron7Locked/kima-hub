@@ -82,7 +82,7 @@ class TestMusicOnnxParity(unittest.TestCase):
 
         cls.torch = torch
         model = laion_clap.CLAP_Module(enable_fusion=False, amodel='HTSAT-base', device='cpu')
-        model.load_ckpt(CKPT, verbose=False)  # as v1.10.0 analyzer.py:111-115
+        model.load_ckpt(CKPT, verbose=False)  # loaded as the analyzer loads it
         cls.ref = model.eval()
         cls.audio = MusicClapAudio(os.path.join(ONNX_DIR, 'music_audio.onnx'))
         cls.text = MusicClapText(os.path.join(ONNX_DIR, 'music_text.onnx'))
@@ -104,7 +104,7 @@ class TestMusicOnnxParity(unittest.TestCase):
         self.assertGreaterEqual(c, PARITY_MIN, f'{what}: cosine {c:.6f}')
 
     def test_v110_recipe(self):
-        """One random 10 s of the middle 60 s (v1.10.0 analyzer.py:151-188, 223-229)."""
+        """One random 10 s of the middle 60 s (the single-clip recipe)."""
         for n, path in enumerate(_clips()):
             duration = self.librosa.get_duration(path=path)
             if duration > mp.V110_SECONDS:

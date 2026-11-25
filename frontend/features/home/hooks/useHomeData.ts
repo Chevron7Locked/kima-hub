@@ -77,7 +77,7 @@ export function useHomeData(): UseHomeDataReturn {
         try {
             await refreshMixes();
         } catch {
-            notify.error("Failed to refresh mixes");
+            notify.error("failed to refresh mixes");
         }
     };
 

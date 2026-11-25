@@ -1,8 +1,8 @@
 /**
  * Every Subsonic list that names a cover gives it as the id getCoverArt takes: the entity's id, with the stored cover's
  * version after an underscore (`<id>_<version>`) when it has one, so a changed cover is a new id. An album shows its
- * own cover when the person set one, else the one Kima found; a cover stored before versions existed keeps the plain id.
- * Real database, real routers; only Subsonic auth is injected, as the parent router would.
+ * own cover when the person set one, else the one Kima found; a cover stored before versions existed keeps the plain
+ * id. Real database, real routers; only Subsonic auth is injected, as the parent router would.
  */
 
 import express from "express";

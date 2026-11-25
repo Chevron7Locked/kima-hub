@@ -24,7 +24,9 @@ export interface RSSEpisode {
     audioUrl: string;
     duration: number; // seconds
     publishedAt: Date;
-    /** Whether the feed gave a readable date; when not, publishedAt is the time of reading and is not the feed's word. */
+    /**
+     * Whether the feed gave a readable date; when not, publishedAt is the time of reading and is not the feed's word.
+     */
     publishedGiven?: boolean;
     episodeNumber?: number;
     season?: number;

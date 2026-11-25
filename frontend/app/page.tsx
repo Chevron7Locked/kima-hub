@@ -2,10 +2,10 @@
 
 import React, { useState, lazy, Suspense } from "react";
 import { RefreshCw, AudioWaveform } from "lucide-react";
-import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useHomeData } from "@/features/home/hooks/useHomeData";
 import { HomeHero } from "@/features/home/components/HomeHero";
-import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SectionHeader, SectionHeaderAction } from "@/components/ui/SectionHeader";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { ContinueListening } from "@/features/home/components/ContinueListening";
 import { ArtistsGrid, PopularArtistsGrid } from "@/features/home/components/ArtistsGrid";
 import { MixesGrid } from "@/features/home/components/MixesGrid";
@@ -13,7 +13,6 @@ import { PodcastShelf, PodcastShelfPlaceholder } from "@/features/podcast/compon
 import { AudiobooksGrid } from "@/features/home/components/AudiobooksGrid";
 import { FeaturedPlaylistsGrid, FeaturedPlaylistsSkeleton } from "@/features/home/components/FeaturedPlaylistsGrid";
 import { LibraryRadioStations } from "@/features/home/components/LibraryRadioStations";
-import { Button } from "@/components/ui/Button";
 
 const MoodMixer = lazy(() => import("@/components/MoodMixer").then(mod => ({ default: mod.MoodMixer })));
 
@@ -72,32 +71,19 @@ export default function HomePage() {
                                     title="Made For You"
                                     type="track"
                                     action={
-                                        <div className="flex items-center gap-2">
-                                            <Button
-                                                variant="primary"
-                                                size="sm"
+                                        <>
+                                            <SectionHeaderAction
+                                                icon={<AudioWaveform className="size-[18px]" />}
+                                                label="mood mixer"
                                                 onClick={() => setShowMoodMixer(true)}
-                                            >
-                                                <AudioWaveform className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">Mood Mixer</span>
-                                            </Button>
-                                            <Button
-                                                variant="secondary"
-                                                size="sm"
+                                            />
+                                            <SectionHeaderAction
+                                                icon={isRefreshingMixes ? <GradientSpinner size="sm" className="size-[18px]" /> : <RefreshCw className="size-[18px]" />}
+                                                label={isRefreshingMixes ? "refreshing mixes" : "refresh mixes"}
                                                 onClick={handleRefreshMixes}
                                                 disabled={isRefreshingMixes}
-                                                aria-label="Refresh mixes"
-                                            >
-                                                {isRefreshingMixes ? (
-                                                    <GradientSpinner size="sm" />
-                                                ) : (
-                                                    <RefreshCw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-150" />
-                                                )}
-                                                <span className="hidden sm:inline">
-                                                    {isRefreshingMixes ? "Refreshing..." : "Refresh"}
-                                                </span>
-                                            </Button>
-                                        </div>
+                                            />
+                                        </>
                                     }
                                 />
                                 {body(sectionLoading.mixes, mixes.length, <MixesGrid mixes={mixes} />)}

@@ -24,9 +24,8 @@ class WikidataService {
     }
 
     /**
-     * Rate-limited Wikidata/Wikipedia GET. Routes every request through the
-     * global rate limiter (service key "wikidata") instead of calling the
-     * axios instance directly.
+     * Rate-limited Wikidata/Wikipedia GET: every request goes through the global rate limiter (service key "wikidata"),
+     * not the axios instance directly.
      */
     private wikidataGet(
         url: string,
@@ -39,9 +38,8 @@ class WikidataService {
     }
 
     /**
-     * The artist's Wikipedia summary and Wikidata image, `{}` when Wikidata has
-     * no entry or the entry has neither; null when a source failed to answer, so
-     * the caller keeps what it has and asks again later. Only answers are cached.
+     * The artist's Wikipedia summary and Wikidata image, `{}` when Wikidata has no entry or the entry has neither; null
+     * when a source failed to answer, so the caller keeps what it has and asks again later. Only answers are cached.
      */
     async getArtistInfo(
         artistName: string,

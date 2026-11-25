@@ -2,7 +2,8 @@
 # Builds the split images (backend/Dockerfile, frontend/Dockerfile) and starts them the way
 # docker-compose.yml does, against a throwaway Postgres and Redis. Fails when either image does
 # not come up, when the backend entrypoint logs an error, failure or skipped step before the
-# server starts, or when the frontend cannot reach the backend's /api/health.
+# server starts, when the frontend cannot reach the backend's /api/health, or when a database from before
+# migrations were tracked does not end with the same schema as a fresh one.
 #
 # Usage: scripts/split-image-check.sh
 #   BACKEND_IMAGE / FRONTEND_IMAGE: use these already-built images instead of building.
@@ -18,12 +19,15 @@ BUILT=""
 cleanup() {
   docker rm -f "$ID-pg" "$ID-redis" "$ID-backend" "$ID-frontend" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
+  rm -f "/tmp/$ID-legacy.log" "/tmp/$ID-fresh.sql" "/tmp/$ID-legacy.sql"
   if [ -n "$BUILT" ] && [ "${KEEP_IMAGES:-0}" != "1" ]; then
     # shellcheck disable=SC2086
     docker rmi $BUILT >/dev/null 2>&1 || true
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() {
   echo "[split-image-check] FAIL: $1"
@@ -49,12 +53,12 @@ if [ -z "${FRONTEND_IMAGE:-}" ]; then
 fi
 
 docker pull -q pgvector/pgvector:0.8.6-pg16 >/dev/null
-docker pull -q redis:7-alpine >/dev/null
+docker pull -q redis:8.0-alpine >/dev/null
 docker network create "$NET" >/dev/null
 docker run -d --name "$ID-pg" --network "$NET" \
   -e POSTGRES_USER=kima -e POSTGRES_PASSWORD=kima -e POSTGRES_DB=kima \
   pgvector/pgvector:0.8.6-pg16 >/dev/null
-docker run -d --name "$ID-redis" --network "$NET" redis:7-alpine >/dev/null
+docker run -d --name "$ID-redis" --network "$NET" redis:8.0-alpine >/dev/null
 
 i=0
 until docker exec "$ID-pg" pg_isready -U kima >/dev/null 2>&1; do
@@ -97,4 +101,26 @@ STATUS=$(docker exec "$ID-frontend" node -e \
   "fetch('http://localhost:3030/api/health').then(r=>console.log(r.status)).catch(e=>console.log('fetch failed: '+e.message))")
 [ "$STATUS" = "200" ] || fail "frontend /api/health through the backend answered $STATUS"
 
-echo "[split-image-check] OK: both split images start, the backend entrypoint is clean, and the frontend reaches the backend"
+# A database from before migrations were tracked: the init schema with no history. Its migration must end with
+# the same schema the fresh database above has, so no later migration is skipped.
+docker exec "$ID-pg" createdb -U kima legacy
+docker exec -i "$ID-pg" psql -q -U kima -d legacy -v ON_ERROR_STOP=1 \
+  < backend/prisma/migrations/20251130000000_init/migration.sql >/dev/null || fail "could not load the init schema"
+docker run --rm --network "$NET" --entrypoint sh \
+  -e DATABASE_URL="postgresql://kima:kima@$ID-pg:5432/legacy" \
+  "$BACKEND_IMAGE" ./migrate-safe.sh > "/tmp/$ID-legacy.log" 2>&1 \
+  || fail "migrating a database without history failed: $(tail -20 "/tmp/$ID-legacy.log")"
+grep -q "P3005" "/tmp/$ID-legacy.log" || fail "migrate-safe.sh did not take its no-history path"
+# pg_dump's \restrict lines carry a random key per dump.
+schema() {
+  docker exec "$ID-pg" pg_dump -U kima -d "$1" --schema-only --no-owner --exclude-table=_prisma_migrations \
+    | sed '/^\\\(un\)\{0,1\}restrict /d'
+}
+schema kima > "/tmp/$ID-fresh.sql"; schema legacy > "/tmp/$ID-legacy.sql"
+grep -q 'CREATE TABLE public."Track"' "/tmp/$ID-fresh.sql" || fail "could not dump the fresh schema"
+SCHEMA_DIFF=$(diff "/tmp/$ID-fresh.sql" "/tmp/$ID-legacy.sql" || true)
+[ -z "$SCHEMA_DIFF" ] || fail "a database without history ends with a different schema than a fresh one:
+$(printf '%s\n' "$SCHEMA_DIFF" | head -30)"
+
+echo "[split-image-check] OK: both split images start, the backend entrypoint is clean, the frontend reaches the" \
+  "backend, and a database without history migrates to the fresh schema"

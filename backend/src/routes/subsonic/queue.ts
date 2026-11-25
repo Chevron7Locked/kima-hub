@@ -18,8 +18,8 @@ function mapQueueEntry(item: QueueEntry) {
         "@_album": item.album?.title || undefined,
         "@_artistId": item.artist?.id || undefined,
         "@_artist": item.artist?.name || undefined,
-        // The album's id, versioned by the stored cover the queue item carries; a stored value that is no cover (the web
-        // player keeps an address of its own for some) leaves the plain id.
+        // The album's id, versioned by the stored cover the queue item carries; a stored value that is no cover (the
+        // web player keeps an address of its own for some) leaves the plain id.
         "@_coverArt": item.album?.id ? coverArtId(item.album.id, item.album.coverArt) : undefined,
         "@_duration": item.duration || 0,
     };
@@ -36,50 +36,40 @@ function wholeNumber(raw: string): number | null {
     return /^\d+$/.test(raw) ? Math.min(Number(raw), Number.MAX_SAFE_INTEGER) : null;
 }
 
-/** The position in the current song: 0 when none is sent (or it is blank), null when one is sent that is no whole number of 0 or more. */
+/**
+ * The position in the current song: 0 when none is sent (or it is blank), null when one is sent that is no whole number
+ * of 0 or more.
+ */
 function positionOf(raw: string | undefined): number | null {
     return raw === undefined || raw === "" ? 0 : wholeNumber(raw);
 }
 
-queueRouter.all("/getPlayQueue.view", wrap(async (req, res) => {
-    const userId = req.user!.id;
-    const state = await prisma.playbackState.findUnique({ where: { userId } });
-
+/** The person's saved queue as a reply body: `current` is added by the caller, the rest is shared. */
+async function savedQueue(req: Request) {
+    const state = await prisma.playbackState.findUnique({ where: { userId: req.user!.id } });
     const { queue, currentIndex, position } = await playableQueue(state);
-    const currentId = queue[currentIndex]?.id;
-
     const entry = queue.map(mapQueueEntry);
-
-    return subsonicOk(req, res, {
-        playQueue: {
-            "@_current": currentId,
+    return {
+        currentId: queue[currentIndex]?.id,
+        currentIndex,
+        body: {
             "@_position": position,
             "@_username": req.user!.username,
             "@_changed": state?.updatedAt?.toISOString() || new Date().toISOString(),
             "@_changedBy": state?.changedBy || "Kima",
             ...(entry.length > 0 ? { entry } : {}),
         },
-    });
+    };
+}
+
+queueRouter.all("/getPlayQueue.view", wrap(async (req, res) => {
+    const { currentId, body } = await savedQueue(req);
+    return subsonicOk(req, res, { playQueue: { "@_current": currentId, ...body } });
 }));
 
 queueRouter.all("/getPlayQueueByIndex.view", wrap(async (req, res) => {
-    const userId = req.user!.id;
-    const state = await prisma.playbackState.findUnique({ where: { userId } });
-
-    const { queue, currentIndex, position } = await playableQueue(state);
-
-    const entry = queue.map(mapQueueEntry);
-
-    return subsonicOk(req, res, {
-        playQueueByIndex: {
-            "@_currentIndex": currentIndex,
-            "@_position": position,
-            "@_username": req.user!.username,
-            "@_changed": state?.updatedAt?.toISOString() || new Date().toISOString(),
-            "@_changedBy": state?.changedBy || "Kima",
-            ...(entry.length > 0 ? { entry } : {}),
-        },
-    });
+    const { currentIndex, body } = await savedQueue(req);
+    return subsonicOk(req, res, { playQueueByIndex: { "@_currentIndex": currentIndex, ...body } });
 }));
 
 queueRouter.all("/savePlayQueue.view", wrap(async (req, res) => {

@@ -25,7 +25,10 @@ export interface ListeningStats {
     distinctAlbums: number;
     firstPlay: string | null;
     lastPlay: string | null;
-    /** Where the plays came from: Kima's own player or a Subsonic client. Plays of Discover songs are not counted anywhere here. */
+    /**
+     * Where the plays came from: Kima's own player or a Subsonic client. Plays of Discover songs are not counted
+     * anywhere here.
+     */
     bySource: Record<string, number>;
     /** [weekday 0=Sunday][hour 0-23] -> play count, in the user's own timezone. */
     clock: number[][];
@@ -125,7 +128,8 @@ export async function listeningStats(
                    count(*)::int          AS n
             FROM p GROUP BY 1 ORDER BY 1`),
 
-            // An artist a kept play names that no longer exists has no row to join: it counts under its stored name, with no id.
+            // An artist a kept play names that no longer exists has no row to join: it counts under its stored name,
+            // with no id.
             db.$queryRaw<Array<{ id: string | null; name: string; n: number; est: number }>>(Prisma.sql`${fold}
             SELECT ar.id AS id, coalesce(ar."displayName", ar.name, p.kept_artist) AS name,
                    count(*)::int AS n,
@@ -179,7 +183,10 @@ export async function listeningStats(
     };
 }
 
-/** Listens of one track, folded like the stats page's but wherever the song lives: the player bar counts what was heard of the song playing, and the Discover page plays through it too. */
+/**
+ * Listens of one track, folded like the stats page's but wherever the song lives: the player bar counts what was heard
+ * of the song playing, and the Discover page plays through it too.
+ */
 export async function trackListenCount(userId: string, trackId: string): Promise<number> {
     const rows = await prisma.$queryRaw<Array<{ n: number }>>(Prisma.sql`
         ${listenRows(userId, { trackId })}

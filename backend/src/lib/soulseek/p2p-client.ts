@@ -27,10 +27,13 @@ import { toPeerMessage } from './messages/to/peer'
 import { SlskPeer } from './peer'
 import { SlskServer } from './server'
 
+type ConnectToPeerRequest = Extract<FromServerMessage, { kind: 'connectToPeer' }>
+
 const DEFAULT_LOGIN_TIMEOUT = 10 * 1000
 const DEFAULT_SEARCH_TIMEOUT = 10 * 1000
 const DEFAULT_GET_PEER_ADDRESS_TIMEOUT = 10 * 1000
 const DEFAULT_GET_PEER_BY_USERNAME_TIMEOUT = 10 * 1000
+const DEFAULT_CONNECT_TO_PEER_TIMEOUT = 10 * 1000
 
 export type SlskClientEvents = {
   'server-error': (error: Error) => void
@@ -54,6 +57,10 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
   downloads: Download[]
 
   private listenPort: number
+  // Peers the server asked us to connect to, not yet connected: not held, and a second ask is ignored.
+  private connectingPeers = new Map<string, SlskPeer>()
+  // The lookup in progress for each username, shared by every caller.
+  private lookups = new Map<string, Promise<SlskPeer>>()
   private readonly DOWNLOAD_TTL = 5 * 60 * 1000 // 5 minutes
   private downloadCleanupInterval: NodeJS.Timeout | null = null
 
@@ -81,25 +88,9 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       const handler = async () => {
         switch (msg.kind) {
           case 'peerInit': {
-            const existingPeer = this.peers.get(msg.username)
-            if (existingPeer) {
-              socket.destroy()
-              return
-            }
-
             // Reuse the inbound socket -- the peer already connected to us,
             // no need to open a new outbound connection
-            const peer = new SlskPeer(socket, msg.username)
-
-            peer.once('close', () => {
-              peer.destroy()
-              this.peers.delete(msg.username)
-            })
-
-            peer.on('message', (msg) => this.peerMessages.emit('message', msg, peer))
-            peer.on('error', (error) => this.emit('peer-error', error, peer))
-
-            this.peers.set(msg.username, peer)
+            this.adoptPeer(new SlskPeer(socket, msg.username))
 
             break
           }
@@ -116,6 +107,39 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     this.downloadCleanupInterval = setInterval(() => {
       this.cleanupStuckDownloads()
     }, 60000)
+  }
+
+  // Holds a peer under its username and forwards its messages and errors. When it closes it is
+  // destroyed and, if it is still the one held, dropped, so a later connection from the same user
+  // is accepted. A peer whose socket is already closed, or whose user already has a live peer held,
+  // is destroyed and not held.
+  private adoptPeer(peer: SlskPeer): boolean {
+    const held = this.liveHeldPeer(peer.username)
+    if (peer.conn.destroyed || (held && held !== peer)) {
+      // A socket error that was already on its way must not go unhandled.
+      peer.on('error', () => undefined)
+      peer.destroy()
+      return false
+    }
+    peer.once('close', () => {
+      peer.destroy()
+      if (this.peers.get(peer.username) === peer) this.peers.delete(peer.username)
+    })
+    peer.on('message', (msg) => this.peerMessages.emit('message', msg, peer))
+    peer.on('error', (error) => this.emit('peer-error', error, peer))
+
+    this.peers.set(peer.username, peer)
+    return true
+  }
+
+  // The live peer held for a username. A held peer whose socket is destroyed is dropped.
+  private liveHeldPeer(username: string): SlskPeer | undefined {
+    const held = this.peers.get(username)
+    if (held?.conn.destroyed) {
+      this.peers.delete(username)
+      return undefined
+    }
+    return held
   }
 
   private wireServerHandlers() {
@@ -139,89 +163,14 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
           }
           case 'connectToPeer': {
             switch (msg.type) {
-              case ConnectionType.PeerToPeer: {
-                const existingPeer = this.peers.get(msg.username)
-                if (existingPeer) {
-                  return
-                }
-
-                const peer = new SlskPeer(
-                  {
-                    host: msg.host,
-                    port: msg.port,
-                  },
-                  msg.username
-                )
-
-                peer.once('connect', () => {
-                  peer.send('pierceFirewall', { token: msg.token })
-                })
-
-                peer.once('error', () => {
-                  this.server.send('cantConnectToPeer', {
-                    token: msg.token,
-                    username: msg.username,
-                  })
-                })
-
-                peer.once('close', () => {
-                  peer.destroy()
-                  this.peers.delete(msg.username)
-                })
-
-                peer.on('message', (msg) => this.peerMessages.emit('message', msg, peer))
-                peer.on('error', (error) => this.emit('peer-error', error, peer))
-
-                this.peers.set(msg.username, peer)
-
+              case ConnectionType.PeerToPeer:
+                this.connectPeerToPeer(msg)
                 break
-              }
-              case ConnectionType.FileTransfer: {
-                const conn = net.createConnection({
-                  host: msg.host,
-                  port: msg.port,
-                })
-
-                this.fileTransferConnections.push(conn)
-
-                const reader = new FileTransferReader({
-                  findDownload: (token) => {
-                    const found = findAwaitingDownload(this.downloads, msg.username, token)
-                    if (!found) {
-                      logger.error(`[Soulseek] No download found for ${JSON.stringify(msg)}`)
-                    }
-                    return found
-                  },
-                  reply: (data) => conn.write(data),
-                  end: () => conn.end(),
-                  settle: (done) => {
-                    this.downloads = this.downloads.filter((d) => d !== done)
-                  },
-                  pause: () => conn.pause(),
-                  resume: () => conn.resume(),
-                })
-
-                conn.on('error', (error) => {
-                  reader.fail(error)
-                })
-                conn.on('close', () => {
-                  reader.close()
-                  this.fileTransferConnections = this.fileTransferConnections.filter(
-                    (c) => c !== conn
-                  )
-                })
-
-                conn.once('connect', () => {
-                  conn.write(toPeerMessage.pierceFirewall({ token: msg.token }).getBuffer())
-                })
-
-                conn.on('data', (data) => reader.push(data))
-
+              case ConnectionType.FileTransfer:
+                this.connectFileTransfer(msg)
                 break
-              }
-              case ConnectionType.Distributed: {
+              case ConnectionType.Distributed:
                 break
-              }
             }
           }
         }
@@ -233,6 +182,107 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
         this.emit('client-error', error)
       }
     })
+  }
+
+  // Tells the server we could not reach the peer that asked us to connect.
+  private tellCantConnect(msg: ConnectToPeerRequest) {
+    this.server.send('cantConnectToPeer', {
+      token: msg.token,
+      username: msg.username,
+    })
+  }
+
+  private connectPeerToPeer(msg: ConnectToPeerRequest) {
+    if (this.liveHeldPeer(msg.username) || this.connectingPeers.has(msg.username)) {
+      return
+    }
+
+    const peer = new SlskPeer({ host: msg.host, port: msg.port }, msg.username)
+    this.connectingPeers.set(msg.username, peer)
+
+    const stopConnecting = () => {
+      clearTimeout(connectTimeout)
+      peer.off('error', onConnectFailed)
+      peer.off('close', onClosedEarly)
+      if (this.connectingPeers.get(msg.username) === peer) {
+        this.connectingPeers.delete(msg.username)
+      }
+    }
+
+    const giveUp = () => {
+      stopConnecting()
+      // A socket error that arrives after the peer is given up on is ignored.
+      peer.on('error', () => undefined)
+      peer.destroy()
+      // Only a failed connect tells the server we cannot reach the peer.
+      this.tellCantConnect(msg)
+    }
+
+    const onConnectFailed = (error: Error) => {
+      giveUp()
+      this.emit('peer-error', error, peer)
+    }
+    const onClosedEarly = giveUp
+    const connectTimeout = setTimeout(giveUp, DEFAULT_CONNECT_TO_PEER_TIMEOUT)
+
+    peer.on('error', onConnectFailed)
+    peer.once('close', onClosedEarly)
+
+    // The peer is held only once it has connected.
+    peer.once('connect', () => {
+      stopConnecting()
+      if (!this.adoptPeer(peer)) return
+      peer.send('pierceFirewall', { token: msg.token })
+    })
+  }
+
+  private connectFileTransfer(msg: ConnectToPeerRequest) {
+    const conn = net.createConnection({ host: msg.host, port: msg.port })
+
+    this.fileTransferConnections.push(conn)
+
+    const reader = new FileTransferReader({
+      findDownload: (token) => {
+        const found = findAwaitingDownload(this.downloads, msg.username, token)
+        if (!found) {
+          logger.error(`[Soulseek] No download found for ${JSON.stringify(msg)}`)
+        }
+        return found
+      },
+      reply: (data) => conn.write(data),
+      end: () => conn.end(),
+      settle: (done) => {
+        this.downloads = this.downloads.filter((d) => d !== done)
+      },
+      pause: () => conn.pause(),
+      resume: () => conn.resume(),
+    })
+
+    // A connection that fails before it connects tells the server once; one that connected never does.
+    let connected = false
+    let told = false
+    const cannotReach = () => {
+      if (connected || told) return
+      told = true
+      this.tellCantConnect(msg)
+    }
+
+    conn.on('error', (error) => {
+      cannotReach()
+      reader.fail(error)
+    })
+    conn.on('close', () => {
+      cannotReach()
+      reader.close()
+      this.fileTransferConnections = this.fileTransferConnections.filter((c) => c !== conn)
+    })
+
+    conn.once('connect', () => {
+      connected = true
+      conn.write(toPeerMessage.pierceFirewall({ token: msg.token }).getBuffer())
+    })
+
+    conn.on('data', (data) => reader.push(data))
   }
 
   private wirePeerMessageHandlers() {
@@ -449,11 +499,9 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     return download
   }
 
-  /**
-   * Remove a specific download from the tracked downloads array.
+  /** Remove a specific download from the tracked downloads array.
    * Called by the service layer on timeout/error so that cleanupStuckDownloads()
-   * does not redundantly find and re-log the same orphaned entry.
-   */
+   * does not redundantly find and re-log the same orphaned entry. */
   removeDownload(download: Download): void {
     this.downloads = this.downloads.filter((d) => d !== download)
   }
@@ -489,12 +537,24 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     }
   }
 
+  // One connection attempt per user at a time: callers arriving meanwhile share its result.
   async getPeerByUsername(username: string, timeout = DEFAULT_GET_PEER_BY_USERNAME_TIMEOUT) {
-    const existingPeer = this.peers.get(username)
+    const existingPeer = this.liveHeldPeer(username)
     if (existingPeer) {
       return existingPeer
     }
 
+    const pending = this.lookups.get(username)
+    if (pending) return pending
+
+    const lookup = this.connectToUser(username, timeout).finally(() => {
+      this.lookups.delete(username)
+    })
+    this.lookups.set(username, lookup)
+    return lookup
+  }
+
+  private async connectToUser(username: string, timeout: number) {
     const token = getRandomToken()
 
     const getByConnectToPeer = async () => {
@@ -527,13 +587,15 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       // Reuse the inbound socket
       const peer = new SlskPeer(socket, username)
 
+      // Errors before the peer is held are expected; the race decides what happens to it.
+      peer.on('error', () => undefined)
       peer.once('close', () => peer.destroy())
 
       return peer
     }
 
     const getByPeerInit = async () => {
-      const peerAddress = await this.getPeerAddress(username)
+      const peerAddress = await this.getPeerAddress(username, timeout)
 
       const peer = new SlskPeer(
         {
@@ -543,6 +605,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
         username
       )
 
+      peer.on('error', () => undefined)
       peer.once('close', () => peer.destroy())
 
       await new Promise<void>((resolve, reject) => {
@@ -553,11 +616,13 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
 
         peer.once('error', (error) => {
           clearTimeout(connectTimeout)
+          peer.destroy()
           reject(error)
         })
         peer.once('connect', () => {
           clearTimeout(connectTimeout)
           if (this.username === undefined) {
+            peer.destroy()
             reject(new Error('You are not logged in'))
             return
           }
@@ -599,11 +664,12 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     void cleanupLoser(peerA)
     void cleanupLoser(peerB)
 
-    peer.once('close', () => this.peers.delete(username))
-    peer.on('message', (msg) => this.peerMessages.emit('message', msg, peer))
-    peer.on('error', (error) => this.emit('peer-error', error, peer))
-
-    this.peers.set(username, peer)
+    if (!this.adoptPeer(peer)) {
+      // Another connection to this user was held first, and is the one to use.
+      const held = this.liveHeldPeer(username)
+      if (held) return held
+      throw new Error(`Could not connect to ${username}`)
+    }
 
     return peer
   }
@@ -619,6 +685,10 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       peer.destroy()
     }
     this.peers.clear()
+    for (const peer of this.connectingPeers.values()) {
+      peer.destroy()
+    }
+    this.connectingPeers.clear()
     for (const fileTransferConnection of this.fileTransferConnections) {
       fileTransferConnection.destroy()
     }

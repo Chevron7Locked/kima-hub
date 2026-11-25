@@ -1,8 +1,8 @@
 /**
- * The one-time sort of albums the scanner filed by guesswork, on the real test database: a Discover download whose files
- * spell the title with a straight apostrophe was filed as the listener's library album. Only a Discover download job
- * says an album is Discover's (a suggestion alone says nothing), and Lidarr's tag is no evidence, so the sort must never
- * ask Lidarr.
+ * The one-time sort of albums the scanner filed by guesswork, on the real test database: a Discover download whose
+ * files spell the title with a straight apostrophe was filed as the listener's library album. Only a Discover download
+ * job says an album is Discover's (a suggestion alone says nothing), and Lidarr's tag is no evidence, so the sort must
+ * never ask Lidarr.
  */
 import { prisma } from "../../utils/db";
 import { invalidateSystemSettingsCache, onSystemSettingsChange } from "../../utils/systemSettings";
@@ -306,8 +306,9 @@ describe("the sort itself", () => {
     it("marks itself done through the settings save once its albums are filed, so whoever reads the marker is told", async () => {
         await albums({ gwam: discoverDownload });
         await discoverRecord("gwam", discoverDownload);
-        // The save does not wait for a listener, so the sort can return before this one has read the album: its answer is
-        // what the test waits for. A listener's failure is only logged, so a failed read rejects here and fails the test.
+        // The save does not wait for a listener, so the sort can return before this one has read the album: its answer
+        // is what the test waits for. A listener's failure is only logged, so a failed read rejects here and fails the
+        // test.
         let answer!: (where: string) => void;
         let fail!: (error: unknown) => void;
         const sawAlbumAt = new Promise<string>((resolve, reject) => ((answer = resolve), (fail = reject)));

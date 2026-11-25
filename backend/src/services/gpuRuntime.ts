@@ -8,11 +8,10 @@ import { featureDetection } from "./featureDetection";
 
 export { gpuSupported } from "./gpuPlatform";
 
-// GPU toggles: sound vectors (`gpuOnnxEnabled`) and audio analysis
-// (`gpuAnalysisEnabled`) share one downloaded runtime. The DB columns are the truth;
-// enabled.json projects them for the analyzers, which must not read the DB at start-up.
-// The CLAP analyzer owns state.json and installs the runtime while either switch is on;
-// the Essentia analyzer records its provider in analysis-provider.json.
+// GPU toggles: sound vectors (`gpuOnnxEnabled`) and audio analysis (`gpuAnalysisEnabled`) share one downloaded runtime.
+// The DB columns are the truth; enabled.json projects them for the analyzers, which must not read the DB at start-up.
+// The CLAP analyzer owns state.json and installs the runtime while either switch is on; the Essentia analyzer records
+// its provider in analysis-provider.json.
 
 const ROOT = path.join(process.env.DATA_DIR || "/data", "gpu-onnx");
 const STATE_PATH = path.join(ROOT, "state.json");
@@ -119,12 +118,10 @@ export async function getGpuStatus() {
     };
 }
 
-/**
- * Set either switch. The runtime is downloaded while either is on. Turning both off never deletes it: it
- * stays on disk, inert (each process only puts it on its path while its own switch is on), so turning a
- * switch on again needs no download. A download still running when the last switch goes off is cancelled.
- * Deleting the gpu-onnx folder in the data directory frees the space (docs/gpu.md).
- */
+// Sets either switch. The runtime is downloaded while either is on. Turning both off never deletes it: it stays on
+// disk, inert (each process puts it on its path only while its own switch is on), so turning one on again needs no
+// download. A download running when the last switch goes off is cancelled. Deleting the gpu-onnx folder in the data
+// directory frees the space (docs/gpu.md).
 export async function setGpuToggles(change: Partial<GpuToggles>) {
     // Writing the switches on an unsupported platform only stores a setting
     // the analyzers will never act on; the routes refuse before this.
@@ -151,12 +148,10 @@ export async function setGpuToggles(change: Partial<GpuToggles>) {
 
 export const GPU_INSTALL_HOLD_MS = 10 * 60 * 1000;
 
-/**
- * Whether sound-vector work waits for the GPU runtime, so the first pass does not run on the CPU; every other stage
- * keeps running. It waits while the runtime installs, or before the analyzer has written any install state, but only
- * for GPU_INSTALL_HOLD_MS after the switch was turned on, so a stuck download cannot freeze the pipeline. Installed,
- * failed or any other state: no wait. `embeddingsDeferredForGpu` reads the inputs.
- */
+// Whether sound-vector work waits for the GPU runtime, so the first pass does not run on the CPU; every other stage
+// keeps running. It waits while the runtime installs, or before the analyzer has written any install state, but only
+// for GPU_INSTALL_HOLD_MS after the switch was turned on, so a stuck download cannot freeze the pipeline. Any other
+// state: no wait.
 export function gpuDeferDecision(params: {
     enabled: boolean;
     status: string | null | undefined;

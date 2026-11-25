@@ -15,8 +15,8 @@ import { refuseRequest } from "../utils/errors";
 
 const router = Router();
 
-// An answer that refuses (not found, ended, not in the share) is never cached, so a link that is dead stays dead for the
-// browser and a proxy, and one that comes back is seen at once. Answers that serve keep the headers they set.
+// An answer that refuses (not found, ended, not in the share) is never cached, so a link that is dead stays dead for
+// the browser and a proxy, and one that comes back is seen at once. Answers that serve keep the headers they set.
 function refuse(res: Response, status: number, error: string): Response {
     if (!res.headersSent) res.setHeader("Cache-Control", "no-store");
     return res.status(status).json({ error });
@@ -28,21 +28,6 @@ const shareResolveLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 60 });
 const shareCoverLimiter = createCoverLimiter();
 
 const shareStreamLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 300 });
-
-function getMimeType(filePath: string): string {
-    const ext = path.extname(filePath).toLowerCase();
-    const mimeTypes: Record<string, string> = {
-        ".mp3": "audio/mpeg",
-        ".flac": "audio/flac",
-        ".ogg": "audio/ogg",
-        ".opus": "audio/opus",
-        ".wav": "audio/wav",
-        ".m4a": "audio/mp4",
-        ".aac": "audio/aac",
-        ".wma": "audio/x-ms-wma",
-    };
-    return mimeTypes[ext] || "application/octet-stream";
-}
 
 /** The share link for `token`, or null once the response has gone out: 404 unknown, 410 expired. */
 async function loadLiveShareLink(token: string, res: Response) {
@@ -62,9 +47,8 @@ async function loadLiveShareLink(token: string, res: Response) {
 }
 
 /**
- * One more visit to the share: its `playCount`, which Subsonic apps show as the share's visitCount. Only opening the share
- * counts, as in Navidrome; streams and covers of an open page do not. A count that cannot be saved is logged and never
- * fails the request.
+ * One more visit to the share: its `playCount`, shown by Subsonic apps as visitCount. Only opening the share counts,
+ * as in Navidrome. A count that cannot be saved is logged and never fails the request.
  */
 async function countVisit(shareId: string): Promise<void> {
     try {
@@ -121,9 +105,9 @@ router.get("/:token", shareResolveLimiter, async (req: Request, res: Response) =
             return refuse(res, 404, "Shared content no longer exists");
         }
 
-        // Only a person opening the page is a visit. A HEAD (a probe, a link checker) opens nothing, and the web server's
-        // reads for the page card (a chat app unfurling the link) and for a check after a playback error ask `?count=0`.
-        // Anyone may send it: hiding a visit harms nobody.
+        // Only a person opening the page is a visit. A HEAD (a probe, a link checker) opens nothing, and the web
+        // server's reads for the page card (a chat app unfurling the link) and for a check after a playback error ask
+        // `?count=0`. Anyone may send it: hiding a visit harms nobody.
         if (req.method !== "HEAD" && req.query.count !== "0") await countVisit(shareLink.id);
 
         res.json({
@@ -155,7 +139,8 @@ router.get("/:token/cover-art/:coverArtId", shareCoverLimiter, async (req: Reque
             return refuse(res, 404, "Cover art not found");
         }
 
-        // The same width limits and stored-copy rules as the library cover route: a copy older than its cover is made again.
+        // The same width limits and stored-copy rules as the library cover route: a copy older than its cover is made
+        // again.
         const file = await coverFileForSize(localPath, stored.relativePath, size);
 
         return sendStoredFile(
@@ -204,11 +189,11 @@ router.get("/:token/stream/:trackId", shareStreamLimiter, async (req: Request, r
             return refuse(res, 404, "Audio file not found");
         }
 
-        const mimeType = getMimeType(track.filePath);
         const streamingService = getAudioStreamingService(
             config.music.transcodeCachePath,
             config.music.transcodeCacheMaxGb,
         );
+        const mimeType = streamingService.getMimeType(track.filePath);
         // The audio is not kept by the browser: a link that is revoked or expired must stop playing.
         await streamingService.streamFileWithRangeSupport(req, res, fullPath, mimeType, { cacheControl: "private, no-store" });
     } catch (error: any) {

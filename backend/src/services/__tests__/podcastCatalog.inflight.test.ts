@@ -55,7 +55,8 @@ it("asks Apple once when three ask for the same chart while it is on its way", a
 });
 
 it("asks again once a request fails, rather than handing that failure to later askers", async () => {
-    const restoreAppleUrl = setEnv({ ITUNES_BASE_URL: "http://127.0.0.1:9" }); // nothing listens: the first request fails
+    // nothing listens: the first request fails
+    const restoreAppleUrl = setEnv({ ITUNES_BASE_URL: "http://127.0.0.1:9" });
     await expect(catalog.chart(1495)).rejects.toThrow();
     restoreAppleUrl();
     expect(await catalog.chart(1495)).toHaveLength(200);

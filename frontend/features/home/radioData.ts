@@ -155,7 +155,9 @@ const DECADE_ACCENT_COLORS: Record<number, { color: string; hoverBorder: string;
     2020: { color: "from-[#f97316]/15 to-[#d97706]/10", hoverBorder: "hover:border-[#f97316]/40", accentGradient: "from-[#f97316] to-[#d97706]" },
 };
 
-/** A genre name as the server keys it (genreKeySql in backend/src/utils/genreSql.ts), so every spelling gets one colour. */
+/**
+ * A genre name as the server keys it (genreKeySql in backend/src/utils/genreSql.ts), so every spelling gets one colour.
+ */
 const genreKey = (genre: string) =>
     genre
         .normalize("NFKC")
@@ -169,7 +171,10 @@ const SPARE_GENRE_STYLES = Object.entries(MOOD_STATION_STYLES)
     .filter(([mood]) => mood !== "wildcard")
     .map(([, style]) => style);
 
-/** A genre's colour: its own if it has one, otherwise one of the spare colours, picked from its name so it never changes. */
+/**
+ * A genre's colour: its own if it has one, otherwise one of the spare colours, picked from its name so it never
+ * changes.
+ */
 function getGenreStyle(genre: string) {
     const key = genreKey(genre);
     const own = GENRE_STYLES_BY_KEY.get(key);
@@ -243,11 +248,11 @@ export function useRadioPlayer() {
             const response = await fetchTracks();
 
             if (!response.tracks || response.tracks.length === 0) {
-                notify.error("No tracks for this radio station", { message: station.name });
+                notify.error("no tracks for this radio station", { message: station.name });
                 return;
             }
             if (response.tracks.length < station.minTracks) {
-                notify.error("Not enough tracks for this radio station", {
+                notify.error("not enough tracks for this radio station", {
                     message: `${station.name}: found ${response.tracks.length}, needs ${station.minTracks}`,
                 });
                 return;
@@ -258,7 +263,7 @@ export function useRadioPlayer() {
             });
         } catch (error) {
             console.error("Failed to start radio:", error);
-            notify.error("Failed to start radio station");
+            notify.error("failed to start radio station");
         } finally {
             setLoadingStation(null);
         }

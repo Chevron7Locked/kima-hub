@@ -16,6 +16,8 @@ interface ApiKey {
     name: string;
     createdAt: string;
     lastUsed: string | null;
+    /** False when the server cannot use the key for Subsonic token login (no readable stored copy). */
+    tokenLogin: boolean;
 }
 
 export function SubsonicSection() {
@@ -128,7 +130,7 @@ export function SubsonicSection() {
                     <SettingsInput
                         value={deviceName}
                         onChange={setDeviceName}
-                        placeholder="Client name, e.g. Amperfy"
+                        placeholder="client name, e.g. amperfy"
                     />
                     <div className="inline-flex items-center gap-3">
                         <Button
@@ -192,6 +194,9 @@ export function SubsonicSection() {
                                         Created {formatDate(key.createdAt)}
                                         {key.lastUsed && ` · Last used ${formatDate(key.lastUsed)}`}
                                     </p>
+                                    {!key.tokenLogin && (
+                                        <p className="text-xs text-warning">replace for token login</p>
+                                    )}
                                 </div>
                                 <button
                                     onClick={() => setConfirmRevoke({ id: key.id, name: key.name })}
@@ -202,6 +207,11 @@ export function SubsonicSection() {
                                 </button>
                             </div>
                         ))}
+                        {apiKeys.some((key) => !key.tokenLogin) && (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                apps that use token login need a new token. password-style login keeps working.
+                            </p>
+                        )}
                     </div>
                 </SettingsRow>
             )}
@@ -212,9 +222,9 @@ export function SubsonicSection() {
                     if (confirmRevoke) void handleRevoke(confirmRevoke.id);
                     setConfirmRevoke(null);
                 }}
-                title="Revoke this token?"
-                message={`${confirmRevoke?.name ?? "This token"} stops working at once. The app using it needs a new token to connect again.`}
-                confirmText="Revoke"
+                title="revoke this token?"
+                message={`${confirmRevoke?.name ?? "this token"} stops working at once. the app using it needs a new token to connect again.`}
+                confirmText="revoke"
             />
         </SettingsSection>
     );

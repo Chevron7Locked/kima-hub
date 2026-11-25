@@ -1,9 +1,7 @@
-/**
- * The daily database check. It deletes only rows that carry no listener's decision (expired exclusions, orphaned
+/** The daily database check. It deletes only rows that carry no listener's decision (expired exclusions, orphaned
  * Discover song rows, temp and album-less artists, notifications older than 30 days), moves albums Discover's records
  * say are Discover's (relocateDiscoverAlbums) and merges temp artists into real ones. Albums and OwnedAlbum keeps
- * that look orphaned are only reported.
- */
+ * that look orphaned are only reported. */
 
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -69,8 +67,8 @@ export async function runDataIntegrityCheck(): Promise<IntegrityReport> {
         logger.debug(`[DataIntegrity] Removed ${report.orphanedDiscoveryTracks} orphaned discovery track records`);
     }
 
-    // DISCOVER albums no live suggestion (by id, or artist (sameArtist) and title by nameKey) and no keep names: reported, not
-    // deleted, since a scan can bring them back.
+    // DISCOVER albums no live suggestion (by id, or artist (sameArtist) and title by nameKey) and no keep names:
+    // reported, not deleted, since a scan can bring them back.
     const discoverAlbums = await prisma.album.findMany({
         where: { location: "DISCOVER" },
         include: { artist: true },
@@ -145,10 +143,10 @@ export async function runDataIntegrityCheck(): Promise<IntegrityReport> {
 
             if (realArtist) {
                 const listedBefore = await prisma.album.count({ where: { artistId: tempArtist.id, tracks: { some: PLAYABLE_SONG } } });
-                // One transaction per artist: an album the real artist already holds merges into it (its songs and their
-                // history move over), the rest move, and the temp artist goes with its keeps handed on (a keep cannot
-                // outlive its artist). An album a person edited, or Discover's, is not merged: it stays, and so does the
-                // temp artist, until a person decides.
+                // One transaction per artist: an album the real artist already holds merges into it (its songs and
+                // their history move over), the rest move, and the temp artist goes with its keeps handed on (a keep
+                // cannot outlive its artist). An album a person edited, or Discover's, is not merged: it stays, and so
+                // does the temp artist, until a person decides.
                 const { merged, kept, afterCommit } = await prisma.$transaction(
                     (tx) => mergeArtistInto(tx, tempArtist.id, realArtist.id),
                     { timeout: 60_000 },
@@ -165,11 +163,13 @@ export async function runDataIntegrityCheck(): Promise<IntegrityReport> {
                 }
             }
         }
-        // Albums holding a playable song under another artist change what a client lists; Discover's, and ones with no playable song, were never listed.
+        // Albums holding a playable song under another artist change what a client lists; Discover's, and ones with no
+        // playable song, were never listed.
         if (libraryAlbumsMoved > 0) await markLibraryChangedQuietly("temp artists merged into real ones");
     }
 
-    // Artists with no albums go, with their similar-artist links, and their keeps (see services/library/albumDelete.ts).
+    // Artists with no albums go, with their similar-artist links, and their keeps (see
+    // services/library/albumDelete.ts).
     report.orphanedArtists = await deleteEmptyArtists();
 
     // Notifications are news, not history: anything older than 30 days goes.

@@ -22,9 +22,8 @@ interface HourDetail {
 }
 
 /**
- * The listening week as a 7x24 grid, Monday first so the weekend rows sit
- * together, bucketed server-side in the viewer's timezone. Hover rewrites the
- * caption locally; click asks the server what was playing in that hour.
+ * The listening week as a 7x24 grid, Monday first so the weekend rows sit together, bucketed server-side in the
+ * viewer's timezone. Hover rewrites the caption locally; click asks the server what was playing in that hour.
  */
 export function ListeningClock({ listening, period }: { listening: ListeningStats; period?: string }) {
     const { clock, peak, plays } = listening;

@@ -21,8 +21,8 @@ export interface RecipeMixSpec {
 }
 
 /**
- * The mix for `today`, or null on another weekday or when fewer than MIN_MIX_TRACKS songs are the recipe's members or the library cannot rank the recipe (UnrankableLibraryError).
- * `today` is the day the mix holds for, with a refresh's reroll appended, so a refresh draws again.
+ * The mix for `today`, or null on another weekday, when fewer than MIN_MIX_TRACKS songs are the recipe's members, or
+ * when the library cannot rank it (UnrankableLibraryError). `today` carries a refresh's reroll, so a refresh redraws.
  */
 export async function recipeMix(spec: RecipeMixSpec, userId: string, today: string): Promise<ProgrammaticMix | null> {
     if (spec.day !== undefined && weekdayOf(today) !== spec.day) return null;

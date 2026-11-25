@@ -1,8 +1,6 @@
-/**
- * One request for the whole Stats page; the gathers run concurrently. The
+/** One request for the whole Stats page; the gathers run concurrently. The
  * server section is omitted, not zeroed, for non-admins. Actions (clearing
- * caches and jobs, retrying failures) use their own endpoints.
- */
+ * caches and jobs, retrying failures) use their own endpoints. */
 
 import { Router } from "express";
 import { z } from "zod";
@@ -27,10 +25,8 @@ import {
 
 const router = Router();
 /**
- * GET /stats?tz=Europe/London
- *
- * The timezone is the client's own IANA zone. Without it the hour-of-day grid
- * would be drawn in UTC, which tells a person nothing about their own evenings.
+ * GET /stats?tz=Europe/London. The timezone is the client's own IANA zone; without it the hour-of-day grid would be
+ * drawn in UTC.
  */
 router.get("/", async (req, res) => {
     try {
@@ -59,10 +55,8 @@ router.get("/", async (req, res) => {
 });
 
 /**
- * GET /stats/hour?dow=4&hour=19&tz=... — what was playing in one cell of the week.
- *
- * Separate from the page's own read because most visits never ask it, and 168
- * cells of track lists is a payload nobody would look at.
+ * GET /stats/hour?dow=4&hour=19&tz=...: what was playing in one cell of the week. Separate from the page's own read
+ * because most visits never ask it and 168 cells of track lists is a large payload.
  */
 router.get("/hour", async (req, res) => {
     try {
@@ -81,10 +75,8 @@ router.get("/hour", async (req, res) => {
 });
 
 /**
- * GET /stats/tracks?of=never — a slice of the page, as something you can play.
- *
- * Every value of `of` corresponds to a figure the page already states, so this
- * never answers a question the reader has not been shown.
+ * GET /stats/tracks?of=never: a slice of the page as something you can play. Every value of `of` matches a figure
+ * the page already states.
  */
 const SLICES = new Set<Slice>(["top", "never", "core", "key", "decade"]);
 
@@ -111,11 +103,8 @@ router.get("/tracks", async (req, res) => {
 });
 
 /**
- * GET /stats/track/:id/plays — how many times this person has heard one track.
- *
- * For the line in the player bar. Deliberately its own tiny read rather than a
- * field on the track payload: it changes as you listen, the track payload is
- * cached, and a stale count printed next to a playing song is worse than none.
+ * GET /stats/track/:id/plays: this person's listens of one track, for the player bar. Its own tiny read, not a field
+ * on the track payload: the count changes as you listen and the payload is cached.
  */
 router.get("/track/:id/plays", async (req, res) => {
     try {
@@ -165,11 +154,9 @@ router.get("/false-starts", async (req, res) => {
     }
 });
 
-/**
- * POST /stats/false-starts/collapse — merge duplicate records into one row each.
+/** POST /stats/false-starts/collapse — merge duplicate records into one row each.
  * No track list: a row written while the track was still playing is a listen
- * already counted, so this half needs no judgement.
- */
+ * already counted, so this half needs no judgement. */
 router.post("/false-starts/collapse", async (req, res) => {
     try {
         res.json(await collapseDuplicateRows(req.user!.id));

@@ -38,11 +38,8 @@ def quantize(audio: np.ndarray) -> np.ndarray:
 
 
 def fit_window(audio: np.ndarray, crop_start: Optional[int] = None) -> np.ndarray:
-    """Cut or tile a clip to exactly 480000 samples the way laion_clap's non-fusion path does.
-
-    A clip longer than 10 s starts at `crop_start`; laion_clap draws it at random, so pass
-    np.random.randint(0, overflow + 1) to reproduce that, or any fixed start to be deterministic.
-    """
+    """Cut or tile a clip to exactly 480000 samples as laion_clap's non-fusion path does. A clip over 10 s starts at
+    `crop_start` (laion_clap draws it at random: pass np.random.randint(0, overflow + 1) to match, or a fixed start)."""
     n = audio.shape[0]
     if n > WINDOW_SAMPLES:
         start = 0 if crop_start is None else int(crop_start)

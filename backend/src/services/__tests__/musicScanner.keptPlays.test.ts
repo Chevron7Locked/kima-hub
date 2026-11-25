@@ -1,9 +1,9 @@
 /**
  * The whole path of a song's history through the library: a song is scanned in and played, its file goes and two scans
  * retire it (the plays stay as kept plays), the file comes back as a new song, and the recording is identified (the
- * identification stage names it) so the kept plays attach to the new song. The second case is the scan-end adoption: the
- * new song's recording is already known, so the scan that adds it attaches them.
- * Real scanner, real `identifyTrack`, temp directory, test database; only the outside services are mocked.
+ * identification stage names it) so the kept plays attach to the new song. The second case is the scan-end adoption:
+ * the new song's recording is already known, so the scan that adds it attaches them. Real scanner, real
+ * `identifyTrack`, temp directory, test database; only the outside services are mocked.
  */
 
 jest.mock("../../utils/logger", () => require("./helpers/scannerMocks").loggerMock());
@@ -151,7 +151,8 @@ describe("a recording that leaves the library and returns", () => {
             writeFile();
             expect((await scanner.scanLibrary(musicDir)).tracksAdded).toBe(1);
             const returned = (await songRow())!;
-            // The recording becomes known some other way (an import, a tag the scanner does not read), then a scan ends.
+            // The recording becomes known some other way (an import, a tag the scanner does not read), then a scan
+            // ends.
             await prisma.track.update({ where: { id: returned.id }, data: { recordingMbid: REC } });
             await scanner.scanLibrary(musicDir);
 

@@ -15,6 +15,7 @@ import { buildLibraryIndex, searchLibrary } from "@/features/vibe/librarySearch"
 import { useActiveOperation, useCurrentMedia, useQueueState } from "@/lib/audio-state-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { api } from "@/lib/api";
+import { vibePathTrackToTrack, vibeTrackToTrack } from "@/lib/vibe-track";
 import type { Track, VibeOperation } from "@/lib/audio-state-context";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import { useSoundRebuild, describeSoundRebuild } from "@/hooks/useSoundRebuild";
@@ -82,17 +83,6 @@ function MapIconButton({ icon: Icon, compact, className, ...props }: { icon: Luc
             <Icon className={compact ? "h-[18px] w-[18px]" : "h-4 w-4"} />
         </button>
     );
-}
-
-function toQueueTrack(t: { id: string; title: string; displayTitle?: string | null; duration?: number; artist: { id: string; name: string }; album: { id: string; title: string; coverUrl: string | null } }): Track {
-    return {
-        id: t.id,
-        title: t.title,
-        displayTitle: t.displayTitle,
-        duration: t.duration ?? 0,
-        artist: { name: t.artist.name, id: t.artist.id },
-        album: { title: t.album.title, coverArt: t.album.coverUrl ?? undefined, id: t.album.id },
-    };
 }
 
 export default function VibePage() {
@@ -166,14 +156,14 @@ export default function VibePage() {
             const response = await api.getVibeSimilarTracks(trackId, 50, controller.signal);
             if (controller.signal.aborted) return;
             if (!response.tracks?.length) {
-                notify.error("No matches for this track yet");
+                notify.error("no matches for this track yet");
                 return;
             }
             if (!mapData?.tracks.some((t) => t.id === trackId)) return;
             if (op === "vibe") {
                 const source = await api.getTrack(trackId);
                 if (controller.signal.aborted || !source) return;
-                const tracks = response.tracks.map(toQueueTrack);
+                const tracks = response.tracks.map(vibeTrackToTrack);
                 const operation: VibeOperation = {
                     type: "vibe",
                     sourceTrackId: trackId,
@@ -188,7 +178,7 @@ export default function VibePage() {
             }
         } catch (error) {
             if (controller.signal.aborted) return;
-            notify.error(error instanceof Error && error.message ? error.message : "Couldn't find matches for this track");
+            notify.error(error instanceof Error && error.message ? error.message : "couldn't find matches for this track");
         }
     }, [mapData, replaceOperation, setHighlightedIds, setMode]);
 
@@ -197,7 +187,7 @@ export default function VibePage() {
             const track = await api.getTrack(trackId);
             if (track) playTrack(track);
         } catch {
-            notify.error("Couldn't play this track");
+            notify.error("couldn't play this track");
         }
     }, [playTrack]);
 
@@ -216,14 +206,7 @@ export default function VibePage() {
         try {
             const result = await api.getVibePath(sourceId, targetId, { length: 12, mode: "smooth" });
             const steps = [result.startTrack, ...result.path, result.endTrack];
-            const tracks: Track[] = steps.map((t) => ({
-                id: t.id,
-                title: t.title,
-                displayTitle: t.displayTitle,
-                duration: t.duration,
-                artist: { name: t.artistName, id: t.artistId },
-                album: { title: t.albumTitle, coverArt: t.albumCoverUrl ?? undefined, id: t.albumId },
-            }));
+            const tracks = steps.map(vibePathTrackToTrack);
             const operation: VibeOperation = {
                 type: "drift",
                 startTrackId: sourceId,
@@ -232,7 +215,7 @@ export default function VibePage() {
             };
             await replaceOperation(operation, tracks, 0);
         } catch (error) {
-            notify.error(error instanceof Error && error.message ? error.message : "Couldn't find a path between those two tracks");
+            notify.error(error instanceof Error && error.message ? error.message : "couldn't find a path between those two tracks");
         }
     }, [replaceOperation]);
 
@@ -449,7 +432,7 @@ export default function VibePage() {
                     onClick={toggleLabels}
                     aria-pressed={showLabels}
                     title={showLabels ? "hide labels" : "show labels"}
-                    aria-label={showLabels ? "Hide labels" : "Show labels"}
+                    aria-label={showLabels ? "hide labels" : "show labels"}
                     className={showLabels ? "text-white" : "text-white/45"}
                 />
                 <MapIconButton
@@ -457,7 +440,7 @@ export default function VibePage() {
                     compact={compact}
                     onClick={() => setResetSignal((n) => n + 1)}
                     title="show the whole library"
-                    aria-label="Show the whole library"
+                    aria-label="show the whole library"
                     className="text-white/70"
                 />
             </div>
@@ -501,7 +484,7 @@ export default function VibePage() {
                                 Click: details · Double-click: play · Right-click: more · Drag: rotate · Right-drag: pan · Scroll: zoom
                             </p>
                         </div>
-                        <button onClick={dismissHint} aria-label="Dismiss" className="shrink-0 rounded text-[var(--text-muted)] transition-colors hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
+                        <button onClick={dismissHint} aria-label="dismiss" className="shrink-0 rounded text-[var(--text-muted)] transition-colors hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
                             <X className="h-4 w-4" />
                         </button>
                     </div>
@@ -553,7 +536,7 @@ export default function VibePage() {
                                 <span className="font-semibold text-[var(--text-primary)]">This is your music, mapped by vibe. </span>
                                 Tap: details · Double-tap: play · Drag: rotate · Pinch: zoom · Two fingers: pan
                             </p>
-                            <button onClick={dismissHint} aria-label="Dismiss" className="-mr-2 -mt-2 flex shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
+                            <button onClick={dismissHint} aria-label="dismiss" className="-mr-2 -mt-2 flex shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
                                 <X className="h-4 w-4" />
                             </button>
                         </div>

@@ -3,12 +3,13 @@
  * can forge. Counters live in memory: one backend process, and a restart resets them.
  *
  * The memory is bounded. A made-up name gets a counter like any other, so a flood of random names would otherwise grow
- * the map until its windows end. At most MAX_COUNTERS are held: when a new subject arrives and the map is full, finished
- * counters go first, then the oldest live one. Dropping the oldest live counter forgets that subject's wrong tries, which
- * is acceptable: a client sending enough new names to fill the map is a client in a loop, and the runaway limit on its
- * address still stops it. An account under attack keeps its count unless that many other subjects arrive after it within
- * one window. That holds where the address is trustworthy (behind a reverse proxy that sets it); on a direct LAN address
- * a client can forge it, and docs/security.md already says such access gets no per-person address limits.
+ * the map until its windows end. At most MAX_COUNTERS are held: when a new subject arrives and the map is full,
+ * finished counters go first, then the oldest live one. Dropping the oldest live counter forgets that subject's wrong
+ * tries, which is acceptable: a client sending enough new names to fill the map is a client in a loop, and the runaway
+ * limit on its address still stops it. An account under attack keeps its count unless that many other subjects arrive
+ * after it within one window. That holds where the address is trustworthy (behind a reverse proxy that sets it); on a
+ * direct LAN address a client can forge it, and docs/security.md already says such access gets no per-person address
+ * limits.
  */
 
 import { createHash } from "crypto";
@@ -20,12 +21,17 @@ interface Counter {
     endsAt: number;
 }
 
-/** One try taken at a subject, kept by the caller to hand back to the limit that gave it. It shows nothing of the count. */
+/**
+ * One try taken at a subject, kept by the caller to hand back to the limit that gave it. It shows nothing of the count.
+ */
 export interface GuessTry {
     readonly __guessTry: never;
 }
 
-/** What a limit remembers of a try: which counter it was counted in, so a refund can tell whether that is still the one held. */
+/**
+ * What a limit remembers of a try: which counter it was counted in, so a refund can tell whether that is still the one
+ * held.
+ */
 interface TryRecord {
     subject: string;
     counter: Counter;
@@ -97,8 +103,7 @@ export class GuessLimit {
 
     /**
      * The try turned out right, so it was no wrong guess. It is given back once, and only while the count it was taken
-     * in is still the live one: the password check takes a while, and if that count was dropped or its window ended
-     * meanwhile, a refund would lower a newer count that never held this try.
+     * in is still the live one: a count dropped or past its window during the check would lose a newer try.
      */
     giveBack(attempt: GuessTry): void {
         const record = this.taken.get(attempt);
@@ -110,12 +115,10 @@ export class GuessLimit {
     }
 }
 
-/**
- * What a password guess is counted against, built here for both sign-in surfaces. A typed name that reached an account
- * counts against that account, so every way of typing it shares one count and two accounts whose names trim alike keep
- * their own. A name that reached no account counts against the trimmed name, so guessing at a made-up name stays limited
- * and the reply gives nothing away. The two kinds of subject cannot be mistaken for each other.
- */
+// What a password guess is counted against, built here for both sign-in surfaces. A typed name that reached an account
+// counts against that account, so every way of typing it shares one count and two accounts whose names trim alike keep
+// their own. A name that reached no account counts against the trimmed name, so a made-up name stays limited and the
+// reply gives nothing away. The two kinds of subject cannot be mistaken.
 export const passwordGuessSubject = (typedName: string, account: { id: string } | null): string =>
     account ? `account:${account.id}` : `name:${normalizeUsername(typedName)}`;
 

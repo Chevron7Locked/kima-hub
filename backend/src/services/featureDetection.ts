@@ -28,7 +28,9 @@ class FeatureDetectionService {
     /** Counts refreshes, so a check that began before one can tell its answer is out of date. */
     private generation = 0;
 
-    /** Forget the last answer, so the next one is worked out afresh. A check already running does not cache its answer. */
+    /**
+     * Forget the last answer, so the next one is worked out afresh. A check already running does not cache its answer.
+     */
     refresh(): void {
         this.generation++;
         this.cache = null;

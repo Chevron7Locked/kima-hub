@@ -17,7 +17,7 @@ import {
     invalidateUserCache,
 } from "../middleware/auth";
 import { authLimiter } from "../middleware/rateLimiter";
-import { passwordGuessSubject, webLoginGuesses } from "../services/users/guessLimits";
+import { type GuessTry, passwordGuessSubject, webLoginGuesses } from "../services/users/guessLimits";
 import { encrypt } from "../utils/encryption";
 import { isTransactionConflict } from "../utils/dbConflict";
 import { invalidRequest, refuseRequest } from "../utils/errors";
@@ -41,7 +41,10 @@ const enableBody = z.object({ token: secondFactor });
 const refreshBody = z.object({ refreshToken: z.string().min(1) });
 const proveBody = z.object({ password: z.string().min(1), token: secondFactor });
 
-/** A zod refusal as the 400 the routes answer; null when the error is something else. The caller learns nothing of the schema; the log gets the issues. */
+/**
+ * A zod refusal as the 400 the routes answer; null when the error is something else. The caller learns nothing of the
+ * schema; the log gets the issues.
+ */
 function invalidBody(err: unknown, req: Request, res: Response): Response | null {
     if (!(err instanceof z.ZodError)) return null;
     return invalidRequest(req, res, err);
@@ -55,7 +58,10 @@ const SECOND_FACTOR_UNAVAILABLE = "2FA_UNAVAILABLE";
 const INVALID_SECOND_FACTOR = "INVALID_2FA_TOKEN";
 const INVALID_RECOVERY_CODE = "INVALID_RECOVERY_CODE";
 
-/** A `token` that is not text is a 400, not a number turned into text; empty text, or text of only spaces and dashes, is not sent. */
+/**
+ * A `token` that is not text is a 400, not a number turned into text; empty text, or text of only spaces and dashes, is
+ * not sent.
+ */
 const loginSchema = z.object({
     username: z.string().refine((name) => normalizeUsername(name) !== ""),
     password: z.string().min(1),
@@ -64,6 +70,8 @@ const loginSchema = z.object({
 
 // POST /auth/login
 router.post("/login", async (req, res) => {
+    // A check that fails with an error was not a wrong guess, so the catch gives its try back.
+    let guess: GuessTry | null = null;
     try {
         const { username: given, password, token: sent } = loginSchema.parse(req.body);
         // The two-factor code, if sent. A code that is only spaces and dashes counts as not sent.
@@ -83,7 +91,7 @@ router.post("/login", async (req, res) => {
 
         // Counted against the account the typed name reached, or the trimmed name when it reached none.
         const guessSubject = passwordGuessSubject(given, user);
-        const guess = webLoginGuesses.take(guessSubject);
+        guess = webLoginGuesses.take(guessSubject);
         if (!guess) {
             return res.status(429).json({ error: "Too many login attempts, please try again in 15 minutes." });
         }
@@ -93,7 +101,6 @@ router.post("/login", async (req, res) => {
             return res.status(401).json({ error: "Invalid credentials" });
         }
 
-        // Check if 2FA is enabled
         if (user.twoFactorEnabled) {
             // A secret that is missing or the key cannot read is not "no second factor": the sign-in is refused and
             // the stored value is left as it is.
@@ -113,7 +120,8 @@ router.post("/login", async (req, res) => {
                 });
             }
 
-            // Once per sign-in that sends a code, so an unreadable recovery list shows in the log whatever code was sent.
+            // Once per sign-in that sends a code, so an unreadable recovery list shows in the log whatever code was
+            // sent.
             warnIfRecoveryListUnreadable(user.id, user.twoFactorRecoveryCodes);
 
             // A recovery code is spent atomically, so of two sign-ins sending one, one is refused. An authenticator
@@ -152,6 +160,7 @@ router.post("/login", async (req, res) => {
             },
         });
     } catch (err) {
+        if (guess) webLoginGuesses.giveBack(guess);
         if (invalidBody(err, req, res)) return;
         logger.error("Login error:", err);
         res.status(500).json({ error: "Internal error" });
@@ -326,7 +335,10 @@ router.post("/create-user", async (req, res) => {
     }
 });
 
-/** Answers 409 when an account deletion was refused (the only admin) or lost a Serializable conflict, which is safe to retry. */
+/**
+ * Answers 409 when an account deletion was refused (the only admin) or lost a Serializable conflict, which is safe to
+ * retry.
+ */
 function refusedDeletion(error: unknown, res: Response): boolean {
     if (error instanceof LastAdminError) {
         res.status(409).json({ error: error.message });
@@ -391,8 +403,8 @@ router.post("/2fa/setup", async (req, res) => {
         const qrCodeDataUrl = await QRCode.toDataURL(secret.otpauth_url!);
 
         // Kept on the server for ten minutes; a new setup replaces it. Enable checks its code against this one, so a
-        // secret the client names never counts. Written only while it is off, so a setup cannot slip in behind an enable.
-        // Stamped from Date.now(), the clock the ten-minute check reads.
+        // secret the client names never counts. Written only while it is off, so a setup cannot slip in behind an
+        // enable. Stamped from Date.now(), the clock the ten-minute check reads.
         const kept = await prisma.user.updateMany({
             where: { id: req.user!.id, twoFactorEnabled: false },
             data: { twoFactorPendingSecret: encrypt(secret.base32), twoFactorPendingAt: new Date(Date.now()) },
@@ -479,15 +491,9 @@ router.post("/2fa/enable", authLimiter, async (req, res) => {
     }
 });
 
-/**
- * What turning 2FA off and replacing the recovery list both ask first: the password, 2FA on, a secret that reads, and a
- * current authenticator code or a recovery code. A missing or unreadable secret cannot check a code and is not a reason
- * to skip the check: 2FA stays on, stored as it is, until the key that reads it is restored or an admin resets it. The
- * code is spent like a sign-in's (one just used to sign in cannot be used again; a recovery code is taken the way a
- * sign-in takes it, so a person who lost their phone can still get in), in one transaction with the change, which holds
- * the row: a code is used up only if the change was kept, and where another request changed 2FA since the read, nothing
- * is written. Answers the request itself on any refusal and returns null; otherwise the person's id and the change's value.
- */
+// What turning 2FA off and replacing the recovery list both ask first: the password, 2FA on, a secret that reads,
+// and a current code, spent with the change in one transaction. An unreadable secret keeps 2FA on, stored as it is,
+// until its key is restored or an admin resets it. Answers a refusal itself and returns null.
 async function proveSecondFactorAndChange<T>(
     req: Request,
     res: Response,
@@ -587,7 +593,8 @@ router.post("/users/:id/reset-2fa", async (req, res) => {
                 twoFactorPendingSecret: null,
                 twoFactorPendingAt: null,
                 twoFactorLastStep: 0,
-                // Whoever holds a session of this account may be who the reset is for: all of them end, and the person signs in again.
+                // Whoever holds a session of this account may be who the reset is for: all of them end, and the person
+                // signs in again.
                 tokenVersion: { increment: 1 },
             },
         });

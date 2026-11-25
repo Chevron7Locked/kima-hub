@@ -267,6 +267,24 @@ function escalate(snap: EngineSnapshot, skipNudge: boolean): TransitionResult {
     return startNudgeRung(snap);
 }
 
+/**
+ * A settle timer ran out while its rung was still waiting: the next rung, or the error once attempts are spent.
+ * The timer of a rung already left changes nothing.
+ */
+function settleExpired(
+    snap: EngineSnapshot,
+    waitingRung: EngineSnapshot["rung"],
+    nextRung: (snap: EngineSnapshot) => TransitionResult,
+): TransitionResult {
+    if (snap.rung !== waitingRung) {
+        return { snapshot: snap, effects: [] };
+    }
+    if (snap.attempts >= RECOVERY.maxAttempts) {
+        return enterError(snap, "Playback stalled repeatedly", 99);
+    }
+    return nextRung(snap);
+}
+
 export function transition(
     snap: EngineSnapshot,
     event: EngineEvent,
@@ -480,6 +498,8 @@ export function transition(
         case "native-error": {
             const { code, message } = event;
 
+            const shown = code === 2 ? "Network error -- tap to retry" : message;
+
             if (
                 snap.src &&
                 ESCALATABLE_STATUSES.has(snap.status) &&
@@ -491,34 +511,12 @@ export function transition(
                     attempts: snap.attempts + 1,
                 };
                 if (updated.attempts >= RECOVERY.maxAttempts) {
-                    const msg =
-                        code === 2 ? "Network error -- tap to retry" : message;
-                    return {
-                        snapshot: {
-                            ...updated,
-                            status: "error",
-                            error: { message: msg, code },
-                            rung: "none",
-                            progressStreakStartedAt: null,
-                        },
-                        effects: [...cancelBothTimers(), { kind: "emit-error" }],
-                    };
+                    return enterError(updated, shown, code);
                 }
-                const result = startReloadRung(updated, snap.currentTime);
-                return result;
+                return startReloadRung(updated, snap.currentTime);
             }
 
-            const msg = code === 2 ? "Network error -- tap to retry" : message;
-            return {
-                snapshot: {
-                    ...snap,
-                    status: "error",
-                    error: { message: msg, code },
-                    rung: "none",
-                    progressStreakStartedAt: null,
-                },
-                effects: [...cancelBothTimers(), { kind: "emit-error" }],
-            };
+            return enterError(snap, shown, code);
         }
 
         case "tick": {
@@ -610,29 +608,12 @@ export function transition(
         case "timer-fired": {
             if (event.timer === "nudge-settle") {
                 // Nudge wait expired without progress -- go to reload rung.
-                if (snap.rung !== "nudge-wait") {
-                    return { snapshot: snap, effects: [] };
-                }
-                // Check if we've hit max attempts (we incremented at nudge start).
-                if (snap.attempts >= RECOVERY.maxAttempts) {
-                    return enterError(snap, "Playback stalled repeatedly", 99);
-                }
-                const result = startReloadRung(snap, snap.currentTime);
-                return result;
+                return settleExpired(snap, "nudge-wait", (s) => startReloadRung(s, s.currentTime));
             }
 
             if (event.timer === "reload-settle") {
-                // Reload settle expired without canplay/progress.
-                if (snap.rung !== "reload-wait") {
-                    return { snapshot: snap, effects: [] };
-                }
-                // Try next attempt (nudge first).
-                if (snap.attempts >= RECOVERY.maxAttempts) {
-                    return enterError(snap, "Playback stalled repeatedly", 99);
-                }
-                // Start nudge rung for next cycle.
-                const result = startNudgeRung(snap);
-                return result;
+                // Reload settle expired without canplay/progress -- start the nudge rung for the next cycle.
+                return settleExpired(snap, "reload-wait", startNudgeRung);
             }
 
             if (event.timer === "load-deadline") {

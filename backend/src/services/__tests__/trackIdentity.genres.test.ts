@@ -1,6 +1,6 @@
 /**
- * populateTrackGenres against the suite's real Postgres: songs of one album finishing at the
- * same moment with the same new genres all get them (no unique-constraint failure on Genre.name), and a later answer replaces the earlier set.
+ * populateTrackGenres against the suite's real Postgres: songs of one album finishing at the same moment with the same
+ * new genres all get them (no unique-constraint failure on Genre.name), and a later answer replaces the earlier set.
  */
 
 import { prisma } from "../../utils/db";

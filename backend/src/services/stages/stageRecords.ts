@@ -13,26 +13,30 @@
  *   delivered leaves the record exactly as it was (status, attempt, redelivery count, claim time, retry time).
  * - `answer` / `absent`: the question is answered (absent: the sources have nothing, which is an answer).
  * - `settleLandedAnswers`: working records whose analyzer saved its answer after the claim are answered, in one
- *   statement guarded on the claim it read, for the analyzers that never write the record themselves.
+ *   statement guarded on the claim it read, for the analyzers that never write the record themselves. An older sound
+ *   vector is the previous answer: it stays readable for the vibe map and answers nothing.
  * - `fail` / `failOutcome`: an attempt failed, was parked by a rate limit, or can never be answered.
  * - `closeDependents`: a question that needs a closed question's output is closed with it.
- * - `closeForMissingFiles`: the open questions of songs whose file is gone are closed, so nothing waits on them.
+ * - `closeForMissingFiles`: the open questions of songs whose file is gone are closed, so nothing waits on them and the
+ *   hang watchdog does not fire on gone files.
  * - `flagMissingFiles` / `returnFiles`: a scan found songs' files gone (flagged, their questions closed) or back (flag
- *   cleared, the closed questions opened again), each in one transaction that takes the songs' records before their
- *   rows. `holdRecords` is the same hold for a caller that writes rows before it moves records (the restart).
+ *   cleared, the closed questions opened again), each in one transaction. The stamp is when a scan found the file
+ *   gone: a song already flagged keeps its first time.
+ * - `holdRecords`: takes songs' records for a caller that writes their rows before it moves records (the restart).
  * - `askAgain`: questions are opened again from the start (set-based, any number of songs; it can join the caller's
  *   transaction, so a reset that also clears answers commits as one).
  * - `decide`: a person parks questions as blocked.
  *
  * A song's file reported gone by an analyzer is flagged missing inside `fail`, and only by a report that names its
- * claim: the song is marked, its questions close in one transaction (the song's own, not the library's), and a
- * library scan is asked for. The flag takes the song's records, then its Track row, the order every move uses; a
- * deadlock Postgres still picks it for is retried once.
+ * claim: the song is marked, its questions close in one transaction (the song's own, not the library's), and a library
+ * scan is asked for. Every move takes the songs' records before their Track rows; a deadlock Postgres still picks the
+ * flag for is retried once. Scans resolve paths the way the song was added, and stand down when much
+ * of the library vanishes at once.
  *
- * This module owns the song's missing flag (`Track.missingSince`) too: it is set and cleared only here (`flagMissingFiles`,
- * `returnFiles`, and `fail` for an analyzer's report), always in the same transaction as the questions it closes or opens,
- * and stamped from this process's clock (`nodeClock`), because a scan compares it with its own start time. The library
- * sweep that later retires a flagged song only reads it.
+ * This module owns the song's missing flag (`Track.missingSince`) too: it is set and cleared only here
+ * (`flagMissingFiles`, `returnFiles`, and `fail` for an analyzer's report), always in the same transaction as the
+ * questions it closes or opens, and stamped from this process's clock (`nodeClock`), because a scan compares it with
+ * its own start time. The library sweep that later retires a flagged song only reads it.
  *
  * A report that names its claim (the job id) applies only while that claim is the record's open one; a report for a
  * claim that was re-issued is dropped. An answered, closed or blocked record is never reopened by a report.
@@ -74,9 +78,8 @@ export const STAGE_SOURCE: Record<StageName, string> = {
 };
 
 /**
- * "output": the dependent stage reads the prerequisite's answer, so only `done` unblocks it.
- * "settled": the question only needs closing: `done`, a permanent failure, or set aside by a
- * person (`blocked`); a retryable failure or an open question does not count.
+ * "output": the dependent stage reads the prerequisite's answer, so only `done` unblocks it. "settled": the question
+ * only needs closing: `done`, a permanent failure, or `blocked`; a retryable failure or an open question does not.
  */
 type StageWaitKind = "output" | "settled";
 
@@ -113,7 +116,10 @@ export const STAGE_REDELIVERY_CAP = 3;
 /** Admin notices for sources some question has waited on for 24 h are grouped under this prefix. */
 export const WAITING_KEY_PREFIX = "enrichment-waiting:";
 
-/** A scan was asked for while one ran: the scan that ran started before the flag, so another follows it (workers/index.ts). */
+/**
+ * A scan was asked for while one ran: the scan that ran started before the flag, so another follows it
+ * (workers/index.ts).
+ */
 export const SCAN_AGAIN_KEY = "scan:again-after-vanished-file";
 
 /**
@@ -149,9 +155,8 @@ export function reportNamesClaim(trackId: string, stage: StageName, jobId: strin
 }
 
 /**
- * Whether a job's claim is still the record's open one. A job whose claim was re-issued (a lease re-offer, a wipe, a
- * restart) does no work: its answer would be dropped as stale, and the asking costs the sources' rate limits. A job
- * with no claim in its id is always current.
+ * Whether a job's claim is still the record's open one. A job whose claim was re-issued (lease re-offer, wipe, restart)
+ * does no work: its answer would be dropped, and asking costs rate limits. No claim in its id is always current.
  */
 export async function claimIsCurrent(trackId: string, stage: StageName, jobId: string | undefined): Promise<boolean> {
     const claim = claimOf(jobId);
@@ -185,11 +190,9 @@ const COLUMNS: Partial<Record<StageName, { status: string; error: string; retrie
     },
 };
 
-/**
- * Makes the status columns of these songs say what their `stage` records say: working is `processing`, done is
- * `completed`, a failure still to retry is `failed`, a closed or blocked one is `permanently_failed`, and anything
- * owed is `pending`. Runs inside the move's transaction, on exactly the songs the move changed.
- */
+// Makes the status columns of these songs say what their `stage` records say: working is `processing`, done
+// `completed`, a failure still to retry `failed`, a closed or blocked one `permanently_failed`, anything owed
+// `pending`. Runs inside the move's transaction, on exactly the songs the move changed.
 async function mirror(tx: Tx, stage: StageName, trackIds: string[]): Promise<void> {
     const cols = COLUMNS[stage];
     if (!cols || trackIds.length === 0) return;
@@ -225,7 +228,10 @@ async function mirrorMoved(tx: Tx, moved: Array<{ trackId: string; stage: string
     for (const [stage, ids] of byStage) await mirror(tx, stage, ids);
 }
 
-/** The shared valence/arousal pair from both analyzers' raw answers: the blend when both have answered, otherwise whichever has. */
+/**
+ * The shared valence/arousal pair from both analyzers' raw answers: the blend when both have answered, otherwise
+ * whichever has.
+ */
 async function syncSharedValenceArousal(tx: Tx, trackIds: string[]): Promise<void> {
     // Raw SQL does not move updatedAt by itself; the mood step reads it to see that a reading changed.
     await tx.$executeRaw`
@@ -254,7 +260,7 @@ function reopenable(alias: string): string {
 // ── Claim and release ────────────────────────────────────────────────────
 
 /** What a record held before a claim took it: `release` puts exactly this back. */
-export interface PriorRecord {
+interface PriorRecord {
     status: string;
     attempt: number;
     redelivered: number;
@@ -276,11 +282,9 @@ export type ClaimResult =
     /** The claim's lease ran out for the last time: the record is closed so a poison file stops looping. */
     | { kind: "closed" };
 
-/**
- * Hands the question to a worker for a lease. A claim whose lease ran out is re-offered as a redelivery (same attempt,
- * `redelivered` + 1); `STAGE_REDELIVERY_CAP` redeliveries close the record. Only a reported failure uses up a retry.
- * An answered or closed record is never claimed. The song's column says `processing`.
- */
+// Hands the question to a worker for a lease. A claim whose lease ran out is re-offered as a redelivery (same attempt,
+// `redelivered` + 1); `STAGE_REDELIVERY_CAP` redeliveries close the record. Only a reported failure uses up a retry. An
+// answered or closed record is never claimed. The song's column says `processing`.
 export async function claim(
     trackId: string,
     stage: StageName,
@@ -361,12 +365,9 @@ export async function claim(
     });
 }
 
-/**
- * Hands a claim back because the work never went out: the record goes back exactly as the claim found it, so a
- * retryable failure is still that failure (same attempt, same retry time) and a lease re-offer is still the expired
- * claim it was. A claim that created the record leaves it pending with no attempt used. A claim that was already
- * re-issued is left alone.
- */
+// Hands a claim back because the work never went out: the record goes back exactly as the claim found it (a retryable
+// failure is still that failure, a lease re-offer still the expired claim). A claim that created the record leaves it
+// pending with no attempt used. A claim already re-issued is left alone.
 export async function release(
     trackId: string,
     stage: StageName,
@@ -401,12 +402,10 @@ export async function release(
 
 // ── Answers ──────────────────────────────────────────────────────────────
 
-/**
- * Answers a question `done` by `source`, with evidence. With a job id it settles only that claim; without one it
- * creates or settles the record, unless a person parked it or a claim is open on it (only the claim's holder can say
- * its attempt is answered). Idempotent. A dependent closed because this stage had
- * failed for good (`DEPENDENCY_CLOSED`) is asked again, and a sound answer re-blends the song's valence and arousal.
- */
+// Answers a question `done` by `source`, with evidence. With a job id it settles only that claim; without one it
+// creates or settles the record, unless a person parked it or a claim is open on it (only the claim's holder can answer
+// its attempt). Idempotent. A dependent closed because this stage failed for good (`DEPENDENCY_CLOSED`) is asked again,
+// and a sound answer re-blends valence and arousal.
 export async function answer(
     trackId: string,
     stage: StageName,
@@ -468,11 +467,9 @@ export async function answer(
     }
 }
 
-/**
- * What an answer sets in motion, inside the answering transaction: a dependent closed because this stage had failed
- * for good (`DEPENDENCY_CLOSED`) is asked again, the status columns follow, and a sound answer re-blends the songs'
- * valence and arousal. The other records are taken before the Track rows, the order every move uses.
- */
+// What an answer sets in motion, inside the answering transaction: a dependent closed because this stage failed for
+// good (`DEPENDENCY_CLOSED`) is asked again, the status columns follow, and a sound answer re-blends the songs' valence
+// and arousal. The other records are taken before the Track rows, the order every move uses.
 async function afterAnswered(tx: Tx, stage: StageName, trackIds: string[]): Promise<void> {
     const dependents = STAGE_ORDER.filter((s) => PREREQUISITE_STAGE[s]?.stage === stage);
     if (dependents.length > 0) {
@@ -491,15 +488,10 @@ async function afterAnswered(tx: Tx, stage: StageName, trackIds: string[]): Prom
     if (stage === "embedding" || stage === "analysis") await syncSharedValenceArousal(tx, trackIds);
 }
 
-/**
- * Answers the `working` records whose analyzer saved its answer after the claim. The Python analyzers never write the
- * record, so a missed completion event leaves it `working` until the lease runs out: an analysis counts as answered
- * when the song's `analyzedAt` is not before the claim, an embedding when its sound vector is. An older vector is the
- * previous answer, kept readable for the vibe map, and answers nothing. One statement, guarded on the record still
- * being `working` and on the claim time it read: a record claimed again meanwhile (the settle waits for that claim's
- * lock and then re-reads the row) stays working. `recording` and `fingerprint` report in this process, so they have
- * nothing to settle. Returns how many records it answered.
- */
+// Answers the `working` records whose analyzer saved its answer after the claim: the Python analyzers never write the
+// record. An analysis is answered when `analyzedAt` is not before the claim, an embedding when its sound vector's
+// `analyzed_at` is not (an older vector stays for the vibe map, answers nothing). One statement, guarded on the record
+// still being `working` and the claim time. `recording` and `fingerprint` report in-process. Returns how many answered.
 export async function settleLandedAnswers(stage: StageName): Promise<number> {
     if (stage !== "analysis" && stage !== "embedding") return 0;
     const landed =
@@ -535,7 +527,10 @@ export async function settleLandedAnswers(stage: StageName): Promise<number> {
     }, BULK_TX));
 }
 
-/** Records "the sources have nothing" as a `done` answer with evidence of what was asked, so a correct "no" does not burn the retry ladder. */
+/**
+ * Records "the sources have nothing" as a `done` answer with evidence of what was asked, so a correct "no" does not
+ * burn the retry ladder.
+ */
 export async function absent(
     trackId: string,
     stage: StageName,
@@ -549,16 +544,10 @@ export async function absent(
 
 // ── A file that is gone ──────────────────────────────────────────────────
 
-/**
- * An analyzer found no file for this track. It is flagged missing now and its stage records close (the reporting one
- * too), so nothing waits on it, and a library scan is asked for: the scan removes the song (and an album or artist it
- * empties) when it confirms the file is gone, or clears the flag and re-opens its records when the file is there.
- * Scans resolve paths the way the song was added and stand down when much of the library vanishes at once.
- * Gone means "no such file" here, as the scanner counts it; any other error reading it (permissions, I/O) is another
- * kind of failure, and so is an empty or unreadable music folder (a drive that is not mounted). A report that no
- * longer answers the record's open claim, checked again inside the flagging transaction, flags nothing and is dropped.
- * Returns "flagged", "stale" (dropped) or "file-present" (the file is not gone: an ordinary failure).
- */
+// An analyzer found no file for this song. It is flagged missing, its stage records close, and a library scan is
+// asked for: it retires the song when the file is gone, or clears the flag and reopens the records when it is there.
+// Only "no such file" counts as gone; any other read error, or an empty or unreadable music folder (an unmounted
+// drive), is an ordinary failure. A report that no longer answers the open claim is dropped.
 async function flagVanishedTrack(
     trackId: string,
     stage: StageName,
@@ -633,11 +622,9 @@ function reportIsStale(
     return settled || stale;
 }
 
-/**
- * Whether a failure report may settle this record. An answered or closed record is never reopened by a report, and a
- * report for any attempt other than the open claim is stale. Returns the record and the SQL condition holding the
- * same rule at write time, or null to drop the report.
- */
+// Whether a failure report may settle this record. An answered or closed record is never reopened by a report, and a
+// report for any attempt other than the open claim is stale. Returns the record and the SQL condition holding the same
+// rule at write time, or null to drop the report.
 async function failureMaySettle(
     trackId: string,
     stage: StageName,
@@ -660,7 +647,10 @@ async function failureMaySettle(
     return { current, writeGuard };
 }
 
-/** Parks a stage on its source's rate limit until `until`: pending, no attempt used, the evidence kept. `writeGuard` keeps a newer answer from being overwritten. */
+/**
+ * Parks a stage on its source's rate limit until `until`: pending, no attempt used, the evidence kept. `writeGuard`
+ * keeps a newer answer from being overwritten.
+ */
 async function parkOnRateLimit(
     trackId: string,
     stage: StageName,
@@ -715,12 +705,10 @@ async function lockedCounts(
     return row ?? { attempt: seen?.attempt ?? 0, failures: seen?.failures ?? 0, status: seen?.status };
 }
 
-/**
- * Records a failed attempt. A rate limit pauses only that source and parks the record `pending` without consuming an
- * attempt. A file the analyzers could not find flags the song missing and asks for a scan. Any other error writes
- * `failed` with its class and a retry time, and closes the record at STAGE_RETRY_CAP or at once on a corruption
- * signature. A closed record is never reopened here.
- */
+// Records a failed attempt. A rate limit pauses only that source and parks the record `pending` without consuming an
+// attempt. A file the analyzers could not find flags the song missing and asks for a scan. Any other error writes
+// `failed` with its class and a retry time, and closes the record at STAGE_RETRY_CAP or at once on a corruption
+// signature. A closed record is never reopened here.
 export async function fail(
     trackId: string,
     stage: StageName,
@@ -825,9 +813,8 @@ export async function fail(
 export type FailureOutcome = Extract<Outcome<unknown>, { kind: "rateLimited" | "transient" | "permanent" }>;
 
 /**
- * Records an external call's failure by its Outcome kind: rate limited parks with no attempt consumed, permanent
- * closes with the outcome's code, transient takes the retry ladder. `answered` and `absent` are answers and are the
- * caller's to handle.
+ * Records an external call's failure by its Outcome kind: rate limited parks with no attempt consumed, permanent closes
+ * with the outcome's code, transient takes the retry ladder. `answered` and `absent` are the caller's to handle.
  */
 export async function failOutcome(
     trackId: string,
@@ -903,8 +890,7 @@ export async function failOutcome(
 
 /**
  * Closes the records whose prerequisite's output can never come: an embedding whose analysis closed (failed for good,
- * or parked by a person). Idempotent; runs every cycle, and never touches a `blocked` record or one already closed.
- * Returns how many it closed.
+ * or parked by a person). Idempotent; never touches a `blocked` record or one already closed. Returns how many closed.
  */
 export async function closeDependents(): Promise<number> {
     return retryOnDeadlock("closing dependents", () => prisma.$transaction(async (tx) => {
@@ -954,13 +940,10 @@ export async function closeDependents(): Promise<number> {
     }, BULK_TX));
 }
 
-/**
- * Closes every open record of a song flagged missing as FILE_MISSING, so `pending` always means work the sweep can do
- * and the hang watchdog does not fire on files that are gone. Runs over every flagged song, not just new ones; an
- * answered or parked record stays. A scan that finds the file again asks the records again (`askAgain`). Joins the
- * caller's transaction when given one. With `trackIds`, only those songs' records are closed (the flag on one song
- * leaves the rest to the sweep, so it does not lock the library). Returns how many records it closed.
- */
+// Closes every open record of a song flagged missing as FILE_MISSING, so `pending` always means work the sweep can do.
+// Runs over every flagged song; an answered or parked record stays. A scan that finds the file again asks the records
+// again (`askAgain`). Joins the caller's transaction. With `trackIds`, only those songs' records close (one song's flag
+// does not lock the library). Returns how many records it closed.
 export async function closeForMissingFiles(within?: Tx, trackIds?: string[]): Promise<number> {
     const run = async (tx: Tx): Promise<number> => {
         const closed = await tx.$queryRawUnsafe<Array<{ trackId: string; stage: string }>>(
@@ -998,12 +981,9 @@ export interface HoldScope {
     undecidedStages?: readonly string[];
 }
 
-/**
- * Takes records, in one statement and in the order every move takes them (song, then stage), before the caller writes
- * any `Track` row: the lock a move on any of the same questions needs first. A caller that writes rows and then moves
- * records, and a move that takes records and then writes its rows, so cannot wait on each other. Waits for a record
- * another move holds. Joins the caller's transaction.
- */
+// Takes records, in one statement and in the order every move takes them (song, then stage), before the caller writes
+// any `Track` row: a caller that writes rows then moves records, and a move that takes records then writes rows, so
+// cannot wait on each other. Waits for a record another move holds. Joins the caller's transaction.
 export async function holdRecords(tx: Tx, scope: HoldScope): Promise<void> {
     const parts: string[] = [];
     const params: unknown[] = [];
@@ -1028,14 +1008,10 @@ export async function holdRecords(tx: Tx, scope: HoldScope): Promise<void> {
     );
 }
 
-/**
- * A scan found these songs' files gone. Each is flagged missing now (one already flagged keeps its first time: the
- * stamp is when a scan found the file gone, not a later scan re-stamping an old fact) and every open question of every
- * flagged song closes, in one transaction, so no reader sees a flagged song whose questions are still owed. The
- * records of the named songs and the open records of the already flagged ones are held first, then their rows, the order of every move here;
- * a deadlock Postgres still picks it for runs once more. Also closes the questions of songs flagged earlier when none
- * are named. Returns how many songs were flagged now and how many records closed.
- */
+// A scan found these songs' files gone. Each is flagged missing now (one already flagged keeps its first time) and
+// every open question of every flagged song closes, in one transaction. The records of the named songs and the open
+// records of already flagged ones are held first, then their rows. With none named, earlier-flagged songs' questions
+// close. Returns songs flagged and records closed.
 export async function flagMissingFiles(trackIds: readonly string[]): Promise<{ flagged: number; closed: number }> {
     return retryOnDeadlock("flagging missing files", () => prisma.$transaction(async (tx) => {
         await holdRecords(tx, { trackIds, flagged: true });
@@ -1050,12 +1026,10 @@ export async function flagMissingFiles(trackIds: readonly string[]): Promise<{ f
     }, BULK_TX));
 }
 
-/**
- * A scan found these songs' files again. Each song's flag clears and the questions the closure closed (FILE_MISSING,
- * undecided) open again with their failures forgotten; a record closed for another reason, or decided by a person, stays. The song's
- * records are held before its row, the order of every move here, and a deadlock Postgres still picks it for runs once
- * more. Returns how many records it reopened.
- */
+// A scan found these songs' files again. Each flag clears and the questions the closure closed (FILE_MISSING,
+// undecided) open again with their failures forgotten; a record closed for another reason, or decided by a person,
+// stays. The song's records are held before its row, and a deadlock Postgres still picks it for runs once more. Returns
+// how many records it reopened.
 export async function returnFiles(trackIds: readonly string[]): Promise<number> {
     if (trackIds.length === 0) return 0;
     return retryOnDeadlock("returning files", () => prisma.$transaction(async (tx) => {
@@ -1075,9 +1049,12 @@ export async function returnFiles(trackIds: readonly string[]): Promise<number> 
     }, BULK_TX));
 }
 
-export type RecordStatus = "pending" | "working" | "done" | "failed" | "blocked";
+type RecordStatus = "pending" | "working" | "done" | "failed" | "blocked";
 
-/** Which records to ask again, from which stages, and why. Every filter narrows; none given means every record of the stages. */
+/**
+ * Which records to ask again, from which stages, and why. Every filter narrows; none given means every record of the
+ * stages.
+ */
 export interface AskAgainSpec {
     stages: readonly StageName[];
     /** Only these songs; omitted means the whole library. */
@@ -1097,9 +1074,14 @@ export interface AskAgainSpec {
     keepIdentifiedRecordings?: boolean;
     /** Only records a bulk re-ask may touch: not running, not parked by a person, file present. */
     reopenableOnly?: boolean;
-    /** Only songs whose file is not flagged missing (unlike `reopenableOnly`, a parked or running record may still match). */
+    /**
+     * Only songs whose file is not flagged missing (unlike `reopenableOnly`, a parked or running record may still
+     * match).
+     */
     songFileThere?: boolean;
-    /** Only songs whose record for this other stage is answered (an embedding is asked again only after its analysis). */
+    /**
+     * Only songs whose record for this other stage is answered (an embedding is asked again only after its analysis).
+     */
     afterAnswerOf?: StageName;
     /** Only songs with no stored sound vector. */
     withoutSoundVector?: boolean;
@@ -1109,11 +1091,9 @@ export interface AskAgainSpec {
     evidence?: Record<string, unknown> | null;
 }
 
-/**
- * Opens questions again from the start: owed now, no failures counted, no claim, no error kept, the status columns
- * pending. Set-based: one statement however many songs. Joins the caller's transaction when given one (a reset that
- * also clears answers commits or rolls back as one). Returns how many records it reopened.
- */
+// Opens questions again from the start: owed now, no failures counted, no claim, no error kept, the status columns
+// pending. Set-based: one statement however many songs. Joins the caller's transaction when given one (a reset that
+// also clears answers commits or rolls back as one). Returns how many records it reopened.
 export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number> {
     const params: unknown[] = [spec.stages];
     const p = (value: unknown): string => {
@@ -1148,7 +1128,8 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
     const picked = `SELECT ts.id FROM "TrackStage" ts
               WHERE ${where.join("\n                AND ")}
               ORDER BY ts."trackId", ts.stage${spec.limit !== undefined ? `\n              LIMIT ${Math.max(0, Math.floor(spec.limit))}` : ""}
-              FOR UPDATE OF ts`; // locks the picked rows in song order (the order every move takes them) and re-checks them, so a record claimed meanwhile is not reset
+              FOR UPDATE OF ts`;
+    // Locks the picked rows in song order, as every move does; a record claimed meanwhile is kept.
 
     const run = async (tx: Tx): Promise<number> => {
         const reopened = await tx.$queryRawUnsafe<Array<{ trackId: string; stage: string }>>(

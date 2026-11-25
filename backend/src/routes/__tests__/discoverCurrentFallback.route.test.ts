@@ -75,8 +75,8 @@ const batch = (weekStart: Date, status: string, extra: { createdAt?: Date; compl
     });
 
 /**
- * A suggestion of that week with a song, as the downloaded album leaves it (in the library once liked). Returns the song's
- * title. An older week's suggestion a clear removed is DELETED; one Lidarr would not delete stays ACTIVE (kept).
+ * A suggestion of that week with a song, as the downloaded album leaves it (in the library once liked). Returns the
+ * song's title. An older week's suggestion a clear removed is DELETED; one Lidarr would not delete stays ACTIVE (kept).
  */
 async function suggest(
     weekStartDate: Date,
@@ -123,7 +123,8 @@ const instant = (iso: string) => new Date(iso).getTime();
 
 describe("GET /discover/current -- shows the latest completed batch", () => {
     it("shows the albums of the older batch week, not the empty calendar week", async () => {
-        // The latest completed batch and its albums are last week's; this week has a suggestion too, which is not shown.
+        // The latest completed batch and its albums are last week's; this week has a suggestion too, which is not
+        // shown.
         await batch(LAST_WEEK, "completed", { completedAt: new Date() });
         const lastWeeks = await suggest(LAST_WEEK, "last");
         await suggest(THIS_WEEK, "this");
@@ -568,7 +569,10 @@ describe("GET /discover/current -- the stand-in song for a suggestion with no re
         const ARTIST = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
         const NAMESAKE = "9c9f1380-2016-4671-bd33-fe2d94d1ed44";
 
-        /** A Discover album whose artist has `albumArtistMbid`, and a suggestion of it with no release id under `suggestedMbid`. */
+        /**
+         * A Discover album whose artist has `albumArtistMbid`, and a suggestion of it with no release id under
+         * `suggestedMbid`.
+         */
         async function arrange(albumArtistMbid: string | null, suggestedMbid: string | null) {
             const song = await suggestWithSongs("same", [{ trackNo: 1 }]);
             await prisma.artist.updateMany({ where: { name: `${MARK} same` }, data: { mbid: albumArtistMbid } });
@@ -602,7 +606,9 @@ describe("GET /discover/current -- the stand-in song for a suggestion with no re
     describe("a suggestion with no release id is matched to its album by the one name rule", () => {
         const ARTIST = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
 
-        /** The album and artist as the scanner stored them, and the suggestion as Lidarr or the recommender spelt them. */
+        /**
+         * The album and artist as the scanner stored them, and the suggestion as Lidarr or the recommender spelt them.
+         */
         async function arrange(stored: { artist: string; title: string }, suggested: { artist: string; title: string }, mbids: [string | null, string | null] = [null, null]) {
             const song = await suggestWithSongs("fold", [{ trackNo: 1 }]);
             await prisma.artist.updateMany({ where: { name: `${MARK} fold` }, data: { name: stored.artist, identityKey: artistIdentityKey(stored.artist), mbid: mbids[0] } });

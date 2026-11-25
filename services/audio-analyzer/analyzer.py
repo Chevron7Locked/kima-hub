@@ -355,17 +355,10 @@ def _run_decode(command: List[str], keep_first_bytes: int) -> Tuple[bytes, int, 
 
 
 def _decode_to_stereo(file_path: str, duration: int = ANALYSIS_WINDOW_SECONDS):
-    """Decode the middle ``duration`` seconds of the first audio stream (the whole song when it is
-    shorter), skipping bad frames rather than failing. The middle is the song: the ends carry quiet
-    intros, fade-outs, silent tails and hidden tracks after minutes of silence. The header's length
-    places the window; the decode runs to the real end, so when the header was wrong or missing the
-    real length is known and the window is placed again by it.
-    A mono source stays one channel (ffmpeg's upmix would lower it 3 dB); wider becomes stereo.
-
-    Returns ``(samples, sample_rate, channels, duration, command, rc, stderr, class)``: samples
-    is ``(channels, n)`` float32 or None, class the ``classify_failure`` disposition of what
-    ffmpeg reported.
-    """
+    """Decode the middle ``duration`` seconds (the whole song when shorter), skipping bad frames;
+    the ends carry intros, fades and hidden tracks. A wrong header length is corrected from the real
+    end. Mono stays mono (upmixing costs 3 dB). Returns ``(samples (channels, n) float32 or None,
+    sample_rate, channels, duration, command, rc, stderr, classify_failure disposition)``."""
     channels, length = _source_stream(file_path)
     frame_bytes = 2 * channels
     rate = 44100 * frame_bytes
@@ -413,14 +406,9 @@ def _decode_to_stereo(file_path: str, duration: int = ANALYSIS_WINDOW_SECONDS):
 
 
 class AudioAnalyzer:
-    """
-    Audio analysis: Essentia's signal measures and the MusiCNN models'
-    valence/arousal and danceability. Without the models a track is not analysed:
-    no hand-made estimate stands in for them.
-
-    ``musicnn_server`` is the main process's MusicnnServer address when the GPU runs
-    MusiCNN for every worker; without it MusiCNN runs here on the CPU.
-    """
+    """Essentia's signal measures and MusiCNN's valence/arousal and danceability. Without the
+    models a track is not analysed: no hand-made estimate stands in. ``musicnn_server`` is the
+    main process's GPU MusicnnServer address; without it MusiCNN runs here on the CPU."""
 
     def __init__(self, musicnn_server=None):
         self.enhanced_mode = False  # the models are loaded and every head is there
@@ -505,11 +493,7 @@ class AudioAnalyzer:
         return float(integrated), float(loudness_range)
 
     def analyze(self, file_path: str) -> Dict[str, Any]:
-        """
-        Analyze audio file and extract all features.
-
-        Loads audio once at 44.1kHz, resamples in-memory to 16kHz for the models.
-        """
+        """Analyze an audio file and extract all features. Loads it once at 44.1kHz, resampled in memory to 16kHz."""
         result = {
             'bpm': None,
             'bpmConfidence': None,
@@ -659,13 +643,9 @@ def _pool_health_check():
 
 
 def _init_worker_process(musicnn_server=None):
-    """
-    Initialize the analyzer for a worker process. ``musicnn_server`` is the main
-    process's MusiCNN GPU session, when it has one.
-
-    If model loading fails, the worker stays up and every track it is given fails with
-    the reason (retried), rather than crashing the pool.
-    """
+    """Set up this worker's analyzer, on the main process's GPU ``musicnn_server`` when given.
+    A model load failure keeps the worker up and fails each track with the reason (retried),
+    rather than crashing the pool."""
     global _process_analyzer
     try:
         _process_analyzer = AudioAnalyzer(musicnn_server)
@@ -1242,11 +1222,9 @@ class AnalysisWorker:
         return False
 
     def _save_results(self, job: Dict[str, Any], features: Dict[str, Any]) -> bool:
-        """Save analysis results; False when they could not be written, which is
-        reported as this track's failure. instrumentalness and acousticness are left
-        alone: CLAP is their only writer, and a re-analysis would null them.
-        V/A land in their own raw columns; the server derives the shared pair
-        from both analyzers' raws when it records the answer."""
+        """Save results; False (this track's failure) when they could not be written. Leaves
+        instrumentalness and acousticness alone, since CLAP is their only writer. V/A go to their own
+        raw columns; the server derives the shared pair from both analyzers' raws."""
         track_id = job['trackId']
         claim = CLAIM_IN_JOB_ID.search(job.get('jobId') or '')
         if claim is None:

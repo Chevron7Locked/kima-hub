@@ -1,8 +1,8 @@
 /**
  * The one-time pass that gives every stored cover value a version, so afterwards no stored value is unversioned: album
  * covers (the scanner's and a person's), artist pictures, and the audiobook cover versions. It also files the scanner's
- * old root-folder covers (`native:<id>.jpg`) under `albums/` where every album cover is. Real files in a temp folder and
- * the real test database; the done marker is on the settings row.
+ * old root-folder covers (`native:<id>.jpg`) under `albums/` where every album cover is. Real files in a temp folder
+ * and the real test database; the done marker is on the settings row.
  */
 
 import { randomBytes } from "crypto";
@@ -299,8 +299,8 @@ describe("backfillCoverVersionsOnce", () => {
 });
 
 /**
- * A version stored on a cover value changes the address a client is handed for it (the cover id carries the version), so a
- * listed artist or album whose shown picture got one moves the library marker, once for the pass.
+ * A version stored on a cover value changes the address a client is handed for it (the cover id carries the version),
+ * so a listed artist or album whose shown picture got one moves the library marker, once for the pass.
  */
 describe("cover versions and the library marker", () => {
     const withSong = (albumId: string) =>

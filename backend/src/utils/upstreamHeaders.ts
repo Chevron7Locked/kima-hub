@@ -1,8 +1,6 @@
-/**
- * Converts header values read off an axios response (which can be `true`, an
+/** Converts header values read off an axios response (which can be `true`, an
  * array or an AxiosHeaders) into what Node's `res.setHeader` accepts, for the
- * routes that proxy upstream audio. Passing `true` through makes Node throw.
- */
+ * routes that proxy upstream audio. Passing `true` through makes Node throw. */
 
 /** An axios response-header value, before narrowing. */
 type UpstreamHeaderValue = string | number | boolean | string[] | object | null | undefined;
@@ -22,10 +20,8 @@ export function upstreamHeader(value: UpstreamHeaderValue): string | number | st
 }
 
 /**
- * Read an upstream header as a non-negative integer, e.g. `content-length`.
- *
- * Returns 0 for a missing, empty, non-numeric or negative value, so callers can
- * test `> 0` for "the upstream told us a real size". Never returns NaN.
+ * Reads an upstream header as a non-negative integer, e.g. `content-length`. Returns 0 for a missing, empty,
+ * non-numeric or negative value, so `> 0` means the upstream gave a real size. Never NaN.
  */
 export function upstreamHeaderNumber(value: UpstreamHeaderValue): number {
     const narrowed = upstreamHeader(value);

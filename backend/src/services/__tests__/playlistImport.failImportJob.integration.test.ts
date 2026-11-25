@@ -59,7 +59,8 @@ afterEach(async () => {
     stop();
     notifyFailed.mockRestore();
     await downloadJobs.whenIdle();
-    // A removed download stays claimed, so Lidarr's report of it is not counted as a new failure: each test starts unclaimed.
+    // A removed download stays claimed, so Lidarr's report of it is not counted as a new failure: each test starts
+    // unclaimed.
     await prisma.handledDownload.deleteMany({ where: { downloadId: LIDARR_DOWNLOAD } });
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     const ids = (await prisma.spotifyImportJob.findMany({ where: { userId: USER }, select: { id: true } })).map((j) => j.id);
@@ -115,7 +116,8 @@ it("tells the person once, with the reason, and closes the import's unsettled do
     expect(await prisma.downloadJob.findMany({ where: { id: { in: [completed.id, failed.id] } }, orderBy: { id: "asc" } })).toEqual(settledBefore);
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: othersJob.id } })).status).toBe("pending");
 
-    // Cancelling the downloads checks the import: it is closed, so the check leaves it as failed, with its reason, and tells nobody again.
+    // Cancelling the downloads checks the import: it is closed, so the check leaves it as failed, with its reason, and
+    // tells nobody again.
     expect(await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).toMatchObject({
         status: "failed",
         error: "Cleaned up as stale",

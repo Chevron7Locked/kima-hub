@@ -11,9 +11,8 @@ import { useAudioPlayback } from "./audio-playback-context";
 import { useAudioControls } from "./audio-controls-context";
 
 /**
- * The audio state in one hook, minus the queue: a queue edit must not re-render the readers of this. Prefer the
- * slice hooks (useCurrentMedia, useVolumeState, ...), useAudioPlayback or useAudioControls where only one is needed:
- * playback re-renders often. The queue is read through useQueueState.
+ * The audio state in one hook, minus the queue (read that through useQueueState). Prefer the slice hooks
+ * (useCurrentMedia, useVolumeState, ...), useAudioPlayback or useAudioControls: playback re-renders often.
  */
 export function useAudio() {
     const media = useCurrentMedia();

@@ -8,9 +8,8 @@ export type SoundRebuild =
     | { step: "map"; done: number; total: number };
 
 /**
- * Where the library's sound features stand while they are being built: the sound vectors, then the moods scored from
- * them, then the similarity step that lays out the map. Null once all three are complete (or before the first answer).
- * Shares the settings page's query, which the event stream already refreshes.
+ * Where the library's sound features stand while they are built: sound vectors, then moods, then the map's similarity
+ * step. Null once all three are complete (or before the first answer). Shares the settings page's query.
  */
 export function useSoundRebuild(): SoundRebuild | null {
     const { isAuthenticated } = useAuth();

@@ -97,9 +97,8 @@ interface CacheEnvelope {
 }
 
 /**
- * MusicBrainz Web Service v2 client. Every method returns an `Outcome`, so a
- * failed or rate-limited call is never mistaken for "the source has nothing".
- * `answered` is cached 30 days and `absent` 7; failures are never cached.
+ * MusicBrainz Web Service v2 client. Every method returns an `Outcome`, so a failed or rate-limited call is never
+ * mistaken for "the source has nothing". `answered` is cached 30 days and `absent` 7; failures are never cached.
  */
 class MusicBrainzService {
     private client: AxiosInstance;
@@ -117,9 +116,8 @@ class MusicBrainzService {
     }
 
     /**
-     * Every HTTP call goes through the rate limiter so that methods making
-     * several calls (searchRecording, identifyRecording) cannot exceed the
-     * 1 req/s limit.
+     * Every HTTP call goes through the rate limiter, so methods making several calls (searchRecording,
+     * identifyRecording) cannot exceed the 1 req/s limit.
      */
     private async rateLimitedGet(
         url: string,
@@ -132,9 +130,8 @@ class MusicBrainzService {
     }
 
     /**
-     * Classify a source error: a rate limit extends the MusicBrainz pause
-     * (`rateLimited`), a 404 on a lookup is `absent`, other 4xx except timeouts
-     * are `permanent`, and 5xx or transport errors are `transient`.
+     * Classify a source error: a rate limit extends the MusicBrainz pause (`rateLimited`), a 404 on a lookup is
+     * `absent`, other 4xx except timeouts are `permanent`, and 5xx or transport errors are `transient`.
      */
     private async classifyError(
         err: any,
@@ -243,9 +240,8 @@ class MusicBrainzService {
     }
 
     /**
-     * A failed cache write never un-answers the source: the envelope is
-     * for the next caller, and the caller in front of us already has the
-     * real answer.
+     * A failed cache write never un-answers the source: the envelope is for the next caller, and the caller in front of
+     * us already has the real answer.
      */
     private async cacheWrite(
         cacheKey: string,
@@ -344,7 +340,9 @@ class MusicBrainzService {
         });
     }
 
-    /** Every release group of these types an artist has: MusicBrainz browses 100 at a time, so this pages to the end. */
+    /**
+     * Every release group of these types an artist has: MusicBrainz browses 100 at a time, so this pages to the end.
+     */
     async getAllReleaseGroups(
         artistMbid: string,
         types: string[],
@@ -455,9 +453,8 @@ class MusicBrainzService {
     }
 
     /**
-     * One album's whole catalogue in two requests: the release group with its releases and genres, then its
-     * chosen release's tracklist (each track's credit, ISRCs and genres) and label. Cached 30 days.
-     * Matching files to `recordings` is the caller's job.
+     * One album's whole catalogue in two requests: the release group with its releases and genres, then its chosen
+     * release's tracklist (credits, ISRCs, genres) and label. Cached 30 days. Matching files to them is the caller's.
      */
     async getAlbumCatalogue(rgMbid: string): Promise<Outcome<AlbumCatalogue>> {
         // Every caller asks at background priority, so waiting on a fetch already under way
@@ -561,11 +558,9 @@ class MusicBrainzService {
         return str.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, "\\$1");
     }
 
-    /**
-     * Runs the queries in turn, handing each reply's recordings to `pick` until it answers. A query MusicBrainz refuses
-     * (400) is no answer about the track, so the next is asked; a rate limit stops at once; any other failure is the
-     * answer when no query found one. Null when every query was asked and none picked.
-     */
+    // Runs the queries in turn, handing each reply's recordings to `pick` until it answers. A query MusicBrainz refuses
+    // (400) is no answer about the track, so the next is asked; a rate limit stops at once; any other failure is the
+    // answer when no query found one. Null when every query was asked and none picked.
     private async firstRecordingAnswer<T>(
         queries: string[],
         inc: string | undefined,
@@ -591,9 +586,8 @@ class MusicBrainzService {
     }
 
     /**
-     * The album a track appears on, by name search: only a recording that is the track (`recordingAgrees`:
-     * title, version, artist, and length when known) counts, and among those a studio album before a single
-     * or EP. Recordings MusicBrainz marks live, demo, acoustic, remix or dated are passed over.
+     * The album a track appears on, by name search: only a recording that is the track (`recordingAgrees`) counts; a
+     * studio album comes before a single or EP. Recordings marked live, demo, acoustic, remix or dated are passed over.
      */
     async searchRecording(expected: ExpectedRecording): Promise<
         Outcome<{
@@ -625,10 +619,8 @@ class MusicBrainzService {
     }
 
     /**
-     * Pick the release group to trust for a recording: score every release
-     * (studio albums high; compilations, live, bootlegs, soundtracks
-     * penalised) and take the first above the threshold. `allowSingles`
-     * lowers the threshold to accept Singles/EPs as a last resort.
+     * Pick the release group to trust for a recording: score every release (studio albums high; compilations, live,
+     * bootlegs, soundtracks low) and take the first above the bar. `allowSingles` lowers it to accept Singles/EPs.
      */
     private extractAlbumFromRecording(
         recording: any,
@@ -738,10 +730,8 @@ class MusicBrainzService {
     }
 
     /**
-     * The recording a track is, by name: MusicBrainz's search candidates for its
-     * title and artist, kept only when `recordingAgrees` (title, version, artist,
-     * length). Exact search first, then fuzzy; errors are never folded into
-     * "no match".
+     * The recording a track is, by name: MusicBrainz's search candidates for its title and artist, kept only when
+     * `recordingAgrees`. Exact search first, then fuzzy; an error is never folded into "no match".
      */
     async identifyRecording(expected: ExpectedRecording): Promise<Outcome<CandidateRecording>> {
         const artist = expected.artists[0] ?? "";
@@ -761,9 +751,8 @@ class MusicBrainzService {
     }
 
     /**
-     * A recording's first ISRC and its genres from one request: asked separately they are two
-     * requests to the same page, at MusicBrainz's one a second. Each answer is cached under the
-     * key its single lookup uses, so either finds it.
+     * A recording's first ISRC and its genres from one request (asked separately they are two requests to one page, at
+     * MusicBrainz's one a second). Each answer is cached under the key its single lookup uses.
      */
     async getRecordingIsrcAndGenres(recordingId: string): Promise<{
         isrc: Outcome<string>;

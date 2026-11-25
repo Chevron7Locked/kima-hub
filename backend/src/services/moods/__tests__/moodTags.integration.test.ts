@@ -24,12 +24,9 @@ jest.setTimeout(60_000);
 
 const P = "ctag";
 const trackId = (n: number) => `${P}t${String(n).padStart(2, "0")}`;
-/**
- * happy: mean 0, population SD sqrt((2.25 + 2 * 1.5625 + 2.25 + 1.5625 + 0.5625 + 0.25) / 10) = 1, so z is the score
- * itself: t00 at 1.5 and t01, t02 at exactly 1.25 are on or over the line. sad: t01 at 1.24 and t02 at 1.26 sit
- * either side of it: mean 0, SD 1.00001, z 1.24 and 1.26 (t00 1.49999). Every other mood is 0 everywhere, an SD of 0,
- * and tags no one.
- */
+// happy: mean 0, population SD sqrt((2.25 + 2 * 1.5625 + 2.25 + 1.5625 + 0.5625 + 0.25) / 10) = 1, so z is the score.
+// t00 (1.5) and t01, t02 (exactly 1.25) are on or over the line. sad: mean 0, SD 1.00001; t01 (z 1.24) and t02 (z 1.26)
+// sit either side of it, t00 at z 1.49999. Every other mood is 0 everywhere, an SD of 0, and tags no one.
 const HAPPY = [1.5, 1.25, 1.25, -1.5, -1.25, -0.75, -0.5, 0, 0, 0];
 const SAD = [1.5, 1.24, 1.26, -1.5, -1.25, -0.75, -0.5, 0, 0, 0];
 const TAGS_BEFORE: string[][] = [["happy", "sad"], ["happy"], ["happy", "sad"], [], [], [], [], [], [], []];
@@ -49,11 +46,9 @@ async function insertTrack(id: string, extra: Record<string, unknown> = {}) {
     });
 }
 
-/**
- * Each vector this file writes lies on its own axis, past the first few that other suites search near. A deleted
- * vector stays in the nearest-neighbour index until a vacuum, and many identical ones form a cluster that a later
- * search in this database can start in and never leave, returning nothing.
- */
+// Each vector this file writes lies on its own axis, past the first few that other suites search near. A deleted vector
+// stays in the nearest-neighbour index until a vacuum, and many identical ones form a cluster that a later search in
+// this database can start in and never leave, returning nothing.
 let nextAxis = 100;
 
 /** A sound vector of the heads' model, and scores for it as if the mood step had computed them. */
@@ -331,7 +326,9 @@ describe("the tags of a defined mood", () => {
         const present = values.filter((v): v is number => v !== null);
         return values.map((v) => (v === null ? null : (v - mean(present)) / sd(present)));
     };
-    /** The pace value: 1 inside 94-130 BPM (double or half counts) on a steady beat (confidence 2 or more), 0 outside. */
+    /**
+     * The pace value: 1 inside 94-130 BPM (double or half counts) on a steady beat (confidence 2 or more), 0 outside.
+     */
     const pace = (s: Song) => {
         if (s.bpm === null || s.bpmConfidence === null || s.bpmConfidence < 2) return 0.5;
         const inBand = (x: number) => x >= 94 && x <= 130;

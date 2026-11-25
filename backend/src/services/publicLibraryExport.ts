@@ -14,7 +14,7 @@ import { playableSongSql } from "../utils/playableSong";
 import { logger } from "../utils/logger";
 import { config } from "../config";
 import { getLiveState, publicUserId } from "./liveListening";
-import { MOODS, NEUTRAL, UNANALYZED, refreshMoodSnapshot } from "./moodBucketService";
+import { MOOD_BUCKETS, NEUTRAL, UNANALYZED, refreshMoodSnapshot } from "./moodBucketService";
 import { SELF_SCORE } from "./matching/formula";
 import { neighbourListsInWorker } from "./matching/neighbours";
 import { matchingContext } from "./matching/rank";
@@ -61,7 +61,7 @@ const OWNED_TRACKS = Prisma.sql`
     WHERE ${playableSongSql("t", "a")}
 `;
 
-const MOOD_ID_BY_FIELD = new Map<string, string>(MOODS.map((m) => [m.field, m.id]));
+const MOOD_ID_BY_FIELD = new Map<string, string>(MOOD_BUCKETS.map((m) => [m.field, m.id]));
 
 interface Build {
     fingerprint: string;
@@ -73,7 +73,10 @@ interface Build {
 let cached: LibraryExport | null = null;
 let building: Build | null = null;
 
-/** The start of today (UTC). A rebuild scores every pair of tracks, far too much to run after each song, so a listen reaches the export once its day has ended: only plays before this moment count. */
+/**
+ * The start of today (UTC). A rebuild scores every pair of tracks, far too much to run after each song, so a listen
+ * reaches the export once its day has ended: only plays before this moment count.
+ */
 function startOfTodayUtc(): Date {
     const now = new Date();
     return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -200,7 +203,7 @@ async function build(etag: string): Promise<LibraryExport> {
             name: config.publicVibe?.username ?? "",
             engine: { analyzer, embedding: model },
         },
-        moods: MOODS.map((m) => ({ id: m.id, name: m.name })),
+        moods: MOOD_BUCKETS.map((m) => ({ id: m.id, name: m.name })),
         artists: [...artists.values()],
         albums: [...albums.values()],
         tracks,
@@ -214,9 +217,8 @@ async function build(etag: string): Promise<LibraryExport> {
 }
 
 /**
- * The export for the library as it is now. One build runs at a time: callers that see
- * a newer library than the running build's share one follow-up build, which starts
- * when the running one ends and builds the library as it is then.
+ * The export for the library as it is now. One build runs at a time: callers that see a newer library than the running
+ * build's share one follow-up build, which starts when the running one ends and builds the library as it is then.
  */
 export async function refreshLibraryExport(): Promise<LibraryExport> {
     const { snapshot } = await refreshMoodSnapshot();
@@ -243,9 +245,8 @@ export async function refreshLibraryExport(): Promise<LibraryExport> {
 }
 
 /**
- * The last finished export, or null before the first one exists. A build takes
- * seconds to tens of seconds on a large library, so callers never wait for it:
- * each call starts a rebuild in the background when the library has changed.
+ * The last finished export, or null before the first one exists. A build takes seconds to tens of seconds on a large
+ * library, so callers never wait for it: each call starts a rebuild in the background when the library has changed.
  */
 export function latestLibraryExport(): LibraryExport | null {
     refreshLibraryExport().catch((err) => {

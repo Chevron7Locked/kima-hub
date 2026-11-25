@@ -1,5 +1,5 @@
 /** Constants and helpers every spec can import; nothing here reads the environment. */
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 
 /** CSS selector for the main audio element. */
 export const PLAYER = '[data-kima-player="main"]';
@@ -95,4 +95,32 @@ export const softwareWebGL = {
 export async function settle(page: Page, ms = 800): Promise<void> {
     await page.waitForLoadState("domcontentloaded");
     await page.waitForTimeout(ms);
+}
+
+/**
+ * The player's pause button. A page with its own play disc (playlist, mix) names that "pause" too while its
+ * songs sound, so a bare getByTitle("pause") finds two; this picks the player by its region.
+ */
+export function playerPause(page: Page): Locator {
+    return page.getByRole("region", { name: "now playing" }).getByTitle("pause", { exact: true });
+}
+
+/** A page's play disc: "play all", or "resume" while this page's queue is loaded and paused (pressing it resumes). */
+export function pagePlay(page: Page): Locator {
+    return page.getByRole("button", { name: /^(play all|resume)$/ });
+}
+
+/**
+ * The song title of each shared song row, in DOM order. A row's play button is labelled "play <title>", or
+ * "pause <title>" while that song sounds, so the title is read from there, not from the row's markup.
+ */
+export function songRowTitles(rows: Locator): Promise<string[]> {
+    return rows.evaluateAll((els) =>
+        els.map((el) => {
+            const label = el
+                .querySelector('button[aria-label^="play "], button[aria-label^="pause "]')
+                ?.getAttribute("aria-label");
+            return label?.replace(/^(play|pause) /, "").trim() ?? "";
+        }),
+    );
 }

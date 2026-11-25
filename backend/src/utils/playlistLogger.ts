@@ -3,8 +3,8 @@ import { logger } from "./logger";
 import * as path from 'path';
 
 /**
- * Log files for Spotify import and playlist work, under ./logs/playlists or
- * PLAYLIST_LOG_DIR: import_<jobId>_<timestamp>.log per job, and session.log, cleared by the process's first write to it.
+ * Log files for Spotify import and playlist work, under ./logs/playlists or PLAYLIST_LOG_DIR:
+ * import_<jobId>_<timestamp>.log per job, and session.log, cleared by the process's first write to it.
  */
 
 const LOGS_DIR = process.env.PLAYLIST_LOG_DIR

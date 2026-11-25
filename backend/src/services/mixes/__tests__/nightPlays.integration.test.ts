@@ -46,7 +46,10 @@ const at = (hh: number, mm = 0) => new Date(BASE.getTime() + (hh * 60 + mm) * 60
 const NIGHT = at(23);
 const DAY = at(12);
 
-/** `times` listens, five minutes apart: past a song's length, so each is a listen of its own. The rows' heard flag is not read. */
+/**
+ * `times` listens, five minutes apart: past a song's length, so each is a listen of its own. The rows' heard flag is
+ * not read.
+ */
 async function play(userId: string, trackId: string, times: number, at = NIGHT, heard = true) {
     await prisma.play.createMany({
         data: Array.from({ length: times }, (_, i) => ({ userId, trackId, playedAt: new Date(at.getTime() + i * 300_000), heard })),
@@ -56,7 +59,8 @@ const clearPlays = () => prisma.play.deleteMany({ where: { userId: { startsWith:
 
 beforeAll(async () => {
     await waitForRedisReady();
-    // The tests below assume the library has no matching state unless they build one; a file on this worker may have left one.
+    // The tests below assume the library has no matching state unless they build one; a file on this worker may have
+    // left one.
     await prisma.$executeRawUnsafe(`DELETE FROM matching_state`);
     lib = await seedSyntheticLibrary(PREFIX);
     await seedSyntheticMoods(PREFIX);
@@ -424,7 +428,8 @@ describe("the energy band", () => {
         expect(await nightSongs(lib.user1, "UTC", { energy: true })).toEqual(first);
         expect(queries).toHaveBeenCalledTimes(1);
 
-        // The kept band is the one read: one that no song's arousal is inside makes every song with a reading low energy.
+        // The kept band is the one read: one that no song's arousal is inside makes every song with a reading low
+        // energy.
         await redisClient.setex(ENERGY_BAND_KEY, 600, JSON.stringify({ band: [-9, -8] }));
         const outside = await nightSongs(lib.user1, "UTC", { energy: true });
         expect(outside.every((s) => s.energy !== 1)).toBe(true);
@@ -439,8 +444,8 @@ describe("the energy band", () => {
 });
 
 describe("a night mix with 30 or more songs from a few artists", () => {
-    // 30 night songs by 3 artists: the artist cap (2, relaxed to 3 to reach the 8-song minimum) leaves 9, short of the 20
-    // asked for. The mix is filled with songs that sound like the listener's own, as a cold start is.
+    // 30 night songs by 3 artists: the artist cap (2, relaxed to 3 to reach the 8-song minimum) leaves 9, short of the
+    // 20 asked for. The mix is filled with songs that sound like the listener's own, as a cold start is.
     const FEW = Array.from({ length: 3 }, (_, a) => ({
         artist: `${PREFIX}fewart${a}`,
         album: `${PREFIX}fewalb${a}`,

@@ -127,7 +127,9 @@ async function setColumns(trackId: string, analysis: string, embedding: string):
     await prisma.track.update({ where: { id: trackId }, data: { analysisStatus: analysis, vibeAnalysisStatus: embedding } });
 }
 
-/** Waits until some statement in this database is blocked on a lock, so a test acts only once the move under test waits. */
+/**
+ * Waits until some statement in this database is blocked on a lock, so a test acts only once the move under test waits.
+ */
 async function waitUntilBlocked(): Promise<void> {
     for (let i = 0; i < 200; i++) {
         const [row] = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
@@ -1083,7 +1085,8 @@ describe("flagMissingFiles and returnFiles", () => {
             expect(await takeable()).toEqual(["h1:analysis", "h1:embedding", "h1:fingerprint"]);
         });
         await prisma.$transaction(async (tx) => {
-            // A re-run's records: the stage's, no person's decision among them, and every open record of a flagged song.
+            // A re-run's records: the stage's, no person's decision among them, and every open record of a flagged
+            // song.
             await stageRecords.holdRecords(tx, { undecidedStages: ["analysis"], flagged: true });
             expect(await takeable()).toEqual(["h1:embedding", "h2:embedding", "h2:fingerprint"]);
         });

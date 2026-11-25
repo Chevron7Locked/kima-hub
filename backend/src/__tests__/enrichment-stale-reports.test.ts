@@ -12,7 +12,9 @@ import { closeEngineConnections } from "./helpers/engineConnections";
 const PREFIX = "stalerep";
 const id = (n: string) => `${PREFIX}_${n}`;
 
-/** A stage row as the migrations made most of them: its id is not "<track>__<stage>", so nothing may find it by that. */
+/**
+ * A stage row as the migrations made most of them: its id is not "<track>__<stage>", so nothing may find it by that.
+ */
 async function putStage(trackId: string, stage: string, status: string, attempt: number, redelivered = 0) {
     await prisma.$executeRawUnsafe(
         `INSERT INTO "TrackStage" (id, "trackId", stage, status, source, attempt, redelivered, retryable, "startedAt")

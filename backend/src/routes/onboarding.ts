@@ -41,6 +41,13 @@ async function registrationOpen(): Promise<boolean> {
 
 type ServiceFields = { enabled: SystemSettingsField; url: SystemSettingsField; apiKey: SystemSettingsField };
 
+/** A step's failed save: a body that does not parse is the caller's, anything else is logged and a 500. */
+function answerSaveError(req: Request, res: Response, name: string, err: unknown) {
+    if (err instanceof z.ZodError) return invalidRequest(req, res, err);
+    logger.error(`${name} config error:`, err);
+    res.status(500).json({ error: "Failed to save configuration" });
+}
+
 /**
  * A setup step that saves one service's address and key, admin only. A failed connection test still saves, with a
  * warning; turning the service off saves that alone.
@@ -71,12 +78,8 @@ function serviceStep(name: string, fields: ServiceFields, connects: (url: string
                 tested,
                 warning: tested ? null : SAVED_UNTESTED,
             });
-        } catch (err: any) {
-            if (err instanceof z.ZodError) {
-                return invalidRequest(req, res, err);
-            }
-            logger.error(`${name} config error:`, err);
-            res.status(500).json({ error: "Failed to save configuration" });
+        } catch (err) {
+            answerSaveError(req, res, name, err);
         }
     };
 }
@@ -191,12 +194,8 @@ router.post("/soulseek", async (req, res) => {
             tested: connectionTested,
             warning: connectionTested ? null : SAVED_UNTESTED,
         });
-    } catch (err: any) {
-        if (err instanceof z.ZodError) {
-            return invalidRequest(req, res, err);
-        }
-        logger.error("Soulseek config error:", err);
-        res.status(500).json({ error: "Failed to save configuration" });
+    } catch (err) {
+        answerSaveError(req, res, "Soulseek", err);
     }
 });
 

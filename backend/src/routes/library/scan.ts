@@ -1,4 +1,5 @@
 import { Router } from "express";
+import type { Prisma, Track } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { config } from "../../config";
@@ -10,6 +11,29 @@ import { updateArtistCounts } from "../../services/artistCountsService";
 import { markLibraryChangedQuietly } from "../../services/libraryChanged";
 
 const router = Router();
+
+/** The songs a flag marks, each with its artist and album names and what the flag adds. */
+async function flaggedSongs<Extra extends object>(
+  where: Prisma.TrackWhereInput,
+  orderBy: Prisma.TrackOrderByWithRelationInput,
+  extra: (track: Track) => Extra,
+) {
+  const tracks = await prisma.track.findMany({
+    where,
+    include: { album: { include: { artist: { select: { name: true } } } } },
+    orderBy,
+  });
+  return {
+    count: tracks.length,
+    tracks: tracks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.album.artist.name,
+      album: t.album.title,
+      ...extra(t),
+    })),
+  };
+}
 
 router.post("/scan", async (req, res) => {
   try {
@@ -82,22 +106,7 @@ router.post("/refile", async (req, res) => {
 
 router.get("/corrupt-tracks", async (_req, res) => {
   try {
-    const tracks = await prisma.track.findMany({
-      where: { corrupt: true },
-      include: { album: { include: { artist: { select: { name: true } } } } },
-      orderBy: { title: "asc" },
-    });
-
-    res.json({
-      count: tracks.length,
-      tracks: tracks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.album.artist.name,
-        album: t.album.title,
-        filePath: t.filePath,
-      })),
-    });
+    res.json(await flaggedSongs({ corrupt: true }, { title: "asc" }, (t) => ({ filePath: t.filePath })));
   } catch (error) {
     logger.error("Get corrupt tracks error:", error);
     res.status(500).json({ error: "Failed to get corrupt tracks" });
@@ -109,22 +118,11 @@ router.get("/missing-tracks", async (_req, res) => {
     // Tracks whose file is gone, and since when. The scan flags them rather than
     // deleting them and clears the flag when the file returns, so there is no
     // manual clear.
-    const tracks = await prisma.track.findMany({
-      where: { missingSince: { not: null } },
-      include: { album: { include: { artist: { select: { name: true } } } } },
-      orderBy: { missingSince: "asc" },
-    });
-
-    res.json({
-      count: tracks.length,
-      tracks: tracks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.album.artist.name,
-        album: t.album.title,
+    res.json(
+      await flaggedSongs({ missingSince: { not: null } }, { missingSince: "asc" }, (t) => ({
         missingSince: t.missingSince,
       })),
-    });
+    );
   } catch (error) {
     logger.error("Get missing tracks error:", error);
     res.status(500).json({ error: "Failed to get missing tracks" });

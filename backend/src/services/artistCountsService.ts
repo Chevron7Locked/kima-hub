@@ -1,8 +1,8 @@
 /**
  * Denormalised Artist counts for filtering without joins: libraryAlbumCount (library albums with a playable song),
  * discoveryAlbumCount (Discover albums with songs), and totalTrackCount (playable songs; Discover songs are not the
- * library's). The scan recounts the artists whose songs it moved (musicScanner.ts), so a file that goes missing or comes
- * back moves them.
+ * library's). The scan recounts the artists whose songs it moved (musicScanner.ts), so a file that goes missing or
+ * comes back moves them.
  */
 
 import { prisma } from "../utils/db";
@@ -15,12 +15,18 @@ const BATCH_SIZE = 100;
 const BATCH_DELAY_MS = 50;
 const PROGRESS_EVERY = 500;
 
-/** Whether going from `before` to `after` artists attempted passed a multiple of 500: a progress line is due once per mark, however the batches fall. */
+/**
+ * Whether going from `before` to `after` artists attempted passed a multiple of 500: a progress line is due once per
+ * mark, however the batches fall.
+ */
 export function crossedProgressMark(before: number, after: number): boolean {
   return Math.floor(after / PROGRESS_EVERY) > Math.floor(before / PROGRESS_EVERY);
 }
 
-/** How far a recount is, as a percent: artists attempted (counted or failed) of the total read at the start, never past 100 (artists can arrive mid-run); nothing to recount reads as done. */
+/**
+ * How far a recount is, as a percent: artists attempted (counted or failed) of the total read at the start, never past
+ * 100 (artists can arrive mid-run); nothing to recount reads as done.
+ */
 function percentAttempted(attempted: number, total: number): number {
   return total > 0 ? Math.min(100, Math.round((attempted / total) * 100)) : 100;
 }
@@ -88,15 +94,10 @@ export function isBackfillInProgress(): boolean {
   return currentRun !== null;
 }
 
-/**
- * `shouldStop` is asked before each batch: once it says yes the pass ends quietly with what it counted, and no extra
- * pass starts.
- *
- * Recounts every artist in small batches with pauses, so it is safe on a running server. Asked for while a recount
- * runs, it waits for that run and answers what it answers (processed, errors, over every pass): the running one goes
- * over the artists once more when it finishes, and any number of asks cost one more pass. The running call keeps its
- * own `onProgress` (artists attempted, failures included, of the total) and stop check.
- */
+// Recounts every artist in small batches with pauses, so it is safe on a running server. `shouldStop` is asked before
+// each batch: once yes, the pass ends quietly. Asked for while a recount runs, it waits for that run, which goes over
+// the artists once more when it finishes; any number of asks cost one more pass. The running call keeps its own
+// `onProgress` and stop check.
 export function backfillAllArtistCounts(
   onProgress?: (attempted: number, total: number) => void,
   { shouldStop = () => false }: StopCheck = {}

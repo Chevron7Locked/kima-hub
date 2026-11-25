@@ -9,11 +9,9 @@ export interface SoundInputs {
     clapEmbeddings: { pending: number; processing: number; retrying: number };
 }
 
-/**
- * True when nothing that feeds the moods is still being answered: no analysis waiting, running or failed and due a
+/** True when nothing that feeds the moods is still being answered: no analysis waiting, running or failed and due a
  * retry, and no sound vector waiting, running or retrying. The moods are scored from both, and the similarity step
- * waits on the same inputs.
- */
+ * waits on the same inputs. */
 export function soundInputsSettled(progress: SoundInputs): boolean {
     return (
         progress.audioAnalysis.pending === 0 &&

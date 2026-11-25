@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { HeroBackdrop } from "@/components/ui/HeroBackdrop";
@@ -8,27 +8,39 @@ import { CachedImage } from "@/components/ui/CachedImage";
 import { cn } from "@/lib/cn";
 import type { ColorPalette } from "@/hooks/useImageColor";
 
+/** A hero's title: scales with the window, wraps a long word, stops at two lines. */
+export const heroTitle =
+    "text-[clamp(1.75rem,1rem+2.5vw,3rem)] font-bold leading-[1.1] tracking-tight text-white line-clamp-2 break-words";
+
+/** A hero's meta line items with a dot between each pair; empty items drop out. */
+export function MetaLine({ items }: { items: ReactNode[] }) {
+    const shown = items.filter((item) => item !== null && item !== undefined && item !== false && item !== "");
+    return shown.map((item, i) => (
+        <Fragment key={i}>
+            {i > 0 && <span aria-hidden="true" className="mx-1 text-[var(--text-muted)]">•</span>}
+            {item}
+        </Fragment>
+    ));
+}
+
 interface HeroCoverProps {
     image: string | null;
     alt: string;
-    shape: "square" | "circle";
     fallbackIcon: ReactNode;
     bgClass?: string;
 }
 
-/** The 140/192 cover box under a hero: one place the size, ring and shadow live. */
+/** The 140/192 cover box under a hero, in the shared art frame. */
 const HeroCover = memo(function HeroCover({
     image,
     alt,
-    shape,
     fallbackIcon,
     bgClass = "bg-[#282828]",
 }: HeroCoverProps) {
     return (
         <div
             className={cn(
-                "w-[140px] h-[140px] md:w-[192px] md:h-[192px] shrink-0 overflow-hidden relative ring-1 ring-white/10 shadow-[0_8px_30px_rgba(0,0,0,0.45)]",
-                shape === "circle" ? "rounded-full" : "rounded-[14px]",
+                "art w-[140px] h-[140px] md:w-[192px] md:h-[192px] shrink-0",
                 bgClass,
             )}
         >
@@ -58,10 +70,7 @@ interface MediaHeroProps {
     colors: ColorPalette | null;
     tint: "music" | "spoken";
     fallback: [string, string];
-    shape: "square" | "circle";
     fallbackIcon: ReactNode;
-    eyebrowDotClass: string;
-    eyebrowLabel: string;
     title: string;
     /** Beside the title: the metadata edit controls. */
     titleExtra?: ReactNode;
@@ -80,7 +89,7 @@ interface MediaHeroProps {
     children?: ReactNode;
 }
 
-/** The page hero: backdrop, cover, eyebrow, title, meta. Albums, artists, audiobooks and podcasts share it. */
+/** The page hero: backdrop, cover, title, meta. Albums, artists, audiobooks and podcasts share it. */
 export function MediaHero({
     image,
     coverImage,
@@ -88,10 +97,7 @@ export function MediaHero({
     colors,
     tint,
     fallback,
-    shape,
     fallbackIcon,
-    eyebrowDotClass,
-    eyebrowLabel,
     title,
     titleExtra,
     titleGap = "gap-2",
@@ -120,18 +126,13 @@ export function MediaHero({
                     <HeroCover
                         image={coverImage ?? image}
                         alt={alt}
-                        shape={shape}
                         fallbackIcon={fallbackIcon}
                         bgClass={coverBgClass}
                     />
 
                     <div className="flex-1 min-w-0 pb-1">
-                        <div className="flex items-center gap-2 mb-1">
-                            <div className={cn("w-1.5 h-1.5 rounded-full", eyebrowDotClass)} />
-                            <span className="t-eyebrow">{eyebrowLabel}</span>
-                        </div>
                         <div className={cn("flex items-center group mb-2", titleGap)}>
-                            <h1 className="text-2xl md:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-tight line-clamp-2">
+                            <h1 className={heroTitle}>
                                 {title}
                             </h1>
                             {titleExtra}

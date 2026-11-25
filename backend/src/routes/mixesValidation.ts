@@ -7,11 +7,9 @@
  *  cap AND the mix size requested from the service. */
 export const MOOD_MIX_LIMIT = 15;
 
-/**
- * Validate the optional `trackIds` from a mood-mix save request body.
+/** Validate the optional `trackIds` from a mood-mix save request body.
  * Returns `{ trackIds }` (undefined = "regenerate the mix") on success, or
- * `{ error }` carrying the 400 message on failure.
- */
+ * `{ error }` carrying the 400 message on failure. */
 export function validateSaveTrackIds(
     raw: unknown,
     limit: number = MOOD_MIX_LIMIT,

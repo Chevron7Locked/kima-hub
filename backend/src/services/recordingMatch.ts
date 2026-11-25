@@ -33,9 +33,8 @@ export interface CandidateRecording {
 }
 
 /**
- * The most a file's length may differ from the source's length for the same recording. On 293 library
- * tracks identified by their own recording tags, 291 were within 1.9 s and one 4.0 s; other versions of a
- * song (edits, live takes) differ by 70 s or more.
+ * The most a file's length may differ from the source's length for the same recording. Measured: of 293 library tracks
+ * identified by their own recording tags, 291 were within 1.9 s and one 4.0 s; other versions differ by 70 s or more.
  */
 export const LENGTH_TOLERANCE_SEC = 5;
 
@@ -79,9 +78,8 @@ export function recordingAgrees(candidate: CandidateRecording, expected: Expecte
 }
 
 /**
- * The candidate that is the track, or null when none agrees. Among agreeing
- * candidates a known, agreeing length beats an unknown one, then the source's
- * score, then the closer length.
+ * The candidate that is the track, or null when none agrees. Among agreeing candidates a known, agreeing length beats
+ * an unknown one, then the source's score, then the closer length.
  */
 export function pickRecording<T extends CandidateRecording>(
     candidates: T[],

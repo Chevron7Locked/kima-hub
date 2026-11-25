@@ -1,5 +1,5 @@
 # Stage 1: Dependencies
-FROM node:24-slim AS deps
+FROM node:24-trixie-slim AS deps
 
 WORKDIR /app
 
@@ -11,7 +11,7 @@ RUN npm ci && \
     npm cache clean --force
 
 # Stage 2: Builder
-FROM node:24-slim AS builder
+FROM node:24-trixie-slim AS builder
 
 WORKDIR /app
 
@@ -34,12 +34,12 @@ ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
 RUN npm run build
 
 # Stage 3: Production (Hardened)
-FROM node:24-slim
+FROM node:24-trixie-slim
 
 WORKDIR /app
 
-# Install tini first
-RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+# Current Debian updates, then tini
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 
 # Set to production
 ENV NODE_ENV=production
@@ -54,8 +54,8 @@ COPY --from=builder /app/public ./public
 COPY healthcheck.js ./
 COPY docker-entrypoint.sh /usr/local/bin/
 
-# Create non-root user, fix line endings, set permissions, then remove dangerous tools
-# NOTE: We keep /bin/sh because npm requires it to spawn processes
+# Create non-root user, fix line endings, set permissions, then remove dangerous tools. npm/npx go too: next starts
+# through node, and trivy scores the copy bundled with node HIGH.
 RUN groupadd -g 1001 nodejs && \
     useradd -u 1001 -g nodejs -s /bin/sh nextjs && \
     sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
@@ -64,7 +64,9 @@ RUN groupadd -g 1001 nodejs && \
     # Remove download/network utilities (prevents downloading malware)
     rm -f /usr/bin/wget /usr/bin/curl /bin/wget /bin/curl 2>/dev/null || true && \
     rm -f /usr/bin/nc /bin/nc /usr/bin/ncat /usr/bin/netcat 2>/dev/null || true && \
-    rm -f /usr/bin/ftp /usr/bin/tftp /usr/bin/telnet 2>/dev/null || true
+    rm -f /usr/bin/ftp /usr/bin/tftp /usr/bin/telnet 2>/dev/null || true && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 USER nextjs
 
@@ -76,4 +78,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 
 # Use tini for proper signal handling, with entrypoint script
 ENTRYPOINT ["/usr/bin/tini", "--", "docker-entrypoint.sh"]
-CMD ["npm", "start"]
+CMD ["node", "node_modules/next/dist/bin/next", "start", "-H", "0.0.0.0", "-p", "3030", "--keepAliveTimeout", "65000"]

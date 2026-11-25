@@ -38,7 +38,7 @@ interface MoodBucketMix {
     tracks?: ApiData[];
 }
 
-interface VibePathTrack {
+export interface VibePathTrack {
     id: string;
     title: string;
     displayTitle?: string | null;
@@ -51,7 +51,7 @@ interface VibePathTrack {
 }
 
 /** Similar-tracks answers share this shape; /vibe/similar and /vibe/alchemy send no trackNo. */
-interface VibeTrack {
+export interface VibeTrack {
     id: string;
     title: string;
     displayTitle?: string | null;
@@ -92,14 +92,20 @@ export interface ApiError extends Error {
 }
 
 /**
- * An error Kima itself answered with: Kima's error replies always carry an `error` string. A proxy in front of Kima
- * that gave up waiting answers in its own words instead (Next's proxy timeout is a plain-text 500), so the request
- * may still have run to the end.
+ * An error Kima itself answered with (its replies always carry an `error` string). A proxy that gave up waiting answers
+ * in its own words instead (Next's proxy timeout is a plain-text 500), so the request may still have run to the end.
  */
 export function answeredByKima(err: unknown): err is ApiError {
     if (!(err instanceof Error)) return false;
     const { status, data } = err as ApiError;
     return typeof status === "number" && !data?.parseError && typeof data?.error === "string";
+}
+
+/** The reply to an audiobook progress save or clear while Audiobookshelf is off: 400 with this error (backend
+ * routes/audiobooks.ts). */
+export function audiobookshelfOff(err: unknown): boolean {
+    const { status, data } = (err ?? {}) as ApiError;
+    return status === 400 && data?.error === "Audiobookshelf not enabled";
 }
 
 interface ServiceTestResult {
@@ -313,9 +319,8 @@ export interface GpuRuntimeStatus {
 }
 
 /**
- * The browser's storage, when it exists. SSR never has it; some client
- * environments throw on access (sandboxed iframes). Callers keep working in
- * memory when it's absent. Reads the global, which is what a browser exposes.
+ * The browser's storage, or null when absent (SSR, or a sandboxed iframe that throws on access); callers then keep
+ * working in memory. Reads the global, which is what a browser exposes.
  */
 const authStorage = (): Storage | null => {
     try {
@@ -388,9 +393,8 @@ class ApiClient {
     }
 
     /**
-     * "fresh" when the token has over 60 minutes left (no request). Otherwise
-     * refreshes: "rejected" clears tokens, "network-error" keeps them.
-     * Concurrent calls share one request.
+     * "fresh" when the token has over 60 minutes left (no request); otherwise refreshes: "rejected" clears tokens,
+     * "network-error" keeps them. Concurrent calls share one request.
      */
     async ensureFreshToken(): Promise<"fresh" | RefreshResult> {
         if (this.ensurePromise) return this.ensurePromise;
@@ -500,7 +504,10 @@ class ApiClient {
     async request<T>(
         endpoint: string,
         options: RequestInit & {
-            /** Statuses the caller expects and handles, so they are not logged as failures (a 404 for a gone item, a 409 for a refused conditional save). */
+            /**
+             * Statuses the caller expects and handles, so they are not logged as failures (a 404 for a gone item, a 409
+             * for a refused conditional save).
+             */
             expectedStatuses?: readonly number[];
             _retryCount?: number;
             noTimeout?: boolean; // exempt streaming/blob/arrayBuffer from default timeout
@@ -702,7 +709,10 @@ class ApiClient {
         this.clearToken();
     }
 
-    /** Starts 2FA setup for the signed-in person: the server keeps the secret (ten minutes) and returns it with its QR code. */
+    /**
+     * Starts 2FA setup for the signed-in person: the server keeps the secret (ten minutes) and returns it with its QR
+     * code.
+     */
     async setupTwoFactor(): Promise<{ secret: string; qrCode: string }> {
         return this.request<{ secret: string; qrCode: string }>("/auth/2fa/setup", { method: "POST", body: JSON.stringify({}) });
     }
@@ -716,7 +726,10 @@ class ApiClient {
         return on.recoveryCodes;
     }
 
-    /** Turns 2FA off. Needs the password and a current authenticator code or an unused recovery code (400 when either is wrong). */
+    /**
+     * Turns 2FA off. Needs the password and a current authenticator code or an unused recovery code (400 when either is
+     * wrong).
+     */
     async disableTwoFactor(password: string, token: string): Promise<void> {
         await this.request<{ message: string }>("/auth/2fa/disable", {
             method: "POST",
@@ -736,7 +749,10 @@ class ApiClient {
         return made.recoveryCodes;
     }
 
-    /** Admin: turns 2FA off for another person, for one who cannot sign in with it. Clears their secret and recovery codes. */
+    /**
+     * Admin: turns 2FA off for another person, for one who cannot sign in with it. Clears their secret and recovery
+     * codes.
+     */
     async resetTwoFactor(userId: string): Promise<void> {
         await this.request<{ message: string }>(`/auth/users/${encodeURIComponent(userId)}/reset-2fa`, { method: "POST" });
     }
@@ -849,13 +865,13 @@ class ApiClient {
     }
 
     async deleteTrack(trackId: string) {
-        return this.request<{ message: string }>(`/library/tracks/${encodeURIComponent(trackId)}`, {
+        return this.request<{ message: string; filesNotRemoved?: number }>(`/library/tracks/${encodeURIComponent(trackId)}`, {
             method: "DELETE",
         });
     }
 
     async deleteAlbum(albumId: string) {
-        return this.request<{ message: string; deletedFiles?: number }>(
+        return this.request<{ message: string; deletedFiles?: number; filesNotRemoved?: number }>(
             `/library/albums/${encodeURIComponent(albumId)}`,
             {
                 method: "DELETE",
@@ -864,7 +880,7 @@ class ApiClient {
     }
 
     async deleteArtist(artistId: string) {
-        return this.request<{ message: string; deletedFiles?: number }>(
+        return this.request<{ message: string; deletedFiles?: number; filesNotRemoved?: number }>(
             `/library/artists/${encodeURIComponent(artistId)}`,
             {
                 method: "DELETE",
@@ -994,7 +1010,10 @@ class ApiClient {
         return this.request<ApiData>(`/playlists/${encodeURIComponent(id)}`);
     }
 
-    /** With a `key`, the server returns the playlist an earlier try with the same key made (kept 24 hours), not a second one. */
+    /**
+     * With a `key`, the server returns the playlist an earlier try with the same key made (kept 24 hours), not a second
+     * one.
+     */
     async createPlaylist(name: string, isPublic = false, key?: string) {
         return this.request<ApiData>("/playlists", {
             method: "POST",
@@ -1068,8 +1087,8 @@ class ApiClient {
     }
 
     /**
-     * Retries one pending song. A song Soulseek has no files for throws an error with status 404 (its `data` has the
-     * server's message and `code: "NO_SOURCES"`); an upstream failure throws with 502; a song already being retried answers success with `deduplicated`.
+     * Retries one pending song. A song Soulseek has no files for throws with status 404 (`data` has the message and
+     * `code: "NO_SOURCES"`); an upstream failure throws with 502; a song already being retried answers `deduplicated`.
      */
     async retryPendingTrack(playlistId: string, pendingTrackId: string) {
         return this.request<{
@@ -1334,7 +1353,10 @@ class ApiClient {
             message: string;
             likedMoved: number;
             activeDeleted: number;
-            /** Albums the clear could not finish (Lidarr refused, a file could not be deleted); the server's alert names them. */
+            /**
+             * Albums the clear could not finish (Lidarr refused, a file could not be deleted); the server's alert names
+             * them.
+             */
             lidarrFailed: { artistName: string; albumTitle: string; reason: string }[];
         }>("/discover/clear", {
             method: "DELETE",
@@ -1597,9 +1619,8 @@ class ApiClient {
     }
 
     /**
-     * Clears the saved state. With `expectedUpdatedAt` (the `updatedAt` of the state the caller saw) the server clears
-     * it only while that is still its time, else answers 409 (status 409, `data.state` the state it holds), so a state
-     * another device saved since is never wiped. Without it, whatever is stored is cleared.
+     * Clears the saved state. With `expectedUpdatedAt` it clears only while that is still the server's time, else
+     * answers 409 with `data.state` (another device's newer state is never wiped); without it, whatever is stored goes.
      */
     async clearPlaybackState(options: { expectedUpdatedAt?: string } = {}) {
         const named = options.expectedUpdatedAt;

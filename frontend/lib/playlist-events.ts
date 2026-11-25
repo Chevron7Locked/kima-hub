@@ -11,7 +11,10 @@ export function announcePlaylistEvent<K extends keyof PlaylistEvents>(
     window.dispatchEvent(new CustomEvent(name, { detail: detail[0] }));
 }
 
-/** Listens for one playlist signal, its detail typed (null when it carried none); returns the function that stops listening. */
+/**
+ * Listens for one playlist signal, its detail typed (null when it carried none); returns the function that stops
+ * listening.
+ */
 export function subscribePlaylistEvent<K extends keyof PlaylistEvents>(
     name: K,
     handler: (detail: PlaylistEvents[K] | null) => void

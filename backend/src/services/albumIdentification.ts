@@ -42,12 +42,10 @@ export type AlbumVerdict =
           leaders: string[];
       };
 
-/**
- * Each song whose AcoustID pick agrees on title votes once for every album it lists whose title,
- * edition words aside ("Deluxe", "Remastered"; "(Live)" is kept), is this album's. The winner
- * needs more than half of the album's songs; a tie is broken only by an exact title match. A
- * generic title ("Greatest Hits") is never decided: too many albums share it.
- */
+// Each song whose AcoustID pick agrees on title votes once for every album it lists whose title (edition words aside,
+// "Deluxe" or "Remastered"; "(Live)" is kept) is this album's. The winner needs more than half of the album's songs; a
+// tie is broken only by an exact title match. A generic title ("Greatest Hits") is never decided: too many albums share
+// it.
 export function voteAlbumReleaseGroup(albumTitle: string, songs: AlbumSongAnswer[]): AlbumVerdict {
     const none = (reason: Extract<AlbumVerdict, { kind: "none" }>["reason"], votes = 0, leaders: string[] = []) =>
         ({ kind: "none", reason, votes, songs: songs.length, leaders }) as const;
@@ -94,7 +92,10 @@ export function albumFactsOf(catalogue: AlbumCatalogue): AlbumFacts {
     return { albumGenres: catalogue.genres, originalYear: catalogue.originalYear, label: catalogue.label };
 }
 
-/** The album columns `fillAlbumFromCatalogue` reads: what is stored, so it fills only blanks and notes what a client would see change. */
+/**
+ * The album columns `fillAlbumFromCatalogue` reads: what is stored, so it fills only blanks and notes what a client
+ * would see change.
+ */
 export type AlbumToFill = {
     id: string;
     year: number | null;
@@ -199,11 +200,10 @@ function candidateAlbums(filter: Prisma.Sql, order: Prisma.Sql, limit: number): 
          LIMIT ${limit}`;
 }
 
-/**
- * Give untagged LIBRARY albums their MusicBrainz album id from their songs' AcoustID answers: first the albums of songs
- * about to go out, then the backlog. Holds its caller for about ROUND_BUDGET_MS plus the album in hand. One album's
- * failure never stops the round; a paused MusicBrainz waits for the next. Returns the ids of the albums given one.
- */
+// Gives untagged LIBRARY albums their MusicBrainz album id from their songs' AcoustID answers: first the albums of
+// songs about to go out, then the backlog. Holds its caller for about ROUND_BUDGET_MS plus the album in hand. One
+// album's failure never stops the round; a paused MusicBrainz waits for the next. Returns the ids of the albums given
+// one.
 export async function identifyAlbumsBySound(windowAlbumIds: string[]): Promise<string[]> {
     try {
         return await identifyRound(windowAlbumIds);
@@ -293,9 +293,9 @@ async function identifyAlbum(album: CandidateAlbum): Promise<AlbumOutcome> {
         return "decided-none";
     }
 
-    // Every fingerprinted song needs a saved reply; missing ones are asked in batches, and an album still missing one waits
-    // for a later round. Songs are asked with the fingerprints identification itself uses, so one reply serves both. Files
-    // are read after the memo check, so a remembered album opens none.
+    // Every fingerprinted song needs a saved reply; missing ones are asked in batches, and an album still missing one
+    // waits for a later round. Songs are asked with the fingerprints identification itself uses, so one reply serves
+    // both. Files are read after the memo check, so a remembered album opens none.
     const songs: { title: string; duration: number; options: FingerprintQuestion[] }[] = [];
     for (const t of tracks) {
         const options = fingerprintsToAsk(await readIdentityTagsOnce(t), t.acoustidFingerprint, t.duration);

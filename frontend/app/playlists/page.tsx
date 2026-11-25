@@ -28,7 +28,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { plural } from "@/lib/format";
 import { MediaCard } from "@/components/cards/MediaCard";
@@ -132,15 +132,39 @@ const PANEL_INPUT =
 
 function PanelCloseButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
     return (
-        <button
-            type="button"
-            onClick={onClick}
-            disabled={disabled}
-            className="px-3 py-2 rounded-lg text-xs tabular-nums text-[var(--text-muted)] hover:text-white/70 transition-colors"
-        >
+        <Button type="button" variant="icon" onClick={onClick} disabled={disabled} aria-label="close">
             <X className="w-4 h-4" />
-        </button>
+        </Button>
     );
+}
+
+// The ref's input takes focus when the panel opens.
+function useFocusOnMount() {
+    const inputRef = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        inputRef.current?.focus();
+    }, []);
+    return inputRef;
+}
+
+// A panel's submit: busy while the task runs, its error shown on failure. A success closes or replaces the panel, so
+// the busy state stays until then.
+function usePanelSubmit() {
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const submit = async (fallbackMessage: string, task: () => Promise<void>) => {
+        setIsSubmitting(true);
+        setError(null);
+        try {
+            await task();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : fallbackMessage);
+            setIsSubmitting(false);
+        }
+    };
+
+    return { isSubmitting, error, setError, submit };
 }
 
 function CreatePanel({ onClose }: { onClose: () => void }) {
@@ -149,32 +173,22 @@ function CreatePanel({ onClose }: { onClose: () => void }) {
     const [name, setName] = useState("");
     const [isPublic, setIsPublic] = useState(false);
     const { create: createPlaylist } = usePlaylistCreate();
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const inputRef = useRef<HTMLInputElement>(null);
-
-    useEffect(() => {
-        inputRef.current?.focus();
-    }, []);
+    const { isSubmitting, error, submit } = usePanelSubmit();
+    const inputRef = useFocusOnMount();
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         const trimmed = name.trim();
         if (!trimmed) return;
 
-        setIsSubmitting(true);
-        setError(null);
-        try {
+        await submit("failed to create playlist", async () => {
             const result = await createPlaylist(trimmed, isPublic);
             queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
             onClose();
             if (result?.id) {
                 router.push(pathFor("/playlist", result.id));
             }
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "failed to create playlist");
-            setIsSubmitting(false);
-        }
+        });
     };
 
     return (
@@ -188,18 +202,9 @@ function CreatePanel({ onClose }: { onClose: () => void }) {
                 className={cn("flex-1 min-w-[180px]", PANEL_INPUT)}
                 disabled={isSubmitting}
             />
-            <button
-                type="button"
-                onClick={() => setIsPublic(!isPublic)}
-                className={cn(
-                    "px-3 py-2 rounded-lg text-xs tabular-nums border transition-colors",
-                    isPublic
-                        ? "bg-brand/10 border-brand/30 text-brand"
-                        : "bg-white/5 border-white/10 text-[var(--text-muted)] hover:text-white/60"
-                )}
-            >
+            <Button variant="secondary" size="sm" aria-pressed={isPublic} onClick={() => setIsPublic(!isPublic)}>
                 {isPublic ? "public" : "private"}
-            </button>
+            </Button>
             <Button
                 variant="primary"
                 size="sm"
@@ -220,29 +225,18 @@ function CreatePanel({ onClose }: { onClose: () => void }) {
 
 function ImportUrlPanel({ onClose }: { onClose: () => void }) {
     const [url, setUrl] = useState("");
-    const [error, setError] = useState<string | null>(null);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const inputRef = useRef<HTMLInputElement>(null);
-
-    useEffect(() => {
-        inputRef.current?.focus();
-    }, []);
+    const { isSubmitting, error, setError, submit } = usePanelSubmit();
+    const inputRef = useFocusOnMount();
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         const trimmed = url.trim();
         if (!trimmed) return;
 
-        setIsSubmitting(true);
-        setError(null);
-        try {
+        await submit("failed to start import", async () => {
             await api.post<{ jobId: string }>("/spotify/import/quick", { url: trimmed });
             onClose();
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "failed to start import");
-        } finally {
-            setIsSubmitting(false);
-        }
+        });
     };
 
     return (
@@ -278,8 +272,7 @@ function ImportM3UPanel({ onClose }: { onClose: () => void }) {
     const queryClient = useQueryClient();
     const [file, setFile] = useState<File | null>(null);
     const [playlistName, setPlaylistName] = useState("");
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const { isSubmitting, error, submit } = usePanelSubmit();
     const [result, setResult] = useState<{ playlistId: string; matched: number; total: number } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const nameInputRef = useRef<HTMLInputElement>(null);
@@ -309,16 +302,11 @@ function ImportM3UPanel({ onClose }: { onClose: () => void }) {
         e.preventDefault();
         if (!file || !playlistName.trim()) return;
 
-        setIsSubmitting(true);
-        setError(null);
-        try {
+        await submit("m3u import failed", async () => {
             const res = await api.importM3U(file, playlistName.trim());
             setResult({ playlistId: res.playlistId, matched: res.matched, total: res.total });
             queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "m3u import failed");
-            setIsSubmitting(false);
-        }
+        });
     };
 
     if (result) {
@@ -332,7 +320,7 @@ function ImportM3UPanel({ onClose }: { onClose: () => void }) {
                 </div>
                 <Link
                     href={pathFor("/playlist", result.playlistId)}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-black hover:bg-brand-hover transition-colors"
+                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-[var(--color-on-brand)] hover:bg-brand-hover transition-colors"
                 >
                     view playlist
                 </Link>
@@ -401,22 +389,15 @@ function ActionButton({
     primary?: boolean;
 }) {
     return (
-        <button
+        <Button
+            variant={primary ? "primary" : "secondary"}
+            size="sm"
             onClick={onClick}
-            className={cn(
-                "flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all",
-                primary
-                    ? active
-                        ? "bg-brand text-black ring-2 ring-brand/40"
-                        : "bg-brand text-black hover:bg-brand-hover"
-                    : active
-                        ? "bg-white/10 text-white border border-white/20"
-                        : "text-[var(--text-secondary)] hover:bg-white/5 border border-white/10 hover:text-white/70 hover:border-white/20"
-            )}
+            className={active ? (primary ? "ring-2 ring-brand/40" : "bg-white/10 text-white border-white/20") : undefined}
         >
             <Icon className="w-4 h-4" />
             <span className="hidden sm:inline">{label}</span>
-        </button>
+        </Button>
     );
 }
 
@@ -644,7 +625,7 @@ export default function PlaylistsPage() {
                     <Link
                         href="/browse/playlists"
                         aria-label="browse playlists"
-                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-[var(--text-secondary)] hover:bg-white/5 border border-white/10 hover:text-white/70 hover:border-white/20 transition-all"
+                        className={buttonClass("secondary", "sm")}
                     >
                         <Compass className="w-4 h-4" />
                         <span className="hidden sm:inline">browse</span>

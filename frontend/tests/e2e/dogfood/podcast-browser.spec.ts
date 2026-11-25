@@ -200,7 +200,8 @@ test("a show not yet followed previews its description, categories, episodes and
     session.setJourney("show preview");
     const top: Chart = await get("/charts?limit=24");
     // The first top show that is unfollowed and has a readable feed with episodes and a first episode to sample.
-    let pick: { itunesId: string; data: Record<string, any> } | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let pick: { itunesId: string; data: Record<string, any> } | null = null;
     for (const s of top) {
         const data = await get(`/preview/${s.itunesId}`);
         if (!data.isSubscribed && data.previewEpisodes?.length > 0 && data.snippet && data.description) {
@@ -293,7 +294,8 @@ test("your shows sorted by latest episode run newest first, as the server's newe
         return { byDate, differs: byDate.join() !== byTitle.join() && byDate.join() !== byAuthor.join() };
     };
     let mine: Mine = await (await api.get("/api/podcasts", { headers: auth })).json();
-    // The order by date must differ from the order by title and by author, or the sort proves nothing: follow more chart shows until it does.
+    // The order by date must differ from the order by title and by author, or the sort proves nothing: follow more
+    // chart shows until it does.
     for (const s of (await get("/charts?limit=12")) as Chart) {
         if (orders(mine).differs) break;
         await follow(s.itunesId);

@@ -175,7 +175,7 @@ export function UserManagementSection({ settings, onUpdate }: UserManagementSect
                             <SettingsInput
                                 value={newUsername}
                                 onChange={setNewUsername}
-                                placeholder="Username"
+                                placeholder="username"
                                 className="flex-1"
                             />
                             <div className="flex-1">
@@ -183,7 +183,7 @@ export function UserManagementSection({ settings, onUpdate }: UserManagementSect
                                     type="password"
                                     value={newPassword}
                                     onChange={setNewPassword}
-                                    placeholder="Password (6+ chars)"
+                                    placeholder="password (6+ chars)"
                                 />
                                 {typedPasswordProblem && (
                                     <p role="alert" className="mt-1.5 text-xs text-danger-light">
@@ -294,7 +294,7 @@ export function UserManagementSection({ settings, onUpdate }: UserManagementSect
             <Modal
                 isOpen={!!confirmDelete}
                 onClose={closeDelete}
-                title="Delete User"
+                title="delete user"
             >
                 <div className="space-y-4">
                     <p className="text-xs text-[var(--text-secondary)]">

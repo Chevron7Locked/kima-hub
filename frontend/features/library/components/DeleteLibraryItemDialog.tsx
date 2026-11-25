@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { api } from "@/lib/api";
 import { notify } from "@/lib/notify";
+import { tellFilesNotRemoved } from "../deleteNotice";
 
 type Kind = "artist" | "album";
 
@@ -26,8 +27,7 @@ const KINDS: Record<Kind, { heading: string; message: (title: string) => string;
 
 /**
  * The confirm step for deleting a library artist or album from its own page. On success the cached lists that could
- * still show it are marked stale and the page returns to the collection; on failure the dialog stays open for a retry
- * and the notification tray says what failed.
+ * still show it are marked stale and the page returns to the collection; on failure the dialog stays open for a retry.
  */
 export function DeleteLibraryItemDialog({
     kind,
@@ -49,12 +49,13 @@ export function DeleteLibraryItemDialog({
 
     const confirm = async () => {
         setBusy(true);
+        let filesNotRemoved: number | undefined;
         try {
-            if (kind === "artist") await api.deleteArtist(id);
-            else await api.deleteAlbum(id);
+            const done = kind === "artist" ? await api.deleteArtist(id) : await api.deleteAlbum(id);
+            filesNotRemoved = done?.filesNotRemoved;
         } catch (error) {
             console.error(`Failed to delete ${kind}:`, error);
-            notify.error(`Could not delete ${kind} "${title}"`, {
+            notify.error(`could not delete ${kind} "${title}"`, {
                 message: error instanceof Error ? error.message : undefined,
             });
             setBusy(false);
@@ -62,6 +63,7 @@ export function DeleteLibraryItemDialog({
         }
         setBusy(false);
         onClose();
+        tellFilesNotRemoved(filesNotRemoved, kind);
         // Every list that can still show it or its songs: the collection, home rows, popular artists, search,
         // recommendations, playlists and mixes (the ones on screen refetch now; the collection's cached pages too, so
         // the collection this page returns to doesn't flash the deleted item); the detail pages of its artist,
@@ -85,8 +87,8 @@ export function DeleteLibraryItemDialog({
             busy={busy}
             title={copy.heading}
             message={copy.message(title)}
-            confirmText="Delete"
-            cancelText="Cancel"
+            confirmText="delete"
+            cancelText="cancel"
             variant="danger"
         />
     );

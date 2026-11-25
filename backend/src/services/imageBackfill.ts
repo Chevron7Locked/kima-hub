@@ -1,9 +1,4 @@
-/**
- * Image Backfill Service
- *
- * Downloads and stores images locally for existing artists/albums
- * that have external URLs in the database.
- */
+/** Downloads and stores locally the images of existing artists and albums that have external URLs in the database. */
 
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
@@ -176,10 +171,10 @@ async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: Abort
 
                         if (staged) {
                             const localPath = staged.address;
-                            // Only where the row still holds the address that was read: one a person set during the download
-                            // stands, and so does any picture stored under the same name. The row stays locked while the file is renamed
-                            // into place, so no edit lands between the guard and the rename. If the commit itself then fails, the
-                            // new file is in place under the old address: the picture is right, only its cache-bust version is stale.
+                            // Only where the row still holds the address that was read: one a person set during the
+                            // download stands. The row stays locked while the file is renamed into place, so no edit
+                            // lands between the guard and the rename. If the commit then fails, the new file sits under
+                            // the old address: the picture is right, only its cache-bust version is stale.
                             let placed: { own: string | null } | null;
                             try {
                                 placed = await prisma.$transaction(async (tx) => {
@@ -245,12 +240,10 @@ async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: Abort
     return !signal.aborted;
 }
 
-/**
- * Backfill all images (artists and albums), one run at a time: a call made while one runs does nothing. The run keeps
- * one progress object, reset when it starts and covering both kinds. `shouldStop` is asked before each page, each batch
- * of downloads and each kind, and cuts the pause between batches short: once it says yes the backfill ends with a
- * "stopped" line carrying its counts, leaving the rest for the next start.
- */
+// Backfills all images (artists and albums), one run at a time: a call made while one runs does nothing. The run keeps
+// one progress object, covering both kinds. `shouldStop` is asked before each page, each batch of downloads and each
+// kind, and cuts the pause between batches short: once yes, the backfill ends with a "stopped" line carrying its
+// counts, leaving the rest for the next start.
 export async function backfillAllImages(stop: StopCheck = {}): Promise<void> {
     if (running) {
         logger.warn("[ImageBackfill] Backfill already in progress");

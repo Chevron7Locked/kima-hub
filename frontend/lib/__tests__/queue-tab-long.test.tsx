@@ -1,7 +1,7 @@
 /**
  * The queue list draws the rows in view, not the whole queue: a queue may hold 10,000 songs (the default limit), and
- * drawing every row put about 230,000 elements on every page while the panel was open. The audio contexts are stubbed;
- * the list is the real one.
+ * drawing every row would put about 230,000 elements on every page while the panel is open. The audio contexts are
+ * stubbed; the list is the real one.
  */
 import { describe, it, expect, vi } from "vitest";
 import React, { act } from "react";

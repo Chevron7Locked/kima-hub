@@ -24,9 +24,8 @@ const resolvedAlbumMbid = (albumId: string | null | undefined): string | null =>
 
 
 /**
- * Match a listed song to the library. Candidates come from ISRC, the exact
- * artist's tracks, then first-word prefix sweeps; the shared ladder in
- * services/trackMatching picks the verdict.
+ * Matches a listed song to the library. Candidates come from ISRC, the exact artist's tracks, then first-word prefix
+ * sweeps; the shared ladder in services/trackMatching picks the verdict.
  */
 async function matchTrack(spotifyTrack: SpotifyTrack, shownArtists?: ShownArtists): Promise<MatchedTrack> {
   // A song edited to a shown title or artist name is in once under each pairing, so the key holds both.

@@ -31,7 +31,10 @@ interface PlayableLibrary {
     corrupt: [number, number];
 }
 
-/** One user, artist and album under `prefix`, and tracks numbered 0..trackCount-1 with the missing and corrupt ranges set. */
+/**
+ * One user, artist and album under `prefix`, and tracks numbered 0..trackCount-1 with the missing and corrupt ranges
+ * set.
+ */
 export async function seedPlayableLibrary(prefix: string, lib: PlayableLibrary): Promise<void> {
     await cleanupPlayable(prefix);
     await prisma.user.create({ data: { id: `${prefix}user`, username: `${prefix}user`, passwordHash: "x" } });

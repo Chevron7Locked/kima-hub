@@ -200,9 +200,8 @@ class DataCacheService {
     }
 
     /**
-     * Fetch artist image from external APIs and store locally
-     * Order: the artwork.ts single door (Fanart -> Deezer -> MusicBrainz)
-     * Returns native path (e.g., "native:artists/{id}.jpg") or null
+     * Fetches an artist image from external sources (artwork.ts: Fanart, Deezer, MusicBrainz) and stores it locally.
+     * Returns the native path ("native:artists/{id}.jpg") or null.
      */
     private async fetchArtistImage(
         artistId: string,
@@ -245,7 +244,8 @@ class DataCacheService {
                 data: { heroUrl },
                 select: { userHeroUrl: true },
             });
-            // Only an artist with no picture of its own is looked up (a stored one answers first), so there was none to replace.
+            // Only an artist with no picture of its own is looked up (a stored one answers first), so there was none to
+            // replace.
             notePictureChange("artist", artistId, { was: null, now: heroUrl, own: row.userHeroUrl });
         } catch (err) {
             logger.warn("[DataCache] Failed to update artist heroUrl:", err);
@@ -300,10 +300,8 @@ class DataCacheService {
     }
 
     /**
-     * Warm up Redis cache from database
-     * Called on server startup. Reads artists, then albums, a page of rows at a time by id, so a large library is never
-     * held in memory whole. `shouldStop` is asked before each page: once it says yes the warmup ends quietly (the cache
-     * fills as it is used).
+     * Warms the Redis cache from the database at startup: artists, then albums, a page of rows at a time by id, so a
+     * large library is never held whole. `shouldStop` is asked before each page: once yes, the warmup ends quietly.
      */
     async warmupCache({ shouldStop = () => false }: StopCheck = {}): Promise<void> {
         logger.debug("[DataCache] Warming up Redis cache from database...");

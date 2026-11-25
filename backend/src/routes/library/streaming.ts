@@ -6,15 +6,14 @@ import { config } from "../../config";
 import { getAudioStreamingService, isQuality, type Quality } from "../../services/audioStreaming";
 import { resolveWithinMusicRoot } from "./trackPath";
 import path from "path";
+import type { Track } from "@prisma/client";
 
 
 type StreamableTrack = { id: string; filePath: string; fileModified: Date; bitrate: number | null };
 
-/**
- * The tier a request is served at: the one it names, else the person's saved one, else the original (no transcode, to
+/** The tier a request is served at: the one it names, else the person's saved one, else the original (no transcode, to
  * match the schema default and avoid a pointless first-play transcode). A saved value that is no tier (the column is
- * free text) is the original too.
- */
+ * free text) is the original too. */
 function tierFor(asked: Quality | undefined, saved: string | null | undefined): Quality {
   if (asked) return asked;
   return isQuality(saved) ? saved : "original";
@@ -61,37 +60,54 @@ async function resolveAndStream(
   logger.debug(`[STREAM] File sent successfully: ${path.basename(filePath)}`);
 }
 
+/**
+ * What both routes start from: the pinned quality checked, the person known, the track and (when no quality was pinned)
+ * the saved tier fetched together. Answers the refusal itself and returns null when the request goes no further.
+ */
+async function trackAndTier(
+  req: Request,
+  res: Response,
+): Promise<{ track: Track; requestedQuality: Quality } | null> {
+  const { quality } = req.query;
+  const userId = req.user?.id;
+
+  if (quality !== undefined && !isQuality(quality)) {
+    refuseRequest(req, res, "quality: must be original, high, medium or low");
+    return null;
+  }
+
+  if (!userId) {
+    logger.debug("[STREAM] No userId in session - unauthorized");
+    res.status(401).json({ error: "Unauthorized" });
+    return null;
+  }
+
+  // Independent lookups: one round-trip, not two, before the first byte.
+  const [track, settings] = await Promise.all([
+    prisma.track.findUnique({ where: { id: req.params.id } }),
+    quality
+      ? Promise.resolve(null)
+      : prisma.userSettings.findUnique({ where: { userId } }),
+  ]);
+
+  if (!track) {
+    logger.debug("[STREAM] Track not found");
+    res.status(404).json({ error: "Track not found" });
+    return null;
+  }
+
+  return { track, requestedQuality: tierFor(quality, settings?.playbackQuality) };
+}
+
 const router = Router();
 
 router.get("/tracks/:id/stream", async (req, res) => {
   try {
     logger.debug("[STREAM] Request received for track:", req.params.id);
     const { quality } = req.query;
-    const userId = req.user?.id;
-
-    if (quality !== undefined && !isQuality(quality)) {
-      return refuseRequest(req, res, "quality: must be original, high, medium or low");
-    }
-
-    if (!userId) {
-      logger.debug("[STREAM] No userId in session - unauthorized");
-      return res.status(401).json({ error: "Unauthorized" });
-    }
-
-    // Track lookup and the quality setting are independent: fetch in parallel so
-    // they cost one round-trip, not two, before the first byte. Only read
-    // settings when the request did not pin a quality (it usually does not).
-    const [track, settings] = await Promise.all([
-      prisma.track.findUnique({ where: { id: req.params.id } }),
-      quality
-        ? Promise.resolve(null)
-        : prisma.userSettings.findUnique({ where: { userId } }),
-    ]);
-
-    if (!track) {
-      logger.debug("[STREAM] Track not found");
-      return res.status(404).json({ error: "Track not found" });
-    }
+    const found = await trackAndTier(req, res);
+    if (!found) return;
+    const { track, requestedQuality } = found;
 
     // The scan never deletes a vanished file's row -- it flags it. The flag,
     // not the failed open, is what answers a stream request: a clear
@@ -112,8 +128,6 @@ router.get("/tracks/:id/stream", async (req, res) => {
 
     // Streaming bytes is not listening: plays are recorded through POST /plays and
     // Subsonic's scrobble.view, judged in services/playRecording.ts.
-
-    const requestedQuality = tierFor(quality, settings?.playbackQuality);
 
     const ext = track.filePath
       ? path.extname(track.filePath).toLowerCase()
@@ -164,33 +178,13 @@ router.get("/tracks/:id/stream", async (req, res) => {
 
 router.post("/tracks/:id/prewarm", async (req, res) => {
   try {
-    const { quality } = req.query;
-    const userId = req.user?.id;
-
-    if (quality !== undefined && !isQuality(quality)) {
-      return refuseRequest(req, res, "quality: must be original, high, medium or low");
-    }
-
-    if (!userId) {
-      return res.status(401).json({ error: "Unauthorized" });
-    }
-
-    const [track, settings] = await Promise.all([
-      prisma.track.findUnique({ where: { id: req.params.id } }),
-      quality
-        ? Promise.resolve(null)
-        : prisma.userSettings.findUnique({ where: { userId } }),
-    ]);
-
-    if (!track) {
-      return res.status(404).json({ error: "Track not found" });
-    }
+    const found = await trackAndTier(req, res);
+    if (!found) return;
+    const { track, requestedQuality } = found;
 
     if (!track.filePath || !track.fileModified || track.missingSince || track.corrupt) {
       return res.status(202).json({ ok: true });
     }
-
-    const requestedQuality = tierFor(quality, settings?.playbackQuality);
 
     const absolutePath = resolveWithinMusicRoot(track.filePath);
     if (!absolutePath) {

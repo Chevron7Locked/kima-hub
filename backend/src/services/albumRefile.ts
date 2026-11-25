@@ -1,8 +1,8 @@
 /**
  * The admin re-file: every library album filed again by its files' own tags, as the scanner's vote elects the artist
  * (albumArtistVote.ts). Songs under another artist move to that artist's copy, else a row that moves whole, else a new
- * row; an emptied row passes on its cover and details and an artist left with nothing goes. Albums with unreadable tags,
- * edited albums and artists, and Discover albums are left alone. Runs on the scan queue, never beside a scan.
+ * row; an emptied row passes on its cover and details and an artist left with nothing goes. Albums with unreadable
+ * tags, edited albums and artists, and Discover albums are left alone. Runs on the scan queue, never beside a scan.
  */
 import path from "path";
 import { parseFile } from "music-metadata";
@@ -79,11 +79,9 @@ function isNamed(row: AlbumRow, candidate: ArtistCandidate, holderId: string | n
 
 const isPlaceholder = (rgMbid: string) => rgMbid.startsWith("temp-");
 
-/**
- * `shouldStop` is asked between songs read, between albums judged and between albums filed: once it says yes the
- * re-file ends with what it did (the album under way is finished, every move is its own transaction) and answers
- * `stopped`. It then prunes and recounts nothing; a later re-file does both, and finds the rest still misfiled.
- */
+// `shouldStop` is asked between songs read, between albums judged and between albums filed: once it says yes the
+// re-file ends with what it did (the album under way is finished, every move is its own transaction) and answers
+// `stopped`. It then prunes and recounts nothing; a later re-file does both, and finds the rest still misfiled.
 export async function refileLibrary(musicPath: string, stop: StopCheck = {}): Promise<RefileResult> {
     try {
         return await refileLibraryRun(musicPath, stop);
@@ -254,12 +252,10 @@ async function refileLibraryRun(musicPath: string, { shouldStop = () => false }:
     return result;
 }
 
-/**
- * Restores an artist's full name where the old splitter cut it, once MusicBrainz confirms the files' name is that id's
- * (a wrong tag must not rename a real artist). A row already under the full name with no id is folded in first; if
- * both hold a copy of an album and either was edited or is Discover's, nothing is renamed. Other name differences
- * (translation, spelling) are the row's own. Answers the renamed artist's id, or null when nothing was renamed.
- */
+// Restores an artist's full name where the old splitter cut it, once MusicBrainz confirms the files' name is that id's
+// (a wrong tag must not rename a real artist). A row already under the full name with no id is folded in first; if both
+// hold a copy of an album and either was edited or is Discover's, nothing is renamed. Other name differences
+// (translation, spelling) are the row's own. Answers the renamed artist's id, or null.
 async function restoreCutName(mbid: string, filesName: string): Promise<string | null> {
     const holder = await prisma.artist.findUnique({ where: { mbid }, select: { name: true, identityKey: true, hasUserOverrides: true } });
     if (!holder || holder.hasUserOverrides || holder.identityKey === artistIdentityKey(filesName) || !isOldCut(holder.name, filesName)) {
@@ -297,9 +293,9 @@ async function restoreCutName(mbid: string, filesName: string): Promise<string |
                         await tx.album.update({ where: { id: row.id }, data: { artistId: current.id } });
                     }
                 }
-                // Every ownership record of the twin, with an album row or not, goes to the artist that stays. Its albums
-                // are all moved or retired by now, so the delete owes no one a word: the run's end rebuilds Discover's
-                // snapshot and recounts the artists.
+                // Every ownership record of the twin, with an album row or not, goes to the artist that stays. Its
+                // albums are all moved or retired by now, so the delete owes no one a word: the run's end rebuilds
+                // Discover's snapshot and recounts the artists.
                 afterCommit.push((await deleteArtists([twin.id], { within: tx, keepsTo: current.id, onlyEmpty: true })).settle);
             }
             await tx.artist.update({
@@ -433,11 +429,9 @@ async function refileAlbum(
     return filed;
 }
 
-/**
- * A row its songs have left goes, under a row lock so a song filed into it meanwhile keeps it. The survivor takes
- * the details it lacks and the row's records: a placeholder survivor adopts a real release-group id (unless a person
- * set the survivor's), otherwise everything keyed on the row's id moves to the survivor's.
- */
+// A row its songs have left goes, under a row lock so a song filed into it meanwhile keeps it. The survivor takes the
+// details it lacks and the row's records: a placeholder survivor adopts a real release-group id (unless a person set
+// the survivor's), otherwise everything keyed on the row's id moves to the survivor's.
 async function retireIfEmpty(
     tx: Tx,
     staleRow: AlbumRow,
@@ -451,10 +445,10 @@ async function retireIfEmpty(
     const row = await tx.album.findUnique({ where: { id: staleRow.id }, select: ALBUM_FIELDS });
     if (!row || (await tx.track.count({ where: { albumId: row.id } })) > 0) return keeper;
 
-    // Its songs are gone, so it was listed to no one and holds no playlist entry: the delete owes little (the owned-album
-    // index), which the caller settles after the commit; the run's end rebuilds Discover's snapshot and recounts the artists.
-    // Share links name an album by id with no foreign key: they follow the album to the survivor, before the delete
-    // that would remove every link naming the row.
+    // Its songs are gone, so it was listed to no one and holds no playlist entry: the delete owes little (the
+    // owned-album index), which the caller settles after the commit; the run's end rebuilds Discover's snapshot and
+    // recounts the artists. Share links name an album by id with no foreign key: they follow the album to the survivor,
+    // before the delete that would remove every link naming the row.
     await tx.shareLink.updateMany({ where: { entityType: "album", entityId: row.id }, data: { entityId: keeper.id } });
     afterCommit.push((await deleteAlbums([row.id], { within: tx })).settle);
     const details = {
@@ -483,15 +477,10 @@ async function retireIfEmpty(
     return survivor;
 }
 
-/**
- * Hands every album of one artist to another that takes its place (a temp artist the real one has replaced), inside
- * the caller's transaction. An album the successor lacks moves whole. One it already holds under the same name merges
- * into the successor's copy as a twin does in the re-file: songs (with their plays, likes and playlist places, which
- * hang on the song) move over, the emptied row passes on its details and records and goes. A pair where either copy
- * was edited by a person or is Discover's is not merged: it stays where it is. The artist goes, with its keeps handed
- * to the successor, only when no album is left under it. `afterCommit` is what the caller runs once the transaction
- * commits. `kept` is the number of albums left behind (then the artist stays).
- */
+// Hands every album of one artist to its successor, inside the caller's transaction. An album the successor lacks
+// moves whole; one it holds under the same name merges into its copy (songs with plays, likes and playlist places
+// move). A pair where either copy was edited or is Discover's stays. The artist goes, its keeps handed over, only
+// when no album is left. `afterCommit` runs after the commit; `kept` counts albums left behind.
 export async function mergeArtistInto(
     tx: Tx,
     fromArtistId: string,
@@ -512,8 +501,8 @@ export async function mergeArtistInto(
             await retireIfEmpty(tx, row, same, toArtistId, afterCommit);
         }
     }
-    // Counted after the moves: a song filed in meanwhile keeps its album, and the artist stays with it.
-    // `onlyEmpty` locks the artist row and re-checks, so an album a scan files under it in between is kept, not deleted.
+    // Counted after the moves: a song filed in meanwhile keeps its album, and the artist stays with it. `onlyEmpty`
+    // locks the artist row and re-checks, so an album a scan files under it in between is kept, not deleted.
     const deletion = await deleteArtists([fromArtistId], { within: tx, keepsTo: toArtistId, onlyEmpty: true });
     afterCommit.push(deletion.settle);
     if (deletion.artists > 0) return { merged: true, kept: 0, afterCommit };

@@ -42,9 +42,9 @@ describe("change password", () => {
     async function fill(newPassword: string) {
         act(() => dom.root.render(<AccountSection />));
         await act(async () => button("Change").click());
-        type(field("Current password"), "old-password");
-        type(field("New password (min 6 characters)"), newPassword);
-        type(field("Confirm new password"), newPassword);
+        type(field("current password"), "old-password");
+        type(field("new password (min 6 characters)"), newPassword);
+        type(field("confirm new password"), newPassword);
     }
 
     it("explains a password over 72 bytes and sends nothing", async () => {
@@ -64,9 +64,9 @@ describe("change password", () => {
     it("says what is wrong under the new password field while it is typed", async () => {
         await fill("12345");
         expect(dom.host.querySelector('[role="alert"]')?.textContent).toContain("at least 6 characters");
-        type(field("New password (min 6 characters)"), tooLong);
+        type(field("new password (min 6 characters)"), tooLong);
         expect(dom.host.querySelector('[role="alert"]')?.textContent).toContain("at most 72 characters");
-        type(field("New password (min 6 characters)"), "123456");
+        type(field("new password (min 6 characters)"), "123456");
         expect(dom.host.querySelector('[role="alert"]')).toBeNull();
     });
 
@@ -87,8 +87,8 @@ describe("create user", () => {
     const settings = { registrationOpen: false } as SystemSettings;
     async function fill(password: string) {
         await act(async () => dom.root.render(<UserManagementSection settings={settings} onUpdate={vi.fn()} />));
-        type(field("Username"), "newperson");
-        type(field("Password (6+ chars)"), password);
+        type(field("username"), "newperson");
+        type(field("password (6+ chars)"), password);
     }
 
     it("keeps Create off for a password over 72 bytes", async () => {
@@ -99,9 +99,9 @@ describe("create user", () => {
     it("says what is wrong under the password field while it is typed", async () => {
         await fill("12345");
         expect(dom.host.querySelector('[role="alert"]')?.textContent).toContain("at least 6 characters");
-        type(field("Password (6+ chars)"), tooLong);
+        type(field("password (6+ chars)"), tooLong);
         expect(dom.host.querySelector('[role="alert"]')?.textContent).toContain("at most 72 characters");
-        type(field("Password (6+ chars)"), "123456");
+        type(field("password (6+ chars)"), "123456");
         expect(dom.host.querySelector('[role="alert"]')).toBeNull();
     });
 

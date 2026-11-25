@@ -1,6 +1,7 @@
 /**
  * Enrichment failures for the settings screen. A song's failures are its TrackStage records, shown in the
- * EnrichmentFailure shape; the EnrichmentFailure table holds artists and podcasts. Resolved rows are deleted 30 days on.
+ * EnrichmentFailure shape; the EnrichmentFailure table holds artists and podcasts. Resolved rows are deleted 30 days
+ * on.
  */
 
 import type { Prisma } from "@prisma/client";
@@ -18,7 +19,9 @@ const ENTITY_TYPE_BY_STAGE: Record<StageName, StageFailureType> = {
     embedding: "vibe",
     fingerprint: "scan",
 };
-/** The inverse of the map above; the record type makes the compiler name any failure type left out of the start value. */
+/**
+ * The inverse of the map above; the record type makes the compiler name any failure type left out of the start value.
+ */
 const STAGES_BY_ENTITY_TYPE = STAGE_ORDER.reduce<Record<StageFailureType, StageName[]>>(
     (acc, stage) => {
         acc[ENTITY_TYPE_BY_STAGE[stage]].push(stage);
@@ -221,9 +224,8 @@ class EnrichmentFailureService {
     }
 
     /**
-     * Failures with filtering and pagination. Track-stage types read TrackStage,
-     * artist and podcast read the ledger, an unfiltered call unions both.
-     * `includeResolved` affects only the ledger; an answered stage record is never a failure.
+     * Failures with filtering and pagination. Track-stage types read TrackStage, artist and podcast read the ledger, an
+     * unfiltered call unions both. `includeResolved` affects only the ledger.
      */
     async getFailures(options: GetFailuresOptions = {}): Promise<{
         failures: EnrichmentFailure[];
@@ -361,9 +363,8 @@ class EnrichmentFailureService {
     }
 
     /**
-     * Mark failures resolved. Ledger rows: only unresolved ones, so resolvedAt is
-     * never rewritten. Stage records are parked `blocked`, a human decision, so
-     * they stop surfacing and are never re-asked behind the operator's back.
+     * Marks failures resolved. Ledger rows: only unresolved ones, so resolvedAt is never rewritten. Stage records are
+     * parked `blocked` (a human decision), so they stop surfacing and are never re-asked behind the operator's back.
      */
     async resolveFailures(ids: string[]): Promise<number> {
         const { stageIds, ledgerIds } = await this.splitIds(ids);

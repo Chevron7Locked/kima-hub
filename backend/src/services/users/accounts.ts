@@ -37,7 +37,7 @@ const SIGN_UP_LOCK_KEY = 7461100019;
 export type AccountRole = "user" | "admin";
 
 /** What a caller may know of an account: never the password hash. */
-export interface Account {
+interface Account {
     id: string;
     username: string;
     role: AccountRole;
@@ -68,27 +68,23 @@ function passwordRefusal(password: unknown): PasswordRefusal | null {
 }
 
 /**
- * A username as it is stored and looked up: without the spaces around it. Sign-up and account creation store it so,
- * and both sign-in surfaces look it up so, which is why a name typed with a stray space still signs in. Accounts
- * stored with padding before this rule are not rewritten.
+ * A username as stored and looked up: without the spaces around it. Sign-up and account creation store it so, and both
+ * sign-in surfaces look it up so. Padded names already stored are not rewritten.
  */
 export const normalizeUsername = (username: string): string => username.trim();
 
-/** Every character JavaScript's `trim()` strips, as a regular-expression class body, so SQL and `normalizeUsername` agree. */
+/**
+ * Every character JavaScript's `trim()` strips, as a regular-expression class body, so SQL and `normalizeUsername`
+ * agree.
+ */
 const TRIMMED_CHARACTERS = String.raw`\t\n\v\f\r    -     　﻿`;
 
 /** The stored name with its padding removed, as SQL: what `normalizeUsername` makes of it. */
 const TRIMMED_STORED_USERNAME = Prisma.sql`regexp_replace(username, ${`^[${TRIMMED_CHARACTERS}]+|[${TRIMMED_CHARACTERS}]+$`}, '', 'g')`;
 
-/**
- * The account a person means by a typed name. Names are compared trimmed on both sides, so an account stored with
- * padding before the trim rule still signs in. In order:
- *   1. the account stored under exactly the trimmed name;
- *   2. the one account whose stored name trims to it, when there is exactly one;
- *   3. the account stored under the name exactly as typed (the way to reach either of two legacy rows that trim to
- *      the same name, which step 2 will not guess between).
- * Every sign-in and username lookup goes through here. Returns only the fields in `select`, or null.
- */
+// The account a person means by a typed name; names compare trimmed on both sides. In order: the account stored under
+// exactly the trimmed name; the one account whose stored name trims to it, when exactly one; the account stored under
+// the name as typed (the way to reach either of two legacy rows that trim alike). Returns the `select` fields, or null.
 export async function findUserByUsername<S extends Prisma.UserSelect>(
     given: string,
     select: S,
@@ -179,8 +175,7 @@ export async function createAccount(input: {
 
 /**
  * Someone signing themselves up. The first account ever becomes the admin, whether or not sign-up is open; later ones
- * are plain users and only while `registrationOpen`. Sign-ups are counted one after the other, so two arriving
- * together cannot both find the table empty.
+ * are plain users and only while `registrationOpen`. Sign-ups are counted one at a time, so two cannot both be first.
  */
 export async function signUp(input: {
     username: string;
@@ -213,9 +208,8 @@ export async function signUp(input: {
 }
 
 /**
- * Sets the password and signs out every session issued before: a new tokenVersion revokes every token. With
- * `ifHashIs` the write happens only while the stored hash is still that one, so two changes made together cannot both
- * succeed from the same current password; `null` answers that it did not.
+ * Sets the password and signs out every session issued before (a new tokenVersion). With `ifHashIs` the write happens
+ * only while the stored hash is still that one, so two changes together cannot both succeed; null otherwise.
  */
 async function setPassword(userId: string, password: string, ifHashIs?: string) {
     const passwordHash = await hashPassword(password);
@@ -260,13 +254,10 @@ export class LastAdminError extends Error {
     }
 }
 
-/**
- * Deletes an account; every row that belongs to it goes with it. An admin is refused (`LastAdminError`) when it is the
- * only one: the count and the delete run in one Serializable transaction, so two admins deleting themselves together
- * cannot both see another admin and leave none (the loser throws a transaction conflict, which is safe to retry). The
- * cached user is dropped after the commit, so the account's tokens stop working now. Answers false for an account
- * that is already gone, so a caller can tell it from one it deleted.
- */
+// Deletes an account; every row that belongs to it goes with it. An admin is refused (`LastAdminError`) when it is the
+// only one: the count and the delete run in one Serializable transaction, so two admins deleting themselves together
+// cannot both leave none (the loser throws a conflict, safe to retry). The cached user is dropped after the commit.
+// False for an account already gone.
 export async function deleteAccount(userId: string): Promise<boolean> {
     const deleted = await prisma.$transaction(
         async (tx) => {

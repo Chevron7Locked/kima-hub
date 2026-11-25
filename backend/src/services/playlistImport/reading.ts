@@ -19,7 +19,10 @@ export type ReadStage = "resolving" | "matching";
 export interface ReadHooks {
   /** Songs fetched so far, for the sources that fetch in pages. */
   onFetchProgress?: (fetched: number, total: number) => void;
-  /** The source is read and its songs are about to be matched ("matching"), or a source with no list of its own is being worked out ("resolving"). */
+  /**
+   * The source is read and its songs are about to be matched ("matching"), or a source with no list of its own is being
+   * worked out ("resolving").
+   */
   onStage?: (stage: ReadStage) => void;
 }
 
@@ -348,9 +351,8 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 const windows1252 = new TextDecoder("windows-1252");
 
 /**
- * An uploaded playlist file's text, read the way `.m3u` and `.m3u8` files are read: as UTF-16 when it opens with a UTF-16
- * byte order mark (what Windows Notepad's "Unicode" saves), as UTF-8 when it opens with a UTF-8 byte order mark (dropped)
- * or is valid UTF-8, otherwise as Windows-1252, the "Latin-1" every player takes it for.
+ * An uploaded playlist file's text, read the way `.m3u` and `.m3u8` files are read: UTF-16 when it opens with a UTF-16
+ * byte order mark, UTF-8 when it opens with a UTF-8 mark (dropped) or is valid UTF-8, otherwise Windows-1252.
  */
 export function decodeM3U(bytes: Buffer): string {
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");

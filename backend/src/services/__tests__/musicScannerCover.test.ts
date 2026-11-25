@@ -1,6 +1,6 @@
 /**
- * ensureAlbumCover uses art embedded in the file first, then asks every source
- * through `artwork.ts`. Failure and boundary paths first, happy path last. The album is a real row; the sources are stubbed.
+ * ensureAlbumCover uses art embedded in the file first, then asks every source through `artwork.ts`. Failure and
+ * boundary paths first, happy path last. The album is a real row; the sources are stubbed.
  */
 
 jest.mock("../../utils/logger", () => ({

@@ -62,9 +62,8 @@ const resultOf = (
 });
 
 /**
- * Create a share link, or reuse the caller's live link for the same entity.
- * ShareLink has no unique constraint for that, so the check and insert run in
- * one Serializable transaction with a single retry.
+ * Creates a share link, or reuses the caller's live link for the same entity. ShareLink has no unique constraint for
+ * that, so the check and insert run in one Serializable transaction with a single retry.
  */
 export async function createShareLink(
     userId: string,
@@ -149,10 +148,8 @@ export async function listShareLinks(userId: string) {
 }
 
 /**
- * Change a share's expiry. Only the owner may.
- *
- * `expiresAt` of null clears the expiry; omitting it leaves it alone, so the
- * caller can distinguish "no change" from "never expires".
+ * Changes a share's expiry; only the owner may. `expiresAt` of null clears the expiry; omitting it leaves it alone, so
+ * the caller can tell "no change" from "never expires".
  */
 export async function updateShareLink(
     userId: string,

@@ -75,12 +75,10 @@ export interface Recipe {
     name: string;
     components: RecipeComponent[];
     filters: RecipeFilters;
-    /**
-     * How much the songs that sound like this person's most-heard songs are boosted (familiarity.ts), as a share of
-     * the recipe's score: the closest gain this much, in the units of the average component z-score. A boost, never a
-     * filter, added after the library's scores are standardised, so a song this person never heard scores exactly as
-     * it does for a person with no plays. Left out when the recipe has none.
-     */
+    // How much the songs that sound like this person's most-heard songs are boosted (familiarity.ts), as a share of the
+    // recipe's score, in the units of the average component z-score. A boost, never a filter, added after the library's
+    // scores are standardised, so a song this person never heard scores as it does for a person with no plays. Left out
+    // when the recipe has none.
     familiarity?: number;
 }
 
@@ -203,9 +201,8 @@ function statsOf(state: MoodState, signal: Mood | ReadingName): MoodStats | null
 type Member = StationSong;
 
 /**
- * The songs the mood statistics cover, the ones every recipe and the Wildcard station draw from: scores current for the
- * sound vector and the weights, a present readable file, finished analysis. Aliases m (scores), t (track), a (album),
- * ar (album artist).
+ * The songs the mood statistics cover, which every recipe and the Wildcard station draw from: scores current for the
+ * sound vector and weights, a present readable file, finished analysis. Aliases m, t, a, ar (album artist).
  */
 export const SCORED_SONGS = Prisma.sql`
     FROM track_moods m
@@ -231,7 +228,9 @@ function partColumn(part: DefinitionPart): string {
     }
 }
 
-/** The pace of a song as a value: 1 inside the band (double or half counts) on a steady beat, 0 outside, else neutral. */
+/**
+ * The pace of a song as a value: 1 inside the band (double or half counts) on a steady beat, 0 outside, else neutral.
+ */
 export const PACE_SQL = (() => {
     const [lo, hi] = PACE_BAND;
     return `CASE WHEN t.bpm IS NULL OR t."bpmConfidence" IS NULL OR t."bpmConfidence" < ${STEADY_BEAT} THEN ${NEUTRAL_PACE}::float8
@@ -261,12 +260,10 @@ export function definitionInputs(definitions: readonly MoodDefinition[]): Prisma
 
 const scoreColumn = (mood: Mood) => `dscore_${mood}`;
 
-/**
- * The defined moods' scores as CTEs over `source`: `pace_scale` when a definition reads pace, then `defined`, with a
- * `dscore_<mood>` per row (weighted parts' z-scores, NULL when a reading is missing). A part's z-score is against `state`,
- * the pace's against the library's own. `extra` is more columns for `defined`. Throws UnrankableLibraryError for a part
- * without a usable scale.
- */
+// The defined moods' scores as CTEs over `source`: `pace_scale` when a definition reads pace, then `defined`, with a
+// `dscore_<mood>` per row (weighted parts' z-scores, NULL when a reading is missing). A part's z-score is against
+// `state`, the pace's against the library's own. `extra` is more columns for `defined`. Throws UnrankableLibraryError
+// for a part without a usable scale.
 export function definedCtes(
     recipeId: string,
     state: MoodState,
@@ -317,19 +314,18 @@ export function definedStatsCte(definitions: readonly MoodDefinition[]): Prisma.
     return Prisma.sql`def_stats AS MATERIALIZED (SELECT ${Prisma.raw(columns.join(", "))} FROM defined)`;
 }
 
-/** The standardised defined score of `mood` for a row of `defined` (alias `row`, l unless given) against def_stats (alias ds); NULL if none. */
+/**
+ * The standardised defined score of `mood` for a row of `defined` (alias `row`, l unless given) against def_stats
+ * (alias ds); NULL if none.
+ */
 export function definedZSql(mood: Mood, row = "l"): string {
     return `(${row}.${scoreColumn(mood)} - ds.${mood}_mean) / NULLIF(ds.${mood}_sd, 0)`;
 }
 
-/**
- * The recipe's score for every song it ranks, as CTEs of a WITH clause over `state`: `library`, `defined` (plus any
- * familiarity `boost`), `key_scale`, `eligible`, `spread`, `ranked` (`recipe_z`) and `placed` (arousal percentile,
- * `in_filters`). The key's scale is computed here, and the one-row aggregates are MATERIALIZED. A component missing from
- * `state` or with no spread throws UnrankableLibraryError. Every average and spread adds its rows in id order (`ORDER BY id`
- * inside the aggregate, as the matching and mood statistics do): a float sum changes in its last digits with the order it
- * is added in, and the order rows reach it in changes with the plan.
- */
+// The recipe's score for every song it ranks, as CTEs over `state`: `library`, `defined` (plus any familiarity
+// `boost`), `key_scale`, `eligible`, `spread`, `ranked` (`recipe_z`) and `placed` (arousal percentile, `in_filters`).
+// A missing component or no spread throws UnrankableLibraryError. Every average and spread adds its rows in id order
+// (`ORDER BY id`): a float sum changes in its last digits with the order, which changes with the plan.
 export function recipeRankingSql(recipe: Recipe, state: MoodState, boost?: FamiliarBoost | null): Prisma.Sql {
     const { components, filters } = recipe;
     const definitions = [
@@ -448,11 +444,9 @@ export function recipeRankingSql(recipe: Recipe, state: MoodState, boost?: Famil
     `;
 }
 
-/**
- * SQL true for a row of `placed` under `alias` that sits at the line: at least RECIPE_LINE above the average and
- * through the filters, in a ranking of at least MIN_MIX_TRACKS songs (a smaller one has no members). The recipe's
- * members are these, one copy per title and artist; the focus tag takes every copy (moods/tags.ts).
- */
+// SQL true for a row of `placed` under `alias` at the line: at least RECIPE_LINE above the average and through the
+// filters, in a ranking of at least MIN_MIX_TRACKS songs (a smaller one has no members). The recipe's members are
+// these, one copy per title and artist; the focus tag takes every copy (moods/tags.ts).
 function atLineSql(alias: string): string {
     const ranked = `(SELECT eligible FROM spread) >= ${MIN_MIX_TRACKS}`;
     return `(${alias}.recipe_z >= ${RECIPE_LINE} AND ${alias}.in_filters AND ${ranked})`;
@@ -492,11 +486,9 @@ function ranksEnough(recipe: Recipe, summary: RankingSummary): boolean {
     return true;
 }
 
-/**
- * The recipe's members through its filters, one per title (any case) and artist: the copy furthest above the line.
- * Null when the library has no mood statistics yet or fewer than MIN_MIX_TRACKS songs it could score. With a `userId`,
- * a recipe that carries a familiarity boost lifts the songs that person heard more often.
- */
+// The recipe's members through its filters, one per title (any case) and artist: the copy furthest above the line. Null
+// when the library has no mood statistics yet or fewer than MIN_MIX_TRACKS songs it could score. With a `userId`, a
+// recipe with a familiarity boost lifts the songs that person heard more often.
 export async function recipeMembers(recipe: Recipe, userId?: string): Promise<Member[] | null> {
     const state = await loadMoodState();
     if (!state || state.trackCount < MIN_MIX_TRACKS) return null;
@@ -527,12 +519,10 @@ function pagePlays(members: number | null): members is number {
     return members !== null && members >= MIN_MIX_TRACKS;
 }
 
-/**
- * Up to `limit` of `members`, each with an equal chance, in an order fixed by `seed`: every member is ranked by a hash
- * of the seed and its id, so one seed always draws the same songs and a member added later leaves the others' order
- * alone. At most 2 songs per artist; while that leaves fewer than MIN_MIX_TRACKS (or than `limit`, if smaller), the cap
- * rises to 3, then lifts.
- */
+// Up to `limit` of `members`, each with an equal chance, in an order fixed by `seed`: every member is ranked by a hash
+// of the seed and its id, so one seed always draws the same songs and a member added later leaves the others' order
+// alone. At most 2 songs per artist; while that leaves fewer than MIN_MIX_TRACKS (or `limit`, if smaller), the cap
+// rises to 3, then lifts.
 export function drawMembers(members: Member[], seed: string, limit: number): string[] {
     return capByArtist(seededOrder(members, seed, (m) => m.id), limit);
 }
@@ -545,9 +535,8 @@ export interface RecipeMix {
 }
 
 /**
- * A mix's songs: up to `limit` drawn evenly from the recipe's members, the same draw for one recipe, day and user.
- * Null when fewer than MIN_MIX_TRACKS songs are members; with fewer than `limit` the mix ships short. `date` is the
- * day the mix holds for, or anything that stands for a reroll.
+ * A mix's songs: up to `limit` drawn evenly from the recipe's members, the same draw for one recipe, day and user. Null
+ * when fewer than MIN_MIX_TRACKS songs are members; fewer than `limit` ships short. `date` is the day or a reroll.
  */
 export async function pickMixTracks(
     recipe: Recipe,
@@ -572,12 +561,10 @@ export async function pickRecipeTracks(
     return pickMixTracks(getRecipe(recipeId), options);
 }
 
-/**
- * A mood page's mix: up to `limit` drawn evenly from the recipe's members in a fresh order, with the mix's artist cap,
- * skipping `exclude` (the songs this listener was already served, oldest first) as far as MIN_MIX_TRACKS others remain.
- * When the memory covers more of the pool than that, the newest servings stay skipped and the oldest come back, so a
- * small pool still never repeats what it served last. Null when fewer than MIN_MIX_TRACKS songs are members.
- */
+// A mood page's mix: up to `limit` drawn evenly from the recipe's members in a fresh order, with the mix's artist cap,
+// skipping `exclude` (songs this listener was already served, oldest first) as far as MIN_MIX_TRACKS others remain.
+// When the memory covers more of the pool than that, the newest servings stay skipped and the oldest come back, so a
+// small pool never repeats what it served last.
 export async function pickPageTracks(
     recipe: Recipe,
     { limit, exclude = [], userId }: { limit: number; exclude?: string[]; userId?: string },
@@ -602,12 +589,10 @@ export async function pickStationPage(recipe: Recipe, request: StationRequest): 
     return stationPage(`recipe:${recipe.id}`, () => recipeMembers(recipe, request.listener), request);
 }
 
-/**
- * The Wildcard station's refill: the songs without a single mood tag, from the same songs every recipe draws from. It
- * reads the tags the mood step wrote (tags.ts) rather than repeating their rule, and keeps playing them while the
- * statistics are rebuilt. One title by one artist once, refilled as any station (stationPage); no songs before the mood
- * step has scored one.
- */
+// The Wildcard station's refill: the songs without a single mood tag, from the same songs every recipe draws from. It
+// reads the tags the mood step wrote (tags.ts) rather than repeating their rule, and keeps playing them while the
+// statistics are rebuilt. One title by one artist once, refilled as any station (stationPage); no songs before the mood
+// step has scored one.
 export async function pickWildcardPage(request: StationRequest): Promise<StationPage> {
     return stationPage("wildcard", async () => {
         const rows = await prisma.$queryRaw<Array<{ id: string; artist_key: string }>>`

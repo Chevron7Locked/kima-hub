@@ -127,7 +127,8 @@ describe("library delete routes stay inside the music root", () => {
     it("DELETE /artists/:id leaves the outside folder alone when the artist name and a song path climb out of the root", async () => {
         expectLog("warn");
         // The name is a tag; it once reached rmSync(recursive, force) through a folder guess. The folder the name
-        // points to (music root + name = OUTSIDE/evil) has to exist, with files in it, or deleting it would remove nothing.
+        // points to (music root + name = OUTSIDE/evil) has to exist, with files in it, or deleting it would remove
+        // nothing.
         const nameFolder = path.join(MUSIC, EVIL);
         expect(nameFolder).toBe(path.join(OUTSIDE, "evil"));
         put(OUTSIDE, "evil/song.flac");

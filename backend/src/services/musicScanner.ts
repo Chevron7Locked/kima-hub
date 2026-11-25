@@ -24,9 +24,8 @@ import { PLAYABLE_SONG } from "../utils/playableSong";
 import { discoverEvidence, isDiscoverEvidence, loadDiscoverRecords } from "./discovery/discoverEvidence";
 
 /**
- * A replaced file reopens its stage records as `pending` with evidence "file
- * changed". `blocked` records (a human decision) stay. A `working` record reopens
- * too: the job on the old file then holds a stale claim, and its answer is dropped.
+ * A replaced file reopens its stage records as `pending` with evidence "file changed". `blocked` records (a human
+ * decision) stay. A `working` record reopens too: the job on the old file holds a stale claim; its answer is dropped.
  */
 async function reopenStagesForChangedFile(trackId: string): Promise<void> {
     const reopened = await stageRecords.askAgain({
@@ -74,15 +73,17 @@ export interface ScanResult {
     tracksCorrupt: number;
     /**
      * Whether the scan changed the library a client lists: a song on a library album was added, changed, flagged
-     * missing, brought back, flagged corrupt or retired. Discover's songs are not listed, so a scan that only
-     * touched those leaves it false.
+     * missing, brought back, flagged corrupt or retired. Discover's songs are not listed.
      */
     libraryChanged: boolean;
     errors: Array<{ file: string; error: string }>;
     duration: number;
 }
 
-/** What filing a song reads of its tags: kept between the vote step and filing, so nothing else (the quality report, the other native tags) is held. */
+/**
+ * What filing a song reads of its tags: kept between the vote step and filing, so nothing else (the quality report, the
+ * other native tags) is held.
+ */
 export interface SlimMetadata {
     common: IAudioMetadata["common"];
     format: { duration?: number; codec?: string; bitrate?: number };
@@ -107,12 +108,10 @@ function storedBitrate(reported: number | undefined): number | null {
     return reported && Number.isFinite(reported) && reported >= 500 ? Math.round(reported / 1000) : null;
 }
 
-/**
- * How many songs a scan reads only to fill in a bitrate they have no row value for (files unchanged since before the
- * column existed). A scan fills this many and the next scan the rest, so a big library is not read in full by one scan.
- * A file whose headers report no bitrate stays empty and is read again, so a library of such files would keep the first
- * of them busy; real audio formats all report one.
- */
+// How many songs a scan reads only to fill in a missing bitrate (rows from before the column). A scan fills this many
+// and the next scan the rest, so one scan does not read a big library in full. A file whose headers report no bitrate
+// stays empty and is read again, so a library of such files would keep the first of them busy; real audio formats all
+// report one.
 const BITRATE_BACKFILL_PER_SCAN = 5000;
 
 export class MusicScannerService {
@@ -214,16 +213,16 @@ export class MusicScannerService {
         };
 
         // `listed`: the songs are about to change (or have just), so a song a client lists among them changes what it
-        // lists. That is the playable-song rule (utils/playableSong.ts): a song already flagged corrupt or missing is
-        // not listed, so a corrupt file read again on every scan, or a flagged song failing again, must not move the
-        // marker each time. A song that is `returning` has its missing flag cleared next, so it is listed by every
-        // other part of the rule; if it reads this time, the filing below moves it.
+        // lists (the playable-song rule): a song already flagged corrupt or missing is not listed, so one failing again
+        // on every scan must not move the marker each time. A `returning` song has its missing flag cleared next, so
+        // every other part of the rule lists it; if it reads this time, the filing below moves it.
         const touchArtistsWhere = async (where: Prisma.TrackWhereInput, listed: "now" | "returning" | false = "now") => {
             const rows = await prisma.track.findMany({ where, select: { album: { select: { artistId: true } } } });
             for (const row of rows) touchedArtists.add(row.album.artistId);
             if (listed && !this.libraryMoved) {
                 const rule = listed === "returning" ? { ...PLAYABLE_SONG, missingSince: undefined } : PLAYABLE_SONG;
-                // Only ever raised: scan tasks run side by side, and one that finds nothing must not undo another's find.
+                // Only ever raised: scan tasks run side by side, and one that finds nothing must not undo another's
+                // find.
                 if (await prisma.track.findFirst({ where: { AND: [rule, where] }, select: { id: true } })) this.libraryMoved = true;
             }
         };
@@ -452,10 +451,10 @@ export class MusicScannerService {
         }
         const reconcile = await runReconcile(new Date(startTime));
         result.tracksRemoved = reconcile.removed;
-        // A recording that is back on a library album takes back the plays kept when it left (the identification stage does
-        // the same as it names a song's recording; this catches the songs whose recording was already known). The plays
-        // stay kept when it fails, and the next scan or identification asks again, so a failure here must not cost the
-        // pruning and the library-changed marker below.
+        // A recording that is back on a library album takes back the plays kept when it left (the identification stage
+        // does the same as it names a song's recording; this catches the songs whose recording was already known). The
+        // plays stay kept when it fails, and the next scan or identification asks again, so a failure here must not
+        // cost the pruning and the library-changed marker below.
         try {
             await adoptKeptPlays();
         } catch (err) {
@@ -488,13 +487,10 @@ export class MusicScannerService {
         }
     }
 
-    /**
-     * Every audio file under the music folder, following links. A linked song is listed where the link stands, so
-     * it moves with the link and not with its target. One real file is one song, however many paths reach it: real
-     * paths come first, then links, the ones already holding a recorded song before the rest, so a new link never
-     * takes a song from the path it is filed under. A link that cannot be followed is skipped and logged, never fatal;
-     * a real folder that cannot be read still stops the scan, since nothing it holds could be told from gone.
-     */
+    // Every audio file under the music folder, following links. A linked song is listed where the link stands. One real
+    // file is one song however many paths reach it: real paths first, then links, those already holding a recorded song
+    // before the rest, so a new link never takes a song from its path. A link that cannot be followed is skipped and
+    // logged; a real folder that cannot be read stops the scan, since nothing it holds could be told from gone.
     private async findAudioFiles(dirPath: string, recordedPaths: string[]): Promise<string[]> {
         const realRoot = await fs.promises.realpath(dirPath);
         const files: string[] = [];
@@ -581,9 +577,8 @@ export class MusicScannerService {
     }
 
     /**
-     * Ensure the album has a cover: art embedded in the file first, since it is
-     * free and exact, then every artwork source. Re-extracts when the cached
-     * native file has gone missing.
+     * Ensure the album has a cover: art embedded in the file first (free and exact), then every artwork source.
+     * Re-extracts when the cached native file has gone missing.
      */
     private async ensureAlbumCover(
         album: { id: string; coverUrl: string | null; rgMbid: string | null },
@@ -647,13 +642,10 @@ export class MusicScannerService {
     private groupFilings = new Map<string, Promise<ArtistCandidate>>();
     private jointFiler = new JointCreditFiler();
 
-    /**
-     * The artist an album group's credit is filed under, decided once for the group so its songs never split between
-     * two artists. A credit that is not a joint one is filed as it is. For a joint credit: an album Discover holds is
-     * left alone; an album that already has songs keeps them together where they sit, the joint-credit artist or the
-     * first artist (the re-file moves a whole album when the rule says it belongs elsewhere); a new album takes the
-     * joint-credit rule (jointCredit.ts), except one Discover's records say is Discover's, which keeps its credit.
-     */
+    // The artist an album group's credit is filed under, decided once so its songs never split between two artists. A
+    // credit that is not a joint one is filed as it is. A joint credit: an album Discover holds is left alone; an album
+    // that already has songs keeps them together; a new album takes the joint-credit rule (jointCredit.ts), except one
+    // Discover's records say is Discover's, which keeps its credit.
     private filedCredit(groupKey: string, chosen: ArtistCandidate, albumTitle: string, rgMbid: string | null): Promise<ArtistCandidate> {
         const memo = `${groupKey}\n${chosen.mbid ?? artistIdentityKey(chosen.name)}`;
         let filed = this.groupFilings.get(memo);
@@ -698,7 +690,10 @@ export class MusicScannerService {
         return (await this.jointFiler.file(chosen)).candidate;
     }
 
-    /** Files one song. Answers the id of the artist whose album it is filed under, for the scan's recount, and where that album is. */
+    /**
+     * Files one song. Answers the id of the artist whose album it is filed under, for the scan's recount, and where
+     * that album is.
+     */
     private async processAudioFile(
         absolutePath: string,
         relativePath: string,
@@ -925,7 +920,8 @@ export class MusicScannerService {
             logger.debug(`[Scanner] Failed to extract lyrics for ${relativePath}:`, error);
         }
 
-        // The artist whose album the song is filed under, for the scan's recount, and whether that album is the library's.
+        // The artist whose album the song is filed under, for the scan's recount, and whether that album is the
+        // library's.
         return { artistId: album.artistId, location: album.location };
     }
 }

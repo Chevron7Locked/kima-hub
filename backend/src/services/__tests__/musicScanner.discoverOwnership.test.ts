@@ -17,9 +17,8 @@ import { MusicScannerService } from "../musicScanner";
 jest.setTimeout(60_000);
 
 /**
- * A scan marks an album owned only when it is a library album. The Discover check ran only when a scan created the
- * album, so the album's other songs, and every later scan, marked a Discover album owned; the collection then listed
- * it as yours. Real test database, real scanner; the audio is a stand-in file whose tags the parser reports.
+ * A scan marks an album owned only when it is a library album: on the scan that creates it, for its other songs, and
+ * on every later scan. Real test database and scanner; the audio is a stand-in file the parser reports tags for.
  */
 const P = "scanown";
 // Release-group ids in MusicBrainz form, as the scanner keeps only those.

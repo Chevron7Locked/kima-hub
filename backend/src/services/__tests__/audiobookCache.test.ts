@@ -1,6 +1,7 @@
 /**
  * syncAll refreshes `sortName` from `title` on both create and update, since
- * `GET /audiobooks` orders on it and titles can change upstream.
+ * `GET /audiobooks` orders on it and titles can change upstream. getAudiobook answers from the stored book and
+ * syncs it when it is missing, stale or has no sections.
  * Real database; Audiobookshelf is stubbed.
  */
 
@@ -13,7 +14,7 @@ jest.mock("../../config", () => ({
 }));
 
 jest.mock("../audiobookshelf", () => ({
-    audiobookshelfService: { getAllAudiobooks: jest.fn() },
+    audiobookshelfService: { getAllAudiobooks: jest.fn(), getAudiobook: jest.fn() },
 }));
 
 import { audiobookCacheService } from "../audiobookCache";
@@ -76,5 +77,64 @@ describe("syncAll -- sortName kept in sync with title", () => {
         await audiobookCacheService.syncAll();
 
         expect((await prisma.audiobook.findUnique({ where: { id: `${P}book-2` } }))?.sortName).toBe("dune");
+    });
+});
+
+describe("getAudiobook -- the stored book, synced when it needs it", () => {
+    const id = `${P}detail`;
+    const stored = (fields: Record<string, unknown> = {}) =>
+        prisma.audiobook.create({
+            data: {
+                id,
+                title: "Stored",
+                sortName: "stored",
+                audioUrl: "https://abs.invalid/x",
+                sectionsJson: [{ index: 1, title: "Part 1", start: 0 }],
+                ...fields,
+            },
+        });
+    const upstream = () => ({
+        ...minimalBook(id, "Upstream"),
+        media: {
+            metadata: { title: "Upstream" },
+            duration: 100,
+            tracks: [{ index: 1, startOffset: 0, duration: 100 }],
+        },
+    });
+
+    beforeEach(() => {
+        (audiobookshelfService.getAudiobook as jest.Mock).mockReset();
+    });
+
+    it("answers a fresh book with sections from the database without asking Audiobookshelf", async () => {
+        await stored();
+
+        expect((await audiobookCacheService.getAudiobook(id))?.title).toBe("Stored");
+        expect(audiobookshelfService.getAudiobook).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["has no sections", { sectionsJson: undefined }],
+        ["was synced over a week ago", { lastSyncedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) }],
+    ])("syncs a book that %s", async (_why, fields) => {
+        await stored(fields);
+        (audiobookshelfService.getAudiobook as jest.Mock).mockResolvedValue(upstream());
+
+        expect((await audiobookCacheService.getAudiobook(id))?.title).toBe("Upstream");
+        expect(audiobookshelfService.getAudiobook).toHaveBeenCalledWith(id);
+    });
+
+    it("syncs a book it does not have", async () => {
+        (audiobookshelfService.getAudiobook as jest.Mock).mockResolvedValue(upstream());
+
+        expect((await audiobookCacheService.getAudiobook(id))?.title).toBe("Upstream");
+    });
+
+    it("keeps answering with a stale book when the sync fails, and throws when there is no book at all", async () => {
+        (audiobookshelfService.getAudiobook as jest.Mock).mockRejectedValue(new Error("down"));
+        await expect(audiobookCacheService.getAudiobook(id)).rejects.toThrow("sync failed: down");
+
+        await stored({ sectionsJson: undefined });
+        expect((await audiobookCacheService.getAudiobook(id))?.title).toBe("Stored");
     });
 });

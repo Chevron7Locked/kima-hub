@@ -11,7 +11,10 @@ import { tabListKeyDown } from "@/lib/tabListKeys";
 export const panelIconButton =
     "flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] outline-none transition-colors duration-150 hover:text-white focus-visible:ring-2 focus-visible:ring-brand/60 disabled:pointer-events-none disabled:opacity-40";
 
-/** The one "you are here" mark, as on a playing song's row: a short amber bar at the panel's edge. The parent sets the amber text. */
+/**
+ * The one "you are here" mark, as on a playing song's row: a short amber bar at the panel's edge. The parent sets the
+ * amber text.
+ */
 export const panelCurrentBar =
     "relative before:absolute before:-left-2 before:inset-y-2.5 before:w-[3px] before:rounded-full before:bg-brand";
 
@@ -27,8 +30,8 @@ export interface PanelOption<K extends string> {
 export const panelTabId = (controls: string, key: string) => `${controls}-tab-${key}`;
 
 /**
- * Text options that switch what a panel half shows. They are tabs to assistive technology; to the eye, words, the current one
- * in amber.
+ * Text options that switch what a panel half shows. They are tabs to assistive technology; to the eye, words, the
+ * current one in amber.
  */
 export function PanelOptions<K extends string>({
     options,

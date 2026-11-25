@@ -64,9 +64,8 @@ export interface ConnectionTestResult {
 }
 
 /**
- * Whether Soulseek can be used: slskd holds its own Soulseek account and needs
- * only its address; Kima's own client needs the account itself. Mirrors the
- * server's utils/soulseekConfigured.ts.
+ * Whether Soulseek can be used: slskd holds its own Soulseek account and needs only its address; Kima's own client
+ * needs the account itself. Mirrors the server's utils/soulseekConfigured.ts.
  */
 export function soulseekConfigured(settings: Pick<SystemSettings, "soulseekMode" | "slskdUrl" | "soulseekUsername" | "soulseekPassword">): boolean {
     if (settings.soulseekMode === "slskd") return !!settings.slskdUrl?.trim();

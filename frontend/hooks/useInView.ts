@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * True once the element scrolls into view, and from then on (the observer disconnects, so an entrance never replays).
- * `withinMain` measures against the page's scrolling area (#main-content) instead of the window, so a `rootMargin`
- * that reaches past the screen is not clipped away; use it to start work before the element arrives.
+ * True once the element scrolls into view, and from then on (the observer disconnects). `withinMain` measures against
+ * the page's scrolling area (#main-content) instead of the window, so a `rootMargin` reaching past the screen works.
  */
 export function useInView<T extends HTMLElement = HTMLDivElement>(options?: {
     /** How much of it has to be showing. A whole section is never fully on screen. */

@@ -1,17 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 import bcrypt from "bcrypt";
 import { NO_ACCOUNT_PASSWORD_HASH } from "../services/users/credentials";
-import { subsonicError, SubsonicError } from "../utils/subsonicResponse";
-import { findApiKeyUser } from "../services/users/apiKeyStore";
+import { subsonicError, SubsonicError, missingParam } from "../utils/subsonicResponse";
+import { findApiKeyUser, matchesAppKeyToken } from "../services/users/apiKeyStore";
 import { passwordGuessSubject, subsonicGuesses } from "../services/users/guessLimits";
 import { findUserByUsername, normalizeUsername } from "../services/users/accounts";
 import { one } from "../utils/subsonicParams";
 
-/**
- * Whether the typed name means the account that owns a key: the same answer the password path's lookup gives. A key
+/** Whether the typed name means the account that owns a key: the same answer the password path's lookup gives. A key
  * owner stored under the trimmed name costs no query; one stored with padding needs the lookup, to see that no other
- * account takes the name first.
- */
+ * account takes the name first. */
 async function namesKeyOwner(given: string, keyOwner: { id: string; username: string }): Promise<boolean> {
     const typed = normalizeUsername(given);
     if (keyOwner.username === typed) return true;
@@ -19,38 +17,63 @@ async function namesKeyOwner(given: string, keyOwner: { id: string; username: st
     return (await findUserByUsername(given, { id: true }))?.id === keyOwner.id;
 }
 
+/** The shared password-guess step of the token and password paths, counted per account on one Subsonic count. Answers
+ * the request itself and returns null when the count is spent or the secret is wrong; the try is given back on a right
+ * one. Subsonic reports failures inside HTTP 200 replies, so this is counted here, not from a status code. */
+async function checkGuess<U extends { id: string }>(
+    req: Request,
+    res: Response,
+    given: string,
+    user: U | null,
+    isRight: () => Promise<boolean>,
+): Promise<U | null> {
+    const guess = subsonicGuesses.take(passwordGuessSubject(given, user));
+    if (!guess) {
+        subsonicError(
+            req,
+            res,
+            SubsonicError.WRONG_CREDENTIALS,
+            "Too many wrong passwords. Try again in 15 minutes, or use an app key.",
+        );
+        return null;
+    }
+
+    let right: boolean;
+    try {
+        right = await isRight();
+    } catch (err) {
+        // A check that failed with an error was not a wrong guess, so it costs no try.
+        subsonicGuesses.giveBack(guess);
+        throw err;
+    }
+    if (!user || !right) {
+        subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, "Wrong username or password");
+        return null;
+    }
+    subsonicGuesses.giveBack(guess);
+    return user;
+}
+
 export async function subsonicAuth(
     req: Request,
     res: Response,
     next: NextFunction
 ): Promise<void> {
-    // The name as sent, for finding an account stored with padding; compared by the trimmed name, and counted per account.
+    // The name as sent, for finding an account stored with padding; compared by the trimmed name, and counted per
+    // account.
     const given = one(req, "u") ?? "";
     const username = normalizeUsername(given);
     const apiKey = one(req, "apiKey");
     const password = one(req, "p");
-    const tokenMd5 = one(req, "t");
+    const token = one(req, "t");
+    const salt = one(req, "s");
 
     if (!username) {
-        subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: u");
+        missingParam(req, res, "u");
         return;
     }
 
     try {
-        // MD5 token auth (t=, s=) needs the plaintext secret on the server. API keys
-        // are stored as SHA-256 digests and passwords as bcrypt, so it cannot be
-        // answered; clients get the protocol's TOKEN_AUTH_NOT_SUPPORTED (41) and use
-        // apiKey= or the password field instead.
-        if (tokenMd5) {
-            subsonicError(
-                req,
-                res,
-                SubsonicError.TOKEN_AUTH_NOT_SUPPORTED,
-                "Token authentication is not supported. Use an API key (apiKey=) or your account password.",
-            );
-            return;
-        }
-
         // OpenSubsonic API key auth (preferred)
         if (apiKey) {
             const keyUser = await findApiKeyUser(apiKey);
@@ -60,6 +83,27 @@ export async function subsonicAuth(
             }
 
             req.user = keyUser;
+            next();
+            return;
+        }
+
+        // Token login (t=, s=): t is md5(appKey + s), checked against this person's keys that have a readable copy. The
+        // account password is never a token: it is stored only as a bcrypt hash. It signs in as a key does, so a 2FA
+        // account passes and nothing that needs the account password is open to it.
+        if (token) {
+            if (!salt) {
+                missingParam(req, res, "s");
+                return;
+            }
+
+            const user = await findUserByUsername(given, { id: true, username: true, role: true });
+
+            const checked = await checkGuess(req, res, given, user, async () =>
+                user ? matchesAppKeyToken(user.id, token, salt) : false,
+            );
+            if (!checked) return;
+
+            req.user = checked;
             next();
             return;
         }
@@ -92,31 +136,15 @@ export async function subsonicAuth(
                 twoFactorEnabled: true,
             });
 
-            // Subsonic reports failures inside HTTP 200 replies, so this is counted here, not from a status code.
-            const guessSubject = passwordGuessSubject(given, user);
-            const guess = subsonicGuesses.take(guessSubject);
-            if (!guess) {
-                subsonicError(
-                    req,
-                    res,
-                    SubsonicError.WRONG_CREDENTIALS,
-                    "Too many wrong passwords. Try again in 15 minutes, or use an app key.",
-                );
-                return;
-            }
-
-            const valid = await bcrypt.compare(plainPassword, user?.passwordHash ?? NO_ACCOUNT_PASSWORD_HASH);
-
-            if (!user || !valid) {
-                subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, "Wrong username or password");
-                return;
-            }
-            subsonicGuesses.giveBack(guess);
+            const checked = await checkGuess(req, res, given, user, () =>
+                bcrypt.compare(plainPassword, user?.passwordHash ?? NO_ACCOUNT_PASSWORD_HASH),
+            );
+            if (!checked) return;
 
             // Subsonic cannot ask for a second factor, so a 2FA account cannot log in
             // with its password here; it must use an API key. The message says so, since
             // OpenSubsonic has no dedicated error code for this.
-            if (user.twoFactorEnabled) {
+            if (checked.twoFactorEnabled) {
                 subsonicError(
                     req,
                     res,
@@ -126,12 +154,12 @@ export async function subsonicAuth(
                 return;
             }
 
-            req.user = { id: user.id, username: user.username, role: user.role };
+            req.user = { id: checked.id, username: checked.username, role: checked.role };
             next();
             return;
         }
 
-        subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: p or apiKey");
+        missingParam(req, res, "p or apiKey");
     } catch (_err) {
         subsonicError(req, res, SubsonicError.GENERIC, "Authentication error");
     }

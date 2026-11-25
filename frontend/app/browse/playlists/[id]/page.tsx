@@ -1,13 +1,12 @@
 "use client";
 
 import { pathFor } from "@/lib/paths";
+import { cn } from "@/lib/cn";
 import { useState, useEffect } from "react";
-import { formatHoursMinutes, formatTime, plural } from "@/lib/format";
+import { formatHoursMinutes, plural } from "@/lib/format";
 import { useParams, useRouter } from "next/navigation";
 import {
     ArrowLeft,
-    Play,
-    Pause,
     Download,
     ExternalLink,
     Music2,
@@ -17,7 +16,6 @@ import {
 import { api } from "@/lib/api";
 import { usePreview } from "@/hooks/usePreview";
 import { notify } from "@/lib/notify";
-import { cn } from "@/lib/cn";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { PageMessage } from "@/components/ui/PageMessage";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -26,6 +24,8 @@ import { useAudioControls } from "@/lib/audio-controls-context";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Button } from "@/components/ui/Button";
 import { CachedImage } from "@/components/ui/CachedImage";
+import { heroTitle, MetaLine } from "@/components/ui/MediaHero";
+import { TrackRow } from "@/components/ui/TrackRow";
 import { DeezerIcon } from "@/features/home/components/DeezerIcon";
 
 interface DeezerTrack {
@@ -88,7 +88,7 @@ export default function DeezerPlaylistDetailPage() {
 
     const handlePlayPreview = (track: DeezerTrack) => {
         if (!track.previewUrl) {
-            notify.error("No preview available for this track");
+            notify.error("no preview available for this track");
             return;
         }
         preview.toggle(track.deezerId, api.getTrackPreviewStreamUrl(track.artist, track.title));
@@ -143,15 +143,8 @@ export default function DeezerPlaylistDetailPage() {
                             Browse
                         </button>
 
-                        <div className="flex items-center gap-2 mb-4">
-                            <DeezerIcon className="w-3.5 h-3.5 text-brand" />
-                            <span className="text-xs text-[var(--text-secondary)]">
-                                Deezer Playlist
-                            </span>
-                        </div>
-
                         <div className="flex items-end gap-6">
-                            <div className="w-[140px] h-[140px] md:w-[192px] md:h-[192px] bg-[var(--bg-primary)] rounded-lg shrink-0 overflow-hidden relative border-2 border-white/10">
+                            <div className="art w-[140px] h-[140px] md:w-[192px] md:h-[192px] shrink-0">
                                 {playlist.imageUrl ? (
                                     <CachedImage
                                         src={playlist.imageUrl}
@@ -168,7 +161,7 @@ export default function DeezerPlaylistDetailPage() {
                             </div>
 
                             <div className="flex-1 min-w-0 pb-1">
-                                <h1 className="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2 tracking-tight">
+                                <h1 className={cn(heroTitle, "mb-2")}>
                                     {playlist.title}
                                 </h1>
                                 {playlist.description && (
@@ -176,18 +169,18 @@ export default function DeezerPlaylistDetailPage() {
                                         {playlist.description}
                                     </p>
                                 )}
-                                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-[var(--text-secondary)]">
-                                    <span className="font-bold text-white tracking-tight text-sm">
-                                        {playlist.creator}
-                                    </span>
-                                    <span className="text-[var(--text-muted)]">|</span>
-                                    <span>{plural(playlist.trackCount, "song")}</span>
-                                    {totalDuration > 0 && (
-                                        <>
-                                            <span className="text-[var(--text-muted)]">|</span>
-                                            <span>{formatHoursMinutes(totalDuration / 1000)}</span>
-                                        </>
-                                    )}
+                                <div className="flex flex-wrap items-center gap-1 text-sm tabular-nums text-[var(--text-secondary)]">
+                                    <MetaLine
+                                        items={[
+                                            <span key="creator" className="font-medium text-white">{playlist.creator}</span>,
+                                            <span key="source" className="inline-flex items-center gap-1.5">
+                                                <DeezerIcon className="w-3.5 h-3.5" />
+                                                deezer
+                                            </span>,
+                                            <span key="songs">{plural(playlist.trackCount, "song")}</span>,
+                                            totalDuration > 0 && <span>{formatHoursMinutes(totalDuration / 1000)}</span>,
+                                        ]}
+                                    />
                                 </div>
                             </div>
                         </div>
@@ -205,12 +198,9 @@ export default function DeezerPlaylistDetailPage() {
 
                         {playingTrackId && (
                             <div className="flex items-center gap-2">
-                                <button
-                                    onClick={toggleMute}
-                                    className="p-2 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/5 border border-transparent hover:border-white/10 transition-all"
-                                >
+                                <Button variant="icon" onClick={toggleMute} aria-label={isMuted ? "unmute" : "mute"}>
                                     {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                                </button>
+                                </Button>
                                 <Button
                                     variant="secondary"
                                     size="sm"
@@ -255,92 +245,29 @@ export default function DeezerPlaylistDetailPage() {
                                     const hasPreview = !!track.previewUrl;
 
                                     return (
-                                        <div
+                                        <TrackRow
                                             key={track.deezerId}
-                                            onClick={() => hasPreview && handlePlayPreview(track)}
-                                            role={hasPreview ? "button" : undefined}
-                                            tabIndex={hasPreview ? 0 : undefined}
-                                            aria-label={hasPreview ? `play a preview of ${track.title}` : undefined}
-                                            title={hasPreview ? undefined : "no preview available"}
-                                            onKeyDown={(e) => {
-                                                if (hasPreview && (e.key === "Enter" || e.key === " ")) {
-                                                    e.preventDefault();
-                                                    handlePlayPreview(track);
-                                                }
+                                            rowProps={{
+                                                "data-track-index": index,
+                                                onClick: hasPreview ? () => handlePlayPreview(track) : undefined,
                                             }}
-                                            className={cn(
-                                                "grid grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px] gap-4 px-3 py-2 rounded-lg transition-all group",
-                                                hasPreview
-                                                    ? "hover:bg-white/[0.03] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-                                                    : "opacity-60 cursor-not-allowed",
-                                                isCurrentlyPlaying && "bg-white/5 border border-brand/30"
-                                            )}
-                                        >
-                                            <div className="flex items-center justify-center">
-                                                {hasPreview ? (
-                                                    <>
-                                                        <span className={cn(
-                                                            "text-xs tabular-nums group-hover:hidden",
-                                                            isCurrentlyPlaying ? "hidden" : "text-[var(--text-muted)]"
-                                                        )}>
-                                                            {isCurrentlyPlaying && isPreviewPlaying ? (
-                                                                <Pause className="w-4 h-4 text-brand" />
-                                                            ) : (
-                                                                index + 1
-                                                            )}
-                                                        </span>
-                                                        {isCurrentlyPlaying && isPreviewPlaying ? (
-                                                            <Pause className="w-4 h-4 text-brand hidden group-hover:block" />
-                                                        ) : (
-                                                            <Play className="w-4 h-4 text-white hidden group-hover:block" />
-                                                        )}
-                                                    </>
-                                                ) : (
-                                                    <span className="text-xs tabular-nums text-[var(--text-muted)]">
-                                                        {index + 1}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                <div className="relative w-10 h-10 bg-[var(--bg-primary)] rounded border border-white/10 shrink-0 overflow-hidden">
-                                                    {track.coverUrl ? (
-                                                        <CachedImage
-                                                            src={track.coverUrl}
-                                                            alt={track.title}
-                                                            fill
-                                                            sizes="40px"
-                                                            className="object-cover"
-                                                        />
-                                                    ) : (
-                                                        <div className="w-full h-full flex items-center justify-center">
-                                                            <Music2 className="w-4 h-4 text-white/10" />
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <p className={cn(
-                                                        "text-sm font-bold truncate tracking-tight",
-                                                        isCurrentlyPlaying ? "text-brand" : "text-white"
-                                                    )}>
-                                                        {track.title}
-                                                    </p>
-                                                    <p className="text-xs tabular-nums text-[var(--text-muted)] truncate">
-                                                        {track.artist}
-                                                    </p>
-                                                </div>
-                                            </div>
-
-                                            <p className="hidden md:flex items-center text-xs tabular-nums text-[var(--text-muted)] truncate">
-                                                {track.album}
-                                            </p>
-
-                                            <div className="flex items-center justify-end">
-                                                <span className="text-xs tabular-nums text-[var(--text-muted)]">
-                                                    {formatTime(Math.round(track.durationMs / 1000))}
-                                                </span>
-                                            </div>
-                                        </div>
+                                            className="px-3"
+                                            columns="grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px]"
+                                            index={index}
+                                            current={isCurrentlyPlaying}
+                                            playing={isCurrentlyPlaying && isPreviewPlaying}
+                                            onPlay={() => handlePlayPreview(track)}
+                                            unplayable={hasPreview ? undefined : "no preview available"}
+                                            playLabels={{
+                                                play: `play a preview of ${track.title}`,
+                                                pause: `stop the preview of ${track.title}`,
+                                            }}
+                                            title={track.title}
+                                            subtitle={track.artist}
+                                            coverUrl={track.coverUrl}
+                                            extras={[<span key="album" className="truncate">{track.album}</span>]}
+                                            duration={Math.round(track.durationMs / 1000)}
+                                        />
                                     );
                                 })}
                             </div>

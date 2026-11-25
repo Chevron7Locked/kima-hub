@@ -6,9 +6,8 @@ afterEach(() => {
 });
 
 /**
- * A browser reaching the end of a file fires "pause" and then "ended". The pause is part of ending, not a pause:
- * the app's "ended" handler (which saves a podcast or audiobook as finished) must run before anything hears
- * "paused", or a not-finished save goes out first and can land last.
+ * A browser reaching the end of a file fires "pause" and then "ended". The pause is part of ending: the "ended" handler
+ * (which saves a podcast or audiobook as finished) must run before anything hears "paused", or a stale save lands last.
  */
 describe("AudioController -- the end of a file", () => {
     it("announces the end before any listener sees it paused", async () => {

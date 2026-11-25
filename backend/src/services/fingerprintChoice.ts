@@ -10,12 +10,10 @@ export type FingerprintQuestion = {
     from: "tag_fingerprint" | "stored_fingerprint";
 };
 
-/**
- * The file's fingerprint tag first, then the stored (`Track.acoustidFingerprint`) one when it is a different
- * string: a wrong tag must not blind the song, so the stored fingerprint is the second ask (at most one extra).
- * The length comes from the tags read (unreadable tags: the track's own). A length that rounds to 0 seconds is
- * never asked (AcoustID refuses it), so such a song has no questions.
- */
+// The file's fingerprint tag first, then the stored (`Track.acoustidFingerprint`) one when it is a different string: a
+// wrong tag must not blind the song, so the stored fingerprint is the second ask (at most one extra). The length comes
+// from the tags read (unreadable tags: the track's own). A length that rounds to 0 seconds is never asked (AcoustID
+// refuses it), so such a song has no questions.
 export function fingerprintsToAsk(
     tags: IdentityTags | null | undefined,
     storedFingerprint: string | null | undefined,

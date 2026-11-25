@@ -1,8 +1,8 @@
 "use client";
 
 import { ExternalLink, Trash2, Plus, Play, Pause, RefreshCw } from "lucide-react";
-import { cn } from "@/lib/cn";
 import { Button, buttonClass } from "@/components/ui/Button";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PlayDisc } from "@/components/ui/MediaActionBar";
 import { formatDuration } from "@/lib/format";
@@ -68,7 +68,6 @@ export function PodcastActionBar({
                 <PlayDisc
                     showPause={!!isPlayingPodcast}
                     onClick={isPlayingPodcast && onPause ? onPause : onPlayLatest}
-                    shape="circle"
                     label={isPlayingPodcast ? "pause" : "play the latest episode"}
                 />
             )}
@@ -81,7 +80,7 @@ export function PodcastActionBar({
                     title="check for new episodes"
                     aria-label="check for new episodes"
                 >
-                    <RefreshCw className={cn("w-4 h-4", isRefreshing && "animate-spin")} />
+                    {isRefreshing ? <GradientSpinner size="sm" /> : <RefreshCw className="w-4 h-4" />}
                 </Button>
             )}
 

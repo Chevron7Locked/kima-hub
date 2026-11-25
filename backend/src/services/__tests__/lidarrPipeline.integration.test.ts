@@ -70,7 +70,10 @@ async function request(album: { mbid: string; title: string }) {
     return () => prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
 }
 
-/** The exchanges Kima made while starting the download: everything before the watcher first read Lidarr's queue or history. */
+/**
+ * The exchanges Kima made while starting the download: everything before the watcher first read Lidarr's queue or
+ * history.
+ */
 function requestPhase(recorded: LidarrScenario): number {
     const watcher = recorded.exchanges.find((e) => e.path.startsWith("/api/v1/queue") || e.path.startsWith("/api/v1/history"));
     return (watcher?.seq ?? Infinity) - 1;

@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { AuthShell } from "@/components/layout/AuthShell";
+import { AuthError, AuthField } from "@/components/layout/AuthFields";
 import { Button } from "@/components/ui/Button";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { KimaMark } from "@/components/ui/KimaMark";
@@ -145,59 +146,34 @@ export default function LoginPage() {
                     </p>
 
                     <form onSubmit={handleSubmit} className="space-y-4">
-                        {error && (
-                            <div className="bg-danger/10  border border-danger/30 rounded-lg p-4 text-sm text-danger-light animate-shake">
-                                {error}
-                            </div>
-                        )}
+                        {error && <AuthError>{error}</AuthError>}
 
                         {/* Step 1: Username & Password */}
                         {!requires2FA && (
                             <>
-                                <div>
-                                    <label
-                                        htmlFor="username"
-                                        className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                    >
-                                        Username
-                                    </label>
-                                    <input
-                                        id="username"
-                                        type="text"
-                                        value={username}
-                                        onChange={(e) =>
-                                            setUsername(e.target.value)
-                                        }
-                                        placeholder="Enter your username"
-                                        required
-                                        autoFocus
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all duration-200 "
-                                    />
-                                </div>
-
-                                <div>
-                                    <label
-                                        htmlFor="password"
-                                        className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                    >
-                                        Password
-                                    </label>
-                                    <input
-                                        id="password"
-                                        type="password"
-                                        value={password}
-                                        onChange={(e) =>
-                                            setPassword(e.target.value)
-                                        }
-                                        placeholder="Enter your password"
-                                        required
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        className="w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all duration-200 "
-                                    />
-                                </div>
+                                <AuthField
+                                    id="username"
+                                    label="username"
+                                    type="text"
+                                    value={username}
+                                    onChange={(e) => setUsername(e.target.value)}
+                                    placeholder="enter your username"
+                                    required
+                                    autoFocus
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                />
+                                <AuthField
+                                    id="password"
+                                    label="password"
+                                    type="password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    placeholder="enter your password"
+                                    required
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                />
                             </>
                         )}
 
@@ -213,52 +189,30 @@ export default function LoginPage() {
                                         <strong>{username}</strong>
                                     </p>
                                 </div>
-                                <div>
-                                    <label
-                                        htmlFor="twoFactorToken"
-                                        className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                    >
-                                        {useRecoveryCode
-                                            ? "Recovery Code"
-                                            : "Authentication Code"}
-                                    </label>
-                                    <input
-                                        id="twoFactorToken"
-                                        type="text"
-                                        value={twoFactorToken}
-                                        onChange={(e) => {
-                                            if (useRecoveryCode) {
-                                                // Recovery code: 16 hex characters (8 on older lists), pasted with spaces or dashes
-                                                setTwoFactorToken(
-                                                    recoveryCodeInput(e.target.value)
-                                                );
-                                            } else {
-                                                // TOTP: 6 digits
-                                                setTwoFactorToken(
-                                                    e.target.value
-                                                        .replace(/\D/g, "")
-                                                        .slice(0, 6)
-                                                );
-                                            }
-                                        }}
-                                        placeholder={
-                                            useRecoveryCode
-                                                ? "ABCD1234EF567890"
-                                                : "000000"
+                                <AuthField
+                                    id="twoFactorToken"
+                                    label={useRecoveryCode ? "recovery code" : "authentication code"}
+                                    type="text"
+                                    value={twoFactorToken}
+                                    onChange={(e) => {
+                                        if (useRecoveryCode) {
+                                            // Recovery code: 16 hex characters (8 on older lists), pasted with spaces
+                                            // or dashes
+                                            setTwoFactorToken(recoveryCodeInput(e.target.value));
+                                        } else {
+                                            // TOTP: 6 digits
+                                            setTwoFactorToken(e.target.value.replace(/\D/g, "").slice(0, 6));
                                         }
-                                        maxLength={useRecoveryCode ? RECOVERY_CODE_LENGTH : 6}
-                                        required
-                                        autoFocus
-                                        autoCapitalize="none"
-                                        autoCorrect="off"
-                                        className="w-full px-4 py-2.5 bg-white/5 border border-brand/30 rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/50 focus:border-transparent transition-all duration-200  text-center text-xl tracking-[0.5em]"
-                                    />
-                                    <p className="text-xs text-[var(--text-secondary)] mt-2">
-                                        {useRecoveryCode
-                                            ? "Enter your recovery code"
-                                            : "Enter the 6-digit code from your authenticator app"}
-                                    </p>
-                                </div>
+                                    }}
+                                    placeholder={useRecoveryCode ? "ABCD1234EF567890" : "000000"}
+                                    maxLength={useRecoveryCode ? RECOVERY_CODE_LENGTH : 6}
+                                    required
+                                    autoFocus
+                                    autoCapitalize="none"
+                                    autoCorrect="off"
+                                    className="text-center text-xl tracking-[0.5em]"
+                                    hint={useRecoveryCode ? "enter your recovery code" : "enter the 6-digit code from your authenticator app"}
+                                />
 
                                 <div className="flex items-center justify-center">
                                     <button

@@ -1,8 +1,8 @@
 /**
- * What each reader that counts plays answers on one seeded history: the shelf's heard counts, the familiar-song seeds, the
- * stats page's never-listened slice, the Subsonic recent and frequent album lists, and the web artist page's own-listens
- * fallback. All of them count listens, so two rows of one song a few seconds apart are one, and a row the listen rule
- * did not record as heard counts the same as one it did. Real database.
+ * What each reader that counts plays answers on one seeded history: the shelf's heard counts, the familiar-song seeds,
+ * the stats page's never-listened slice, the Subsonic recent and frequent album lists, and the web artist page's
+ * own-listens fallback. All of them count listens, so two rows of one song a few seconds apart are one, and a row the
+ * listen rule did not record as heard counts the same as one it did. Real database.
  */
 import express from "express";
 import request from "supertest";
@@ -60,8 +60,9 @@ beforeAll(async () => {
     }
     await prisma.play.createMany({
         data: [
-            // s1: three listens, the newest written as two rows ten seconds apart; s3: two listens whose rows the listen
-            // rule did not record as heard; s5: one recent listen; s2: one older listen; s6: one play an hour ago, album 3.
+            // s1: three listens, the newest written as two rows ten seconds apart; s3: two listens whose rows the
+            // listen rule did not record as heard; s5: one recent listen; s2: one older listen; s6: one play an hour
+            // ago, album 3.
             ...repeat(U, "s1", 1), row(U, "s1", 2, true), row(U, "s1", 3, true),
             row(U, "s3", 4, false), row(U, "s3", 8, false),
             row(U, "s5", 1.5, true),
@@ -117,7 +118,8 @@ describe("Subsonic album lists", () => {
     });
 
     it("frequent: the albums by listens, most listened to first", async () => {
-        // album 1: s1 x3, s3 x2, s5, s2 = 7 listens (s1's ten-second pair is one); album 3: 1. Someone else's plays of s1 and s4 do not count.
+        // album 1: s1 x3, s3 x2, s5, s2 = 7 listens (s1's ten-second pair is one); album 3: 1. Someone else's plays of
+        // s1 and s4 do not count.
         expect(await list("frequent")).toEqual([`${P}-al-1`, `${P}-al-3`]);
     });
 });

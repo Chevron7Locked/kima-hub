@@ -5,10 +5,10 @@ import { PLAYABLE_ALBUM_WHERE, albumHasPlayableSongSql, artistHasPlayableSongSql
 import { prisma } from "../../utils/db";
 import { artistIdentityKey } from "../../services/artistIdentity";
 import { foldedPattern } from "../../services/textMatch";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, missingParam } from "../../utils/subsonicResponse";
 import { searchService, shownSongTitleSql } from "../../services/search";
 import { popularSongs } from "../../services/popularSongs";
-import { wrap, clamp, parseIntParam, mapSong, mapAlbum, mapAlbumChild, mapArtist } from "./mappers";
+import { type AlbumColumns, wrap, clamp, parseIntParam, mapSong, mapAlbum, mapAlbumChild, mapArtist } from "./mappers";
 import { shownAlbumGenres, shownGenresOfSongs, songGenreFilterSql } from "../../utils/genreSql";
 import { one } from "../../utils/subsonicParams";
 import { effectiveYearSql } from "../../utils/dateFilters";
@@ -98,29 +98,22 @@ async function songsOf(rows: SongRow[]) {
     return rows.map((row) => songOf(row, genres.get(row.id) ?? []));
 }
 
+/** The rows named by `ids`, in the order given; an id with no row is left out. */
+function inOrderOf<T extends { id: string }>(ids: string[], rows: T[]): T[] {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 /** The playable songs among `ids`, in the order given. */
 async function playableSongsInOrder(ids: string[]): Promise<SongRow[]> {
     if (ids.length === 0) return [];
     const rows = await prisma.$queryRaw<SongRow[]>`
         SELECT ${SONG_COLUMNS} FROM ${SONG_FROM}
         WHERE t.id = ANY(${ids}::text[]) AND ${PLAYABLE_SQL}`;
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return ids.flatMap((id) => byId.get(id) ?? []);
+    return inOrderOf(ids, rows);
 }
 
-type AlbumHit = {
-    id: string;
-    title: string;
-    displayTitle: string | null;
-    year: number | null;
-    originalYear: number | null;
-    displayYear: number | null;
-    genres: unknown;
-    userGenres: unknown;
-    coverUrl: string | null;
-    userCoverUrl: string | null;
-    artistId: string;
-    createdAt: Date;
+type AlbumHit = AlbumColumns & {
     artistName: string;
     artistNormalizedName: string | null;
     artistDisplayName: string | null;
@@ -130,7 +123,9 @@ type AlbumHit = {
     duration: number;
 };
 
-/** The albums among `ids` that have a playable song, in the order given, each with its playable songs counted and timed. */
+/**
+ * The albums among `ids` that have a playable song, in the order given, each with its playable songs counted and timed.
+ */
 async function playableAlbumsInOrder(ids: string[]): Promise<AlbumHit[]> {
     if (ids.length === 0) return [];
     const rows = await prisma.$queryRaw<AlbumHit[]>`
@@ -143,8 +138,7 @@ async function playableAlbumsInOrder(ids: string[]): Promise<AlbumHit[]> {
         JOIN "Track" t ON t."albumId" = al.id AND ${PLAYABLE_SQL}
         WHERE al.id = ANY(${ids}::text[])
         GROUP BY al.id, ar.id`;
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return ids.flatMap((id) => byId.get(id) ?? []);
+    return inOrderOf(ids, rows);
 }
 
 type ArtistHit = {
@@ -166,13 +160,13 @@ async function playableArtistsInOrder(ids: string[]): Promise<ArtistHit[]> {
         WHERE ar.id = ANY(${ids}::text[])
           AND ${albumHasPlayableSongSql("al")}
         GROUP BY ar.id`;
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return ids.flatMap((id) => byId.get(id) ?? []);
+    return inOrderOf(ids, rows);
 }
 
 // ===================== SEARCH =====================
 
-// The old `search` call (before search2): song matches by `any`, `artist`, `album` or `title`, paged by `count` and `offset`.
+// The old `search` call (before search2): song matches by `any`, `artist`, `album` or `title`, paged by `count` and
+// `offset`.
 searchRouter.all("/search.view", wrap(async (req, res) => {
     const count = clamp(parseIntParam(one(req, "count"), 20), 0, 500);
     const offset = Math.max(0, parseIntParam(one(req, "offset"), 0));
@@ -190,8 +184,8 @@ searchRouter.all("/search.view", wrap(async (req, res) => {
     return subsonicOk(req, res, { searchResult: result });
 }));
 
-// search3 and the legacy search2 answer with the same hits under different keys. Which one answers is decided by the route
-// it is mounted on, not by the request's path text (a router matches any letter case).
+// search3 and the legacy search2 answer with the same hits under different keys. Which one answers is decided by the
+// route it is mounted on, not by the request's path text (a router matches any letter case).
 const searchRoute = (responseKey: "searchResult3" | "searchResult2") => wrap(async (req, res) => {
     const query = one(req, "query") ?? "";
 
@@ -318,8 +312,8 @@ searchRouter.all("/getRandomSongs.view", wrap(async (req, res) => {
     }
 
     if (genre) {
-        // The songs showing the genre: their own tags, else their album's. A genre nothing shows (an empty name, a genre
-        // no song has) matches no song.
+        // The songs showing the genre: their own tags, else their album's. A genre nothing shows (an empty name, a
+        // genre no song has) matches no song.
         whereConditions.push(await songGenreFilterSql(genre, "t", "al"));
     }
 
@@ -342,9 +336,7 @@ searchRouter.all("/getRandomSongs.view", wrap(async (req, res) => {
 
 searchRouter.all("/getSongsByGenre.view", wrap(async (req, res) => {
     const genre = one(req, "genre");
-    if (!genre) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: genre");
-    }
+    if (!genre) return missingParam(req, res, "genre");
 
     const count = clamp(parseIntParam(one(req, "count"), 50), 1, 500);
     const offset = Math.max(0, parseIntParam(one(req, "offset"), 0));
@@ -371,9 +363,7 @@ searchRouter.all("/getSongsByGenre.view", wrap(async (req, res) => {
 
 searchRouter.all("/getTopSongs.view", wrap(async (req, res) => {
     const artistParam = one(req, "artist");
-    if (!artistParam) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: artist");
-    }
+    if (!artistParam) return missingParam(req, res, "artist");
 
     const count = clamp(parseIntParam(one(req, "count"), 50), 1, 500);
 
@@ -425,9 +415,7 @@ searchRouter.all("/getTopSongs.view", wrap(async (req, res) => {
 // getSimilarSongs2 and the legacy getSimilarSongs answer with the same songs under different keys, told apart by route.
 const similarSongsRoute = (responseKey: "similarSongs2" | "similarSongs") => wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const count = clamp(parseIntParam(one(req, "count"), 50), 1, 500);
 

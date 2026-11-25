@@ -67,9 +67,8 @@ const IMPORT_BUILD_LOCK_TTL_MS = 2 * 60 * 1000;
 const PREVIEW_JOB_KEY = (id: string) => `preview:job:${id}`;
 const PREVIEW_JOB_TTL = 2 * 60 * 60; // 2 hours
 /**
- * A show's extra tracks under another edition of one song ("Song", "SONG", "Song (Live)" apart) are one pick, not two:
- * titles compare by `nameKey`, which folds letter case, accents and apostrophe shapes, so "DON'T STOP" and "Don’t Stop" are
- * the same song. The first of each stays.
+ * A show's extra tracks under another edition of one song are one pick, not two: titles compare by `nameKey` (folds
+ * letter case, accents and apostrophe shapes), so "DON'T STOP" and "Don’t Stop" are one song. The first stays.
  */
 export function mergeEditionTracks(tracks: SpotifyTrack[]): SpotifyTrack[] {
   const seen = new Set<string>();
@@ -92,7 +91,9 @@ const PLAYLIST_HINTS: Record<MusicPlatform, string> = {
 };
 
 
-/** A failure may still overwrite a failed import (a later, truer reason), but not one that completed or was cancelled. */
+/**
+ * A failure may still overwrite a failed import (a later, truer reason), but not one that completed or was cancelled.
+ */
 const NOT_OVERWRITTEN_BY_FAILURE: ImportJob["status"][] = ["completed", "cancelled"];
 
 class PlaylistImportService {
@@ -344,7 +345,8 @@ class PlaylistImportService {
                 job.progress = job.albumsTotal > 0
                   ? Math.round((job.albumsCompleted / job.albumsTotal) * 30)
                   : 0;
-                // A stop from another process stays, and the counts never go down: the loop below reads the stored status.
+                // A stop from another process stays, and the counts never go down: the loop below reads the stored
+                // status.
                 await recordAlbumProgress(job.id, job.albumsCompleted, job.progress);
 
                 jobLogger?.debug(
@@ -425,8 +427,8 @@ class PlaylistImportService {
             }
 
             jobLogger?.debug(`[Spotify Import] Job ${job.id}: still ${stored.status}, polling again in 15s...`);
-            // A stop in this process ends the wait at once and the loop's next turn returns; one from another process is
-            // seen by the stored-status check after the wait.
+            // A stop in this process ends the wait at once and the loop's next turn returns; one from another process
+            // is seen by the stored-status check after the wait.
             await new Promise<void>((resolve) => {
               const done = () => {
                 clearTimeout(timer);
@@ -456,7 +458,8 @@ class PlaylistImportService {
       job.updatedAt = new Date();
       // The row is what the import page and the worker's failure handler read, so it is written here, and only the
       // person whose import it still is hears of the failure: not one who cancelled it, whose import completed, or who
-      // was already told it failed. A write that itself fails is logged: the error that ended the import is the one thrown.
+      // was already told it failed. A write that itself fails is logged: the error that ended the import is the one
+      // thrown.
       try {
         if (await updateImportJobFields(job.id, { status: "failed", error: error.message }, CLOSED_IMPORT_STATES)) {
           notifyImportFailed(job);
@@ -627,7 +630,9 @@ class PlaylistImportService {
     await this.buildPlaylist(job);
   }
 
-  /** One build per import at a time, across processes: a second one that finds the first running leaves it to finish. */
+  /**
+   * One build per import at a time, across processes: a second one that finds the first running leaves it to finish.
+   */
   async buildPlaylist(job: ImportJob): Promise<void> {
     const lockKey = IMPORT_BUILD_LOCK_KEY(job.id);
     const taken = await distributedLock.acquire(lockKey, IMPORT_BUILD_LOCK_TTL_MS);
@@ -658,7 +663,9 @@ class PlaylistImportService {
     }
   }
 
-  /** `lock` aborts when the build's lock is lost (none when Redis was down): the steps below stop at their next check. */
+  /**
+   * `lock` aborts when the build's lock is lost (none when Redis was down): the steps below stop at their next check.
+   */
   private async buildPlaylistLocked(job: ImportJob, lock?: AbortSignal): Promise<void> {
     const jobLogger = jobLoggers.get(job.id);
 
@@ -833,7 +840,8 @@ class PlaylistImportService {
 
     lock?.throwIfAborted();
     // The playlist, its songs, its waiting entries and the job's link to it commit together. A scan or a dismissal that
-    // finds the playlist finds its job, with counts that match the entries, and nothing here writes over them afterwards.
+    // finds the playlist finds its job, with counts that match the entries, and nothing here writes over them
+    // afterwards.
     const playlist = await prisma.$transaction(
       async (tx) => {
         const made = await tx.playlist.create({
@@ -939,9 +947,8 @@ class PlaylistImportService {
   }
 
   /**
-   * Auto-retry unmatched tracks via per-track Soulseek search.
-   * Runs in the background after playlist creation. Downloaded tracks
-   * will be added to the playlist via reconcilePendingTracks on next scan.
+   * Auto-retry unmatched tracks via per-track Soulseek search, in the background after playlist creation. Downloaded
+   * tracks join the playlist via reconcilePendingTracks on the next scan.
    */
   private async autoRetryPendingTracks(
     job: ImportJob,
@@ -1039,9 +1046,8 @@ class PlaylistImportService {
   }
 
   /**
-   * The songs the library now has for waiting entries, each tied to the entry it answers. Scans and refreshes both
-   * match this way (the import's own ladder, playlistImport/matching), and an entry is its own listing: a song the
-   * playlist already holds does not answer it.
+   * The songs the library now has for waiting entries, each tied to its entry. Scans and refreshes both match
+   * this way (the import's own ladder); an entry is its own listing, so a song the playlist holds does not answer it.
    */
   private async matchWaitingEntries(
     waiting: Array<{ id: string; spotifyArtist: string; spotifyTitle: string }>,
@@ -1118,9 +1124,8 @@ class PlaylistImportService {
   }
 
   /**
-   * Remove all DB and Redis artifacts for an import job.
-   * Does NOT touch downloaded files on disk (those become part of the library). Downloads still pending or processing
-   * are stopped at Lidarr first (`stopImportDownloadsAtSource`), so nothing goes on fetching for a removed import.
+   * Remove all DB and Redis artifacts for an import job; downloaded files stay (they join the library). Downloads still
+   * pending or processing are stopped at Lidarr first (`stopImportDownloadsAtSource`).
    */
   private async cleanupImportArtifacts(jobId: string): Promise<void> {
     await stopImportDownloadsAtSource(jobId);
@@ -1164,7 +1169,8 @@ class PlaylistImportService {
     tracksMatched: number;
   }> {
     // The stored status decides, not the cached copy `getImportJob` may hand back: a cancel that went by a stale copy
-    // could clean away an import that has completed. An import only the cache knows (not yet stored) is still cancelled.
+    // could clean away an import that has completed. An import only the cache knows (not yet stored) is still
+    // cancelled.
     const stored = await prisma.spotifyImportJob.findUnique({ where: { id: jobId } });
     if (!stored && !(await getImportJob(jobId))) {
       throw new Error("Import job not found");
@@ -1384,12 +1390,10 @@ class PlaylistImportService {
     }
   }
 
-  /**
-   * Import an M3U playlist, matching entries by file path, then filename, then
-   * exact EXTINF artist and title, then fuzzy metadata (0.6 title + 0.4 artist >= 80; see bestTitleScore). The
-   * metadata tiers read the name a person edited an artist or song to as well as the stored one. A file in which no
-   * entry matches makes no playlist: it throws M3UNothingMatched, after telling the owner.
-   */
+  // Import an M3U playlist, matching entries by file path, then file name, then exact EXTINF artist and title, then
+  // fuzzy metadata (0.6 title + 0.4 artist >= 80; see bestTitleScore). The metadata tiers read the name a person edited
+  // an artist or song to as well as the stored one. A file in which no entry matches makes no playlist: it throws
+  // M3UNothingMatched, after telling the owner.
   async importFromM3U(
     userId: string,
     playlistName: string,
@@ -1554,9 +1558,8 @@ class PlaylistImportService {
   }
 
   /**
-   * Process a quick import from the BullMQ worker.
-   * Fetches playlist, matches library, auto-selects all downloadable albums,
-   * then delegates to processImport().
+   * Process a quick import from the BullMQ worker: fetch the playlist, match the library, auto-select all downloadable
+   * albums, then delegate to processImport().
    */
   async processQuickImportFromQueue(
     importJobId: string,
@@ -1647,9 +1650,8 @@ class PlaylistImportService {
   }
 
   /**
-   * Mark an import job as failed (used by the BullMQ worker's failed handler)
-   * and tell the user. A job that matched nothing is removed; one that matched
-   * some tracks is kept so the user can see what happened.
+   * Mark an import job as failed (the BullMQ worker's failed handler) and tell the user. A job that matched nothing is
+   * removed; one that matched some tracks is kept so the user can see what happened.
    */
   async markJobFailed(importJobId: string, errorMessage: string): Promise<void> {
     try {

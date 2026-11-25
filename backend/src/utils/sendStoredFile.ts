@@ -3,8 +3,7 @@ import { logger } from "./logger";
 
 /**
  * Sends a stored file. A file that cannot be sent (deleted between the caller's check and the send, say) is answered by
- * `onFailure`, never left to Express's default handler, unless the answer has already started: then the connection
- * is simply left as it is.
+ * `onFailure`, never Express's default handler, unless the answer has started: then the connection is left as it is.
  */
 export function sendStoredFile(
     res: Response,

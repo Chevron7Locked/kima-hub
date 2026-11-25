@@ -21,9 +21,10 @@ Clients that have a separate "API key" field can use the token there.
 Kima accepts, in this order:
 
 1. An API key, sent as `apiKey=`.
-2. The password field (`p=`). Kima first checks whether the value is one of your tokens, then checks it against your account password.
+2. The older token scheme, `t=` and `s=`, in which the client sends a hash of a secret and a salt (`t = md5(secret + s)`). The secret is one of your tokens. Kima checks it against each of your tokens that it can read back.
+3. The password field (`p=`). Kima first checks whether the value is one of your tokens, then checks it against your account password.
 
-Kima does not support the older token scheme in which the client sends a hash of the password and a salt (`t=` and `s=`). That scheme needs the server to keep the secret in plain text, and Kima stores tokens hashed. A client that can only use that scheme will not sign in; most clients fall back to sending the password.
+The token scheme works with a token made in Kima 1.13.1 or later. Kima keeps an encrypted copy of each new token for this, besides the hash it checks `apiKey=` and `p=` against. Tokens made before 1.13.1 have no such copy: they still work as `apiKey=` and in the password field, but a client that uses the token scheme needs a new token. Your account password never works with the token scheme, so a client that sends only `t=` and `s=` needs a token in its password field. Tempo, NetMusic, Navic and AmpSonic are clients that use it by default.
 
 If you turn on two-factor authentication for your account, your account password stops working in Subsonic clients, because the protocol has no way to ask for a code. Use a token instead.
 

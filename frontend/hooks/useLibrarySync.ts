@@ -2,15 +2,14 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, type ApiError } from "@/lib/api";
 import { notify } from "@/lib/notify";
 
 const scanEnded = (status?: string) => status === "completed" || status === "failed";
 
 /**
  * The "sync library" action every navigation surface offers: starts a library scan and reports `syncing` until it
- * ends. SSE events update the scan's state as they arrive; it is also read every 2 s until the scan ends, so a
- * missed event cannot leave a button spinning. Resolves true when the scan started.
+ * ends, from SSE events and a 2 s read, so a missed event cannot leave a button spinning. Resolves true if started.
  */
 export function useLibrarySync() {
     const queryClient = useQueryClient();
@@ -46,9 +45,8 @@ export function useLibrarySync() {
             return true;
         } catch (error) {
             // A refused scan never starts, so nothing else reports it.
-            const message = error instanceof Error ? error.message : String(error);
             notify.error(
-                /403|forbidden|admin/i.test(message)
+                (error as ApiError | null)?.status === 403
                     ? "only an admin can scan the library"
                     : "couldn't start the library scan"
             );

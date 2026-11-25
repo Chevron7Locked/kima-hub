@@ -4,9 +4,8 @@ import { api } from "@/lib/api";
 import type { MapTrack, VibeMode } from "./types";
 
 /**
- * The vibe map, shared by the vibe page and the library's mood picture. The first layout of a large library is
- * computed in the background: the server answers "computing" (`computing` true, no `mapData`) and it is asked again
- * every 4 s until it is ready.
+ * The vibe map, shared by the vibe page and the library's mood picture. The first layout of a large library is built
+ * in the background: the server answers "computing" (`computing` true, no `mapData`) and it is asked every 4 s.
  */
 function useVibeMapQuery() {
     const { data, isLoading, error, refetch } = useQuery({

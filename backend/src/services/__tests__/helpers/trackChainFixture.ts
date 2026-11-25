@@ -1,9 +1,8 @@
 import { prisma } from "../../../utils/db";
 
 /**
- * One user, artist, album and track, every name keyed off `prefix` plus a
- * unique tag, so `deleteFixtures(prefix)` removes exactly those rows and the
- * cascades take their plays, playlists and album children with them.
+ * One user, artist, album and track, every name keyed off `prefix` plus a unique tag, so `deleteFixtures(prefix)`
+ * removes exactly those rows and the cascades take their plays, playlists and album children with them.
  */
 export async function createTrackChain(
     prefix: string,

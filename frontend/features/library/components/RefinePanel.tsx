@@ -1,7 +1,8 @@
 "use client";
 
-import { KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { useDialog } from "@/hooks/useDialog";
 import { createPortal } from "react-dom";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -9,7 +10,7 @@ import { useIsTV } from "@/lib/tv-utils";
 import { LibraryFilter, SortOption } from "@/hooks/useQueries";
 import { Tab } from "../types";
 
-interface RefineProps {
+export interface RefineProps {
     activeTab: Tab;
     filter: LibraryFilter;
     sortBy: SortOption;
@@ -139,7 +140,7 @@ function ChoiceGroup<T extends string | number>({
                 title={inline && description ? description.toLowerCase() : undefined}
                 // On a TV the remote's arrows move between stops and Enter chooses, so the group leaves arrows alone.
                 onKeyDown={tvCards ? undefined : onKeyDown}
-                className="flex gap-1 rounded-lg border border-white/5 bg-white/[0.03] p-1"
+                className="flex gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1"
             >
                 {choices.map((choice, i) => {
                     const checked = i === selected;
@@ -157,7 +158,7 @@ function ChoiceGroup<T extends string | number>({
                             onClick={() => onChange(choice.value)}
                             className={cn(
                                 // A touch target where fingers choose; a mouse needs far less.
-                                "min-h-[44px] can-hover:min-h-8 flex-auto whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors duration-150",
+                                "min-h-[44px] can-hover:min-h-[30px] flex-auto whitespace-nowrap rounded-full px-3 text-sm font-medium transition-colors duration-150",
                                 inline && "px-2.5",
                                 numeric && "tabular-nums",
                                 checked
@@ -179,7 +180,9 @@ function ChoiceGroup<T extends string | number>({
     );
 }
 
-/** A native select styled as one of the toolbar's controls. Option text is lowercased in source: CSS cannot reach it. */
+/**
+ * A native select styled as one of the toolbar's controls. Option text is lowercased in source: CSS cannot reach it.
+ */
 function ToolbarSelect<T extends string | number>({
     label,
     choices,
@@ -200,7 +203,7 @@ function ToolbarSelect<T extends string | number>({
                     const chosen = choices.find((c) => String(c.value) === e.target.value);
                     if (chosen) onChange(chosen.value);
                 }}
-                className="min-h-11 can-hover:min-h-9 cursor-pointer appearance-none rounded-lg border border-white/10 bg-white/5 pl-3 pr-8 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:border-white/20 hover:text-white focus-visible:border-brand focus-visible:outline-none [&>option]:bg-[var(--bg-secondary)] [&>option]:text-white"
+                className="min-h-11 can-hover:min-h-10 cursor-pointer appearance-none rounded-full border border-white/10 bg-white/[0.03] pl-4 pr-9 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:border-white/20 hover:text-white focus-visible:border-brand focus-visible:outline-none [&>option]:bg-[var(--bg-secondary)] [&>option]:text-white"
             >
                 {choices.map((c) => (
                     <option key={String(c.value)} value={String(c.value)}>
@@ -210,7 +213,7 @@ function ToolbarSelect<T extends string | number>({
             </select>
             <ChevronDown
                 aria-hidden
-                className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                className="pointer-events-none absolute top-1/2 right-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
             />
         </label>
     );
@@ -232,7 +235,7 @@ export function RefineBar(props: RefineProps) {
         <div
             ref={barRef}
             role="group"
-            aria-label="Refine options"
+            aria-label="refine options"
             className="hidden min-w-0 flex-wrap items-stretch gap-2 sm:flex"
         >
             {showFilterSection && (
@@ -292,7 +295,7 @@ export function RefineBar(props: RefineProps) {
                         barRef.current?.querySelector<HTMLElement>('[role="radio"], select')?.focus();
                         onReset();
                     }}
-                    className="min-h-[44px] can-hover:min-h-9 rounded-lg px-2.5 text-sm font-medium text-brand hover:bg-brand/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
+                    className="min-h-[44px] can-hover:min-h-10 rounded-full px-3.5 text-sm font-medium text-brand hover:bg-brand/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
                 >
                     Reset
                 </button>
@@ -310,31 +313,8 @@ export function RefinePanel(props: RefineProps) {
     const panelRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
 
-    const close = useCallback((refocus: boolean) => {
-        setOpen(false);
-        if (refocus) buttonRef.current?.focus();
-    }, []);
-
     useEffect(() => {
         if (!open) return;
-
-        function handlePointerDown(e: PointerEvent) {
-            if (
-                panelRef.current &&
-                !panelRef.current.contains(e.target as Node) &&
-                buttonRef.current &&
-                !buttonRef.current.contains(e.target as Node)
-            ) {
-                setOpen(false);
-            }
-        }
-
-        function handleKeyDown(e: globalThis.KeyboardEvent) {
-            if (e.key === "Escape") {
-                e.preventDefault();
-                close(true);
-            }
-        }
 
         // A window widened past a phone's shows the controls on the toolbar line, so the sheet goes.
         const wide = window.matchMedia?.(WIDE);
@@ -342,31 +322,19 @@ export function RefinePanel(props: RefineProps) {
             if (wide?.matches) setOpen(false);
         };
 
-        document.addEventListener("pointerdown", handlePointerDown);
-        document.addEventListener("keydown", handleKeyDown);
         wide?.addEventListener?.("change", onWide);
         return () => {
-            document.removeEventListener("pointerdown", handlePointerDown);
-            document.removeEventListener("keydown", handleKeyDown);
             wide?.removeEventListener?.("change", onWide);
         };
-    }, [open, close]);
+    }, [open]);
 
-    // The sheet is drawn at the end of the page, so the page's Tab order cannot reach it: opening it moves focus to the
-    // chosen sort, and Tab past either end closes it and returns to the button, from where Tab carries on.
+    // Opening moves focus to the chosen sort; declared before the dialog behaviour, which then leaves it there.
     useEffect(() => {
         if (open) panelRef.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus();
     }, [open]);
 
-    const onPanelKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        if (e.key !== "Tab") return;
-        const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>("button:not([tabindex='-1'])") ?? [])];
-        const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
-        if (document.activeElement === edge) {
-            e.preventDefault();
-            close(true);
-        }
-    };
+    // Escape, a press outside, Tab kept inside, a still page behind, and focus back to the button.
+    useDialog(panelRef, open, () => setOpen(false), { anchorRef: buttonRef });
 
     const panel = (
         <>
@@ -377,13 +345,7 @@ export function RefinePanel(props: RefineProps) {
                 ref={panelRef}
                 role="dialog"
                 aria-modal
-                aria-label="Refine options"
-                onKeyDown={onPanelKeyDown}
-                // Tabbing out of the sheet closes it, as tapping outside does.
-                onBlur={(e) => {
-                    const next = e.relatedTarget as Node | null;
-                    if (next && !panelRef.current?.contains(next) && !buttonRef.current?.contains(next)) close(false);
-                }}
+                aria-label="refine options"
                 // Along the bottom edge, clear of the home indicator.
                 className="fixed inset-x-0 bottom-0 z-(--z-dropdown) flex max-h-[80dvh] flex-col overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] animate-panel-up"
             >
@@ -403,7 +365,7 @@ export function RefinePanel(props: RefineProps) {
                     ) : (
                         <span />
                     )}
-                    <Button variant="icon" aria-label="Close refine panel" onClick={() => close(true)}>
+                    <Button variant="icon" aria-label="close refine panel" onClick={() => setOpen(false)}>
                         <X className="h-4 w-4" />
                     </Button>
                 </div>
@@ -446,11 +408,11 @@ export function RefinePanel(props: RefineProps) {
                 aria-expanded={open}
                 aria-controls={open ? "refine-panel" : undefined}
                 aria-label={
-                    hasRefinements ? `Refine, changed: ${changed.join(", ")}` : "Refine: filter, sort, and per-page options"
+                    hasRefinements ? `refine, changed: ${changed.join(", ").toLowerCase()}` : "refine: filter, sort, and per-page options"
                 }
                 onClick={() => setOpen((prev) => !prev)}
                 className={cn(
-                    "relative flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border transition-colors min-h-[44px] select-none",
+                    "relative flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-full border transition-colors min-h-[44px] select-none",
                     open
                         ? "border-[var(--color-brand)] bg-[var(--color-brand)]/10 text-[var(--color-brand)]"
                         : hasRefinements

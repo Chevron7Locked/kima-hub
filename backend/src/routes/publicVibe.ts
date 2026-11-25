@@ -1,8 +1,6 @@
-/**
- * The public vibe routes at /api/public/vibe. Mounted only when
+/** The public vibe routes at /api/public/vibe. Mounted only when
  * KIMA_PUBLIC_VIBE=true (config.publicVibe); every request carries
- * `Authorization: Bearer <KIMA_PUBLIC_VIBE_TOKEN>`. All routes are read-only.
- */
+ * `Authorization: Bearer <KIMA_PUBLIC_VIBE_TOKEN>`. All routes are read-only. */
 import { fetchChecked } from "../utils/ssrf";
 import { Router, Request, Response, NextFunction } from "express";
 import crypto from "crypto";

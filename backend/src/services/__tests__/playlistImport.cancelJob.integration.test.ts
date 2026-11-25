@@ -55,7 +55,8 @@ afterEach(async () => {
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.spotifyImportJob.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
-    // A removed download stays claimed, so Lidarr's report of it is not counted as a new failure: each test starts unclaimed.
+    // A removed download stays claimed, so Lidarr's report of it is not counted as a new failure: each test starts
+    // unclaimed.
     await prisma.handledDownload.deleteMany({ where: { downloadId: LIDARR_DOWNLOAD } });
 });
 

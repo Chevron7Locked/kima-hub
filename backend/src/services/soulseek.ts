@@ -107,9 +107,8 @@ interface RateLimiterWaiter {
 }
 
 /**
- * Sliding window rate limiter for Soulseek searches.
- * Empirically safe limit from slsk-batchdl: 34 searches / 220s.
- * We use 30/220s for extra safety (~8.2/min).
+ * Sliding window rate limiter for Soulseek searches. slsk-batchdl's empirically safe limit is 34 searches / 220s; we
+ * use 30 / 220s (~8.2/min) for margin.
  */
 class SlidingWindowRateLimiter {
     private timestamps: number[] = [];
@@ -471,8 +470,8 @@ class SoulseekService {
     }
 
     /**
-     * The one way this process lets go of its Soulseek client: destroys it, forgets it, and takes the login marker down so
-     * another process may log in. A client that fails to destroy is logged and let go of all the same.
+     * The one way this process lets go of its Soulseek client: destroys it, forgets it, and takes the login marker down
+     * so another process may log in. A client that fails to destroy is logged and let go of all the same.
      */
     private dropClient(): void {
         if (this.client) {
@@ -488,9 +487,8 @@ class SoulseekService {
     }
 
     /**
-     * Calculate exponential backoff delay with jitter.
-     * Base: 2^n * 1000ms, capped at 5 minutes.
-     * Jitter: +/- 25% randomization to prevent thundering herd.
+     * Exponential backoff delay with jitter: 2^n * 1000ms, capped at 5 minutes, randomised +/- 25% so reconnects do not
+     * arrive together.
      */
     private getReconnectDelay(): number {
         if (this.failedConnectionAttempts === 0) {
@@ -519,9 +517,8 @@ class SoulseekService {
     }
 
     /**
-     * Check if the server connection is alive.
-     * Does NOT disconnect for inactivity - TCP keepalive handles dead connection detection.
-     * slskd disables inactivity timeout for server connections (inactivityTimeout: -1).
+     * Check if the server connection is alive. It does not disconnect for inactivity: TCP keepalive detects dead
+     * connections, and slskd disables the inactivity timeout for server connections (inactivityTimeout: -1).
      */
     private checkConnectionHealth(): boolean {
         if (!this.client || !this.client.loggedIn) {
@@ -537,18 +534,17 @@ class SoulseekService {
         return true;
     }
 
-    /**
-     * Makes sure the client is logged in. `request` is a search or a download: during the reconnect backoff it fails
-     * at once saying when to try again, because nobody should wait minutes on it. `background` (the startup connect)
-     * sleeps the backoff out. `force` drops the client and connects now.
-     */
+    // Makes sure the client is logged in. `request` is a search or a download: during the reconnect backoff it fails at
+    // once saying when to try again, because nobody should wait minutes on it. `background` (the startup connect)
+    // sleeps the backoff out. `force` drops the client and connects now.
     private async ensureConnected(mode: ConnectMode = "request"): Promise<void> {
         // Whether a wait for another process's connect has been spent: it is spent once across both tries.
         const waited = { forHolder: false };
         try {
             await this.connectOnce(mode, waited);
         } catch (error) {
-            // A lock lost under a connect says nothing about whether another process connected, so it is tried once more.
+            // A lock lost under a connect says nothing about whether another process connected, so it is tried once
+            // more.
             if (error instanceof LockLostError) {
                 await this.connectOnce(mode, waited);
                 return;
@@ -601,7 +597,8 @@ class SoulseekService {
         }
 
         const lockKey = SOULSEEK_LOCK_KEY;
-        const lockTtl = 60000; // 3x a connect's worst case (CONNECT_TIMEOUT + LOGIN_TIMEOUT = 20 s), and renewed while it runs
+        // 3x a connect's worst case (CONNECT_TIMEOUT + LOGIN_TIMEOUT = 20 s), and renewed while it runs
+        const lockTtl = 60000;
 
         try {
             await distributedLock.withLock(lockKey, lockTtl, async (signal) => {
@@ -693,11 +690,9 @@ class SoulseekService {
         await new Promise(resolve => setTimeout(resolve, waitMs));
     }
 
-    /**
-     * Waits while another process holds the connection lock. Answers "connected" when this process's own connect
-     * finished or its client is logged in, and "free" when the lock was let go, so the caller connects itself.
-     * A connection another process made is not visible here, so only the lock says when it is done.
-     */
+    // Waits while another process holds the connection lock. "connected" when this process's own connect finished or
+    // its client is logged in; "free" when the lock was let go, so the caller connects itself. A connection another
+    // process made is not visible here, so only the lock says when it is done.
     private async waitForConnection(maxWaitMs: number = 30000): Promise<"connected" | "free"> {
         const pollInterval = 500;
         const deadline = Date.now() + maxWaitMs;
@@ -967,9 +962,8 @@ class SoulseekService {
     }
 
     /**
-     * After MAX_CONSECUTIVE_EMPTY empty or failed searches in a row. If the
-     * connection is back the streak ends; otherwise the client reconnects and
-     * `retry` runs, unless the reconnect backoff or an active download says not to.
+     * After MAX_CONSECUTIVE_EMPTY empty or failed searches in a row: if the connection is back the streak ends;
+     * otherwise the client reconnects and `retry` runs, unless the reconnect backoff or an active download says not to.
      */
     private async recoverFromSearchStreak(
         searchId: number,
@@ -1551,8 +1545,7 @@ class SoulseekService {
 
     /**
      * Removes the `.part` files a crash or kill left under `<music folder>/Singles`, where downloads are written.
-     * Best-effort: whatever cannot be read or removed stays for the next sweep. A folder is walked at most once an hour,
-     * and searches starting inside that hour share the pass (or skip it).
+     * Best-effort: what cannot be removed stays for the next sweep. A folder is walked at most once an hour.
      */
     async sweepStalePartFiles(musicPath: string): Promise<void> {
         let root: string;
@@ -1688,6 +1681,14 @@ class SoulseekService {
 
         sessionLog("SOULSEEK", `[Album Search] "${query}" (${tracks.length} tracks, VA=${isVA})`);
 
+        const searchPerSong = () =>
+            this.searchAndDownloadBatch(
+                tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
+                musicPath,
+                2,
+                signal
+            );
+
         const audioExtensions = [".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac"];
 
         const countAudioFiles = (resps: FileSearchResponse[]): number => {
@@ -1717,22 +1718,12 @@ class SoulseekService {
         } catch (err: any) {
             if (err?.name === 'AbortError') throw err;
             sessionLog("SOULSEEK", `[Album Search] Search failed: ${err.message}, falling back to per-track`, "WARN");
-            return this.searchAndDownloadBatch(
-                tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
-                musicPath,
-                2,
-                signal
-            );
+            return searchPerSong();
         }
 
         if (audioCount === 0) {
             sessionLog("SOULSEEK", `[Album Search] No audio results, falling back to per-track batch search`);
-            return this.searchAndDownloadBatch(
-                tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
-                musicPath,
-                2,
-                signal
-            );
+            return searchPerSong();
         }
 
         // Group results by user and parent directory
@@ -1797,12 +1788,7 @@ class SoulseekService {
 
         if (groups.size === 0) {
             sessionLog("SOULSEEK", `[Album Search] No directory groups with ${minGroupSize}+ files, falling back to per-track`);
-            return this.searchAndDownloadBatch(
-                tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
-                musicPath,
-                2,
-                signal
-            );
+            return searchPerSong();
         }
 
         sessionLog("SOULSEEK", `[Album Search] Found ${groups.size} directory groups from ${audioResults.length} audio files`);
@@ -1905,12 +1891,7 @@ class SoulseekService {
         if (groupsToTry.length === 0) {
             const best = scoredGroups[0];
             sessionLog("SOULSEEK", `[Album Search] Best group only ${Math.round(best.matchRatio * 100)}% match, falling back to per-track`);
-            return this.searchAndDownloadBatch(
-                tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
-                musicPath,
-                2,
-                signal
-            );
+            return searchPerSong();
         }
 
         // Download from the best groups, trying the next on failure
@@ -2354,7 +2335,8 @@ class SoulseekService {
 
 export const soulseekService = new SoulseekService();
 
-// It reconnects only when what it connects with changed: whether it is on, the account, or the slskd backend and its folder.
+// It reconnects only when what it connects with changed: whether it is on, the account, or the slskd backend and its
+// folder.
 onSystemSettingsChange(
     "soulseek",
     ["soulseekEnabled", "soulseekUsername", "soulseekPassword", "soulseekMode", "slskdUrl", "slskdApiKey", "soulseekDownloadPath"],

@@ -95,8 +95,8 @@ describe("a Subsonic queue save meeting the library sweep", () => {
         expect(state.trackId).toBe(song("b"));
     });
 
-    // The sweep waits on a person's row only when their saved queue holds the song it retires. A person with no row yet,
-    // or whose queue does not hold it, gives the sweep nothing to wait on, so the save holds the songs it reads.
+    // The sweep waits on a person's row only when their saved queue holds the song it retires. A person with no row
+    // yet, or whose queue does not hold it, gives the sweep nothing to wait on, so the save holds the songs it reads.
     it.each([
         ["savePlayQueue", "/savePlayQueue.view", { id: [song("a"), song("gone"), song("b")], current: song("b") }, "no state row"],
         ["savePlayQueueByIndex", "/savePlayQueueByIndex.view", { id: [song("a"), song("gone"), song("b")], currentIndex: "2" }, "no state row"],

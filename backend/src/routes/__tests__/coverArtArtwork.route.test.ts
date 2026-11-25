@@ -82,7 +82,8 @@ beforeAll(async () => {
 
 afterAll(wipe);
 
-// The album's stored cover is NATIVE, a file that is not on disk: the case that sends the route looking for a replacement.
+// The album's stored cover is NATIVE, a file that is not on disk: the case that sends the route looking for a
+// replacement.
 beforeEach(async () => {
     await prisma.album.deleteMany({ where: { id: ALBUM_ID } });
     await prisma.album.create({

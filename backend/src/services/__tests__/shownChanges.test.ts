@@ -1,6 +1,6 @@
 /**
- * A found picture, year or genre list that replaces the one a client shows moves the library-changed marker once per window,
- * and only when a listed artist or album's shown value really changed. Real database and the real marker.
+ * A found picture, year or genre list that replaces the one a client shows moves the library-changed marker once per
+ * window, and only when a listed artist or album's shown value really changed. Real database and the real marker.
  */
 import { prisma } from "../../utils/db";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";

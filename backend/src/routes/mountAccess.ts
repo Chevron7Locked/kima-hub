@@ -59,8 +59,9 @@ export const mountAccess: Record<string, MountAccess> = {
         access: { ...signedInByUrlToken, routes: { "POST /verify": "public" } },
         runawayLimit: true,
     },
-    // Closed by default: a route added to the library router is for admins until it is listed here as signed-in.
-    // Cover art and the album cover search carry the image limit instead, and streaming carries none (middleware/rateLimiter).
+    // Closed by default: a route added to the library router is for admins until it is listed here as signed-in. Cover
+    // art and the album cover search carry the image limit instead, and streaming carries none
+    // (middleware/rateLimiter).
     "/api/library": {
         access: {
             family: "admin",
@@ -159,7 +160,8 @@ export const mountAccess: Record<string, MountAccess> = {
         runawayLimit: true,
     },
     "/api/mixes": { access: signedInByUrlToken, runawayLimit: true },
-    // Closed by default, like the library: a route added to the enrichment router is for admins until it is listed here.
+    // Closed by default, like the library: a route added to the enrichment router is for admins until it is listed
+    // here.
     "/api/enrichment": {
         access: {
             family: "admin",
@@ -192,8 +194,8 @@ export const mountAccess: Record<string, MountAccess> = {
     "/rest": { access: { family: "subsonic" } },
     "/health": { access: publicAccess },
     "/api/health": { access: publicAccess },
-    // The queue dashboard (Bull Board) takes its place here (routes/mounts `mountQueueBoardSlot`), and its router is put
-    // in the place once the workers have started, so its path is declared here with the rest.
+    // The queue dashboard (Bull Board) takes its place here (routes/mounts `mountQueueBoardSlot`), and its router is
+    // put in the place once the workers have started, so its path is declared here with the rest.
     "/api/admin/queues": { access: { family: "admin" } },
     // The runaway limit comes first, so a looping client is held before the sign-in check.
     "/api/metrics": { access: { family: "admin" }, runawayLimit: true },

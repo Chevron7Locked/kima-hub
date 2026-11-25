@@ -37,6 +37,8 @@ export function getDecadeFromYear(year: number): number {
     return Math.floor(year / 10) * 10;
 }
 
-/** The effective year as a SQL expression, for an album table known as `alias` (a fixed name in the query, never input). */
+/**
+ * The effective year as a SQL expression, for an album table known as `alias` (a fixed name in the query, never input).
+ */
 export const effectiveYearSql = (alias: string) =>
     Prisma.sql`COALESCE(${Prisma.raw(`${alias}."displayYear"`)}, ${Prisma.raw(`${alias}."originalYear"`)}, ${Prisma.raw(`${alias}.year`)})`;

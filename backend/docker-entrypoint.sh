@@ -32,10 +32,6 @@ echo "Services are ready"
 echo "[DB] Running database migrations..."
 sh ./migrate-safe.sh
 
-# Generate Prisma client (in case of schema changes)
-echo "[DB] Generating Prisma client..."
-npx prisma generate
-
 # Generate session secret if not provided
 if [ -z "$SESSION_SECRET" ] || [ "$SESSION_SECRET" = "changeme-generate-secure-key" ]; then
   echo "[WARN] SESSION_SECRET not set or using default. Generating random key..."

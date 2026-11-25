@@ -126,9 +126,8 @@ function Chip({ position, tone, children }: { position: [number, number, number]
 }
 
 /**
- * Mood names floating at each mood's densest pocket. Every frame they are
- * projected and laid out biggest-mood-first; a label that would overlap one
- * already placed, or sit off the edge of the view, fades out.
+ * Mood names floating at each mood's densest pocket. Every frame they are projected and laid out biggest-mood-first; a
+ * label that would overlap one already placed, or sit off the edge of the view, fades out.
  */
 function MoodLabels({ anchors }: { anchors: Array<{ mood: string; label: string; position: [number, number, number] }> }) {
     const refs = useRef<Array<HTMLDivElement | null>>([]);
@@ -691,7 +690,7 @@ export function VibeMapScene(props: VibeMapSceneProps) {
             data-playing-id={props.playingTrackId ?? ""}
             data-selected-id={props.selectedTrackId ?? ""}
             role="application"
-            aria-label={`Music map of ${props.tracks.length} tracks. Tracks that sound alike sit close together.`}
+            aria-label={`music map of ${props.tracks.length} tracks. tracks that sound alike sit close together.`}
             style={{ cursor: props.picking ? "crosshair" : hoverId ? "pointer" : grabbing ? "grabbing" : "grab" }}
             onPointerDownCapture={onPointerDown}
             onPointerUpCapture={onPointerUp}

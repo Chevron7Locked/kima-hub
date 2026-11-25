@@ -5,14 +5,22 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 // The dialogs open now, oldest first. Escape belongs to the newest alone.
 const openDialogs: symbol[] = [];
 
-/* Modal dialog behaviour: Escape closes, Tab stays inside the dialog, the page
- * behind does not scroll, and focus returns to whatever opened it. */
+export interface UseDialogOptions {
+    /** Focused when the dialog opens; the first focusable inside it when absent. */
+    initialFocusRef?: RefObject<HTMLElement | null>;
+    /** Makes it an anchored popover: a press outside it and this button closes it. */
+    anchorRef?: RefObject<HTMLElement | null>;
+}
+
+/* Modal dialog behaviour: Escape closes, Tab stays inside, the page behind does not scroll, focus returns to opener.
+ * With `anchorRef`, focus returns to the button on close, which a tap does not focus on iOS. */
 export function useDialog(
     dialogRef: RefObject<HTMLElement | null>,
     isOpen: boolean,
     onClose: () => void,
-    initialFocusRef?: RefObject<HTMLElement | null>,
+    options?: UseDialogOptions,
 ) {
+    const { initialFocusRef, anchorRef } = options ?? {};
     const onCloseRef = useRef(onClose);
     useEffect(() => {
         onCloseRef.current = onClose;
@@ -38,10 +46,10 @@ export function useDialog(
 
     useEffect(() => {
         if (!isOpen) return;
-        const opener = openerRef.current;
+        const opener = anchorRef?.current ?? openerRef.current;
         const focusables = () =>
             Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
-                (el) => !el.hasAttribute("disabled"),
+                (el) => !el.hasAttribute("disabled") && el.getAttribute("tabindex") !== "-1",
             );
         if (!dialogRef.current?.contains(document.activeElement)) {
             (initialFocusRef?.current ?? focusables()[0] ?? dialogRef.current)?.focus();
@@ -73,16 +81,24 @@ export function useDialog(
             }
         };
 
+        const handlePressOutside = (e: PointerEvent) => {
+            const target = e.target as Node | null;
+            if (dialogRef.current?.contains(target) || anchorRef?.current?.contains(target)) return;
+            onCloseRef.current();
+        };
+
         const overflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
+        if (anchorRef) document.addEventListener("pointerdown", handlePressOutside, true);
         document.addEventListener("keydown", handleEscape, true);
         document.addEventListener("keydown", handleKeyDown);
         return () => {
             openDialogs.splice(openDialogs.indexOf(self), 1);
+            document.removeEventListener("pointerdown", handlePressOutside, true);
             document.removeEventListener("keydown", handleEscape, true);
             document.removeEventListener("keydown", handleKeyDown);
             document.body.style.overflow = overflow;
             opener?.focus();
         };
-    }, [isOpen, dialogRef, initialFocusRef]);
+    }, [isOpen, dialogRef, initialFocusRef, anchorRef]);
 }

@@ -61,10 +61,7 @@ export const PopularTracks: React.FC<PopularTracksProps> = ({
                             key={track.id}
                             rowProps={{
                                 "data-track-row": true,
-                                "data-tv-card": true,
-                                "data-tv-card-index": index,
                                 "data-track-index": index,
-                                tabIndex: 0,
                             }}
                             className="animate-rise [animation-delay:calc(var(--i)*var(--stagger))]"
                             style={{ "--i": index } as unknown as React.CSSProperties}
@@ -72,7 +69,8 @@ export const PopularTracks: React.FC<PopularTracksProps> = ({
                             onTouchEnd={onTouchEnd}
                             columns="grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_minmax(80px,1fr)_80px]"
                             index={index}
-                            // A preview playing shows like a library song playing (#228): touch screens have no hover to show it.
+                            // A preview playing shows like a library song playing: touch screens have no hover to show
+                            // it.
                             current={isCurrent || isPreviewPlaying}
                             playing={(isCurrent && audioPlaying) || isPreviewPlaying}
                             onPlay={() => activate(track)}

@@ -12,15 +12,17 @@ jest.mock("../../workers/scanRequest", () => ({ requestScan: jest.fn().mockResol
 import type { DownloadJob, PlaylistPendingTrack } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
+import { config } from "../../config";
+import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { soulseekService } from "../soulseek";
 import { requestScan } from "../../workers/scanRequest";
 import * as downloadJobs from "../downloads/jobs";
-import { createRetryJob, downloadSources, failRetryJob, findSources, NO_SOURCES } from "../pendingTrackRetry";
+import { createRetryJob, downloadSources, findSources, NO_SOURCES, startPendingRetry } from "../pendingTrackRetry";
 
 jest.setTimeout(30_000);
 
 const USER = "pending_retry_jobs_user";
-const soulseek = soulseekService as unknown as Record<"searchTrack" | "downloadBestMatch", jest.Mock>;
+const soulseek = soulseekService as unknown as Record<"isAvailable" | "searchTrack" | "downloadBestMatch", jest.Mock>;
 const PENDING = {
     id: "pending-track-1", playlistId: "playlist-1", spotifyArtist: "Brad Sucks", spotifyTitle: "Dropping Out of School",
     spotifyAlbum: "I Don't Know What I'm Doing", albumMbid: null, artistMbid: null,
@@ -28,6 +30,13 @@ const PENDING = {
 
 const newJob = () => createRetryJob(USER, PENDING);
 const read = (id: string) => prisma.downloadJob.findUniqueOrThrow({ where: { id } });
+async function waitFor(done: () => Promise<boolean>) {
+    for (let i = 0; i < 100; i++) {
+        if (await done()) return;
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("never happened");
+}
 const trayRows = () => prisma.notification.count({ where: { userId: USER } });
 
 beforeAll(async () => {
@@ -41,22 +50,65 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+    soulseek.isAvailable.mockReset().mockResolvedValue(true);
     soulseek.searchTrack.mockReset();
     soulseek.downloadBestMatch.mockReset();
     (requestScan as jest.Mock).mockClear();
 });
 
-it("fails the job with the reason and the failure marks", async () => {
+it("refuses with 502, failing the job with the reason and the failure marks, when Soulseek is not set up", async () => {
+    soulseek.isAvailable.mockResolvedValue(false);
     const job = await newJob();
 
-    await failRetryJob(job.id, "Soulseek is turned off or not set up");
+    expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({
+        refused: { status: 502, error: "Soulseek is turned off or not set up" },
+    });
 
     const row = await read(job.id);
     expect(row).toMatchObject({ status: "failed", error: "Soulseek is turned off or not set up" });
     expect(row.completedAt).not.toBeNull();
     expect(row.metadata).toMatchObject({ downloadType: "pending-track-retry", statusText: "Soulseek is turned off or not set up" });
     expect(row.metadata).toHaveProperty("failedAt");
+    expect(soulseek.searchTrack).not.toHaveBeenCalled();
     expect(await trayRows()).toBe(0);
+});
+
+it("refuses with 502 and the search's own message, failing the job, when the search throws", async () => {
+    expectLog("error");
+    soulseek.searchTrack.mockRejectedValue(new Error("slskd exploded"));
+    const job = await newJob();
+
+    expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({
+        refused: { status: 502, error: "slskd exploded" },
+    });
+
+    expect(await read(job.id)).toMatchObject({ status: "failed", error: "slskd exploded" });
+});
+
+it("refuses with 404 and the no-sources code, failing the job, when Soulseek has no files", async () => {
+    soulseek.searchTrack.mockResolvedValue({ found: false, allMatches: [] });
+    const job = await newJob();
+
+    expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({
+        refused: { status: 404, error: NO_SOURCES, code: "NO_SOURCES" },
+    });
+
+    expect(await read(job.id)).toMatchObject({ status: "failed", error: NO_SOURCES });
+    expect(soulseek.downloadBestMatch).not.toHaveBeenCalled();
+});
+
+it("starts the download in the background and says how many sources it found", async () => {
+    soulseek.searchTrack.mockResolvedValue({ found: true, allMatches: [{ file: "a.flac" }, { file: "b.flac" }] });
+    soulseek.downloadBestMatch.mockResolvedValue({ success: true, filePath: "/music/Brad Sucks/song.flac" });
+    const job = await newJob();
+
+    expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({ started: { sourceCount: 2 } });
+
+    await waitFor(async () => (await read(job.id)).status === "completed");
+    expect(soulseek.downloadBestMatch).toHaveBeenCalledWith(
+        "Brad Sucks", "Dropping Out of School", "I Don't Know What I'm Doing", [{ file: "a.flac" }, { file: "b.flac" }], config.music.musicPath
+    );
+    expect(requestScan).toHaveBeenCalledWith(expect.objectContaining({ source: "retry-pending-track", userId: USER }));
 });
 
 it("fails the job when Soulseek has no files for the song", async () => {

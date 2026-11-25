@@ -230,7 +230,8 @@ describe("backfillAllImages", () => {
                     () => (settled = true),
                     () => (settled = true),
                 );
-                // Each step also yields a real turn, so the database replies the run waits on are not starved by the loop.
+                // Each step also yields a real turn, so the database replies the run waits on are not starved by the
+                // loop.
                 while (!settled) {
                     await jest.advanceTimersByTimeAsync(1000);
                     await new Promise<void>((resolve) => setImmediate(resolve));

@@ -69,6 +69,11 @@ export const queryKeys = {
     libraryMoodSummary: () => ["library", "mood-summary"] as const,
 };
 
+/** A query's `retry`: one more try for a failed request, none for a 404, which is the server saying it is not there. */
+export function retryOnceUnlessNotFound(failures: number, error: unknown) {
+    return (error as { status?: number }).status !== 404 && failures < 1;
+}
+
 export function useRecentlyListenedQuery(limit: number = 10) {
     return useQuery({
         queryKey: queryKeys.recentlyListened(limit),
@@ -300,9 +305,8 @@ export function usePodcastsQuery() {
 const EPISODE_PAGE = 200;
 
 /**
- * Resolves to null when the podcast is not subscribed (404), so the page can show
- * a preview. Episodes arrive a page at a time; `data.episodes` holds every page
- * loaded so far and `loadMore` fetches the next.
+ * Resolves to null when the podcast is not subscribed (404), so the page can show a preview. Episodes arrive a page at
+ * a time: `data.episodes` holds every page loaded so far and `loadMore` fetches the next.
  */
 export function usePodcastQuery(
     id: string | undefined,
@@ -445,9 +449,8 @@ type PlaylistCache = Record<string, unknown> | undefined;
 const PLAYLIST_EDIT = ["playlist-edit"] as const;
 
 /**
- * Edits to one playlist sent and not yet answered (one settling counts itself). While any is on its way, a reply to
- * a playlist fetch lacks it and would briefly undo it on screen, so only the last edit to settle asks for the
- * playlist; the live stream's echo of this device's own change waits for it too.
+ * Edits to one playlist sent and not yet answered. While any is on its way a fetch would briefly undo it on screen, so
+ * only the last edit to settle asks for the playlist; the live stream's echo of this device's own change waits too.
  */
 export function playlistEditsInFlight(queryClient: QueryClient, playlistId: string): number {
     return queryClient.isMutating({
@@ -482,10 +485,8 @@ async function applyOptimisticPlaylistEdit(
 }
 
 /**
- * Every playlist edit ends here, accepted or not. Only the last of the edits on their way acts: if none of them was
- * accepted (a refusal, or no connection), the playlist goes back to how it was before the first was shown; then it is
- * fetched, so the server's truth replaces what was shown. An edit's own snapshot is never restored on its own: it
- * would also undo edits sent after it.
+ * Every playlist edit ends here. Only the last edit on its way acts: if none was accepted, the playlist returns to how
+ * it was before the first was shown; then it is fetched. An edit's own snapshot is never restored alone.
  */
 function settlePlaylistEdit(queryClient: QueryClient, playlistId: string, accepted: boolean) {
     const bursts = editBursts(queryClient);
@@ -607,9 +608,8 @@ export function useDeletePlaylistMutation() {
 }
 
 /**
- * `list` (cached, so in display order) with `itemId` moved to just after `afterItemId` in stored order, or to the
- * top for null, which is where the server ranks it: directly after the anchor, ahead of whatever followed it. Null
- * when the item is not in the list.
+ * `list` (cached, so in display order) with `itemId` moved to just after `afterItemId` in stored order, or to the top
+ * for null, which is where the server ranks it. Null when the item is not in the list.
  */
 function moveAfter(list: Array<Record<string, unknown>>, itemId: string, afterItemId: string | null, reversed: boolean) {
     const stored = reversed ? [...list].reverse() : [...list];
@@ -627,8 +627,7 @@ function moveAfter(list: Array<Record<string, unknown>>, itemId: string, afterIt
 
 /**
  * The move the server takes (`afterItemId` in stored order, null for the first) that shows `itemId` right after
- * `shownAfterId` on screen, or at the top of the screen for null. `shownIds` is the list as shown; a reversed playlist
- * is shown in the opposite of its stored order, so "after on screen" is "before" in storage.
+ * `shownAfterId` on screen, or at the top for null. A reversed playlist is shown opposite to its stored order.
  */
 export function anchorForScreenMove(shownIds: string[], itemId: string, shownAfterId: string | null, reversed: boolean): string | null {
     if (!reversed) return shownAfterId;
@@ -639,9 +638,8 @@ export function anchorForScreenMove(shownIds: string[], itemId: string, shownAft
 }
 
 /**
- * A playlist after moving `itemId` to just after `afterItemId` (the top for null), as the server will store it. The
- * page draws `mergedItems` (songs and songs still downloading, in one order) when the server sends it, so both lists
- * move. A copy: the cached list is also `previous`, restored on failure.
+ * A playlist after moving `itemId` to just after `afterItemId` (the top for null), as the server will store it. Both
+ * lists move (`mergedItems` too). A copy: the cached list is also `previous`, restored on failure.
  */
 export function movePlaylistItem<T extends PlaylistCache>(old: T, itemId: string, afterItemId: string | null): T {
     if (!old || !Array.isArray(old.items)) return old;
@@ -706,7 +704,8 @@ export function useRadioRow(scope: "home" | "all") {
     return useQuery({
         queryKey: queryKeys.radioRow(scope, day),
         queryFn: async () => buildRadioRow((await api.getRadioRow(scope, Intl.DateTimeFormat().resolvedOptions().timeZone)).stations),
-        // Across a day change the tiles keep their covers until the new day's answer; another page's row is never shown.
+        // Across a day change the tiles keep their covers until the new day's answer; another page's row is never
+        // shown.
         placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[3] === scope ? previous : undefined),
         staleTime: 10 * 60 * 1000,
         refetchInterval: (query) => (query.state.status === "error" ? 30_000 : false),

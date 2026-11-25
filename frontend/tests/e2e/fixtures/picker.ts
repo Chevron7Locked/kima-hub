@@ -123,9 +123,8 @@ export class LibraryPicker {
     }
 
     /**
-     * Radio stations that would start right now: the server returns at least `minTracks` songs for
-     * them, which is the bar the radio page itself applies. `candidates` are tried in order, then the
-     * server's own mood stations (which need one song).
+     * Radio stations that would start right now: the server returns at least `minTracks` songs for them, as the radio
+     * page applies. `candidates` are tried in order, then the server's own mood stations (which need one song).
      */
     async playableStations(
         candidates: Array<{ name: string; type: string; value?: string; minTracks: number }>,

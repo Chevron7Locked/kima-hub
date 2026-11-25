@@ -63,7 +63,8 @@ async function seed(): Promise<void> {
         });
     }
     const base = Date.now() - 20 * DAY;
-    // Two listens of x1 (a repeat 20 seconds after the first folds into it), one of x2, two of y1, one of the Discover song.
+    // Two listens of x1 (a repeat 20 seconds after the first folds into it), one of x2, two of y1, one of the Discover
+    // song.
     await play("x1", new Date(base));
     await play("x1", new Date(base + 20_000));
     await play("x1", new Date(base + 3 * DAY), "SUBSONIC");
@@ -75,8 +76,8 @@ async function seed(): Promise<void> {
 
 const totals = () => withListens(USER, "all", async (l) => {
     const s = await listeningStats(l, "UTC");
-    // Audio-feature figures read live songs only (a kept play carries none), so `shape` is left out with the top tracks,
-    // and `drift` keeps its months and play counts only: its sound averages change with which songs remain.
+    // Audio-feature figures read live songs only (a kept play carries none), so `shape` is left out with the top
+    // tracks, and `drift` keeps its months and play counts only: its sound averages change with which songs remain.
     const { topTracks: _tracks, shape: _shape, topArtists, drift, ...rest } = s;
     return {
         ...rest,
@@ -166,7 +167,8 @@ describe("the stats page's totals", () => {
 
         const stats = await withListens(USER, "all", (l) => listeningStats(l, "UTC"));
 
-        // The gone artist's three listens count with the lowest-id library artist that its name folds to, under that name.
+        // The gone artist's three listens count with the lowest-id library artist that its name folds to, under that
+        // name.
         expect(stats.topArtists.find((a) => a.id === id("art_x2"))?.plays).toBe(3);
         expect(stats.topArtists.some((a) => a.id === id("art_x3"))).toBe(false);
     });
@@ -235,7 +237,8 @@ describe("the readers that need a song", () => {
 
     it("count a kept play no present song matches toward the library artist of its name, and read no artist for one that has none", async () => {
         await deleteSongs([id("x1")]);
-        // x1's kept plays are two listens (the first two rows fold into one): they count with art_x, which the library still lists.
+        // x1's kept plays are two listens (the first two rows fold into one): they count with art_x, which the library
+        // still lists.
         const artists = await listenedArtists(USER);
         expect(artists.map((a) => a.id).sort()).toEqual([id("art_x"), id("art_x"), id("art_x"), id("art_y"), id("art_y")]);
         expect((await recentListenArtists(USER, { take: 10 })).map((a) => a.artistId).sort()).toEqual([id("art_x"), id("art_y")]);
@@ -256,7 +259,9 @@ describe("the readers that need a song", () => {
 describe("the readers that find a kept play's song by its stored names", () => {
     const rule = playableSongSql("t", "al");
 
-    /** A library song with its own artist and album, for a song that returns under other spellings of the same names. */
+    /**
+     * A library song with its own artist and album, for a song that returns under other spellings of the same names.
+     */
     async function copy(key: string, names: { artist: string; album: string; title: string }): Promise<string> {
         await prisma.artist.create({ data: { id: id(`art_${key}`), name: names.artist, identityKey: id(`ak_${key}`) } });
         await prisma.album.create({

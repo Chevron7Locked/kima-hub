@@ -40,7 +40,8 @@ const SEED = [
     { key: '1', name: 'Bon Iver', displayName: null, sortName: 'bon iver', album: 'Alpha Title', albumSort: 'aaa', albumsCount: 2 },
     { key: '2', name: 'The Beatles', displayName: null, sortName: 'beatles', album: 'Beta Title', albumSort: 'zzz', albumsCount: 5 },
     { key: '3', name: 'La Roux', displayName: null, sortName: 'roux', album: 'Gamma Title', albumSort: 'ccc', albumsCount: 1 },
-    // sortName follows displayName at write time (enrichmentSortName.route.test.ts), so this endpoint trusts the stored column.
+    // sortName follows displayName at write time (enrichmentSortName.route.test.ts), so this endpoint trusts the stored
+    // column.
     {
         key: '4', name: 'Prince', displayName: 'The Artist Formerly Known As Prince',
         // artistSortName('The Artist Formerly Known As Prince')
@@ -194,7 +195,8 @@ describe('subsonic getAlbumList paging over albums that share a sort name', () =
         ['starred', {}],
         ['byGenre', { genre: GENRE }],
     ])('%s keeps tied albums in id order, one page at a time', async (type, extra) => {
-        // The tied albums sort after every other of this file's albums, so the first of them (id order) is where their pages start.
+        // The tied albums sort after every other of this file's albums, so the first of them (id order) is where their
+        // pages start.
         const all = await ask('/getAlbumList.view', { type, size: '500', ...extra });
         const ids = list<{ id: string }>(all.albumList.album).map((a) => a.id);
         const first = ids.indexOf([...TIES].sort()[0]);

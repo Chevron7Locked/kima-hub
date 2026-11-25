@@ -12,9 +12,8 @@ interface DiscoverHeroProps {
 }
 
 /**
- * The week's first day as the server's calendar has it: the first ten
- * characters of weekStart, read as a plain date so the browser's own zone
- * cannot move it to the day before or after.
+ * The week's first day as the server's calendar has it: the first ten characters of weekStart, read as a plain date so
+ * the browser's own zone cannot move it to the day before or after.
  */
 function weekStartLabel(weekStart: string): string {
     const day = parse(weekStart.slice(0, 10), "yyyy-MM-dd", new Date());
@@ -39,7 +38,7 @@ export function DiscoverHero({ playlist, config, onOpenSettings }: DiscoverHeroP
             title="Discover Weekly"
             description="A new playlist every week, picked from your listening"
             actions={
-                <Button variant="secondary" onClick={onOpenSettings} aria-label="Open discovery settings">
+                <Button variant="secondary" onClick={onOpenSettings} aria-label="open discovery settings">
                     <Settings className="w-4 h-4" />
                     Settings
                 </Button>

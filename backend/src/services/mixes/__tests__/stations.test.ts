@@ -71,7 +71,8 @@ describe("the shipped stations", () => {
             expect((station.description as string).length).toBeGreaterThan(0);
         }
         expect(stations[13].description).toBe("Songs with no mood tag");
-        // The subtitle lists the recipe's parts only, never what it pushes away. Feel-good's recipe is mostly "low:" parts.
+        // The subtitle lists the recipe's parts only, never what it pushes away. Feel-good's recipe is mostly "low:"
+        // parts.
         expect(stations[7].description).toBe("Uplifting, happy, epic");
         // Late Night plays the listener's own night plays, so it says that instead of the fallback recipe's parts.
         expect(stations[8].description).toBe("The songs you play after dark, and songs like them");

@@ -42,8 +42,7 @@ const quoted = (names: readonly string[]) => Prisma.raw(names.map((name) => `"${
 
 /**
  * Scores for every playable song whose sound vector of the heads' model has none, older ones, or ones from other
- * weights; returns how many were written. A song that stopped being playable (Discover, missing, corrupt) loses its
- * scores, and gets them again on the first run after it is playable.
+ * weights; returns how many were written. A song that stops being playable loses its scores until playable again.
  */
 export async function updateMoods(tx: Prisma.TransactionClient): Promise<number> {
     await tx.$executeRaw`
@@ -92,11 +91,9 @@ async function inputsFingerprint(tx: Prisma.TransactionClient): Promise<string> 
     return crypto.createHash("sha256").update(JSON.stringify([MOOD_STATE_VERSION, n, h])).digest("hex");
 }
 
-/**
- * What this process last learned about the inputs: the change signal when it hashed them, and the fingerprint that
- * hash gave. While the stored row still holds that fingerprint and the signal has not moved, the inputs are the ones
- * already hashed and the full hash is skipped. A process that has not hashed yet has nothing here and hashes.
- */
+// What this process last learned about the inputs: the change signal when it hashed them, and the fingerprint that
+// gave. While the stored row holds that fingerprint and the signal has not moved, the full hash is skipped. A process
+// that has not hashed yet has nothing here and hashes.
 let lastHash: { signal: string; fingerprint: string; at: number } | null = null;
 
 /**
@@ -109,11 +106,9 @@ type StatColumn = `${Mood | Reading}_${"mean" | "sd"}`;
 
 type StateColumns = Omit<Prisma.MoodStateCreateInput, "id" | "version" | "fingerprint" | "computed_at">;
 
-/**
- * Each mood's and reading's mean and population SD over the eligible tracks, or null when none is eligible. A reading
- * a track lacks leaves that track out of that reading's statistics only; a reading no eligible track has is stored as
- * absent, so the moods keep their statistics and only the recipes that blend that reading refuse.
- */
+// Each mood's and reading's mean and population SD over the eligible tracks, or null when none is eligible. A reading a
+// track lacks leaves that track out of that reading's statistics only; a reading no eligible track has is stored as
+// absent, so the moods keep their statistics and only the recipes that blend that reading refuse.
 async function computeState(tx: Prisma.TransactionClient): Promise<StateColumns | null> {
     const aggregates = Prisma.raw(
         [...MOODS.map((mood) => [mood, `m."${mood}"`] as const), ...READINGS.map((r) => [r, READING_SQL[r]] as const)]
@@ -159,8 +154,7 @@ async function computeState(tx: Prisma.TransactionClient): Promise<StateColumns 
 
 /**
  * The statistics, rebuilt when their inputs changed; true when the stored row was written or removed. `scored` is how
- * many scores this same transaction just wrote: the signal is only trusted when it is 0, and a caller that does not
- * say always hashes.
+ * many scores this transaction wrote: the signal is trusted only when 0; a caller that says nothing always hashes.
  */
 export async function buildMoodState(tx: Prisma.TransactionClient, scored?: number): Promise<boolean> {
     const current = await tx.moodState.findUnique({
@@ -192,9 +186,8 @@ export async function buildMoodState(tx: Prisma.TransactionClient, scored?: numb
 }
 
 /**
- * One run of the step: scores for new or changed sound vectors, then the statistics when their inputs changed. One
- * transaction, so a mix never reads scores from one set of weights with statistics from another. After a large batch
- * of scores, the planner's counts for them are refreshed.
+ * One run of the step: scores for new or changed sound vectors, then the statistics when their inputs changed, in one
+ * transaction so a mix never reads scores from one set of weights with statistics from another.
  */
 export async function buildMoods(): Promise<{ scored: number; stateChanged: boolean }> {
     let built: { scored: number; stateChanged: boolean };
@@ -230,12 +223,9 @@ export async function buildMoods(): Promise<{ scored: number; stateChanged: bool
 const ANALYZE_ROWS = 1000;
 const ANALYZE_SHARE = 0.1;
 
-/**
- * The planner's row counts for the scores, refreshed after a large batch instead of whenever autovacuum next gets to
- * the table: until then a library scored for the first time still counts as empty, and the tag, mix, station and
- * mood-page queries are planned for an empty table. Run after the batch commits; a failure only leaves the counts to
- * autovacuum.
- */
+// The planner's row counts for the scores, refreshed after a large batch instead of whenever autovacuum gets to the
+// table: until then a library scored for the first time counts as empty and the tag, mix, station and mood-page queries
+// are planned for an empty table. Run after the batch commits; a failure only leaves the counts to autovacuum.
 async function refreshPlannerCounts(scored: number): Promise<void> {
     try {
         // reltuples is -1 for a table never analysed.

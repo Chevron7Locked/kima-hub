@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import path from "path";
 import fs from "fs";
 import axios from "axios";
@@ -205,16 +205,24 @@ router.post("/", async (req, res) => {
   }
 });
 
+/** The `url` and `apiKey` a connection test is given. Replies 400, and gives null, when either is missing. */
+function connectionTestInput(req: Request, res: Response): { url: string; apiKey: string } | null {
+  const { url, apiKey } = req.body;
+  if (!url || !apiKey) {
+    refuseRequest(req, res, "url and apiKey required", "URL and API key are required");
+    return null;
+  }
+  return { url, apiKey };
+}
+
 // POST /system-settings/test-lidarr
 router.post("/test-lidarr", async (req, res) => {
   try {
-    const { url, apiKey } = req.body;
+    logger.debug("[Lidarr Test] Testing connection to:", req.body.url);
 
-    logger.debug("[Lidarr Test] Testing connection to:", url);
-
-    if (!url || !apiKey) {
-      return refuseRequest(req, res, "url and apiKey required", "URL and API key are required");
-    }
+    const input = connectionTestInput(req, res);
+    if (!input) return;
+    const { url, apiKey } = input;
 
     const response = await createLidarrClient(url, apiKey, 10_000).get("/api/v1/system/status");
 
@@ -236,10 +244,9 @@ router.post("/test-lidarr", async (req, res) => {
 // POST /system-settings/lidarr-profiles
 router.post("/lidarr-profiles", async (req, res) => {
   try {
-    const { url, apiKey } = req.body;
-    if (!url || !apiKey) {
-      return refuseRequest(req, res, "url and apiKey required", "URL and API key are required");
-    }
+    const input = connectionTestInput(req, res);
+    if (!input) return;
+    const { url, apiKey } = input;
 
     const lidarr = createLidarrClient(url, apiKey, 10_000);
     const [qualityRes, metadataRes] = await Promise.all([
@@ -289,11 +296,9 @@ router.post("/test-fanart", async (req, res) => {
 // Test Audiobookshelf connection
 router.post("/test-audiobookshelf", async (req, res) => {
   try {
-    const { url, apiKey } = req.body;
-
-    if (!url || !apiKey) {
-      return refuseRequest(req, res, "url and apiKey required", "URL and API key are required");
-    }
+    const input = connectionTestInput(req, res);
+    if (!input) return;
+    const { url, apiKey } = input;
 
     const response = await axios.get(`${url}/api/libraries`, {
       headers: {

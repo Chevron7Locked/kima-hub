@@ -1,9 +1,7 @@
-/**
- * Checks every figure the stats page shows by recomputing it from raw rows by a
+/** Checks every figure the stats page shows by recomputing it from raw rows by a
  * different route: loops instead of window functions, sorts instead of
  * `sum() OVER`, a sorted array instead of `percentile_cont`.
- * Run: npx tsx scripts/verify-stats.ts
- */
+ * Run: npx tsx scripts/verify-stats.ts */
 
 import { readFileSync } from "node:fs";
 import { prisma } from "../src/utils/db";

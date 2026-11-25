@@ -11,19 +11,17 @@ import path from "path";
 const SRC = path.resolve(__dirname, "../..");
 
 /**
- * Files still allowed to fake the database module, each owned by an open ticket that converts it. Delete the
- * line when the file is converted; the check below fails if a listed file no longer fakes the module.
+ * Files allowed to fake the database module. Empty: the check below fails if a listed file no longer fakes the
+ * module.
  */
 const EXEMPT = new Set<string>([]);
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-/**
- * Every file a test run loads that is not production code: a test, helper or fixture under any `__tests__` folder, a
- * mock or setup file under `__mocks__`, and a `*.test.*` or `*.spec.*` file wherever it sits. A helper that faked the
- * database module would put the fake under every test that imports it.
- */
+// Every file a test run loads that is not production code: a test, helper or fixture under any `__tests__` folder, a
+// mock or setup file under `__mocks__`, and a `*.test.*` or `*.spec.*` file wherever it sits. A helper that faked the
+// database module would put the fake under every test that imports it.
 function testSupportFiles(dir: string, underTestFolder = false): string[] {
     return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const full = path.join(dir, entry.name);

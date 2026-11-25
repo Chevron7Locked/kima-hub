@@ -1,8 +1,8 @@
 /**
  * Which decades and genres a day's decade or genre mix may pick: those whose artists can fill a mix at 2 songs each
  * (MIN_MIX_TRACKS), counted the way the per-artist cap counts them, where each song on a Various Artists album is its
- * own artist. A count of artists alone let one artist with many songs and three with one each through, and the draw
- * then fell back to no cap: a mix of one artist. Real database.
+ * own artist. A count of artists alone would let one artist with many songs and three with one each through, and the
+ * draw then falls back to no cap: a mix of one artist. Real database.
  */
 import { prisma } from "../../../utils/db";
 import { artistIdentityKey } from "../../artistIdentity";

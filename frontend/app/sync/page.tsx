@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { KimaMark } from "@/components/ui/KimaMark";
+import { AuthShell, AuthBrandHeading } from "@/components/layout/AuthShell";
 
 function deriveProgress(p: number): number {
     return Math.min(p, 90);
@@ -168,123 +168,107 @@ export default function SyncPage() {
     ];
 
     return (
-        <div className="min-h-screen w-full relative overflow-hidden">
-            <div className="absolute inset-0 bg-[#000]">
-                <div className="absolute inset-0 bg-gradient-to-br from-brand/5 via-transparent to-transparent" />
-            </div>
-
-            <div className="relative z-(--z-raised) min-h-screen flex items-center justify-center p-6">
-                <div className="w-full max-w-lg">
-                    {/* Logo/Brand -- matches onboarding header */}
-                    <div className="text-center mb-8">
-                        <div className="inline-flex items-center gap-4 mb-4">
-                            <div className="relative">
-                                <div className="absolute inset-0 bg-white/10 blur-xl rounded-full" />
-                                <KimaMark size={48} className="relative z-(--z-raised)" />
-                            </div>
-                            <h1 className="text-4xl font-bold text-white">
-                                Kima Hub
-                            </h1>
-                        </div>
-                    </div>
-
-                    {/* Sync card -- same aesthetic as onboarding card */}
-                    <div className="bg-[#111]/90 rounded-lg border border-white/10 overflow-hidden">
-                        <div className="p-6 md:p-8 space-y-6">
-                            <div>
-                                <h2 className="text-2xl font-bold text-white mb-1">
-                                    {error ? "Sync Didn't Finish" : "Setting Things Up"}
-                                </h2>
-                                {!error && (
-                                    <p className="text-[var(--text-secondary)]">
-                                        {message}
-                                    </p>
-                                )}
-                            </div>
-
-                            {!error && (
-                                <div className="space-y-2">
-                                    <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
-                                        <div
-                                            className="h-full bg-brand transition-all duration-500 ease-out rounded-full"
-                                            style={{ width: `${progress}%` }}
-                                        />
-                                    </div>
-                                    <p className="text-xs text-[var(--text-muted)] text-center">
-                                        {progress}% complete
-                                    </p>
-                                </div>
-                            )}
-
-                            {error && (
-                                <div className="p-4 bg-danger/10 border border-danger/20 rounded-lg">
-                                    <p className="text-danger-light text-sm">
-                                        {error}
-                                    </p>
-                                </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10">
-                                {steps.map((step) => {
-                                    const isComplete = completedSteps.includes(step.id);
-                                    return (
-                                        <div
-                                            key={step.id}
-                                            className="flex items-center gap-2 text-sm"
-                                        >
-                                            <div
-                                                className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                                                    isComplete
-                                                        ? "bg-brand/20"
-                                                        : "bg-white/10"
-                                                }`}
-                                            >
-                                                {isComplete && (
-                                                    <svg
-                                                        className="w-2.5 h-2.5 text-brand"
-                                                        fill="none"
-                                                        stroke="currentColor"
-                                                        viewBox="0 0 24 24"
-                                                    >
-                                                        <path
-                                                            strokeLinecap="round"
-                                                            strokeLinejoin="round"
-                                                            strokeWidth={3}
-                                                            d="M5 13l4 4L19 7"
-                                                        />
-                                                    </svg>
-                                                )}
-                                            </div>
-                                            <span
-                                                className={
-                                                    isComplete
-                                                        ? "text-[var(--text-secondary)] font-medium"
-                                                        : "text-[var(--text-muted)]"
-                                                }
-                                            >
-                                                {step.label}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="flex justify-end mt-4">
-                        <button
-                            onClick={handleSkip}
-                            className="px-4 py-2 text-sm text-[var(--text-secondary)] hover:text-white/70 transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 rounded"
-                        >
-                            Skip for now
-                        </button>
-                    </div>
-
-                    <p className="text-center text-[var(--text-muted)] text-xs mt-6">
-                        Enrichment and metadata analysis will continue in the background once you&apos;re in.
-                    </p>
+        <AuthShell className="p-6">
+            <div className="w-full max-w-lg">
+                <div className="text-center mb-8">
+                    <AuthBrandHeading />
                 </div>
+
+                <div className="bg-[#111]/90 rounded-lg border border-white/10 overflow-hidden">
+                    <div className="p-6 md:p-8 space-y-6">
+                        <div>
+                            <h2 className="text-2xl font-bold text-white mb-1">
+                                {error ? "Sync Didn't Finish" : "Setting Things Up"}
+                            </h2>
+                            {!error && (
+                                <p className="text-[var(--text-secondary)]">
+                                    {message}
+                                </p>
+                            )}
+                        </div>
+
+                        {!error && (
+                            <div className="space-y-2">
+                                <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
+                                    <div
+                                        className="h-full bg-brand transition-all duration-500 ease-out rounded-full"
+                                        style={{ width: `${progress}%` }}
+                                    />
+                                </div>
+                                <p className="text-xs text-[var(--text-muted)] text-center">
+                                    {progress}% complete
+                                </p>
+                            </div>
+                        )}
+
+                        {error && (
+                            <div className="p-4 bg-danger/10 border border-danger/20 rounded-lg">
+                                <p className="text-danger-light text-sm">
+                                    {error}
+                                </p>
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10">
+                            {steps.map((step) => {
+                                const isComplete = completedSteps.includes(step.id);
+                                return (
+                                    <div
+                                        key={step.id}
+                                        className="flex items-center gap-2 text-sm"
+                                    >
+                                        <div
+                                            className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                                                isComplete
+                                                    ? "bg-brand/20"
+                                                    : "bg-white/10"
+                                            }`}
+                                        >
+                                            {isComplete && (
+                                                <svg
+                                                    className="w-2.5 h-2.5 text-brand"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    viewBox="0 0 24 24"
+                                                >
+                                                    <path
+                                                        strokeLinecap="round"
+                                                        strokeLinejoin="round"
+                                                        strokeWidth={3}
+                                                        d="M5 13l4 4L19 7"
+                                                    />
+                                                </svg>
+                                            )}
+                                        </div>
+                                        <span
+                                            className={
+                                                isComplete
+                                                    ? "text-[var(--text-secondary)] font-medium"
+                                                    : "text-[var(--text-muted)]"
+                                            }
+                                        >
+                                            {step.label}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="flex justify-end mt-4">
+                    <button
+                        onClick={handleSkip}
+                        className="px-4 py-2 text-sm text-[var(--text-secondary)] hover:text-white/70 transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 rounded"
+                    >
+                        Skip for now
+                    </button>
+                </div>
+
+                <p className="text-center text-[var(--text-muted)] text-xs mt-6">
+                    Enrichment and metadata analysis will continue in the background once you&apos;re in.
+                </p>
             </div>
-        </div>
+        </AuthShell>
     );
 }

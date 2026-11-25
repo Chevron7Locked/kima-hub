@@ -8,17 +8,18 @@ import { deleteIfToken, pexpireIfToken } from "./tokenGuardedKey";
  * What `release` found: "released" (the lock was this lease's and is freed), "lost" (it had expired or another holder
  * had taken it, and was left alone) or "unreachable" (Redis could not be asked; the lock frees on its own at its ttl).
  */
-export type ReleaseOutcome = "released" | "lost" | "unreachable";
+type ReleaseOutcome = "released" | "lost" | "unreachable";
 
 /** A taken lock. Its token is drawn fresh at each acquire, so it lets go of, and renews, only its own take. */
 export interface LockLease {
-  /**
-   * Aborts, with a LockLostError, once the lock is known to be lost: a renewal (see keepAlive) or the release found it
+  /** Aborts, with a LockLostError, once the lock is known to be lost: a renewal (see keepAlive) or the release found it
    * expired or another holder's, or renewals could not reach Redis for a whole ttl so it has expired. Work that must
-   * not run unlocked checks it.
-   */
+   * not run unlocked checks it. */
   readonly signal: AbortSignal;
-  /** Frees the lock if it is still this lease's. A lost lock is logged, once per lease. A second release answers as the first did. */
+  /**
+   * Frees the lock if it is still this lease's. A lost lock is logged, once per lease. A second release answers as the
+   * first did.
+   */
   release(): Promise<ReleaseOutcome>;
   /**
    * Renew the lock's expiry every third of the ttl it was acquired with, until the returned stop is called.
@@ -88,7 +89,8 @@ export class DistributedLock {
         let timer: NodeJS.Timeout | null = null;
         const renew = async () => {
           if (released) return;
-          // Stamped before asking: the key was extended no earlier than this, so the lock is never thought held longer than it is.
+          // Stamped before asking: the key was extended no earlier than this, so the lock is never thought held longer
+          // than it is.
           const askedAt = Date.now();
           try {
             const kept = await pexpireIfToken(this.redis, lockKey, token, ttlMs);
@@ -125,9 +127,8 @@ export class DistributedLock {
   }
 
   /**
-   * Runs `callback` under the lock, renewing it while the callback runs. The callback is handed a signal that aborts if
-   * the lock is lost; a long one checks it at its natural steps and stops. Throws LockHeldError or LockUnavailableError
-   * when the lock cannot be taken.
+   * Runs `callback` under the lock, renewing it while it runs. The callback is handed a signal that aborts if the lock
+   * is lost; a long one checks it at its natural steps. Throws LockHeldError or LockUnavailableError when not taken.
    */
   async withLock<T>(key: string, ttlMs: number, callback: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const result = await this.acquire(key, ttlMs);

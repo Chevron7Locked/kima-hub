@@ -6,6 +6,22 @@ import { parseStoredCover } from "../../services/imageStorage";
 import { isLosslessCodec } from "../../utils/audioCodec";
 import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
+import type { Prisma } from "@prisma/client";
+import { PLAYABLE_SONG } from "../../utils/playableSong";
+
+/** The artist fields every song and album mapper reads. */
+export const ARTIST_SELECT = {
+    select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true },
+} as const;
+
+/** An album with its artist and its playable songs in disc and track order. */
+export const ALBUM_WITH_PLAYABLE_SONGS = {
+    artist: ARTIST_SELECT,
+    tracks: {
+        where: PLAYABLE_SONG,
+        orderBy: [{ discNumber: { sort: "asc", nulls: "first" } }, { trackNo: "asc" }],
+    },
+} satisfies Prisma.AlbumInclude;
 
 export type ArtistRow = {
     id: string;
@@ -17,11 +33,30 @@ export type ArtistRow = {
     albumCount?: number;
 };
 
+/** The Album columns the raw album queries select, genres as stored (`shownAlbumGenres` makes `AlbumRow.genres`). */
+export type AlbumColumns = {
+    id: string;
+    title: string;
+    displayTitle: string | null;
+    year: number | null;
+    originalYear: number | null;
+    displayYear: number | null;
+    genres: unknown;
+    userGenres: unknown;
+    coverUrl: string | null;
+    userCoverUrl: string | null;
+    artistId: string;
+    createdAt: Date;
+};
+
 export type AlbumRow = {
     id: string;
     title: string;
     displayTitle: string | null;
-    /** The three year columns are all required: the year a client sees is the one the web shows, `displayYear ?? originalYear ?? year`. */
+    /**
+     * The three year columns are all required: the year a client sees is the one the web shows, `displayYear ??
+     * originalYear ?? year`.
+     */
     year: number | null;
     originalYear: number | null;
     displayYear: number | null;
@@ -32,7 +67,9 @@ export type AlbumRow = {
     createdAt: Date;
     songCount?: number;
     duration?: number;
-    /** The genres the album shows, from `shownAlbumGenres` (utils/genreSql.ts): the one rule for albums and their songs. */
+    /**
+     * The genres the album shows, from `shownAlbumGenres` (utils/genreSql.ts): the one rule for albums and their songs.
+     */
     genres?: string[];
 };
 
@@ -70,16 +107,18 @@ export type TrackRow = {
 const ID_VERSION = /^[0-9a-f]{10}$/;
 
 /**
- * The `coverArt` id an app loads a cover by: the id, with the stored cover's version after an underscore when it has one
- * (`<id>_<version>`, as Navidrome does), so a changed cover is a new id and an app may keep the old one for good.
- * `stored` is the value the cover is read from: an album's `userCoverUrl || coverUrl`, an artist's `userHeroUrl || heroUrl`.
+ * The `coverArt` id an app loads a cover by: the id, plus the stored cover's version after an underscore when it has
+ * one (`<id>_<version>`, as Navidrome does), so a changed cover is a new id. `stored` is what the cover is read from.
  */
 export function coverArtId(id: string, stored: string | null | undefined): string {
     const version = parseStoredCover(stored)?.version;
     return version && ID_VERSION.test(version) ? `${id}_${version}` : id;
 }
 
-/** A `coverArt` id's parts: the entity id (the `ar-`, `al-` or `tr-` an app puts before it dropped) and the version after it, if any. */
+/**
+ * A `coverArt` id's parts: the entity id (the `ar-`, `al-` or `tr-` an app puts before it dropped) and the version
+ * after it, if any.
+ */
 export function splitCoverArtId(raw: string): { id: string; prefix: string; version: string | null } {
     const prefix = /^(ar-|al-|tr-)/.exec(raw)?.[0] ?? "";
     const rest = raw.slice(prefix.length);
@@ -98,8 +137,8 @@ export function artistPicture(a: { heroUrl?: string | null; userHeroUrl?: string
 }
 
 /**
- * The address an app can load for the picture an artist shows: the picture only when it is an http or https address, else
- * nothing. A picture Kima stores itself is a `native:` value, served through `coverArt`, and no client can fetch it as an address.
+ * The address an app can load for an artist's picture: only an http or https address, else nothing. A picture Kima
+ * stores itself is a `native:` value, served through `coverArt`.
  */
 export function artistPictureAddress(a: { heroUrl?: string | null; userHeroUrl?: string | null }): string | undefined {
     const picture = artistPicture(a);
@@ -200,7 +239,8 @@ function normalizeMime(mime: string | null): string | null {
 function estimateBitrateFromMime(mime: string | null): number {
     const m = normalizeMime(mime);
     if (!m) return 192;
-    // Uncompressed wav is the one lossless codec estimated higher (1400); wavpack is compressed and stays with the rest.
+    // Uncompressed wav is the one lossless codec estimated higher (1400); wavpack is compressed and stays with the
+    // rest.
     if (/wav(?!pack)/i.test(m)) return 1400;
     // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored string, not the
     // normalized type (ALAC normalizes to audio/mp4, which would read as lossy).

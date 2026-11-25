@@ -1,5 +1,5 @@
 /**
- * The stats overview counts library plays only (Kevin, 2026-11-15): a play of a
+ * The stats overview counts library plays only: a play of a
  * Discover song appears in no figure, and the sources chart has no Discover
  * part. A play's album location says which it was, not its label. Seeds one
  * library play and two Discover plays, then reads every section of the page.

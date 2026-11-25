@@ -4,7 +4,7 @@
  * the sections read the listens can change under them.
  *
  * A request folds the plays into listens once, however many sections and figures it shows (the fold is the costly
- * part of the page: it is a recursive walk over every play, and it was run once per figure). The route's own count is
+ * part of the page: it is a recursive walk over every play). The route's own count is
  * in routes/__tests__/statsOverview.route.test.ts; here each section is handed one fold, as the route does.
  */
 import { prisma } from "../../../utils/db";

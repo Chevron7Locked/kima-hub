@@ -153,9 +153,11 @@ describe("the order", () => {
         listenBrainzAnswers();
         const songs = await ask();
         expect(titles(songs)).toEqual([
-            "Karma Police", "No Surprises", "Paranoid Android (Remastered)", // sitewide popularity, however each is spelled
+            // sitewide popularity, however each is spelled
+            "Karma Police", "No Surprises", "Paranoid Android (Remastered)",
             "Airbag", "Subterranean Homesick Alien", // this person's plays, most first (Karma Police is already listed)
-            "You", "Creep", "Exit Music (For a Film)", "Let Down", "Lucky", // the rest: Pablo Honey (1993) before OK Computer (1997), then track order
+            // the rest: Pablo Honey (1993) before OK Computer (1997), then track order
+            "You", "Creep", "Exit Music (For a Film)", "Let Down", "Lucky",
         ]);
         expect(songs.map((s) => s.source)).toEqual([
             "global", "global", "global", "own", "own", "release", "release", "release", "release", "release",

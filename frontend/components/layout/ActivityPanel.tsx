@@ -5,6 +5,7 @@ import { Bell, X } from "lucide-react";
 import { ActivityOptions, ActivityPane, useActivityCounts } from "@/components/activity/ActivityBody";
 import { panelTabId } from "./panelChrome";
 import { cn } from "@/lib/cn";
+import { Button } from "@/components/ui/Button";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import { useActivityPanelSettings } from "@/lib/activity-panel-settings-context";
 import { openActivityPanel, useActivityPanelOpen, type ActivityPanelTab } from "@/hooks/useActivityPanel";
@@ -75,7 +76,8 @@ export function ActivityPanel({
                     onChange={handleTabClick}
                 />
 
-                {/* A page's settings are not one of the tabs: while they show, no tab is chosen and the region is named for them. */}
+                {/* A page's settings are not a tab: while they show, no tab is chosen and the region is named
+                    for them. */}
                 <div
                     id="activity-sheet-content"
                     {...(resolvedActiveTab === "settings"
@@ -95,7 +97,7 @@ export function ActivityPanel({
 }
 
 /** The top bar's activity button, with a dot while there are unread alerts or running downloads. */
-export function ActivityPanelToggle() {
+export function ActivityPanelToggle({ className }: { className?: string }) {
     const { any: hasActivity } = useActivityCounts();
     const isMobile = useIsMobile();
     const isTablet = useIsTablet();
@@ -103,22 +105,24 @@ export function ActivityPanelToggle() {
     const overlay = isMobile || isTablet;
 
     return (
-        <button
-            type="button"
+        <Button
+            variant="icon"
             onClick={() => (isPanelOpen ? window.dispatchEvent(new CustomEvent("toggle-activity-panel")) : openActivityPanel("all"))}
             aria-expanded={isPanelOpen}
             aria-controls={overlay ? "activity-panel-mobile" : "activity-panel"}
             className={cn(
-                "relative flex shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors duration-200 hover:text-white",
-                overlay ? "ml-2 h-11 w-11" : "p-2",
+                "relative shrink-0",
+                isPanelOpen && "text-brand hover:text-brand",
+                overlay && "ml-2",
+                className,
             )}
             title="activity"
-            aria-label="Toggle activity panel"
+            aria-label="toggle activity panel"
         >
             <Bell className="w-5 h-5" />
             {hasActivity && (
-                <span aria-hidden="true" className={cn("absolute w-1 h-1 rounded-full bg-brand", overlay ? "top-2.5 right-3" : "top-1.5 right-2")} />
+                <span aria-hidden="true" className={cn("absolute w-1 h-1 rounded-full bg-brand", "top-2.5 right-3")} />
             )}
-        </button>
+        </Button>
     );
 }

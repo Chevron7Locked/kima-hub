@@ -1,9 +1,7 @@
-/**
- * The only producer for the library-scan queue. A request is deduped by scope
+/** The only producer for the library-scan queue. A request is deduped by scope
  * (download, album or import id, or "full") while one is waiting or running; a
  * finished marker is replaced so a new request always runs. Every scope walks
- * the whole music path; the ids only tell the processor which jobs it serves.
- */
+ * the whole music path; the ids only tell the processor which jobs it serves. */
 
 import type { Job } from "bullmq";
 import { scanQueue } from "./queues";
@@ -46,11 +44,9 @@ export function scanDedupeKey(req: ScanRequest): string {
     return scopeId ? `scan-${scopeId}` : "scan-full";
 }
 
-/**
- * Enqueue a library scan, deduplicated by scope. Returns queued:false with
+/** Enqueue a library scan, deduplicated by scope. Returns queued:false with
  * a reason when an identical scan is already live; never throws on that
- * account, but queue-connection errors propagate.
- */
+ * account, but queue-connection errors propagate. */
 export async function requestScan(req: ScanRequest): Promise<ScanRequestResult> {
     const jobId = scanDedupeKey(req);
 

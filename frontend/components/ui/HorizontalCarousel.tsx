@@ -73,7 +73,7 @@ export function HorizontalCarousel({
                         "border border-white/10",
                         "-translate-x-1/2"
                     )}
-                    aria-label="Scroll left"
+                    aria-label="scroll left"
                 >
                     <ChevronLeft className="w-5 h-5 text-white" />
                 </button>
@@ -107,7 +107,7 @@ export function HorizontalCarousel({
                         "border border-white/10",
                         "translate-x-1/2"
                     )}
-                    aria-label="Scroll right"
+                    aria-label="scroll right"
                 >
                     <ChevronRight className="w-5 h-5 text-white" />
                 </button>

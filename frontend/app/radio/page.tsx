@@ -58,8 +58,7 @@ function StationSection({ title, unit, stations, isLoading, note, ...grid }: Sta
 
     return (
         <section>
-            <SectionHeader type="track" title={title} count={!isLoading ? `${stations.length} ${unit}` : undefined} />
-            {note && <p className="-mt-1 mb-3 text-xs text-[var(--text-muted)]">{note}</p>}
+            <SectionHeader type="track" title={title} count={!isLoading ? `${stations.length} ${unit}` : undefined} note={note} />
             {isLoading ? <SectionSkeleton /> : <StationGrid stations={stations} {...grid} />}
         </section>
     );
@@ -86,7 +85,7 @@ export default function RadioPage() {
                         {isError && !row ? (
                             <div className="flex items-center gap-3 py-4">
                                 <p className="text-sm text-[var(--text-secondary)]">Could not load the stations.</p>
-                                <Button onClick={() => void refetch()} disabled={isFetching} aria-label="Retry loading the stations">
+                                <Button onClick={() => void refetch()} disabled={isFetching} aria-label="retry loading the stations">
                                     Retry
                                 </Button>
                             </div>

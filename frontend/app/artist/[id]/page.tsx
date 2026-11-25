@@ -90,7 +90,7 @@ export default function ArtistPage() {
                 playTracks(tracksWithAlbum, 0, { source: queueSource.album(albumData.id) });
             }
         } catch {
-            notify.error("Failed to play album");
+            notify.error("failed to play album");
         }
     }
 
@@ -134,11 +134,11 @@ export default function ArtistPage() {
                 });
             } else {
                 notify.error(
-                    "Not enough similar music in your library for artist radio",
+                    "not enough similar music in your library for artist radio",
                 );
             }
         } catch {
-            notify.error("Failed to start artist radio");
+            notify.error("failed to start artist radio");
         }
     }
 

@@ -2,12 +2,12 @@
  * An artist's popular songs: the one answer the web artist page and Subsonic `getTopSongs` both give.
  *
  * The order is three tiers, each listing only what the tiers before it left out:
- * 1. global popularity (ListenBrainz sitewide, for a person who has saved a ListenBrainz token; otherwise Deezer's artist
- *    top), joined to the artist's playable songs by recording id, then by title;
+ * 1. global popularity (ListenBrainz sitewide, for a person who has saved a ListenBrainz token; otherwise Deezer's
+ *    artist top), joined to the artist's playable songs by recording id, then by title;
  * 2. this person's own listens of the artist's playable songs, most played first (the listens module);
  * 3. first-release date, earliest first: MusicBrainz's date for the album, else the album's year.
- * Both sources are read to the same depth (50), so a person's web list and Subsonic list put the owned songs in the same
- * order whatever the limit. The web asks for `previews`: songs the source ranks that the library lacks, shown as a
+ * Both sources are read to the same depth (50), so a person's web list and Subsonic list put the owned songs in the
+ * same order whatever the limit. The web asks for `previews`: songs the source ranks that the library lacks, shown as a
  * preview. Subsonic asks for owned songs only.
  *
  * A source that is down must not slow the page: each outside question is raced against `deadlineMs`, and a source that
@@ -37,10 +37,10 @@ const DEFAULT_DEADLINE_MS = 3000;
 /** How long a source that failed is skipped. */
 const DOWN_SECONDS = 60;
 
-export type PopularSource = "global" | "own" | "release";
+type PopularSource = "global" | "own" | "release";
 
 /** A ranked song the library lacks, to be previewed. */
-export interface PopularPreview {
+interface PopularPreview {
     /** The source's own id for the song; unique within one list. */
     key: string;
     previewUrl: string | null;
@@ -114,9 +114,8 @@ function isRefusal(error: unknown): boolean {
 class Deadline extends Error {}
 
 /**
- * `ask`'s answer, or null when the source is marked down, misses `deadlineMs` or fails (unless the failure is a refusal,
- * which only skips this question). The question keeps running after a missed deadline, so what it learns still lands in
- * the source's own cache.
+ * `ask`'s answer, or null when the source is marked down, misses `deadlineMs` or fails (a refusal only skips this
+ * question). The question keeps running after a missed deadline, so what it learns still lands in the source's cache.
  */
 async function fromSource<T>(source: string, deadlineMs: number, ask: () => Promise<T>): Promise<T | null> {
     const marker = `popular:down:${source}`;
@@ -188,7 +187,9 @@ async function globalRanking(args: PopularSongsArgs, deadlineMs: number): Promis
     }));
 }
 
-/** MusicBrainz's first-release date for each of the artist's albums, by release-group id; empty when it will not say. */
+/**
+ * MusicBrainz's first-release date for each of the artist's albums, by release-group id; empty when it will not say.
+ */
 async function releaseDates(mbid: string | null, deadlineMs: number): Promise<Map<string, string>> {
     const dates = new Map<string, string>();
     if (!isMbid(mbid)) return dates;
@@ -246,7 +247,8 @@ export async function popularSongs(args: PopularSongsArgs): Promise<PopularSong[
         ...extra,
     });
 
-    // 1. Global popularity. Two ranked rows can join to one owned song (a radio edit and the album cut): the higher stays.
+    // 1. Global popularity. Two ranked rows can join to one owned song (a radio edit and the album cut): the higher
+    //    stays.
     const previewed = new Set<string>();
     for (const r of ranked) {
         const song = byMbid.get(r.key) ?? byTitle.get(fullTitle(r.title)) ?? byBareTitle.get(bareTitle(r.title));

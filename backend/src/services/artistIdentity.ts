@@ -21,26 +21,23 @@ import {
 const STRUCTURAL_SPLIT = /[\0;]+/;
 
 /**
- * Featured-artist annotations. These are credit markers, not artist
- * boundaries: the text after them is a separate performer, and the text
- * BEFORE them is the primary artist and must survive intact.
+ * Featured-artist annotations are credit markers, not artist boundaries: the text after one is a separate performer,
+ * and the text before it is the primary artist and must survive intact.
  */
 const FEATURED_MARKER =
     /\s+(?:feat\.?|ft\.?|featuring|w\/)\s+/i;
 
 /**
- * Text folding shared by every identity key: Postgres `unaccent()` exactly
- * (from pgTextRules), because the same keys are also computed in SQL backfills
- * and must agree character for character.
+ * Text folding shared by every identity key: Postgres `unaccent()` exactly (from pgTextRules), because the same keys
+ * are also computed in SQL backfills and must agree character for character.
  */
 export function foldIdentityText(value: string): string {
     return unaccent(value);
 }
 
 /**
- * Case/accent-insensitive form used for display-adjacent comparisons.
- * Keeps word boundaries, so "deadmau5" and "dead mau5" still differ here --
- * that is what `artistIdentityKey` is for.
+ * Case/accent-insensitive form for display-adjacent comparisons. Keeps word boundaries, so "deadmau5" and "dead mau5"
+ * still differ here; `artistIdentityKey` is what joins them.
  */
 export function normalizeArtistName(name: string | null | undefined): string {
     if (name == null) return "";
@@ -56,9 +53,8 @@ export function normalizeArtistName(name: string | null | undefined): string {
 }
 
 /**
- * The dedupe key, stored in a UNIQUE column: case, accents, punctuation and
- * whitespace removed. "Dead Mau5" -> "deadmau5", "Sigur Rós" -> "sigurros",
- * "AC/DC" -> "acdc".
+ * The dedupe key, stored in a UNIQUE column: case, accents, punctuation and whitespace removed. "Dead Mau5" ->
+ * "deadmau5", "Sigur Rós" -> "sigurros", "AC/DC" -> "acdc".
  */
 export function artistIdentityKey(name: string | null | undefined): string {
     return stripNonAlnum(normalizeArtistName(name));
@@ -75,16 +71,18 @@ export function artistSortName(name: string | null | undefined): string {
 }
 
 /**
- * The artists named `name`, found by the identity key the scanner stores (built in TypeScript, so it folds case and
- * accents of every script the same on any database encoding). A name with no letters or digits has no key, so it is
- * matched exactly.
+ * The artists named `name`, found by the identity key the scanner stores (built in TypeScript, so every script folds
+ * alike on any database encoding). A name with no letters or digits has no key and is matched exactly.
  */
 export function artistNamed(name: string): Prisma.ArtistWhereInput {
     const identityKey = artistIdentityKey(name);
     return identityKey ? { identityKey } : { name };
 }
 
-/** Whether `artist` is the artist `name` names, by the same rule `artistNamed` selects with (identity key, else exact name). */
+/**
+ * Whether `artist` is the artist `name` names, by the same rule `artistNamed` selects with (identity key, else exact
+ * name).
+ */
 export function isArtistNamed(artist: { name: string; identityKey: string }, name: string): boolean {
     const identityKey = artistIdentityKey(name);
     return identityKey ? artist.identityKey === identityKey : artist.name === name;
@@ -105,9 +103,8 @@ export interface ParsedCredit {
 }
 
 /**
- * Split an artist tag into a primary artist and featured credits. Prefers
- * multi-value tag frames; a joined string splits only on unambiguous separators
- * (ID3v2.4 null, ";"), with feat./ft./featuring peeled off the end.
+ * Split an artist tag into a primary artist and featured credits. Prefers multi-value tag frames; a joined string
+ * splits only on unambiguous separators (ID3v2.4 null, ";"), with feat./ft./featuring peeled off the end.
  */
 export function parseCredit(
     raw: string | null | undefined,
@@ -148,9 +145,8 @@ export interface ResolveArtistInput {
 type ArtistClient = Pick<Prisma.TransactionClient, "artist">;
 
 /**
- * The only place an artist row is looked up or created. The MusicBrainz id is
- * checked first. No fuzzy matching: a wrong guess during a scan is permanent,
- * so near-miss merging is a maintenance job.
+ * The only place an artist row is looked up or created. The MusicBrainz id is checked first. No fuzzy matching: a wrong
+ * guess during a scan is permanent, so near-miss merging is a maintenance job.
  */
 export async function resolveArtist(
     db: ArtistClient,

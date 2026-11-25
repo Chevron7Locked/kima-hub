@@ -1,10 +1,11 @@
 "use client";
 
-import { Play, Pause } from "lucide-react";
+import { Play } from "lucide-react";
 import { Episode } from "../types";
 import { formatDuration } from "@/lib/format";
 import { formatDate } from "../utils";
 import { SectionHeader } from "@/components/ui/SectionHeader";
+import { PlayDisc } from "@/components/ui/MediaActionBar";
 
 interface ContinueListeningProps {
     inProgressEpisodes: Episode[];
@@ -64,20 +65,14 @@ export function ContinueListening({
                     style={{ animationDelay: "45ms" }}
                     onClick={() => onPlayPause(recentEpisode)}
                 >
-                    <button
+                    <PlayDisc
+                        showPause={isCurrentPlaying && isPlaying}
                         onClick={(e) => {
                             e.stopPropagation();
                             onPlayPause(recentEpisode);
                         }}
-                        aria-label={isCurrentPlaying && isPlaying ? "pause" : "play"}
-                        className="w-10 h-10 rounded-lg bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] flex items-center justify-center shrink-0"
-                    >
-                        {isCurrentPlaying && isPlaying ? (
-                            <Pause className="w-4 h-4 text-black" />
-                        ) : (
-                            <Play className="w-4 h-4 text-black ml-0.5" fill="black" />
-                        )}
-                    </button>
+                        label={isCurrentPlaying && isPlaying ? "pause" : "play"}
+                    />
                     <div className="flex-1 min-w-0">
                         <h3 className="font-bold text-[var(--color-brand)] truncate text-sm tracking-tight">
                             {recentEpisode.title}

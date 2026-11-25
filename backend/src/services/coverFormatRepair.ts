@@ -1,18 +1,15 @@
 /**
- * The one-time repair of stored covers saved before every stored picture was written as a JPEG: a `.jpg` can hold PNG or
- * WebP bytes, and is then served as `image/jpeg`; and a local artist picture can sit as `<id>.png` or `<id>.webp`, with
- * the artist's pictures pointing at that name (with or without a version). The pass converts the old-named artist
- * pictures first (each to `<id>.jpg` through `storeAsJpeg`, the artist rows moved over to it, then the old file removed),
- * then walks every covers folder once and converts the `.jpg` files in place through `replaceWithJpeg` (atomic, so a
- * reader never meets half a file; and dropped when the file was written anew since it was read, so the older bytes never
- * overwrite a newer write), gives every stored value that names a converted file a new version (the address clients keep
- * for good must change with the picture), and records the done marker. A file that is a JPEG already gets the same for
- * any stored version that is not its own: a conversion whose database write failed left a JPEG under the old version, and
- * a version always names the bytes served. Only the files a stored version names are read for this.
+ * The one-time repair of stored covers: a `.jpg` can hold PNG or WebP bytes (served as `image/jpeg`), and a local
+ * artist picture can sit as `<id>.png` or `<id>.webp`. Old-named artist pictures are converted first (`storeAsJpeg` to
+ * `<id>.jpg`, the artist rows moved over, the old file removed). Then every covers folder is walked once and its `.jpg`
+ * files converted in place (`replaceWithJpeg`: atomic, and dropped if the file was written anew since it was read).
+ * Every stored value that names a converted file gets a new version, because clients keep the address for good. A JPEG
+ * already gets the same for any stored version that is not its own, since a version always names the bytes served. Only
+ * files a stored version names are read.
  *
- * A file that is no picture is left alone and logged: it is not this pass's to delete. A file that could not be written
- * keeps the marker unset, so the next start tries again. A stop (shutdown) ends the pass between files and also keeps
- * the marker unset. A new install has no settings row yet and no old covers, so it skips the pass.
+ * A file that is no picture is left alone and logged, not deleted. A file that could not be written, or a stop
+ * (shutdown) mid-pass, keeps the done marker unset so the next start tries again. A new install has no settings row and
+ * no old covers, so it skips the pass.
  */
 
 import fs from "fs";
@@ -42,7 +39,10 @@ export interface CoverRepairResult {
     stopped: boolean;
 }
 
-/** Every place a `.jpg` cover is stored: the covers folder itself (the scanner's embedded art), its artists and albums folders, and the audiobook cover cache. */
+/**
+ * Every place a `.jpg` cover is stored: the covers folder itself (the scanner's embedded art), its artists and albums
+ * folders, and the audiobook cover cache.
+ */
 function coverFolders(): string[] {
     const covers = coversBasePath();
     return [covers, path.join(covers, "artists"), path.join(covers, "albums"), audiobookCoversPath()];
@@ -68,11 +68,9 @@ async function isJpeg(file: string): Promise<boolean> {
 /** The old-named artist pictures: `<id>.png` and `<id>.webp` in the artists folder. */
 const OLD_ARTIST_PICTURE = /^(.+)\.(png|webp)$/;
 
-/**
- * Converts one old-named artist picture to `<id>.jpg` and moves the artists pointing at it. A picture no artist points at
- * is removed when the `.jpg` stands in its place, and left otherwise. One over the size cap, a symbolic link, or no
- * picture is left, with its artists. `result` takes the counts.
- */
+// Converts one old-named artist picture to `<id>.jpg` and moves the artists pointing at it. A picture no artist points
+// at is removed when the `.jpg` stands in its place, and left otherwise. One over the size cap, a symbolic link, or no
+// picture is left, with its artists. `result` takes the counts.
 async function convertOldArtistPicture(dir: string, name: string, id: string, result: CoverRepairResult): Promise<void> {
     const file = path.join(dir, name);
     const jpeg = path.join(dir, `${id}.jpg`);
@@ -109,7 +107,8 @@ async function convertOldArtistPicture(dir: string, name: string, id: string, re
  */
 async function versionConvertedCover(dir: string, file: string): Promise<void> {
     const version = await versionOfFile(file);
-    // A JPEG whose values keep the old version would be served as the new bytes under an address kept for good: a failure, so the marker stays unset.
+    // A JPEG whose values keep the old version would be served as the new bytes under an address kept for good: a
+    // failure, so the marker stays unset.
     if (!version) throw new Error("the converted file cannot be read for its version");
     if (dir === audiobookCoversPath()) {
         await prisma.audiobook.updateMany({ where: { localCoverPath: file }, data: { coverVersion: version } });
@@ -157,14 +156,15 @@ async function reversionStaleCover(dir: string, file: string, index: StoredVersi
 }
 
 /**
- * Runs the pass unless it has run. Answers null when it did not run (already done, or no settings row yet), else what it
- * did. One file's trouble is counted, not thrown; a failure of the marker save throws, and the caller logs it.
+ * Runs the pass unless it has run. Answers null when it did not run (already done, or no settings row yet), else what
+ * it did. One file's trouble is counted, not thrown; a failure of the marker save throws, and the caller logs it.
  */
 export async function repairCoverFormatsOnce(stop: StopCheck): Promise<CoverRepairResult | null> {
     try {
         return await repairCoverFormats(stop);
     } finally {
-        // The new versions and addresses it stored change what clients are handed: one change of the library for the pass.
+        // The new versions and addresses it stored change what clients are handed: one change of the library for the
+        // pass.
         await flushShownChanges();
     }
 }
@@ -228,7 +228,8 @@ async function repairCoverFormats({ shouldStop }: StopCheck): Promise<CoverRepai
                     }
                     continue;
                 }
-                // Read whole to convert, so a file past the cap that stored pictures never reach is left unread, as the artists' are.
+                // Read whole to convert, so a file past the cap that stored pictures never reach is left unread, as the
+                // artists' are.
                 if (read.size > MAX_PICTURE_BYTES) {
                     logger.warn(`[COVER-REPAIR] ${file} is over ${MAX_PICTURE_BYTES / 1024 / 1024} MB; left as it is`);
                     continue;

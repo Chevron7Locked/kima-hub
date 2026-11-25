@@ -41,7 +41,8 @@ const ALBUMS: Record<string, [string, "LIBRARY" | "DISCOVER", Kind[]]> = {
     a2: ["x", "LIBRARY", ["flat", "flat", "happy"]], // no single mood wins: album left out
     a3: ["y", "LIBRARY", ["calm", "happy"]], // tie: legend order, happy before calm
     a4: ["w", "LIBRARY", ["fresh"]], // not analysed: left out of everything
-    a5: ["q", "LIBRARY", Array.from({ length: 12 }, () => "quiet" as const)], // fills the library out so moods stand out
+    // fills the library out so moods stand out
+    a5: ["q", "LIBRARY", Array.from({ length: 12 }, () => "quiet" as const)],
     d1: ["z", "DISCOVER", ["happy", "happy"]], // Discover songs never appear
 };
 

@@ -2,7 +2,8 @@
 
 import { useRef } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { useDialog } from "@/hooks/useDialog";
@@ -28,8 +29,8 @@ export function ConfirmDialog({
     onConfirm,
     title,
     message,
-    confirmText = "Confirm",
-    cancelText = "Cancel",
+    confirmText = "confirm",
+    cancelText = "cancel",
     variant = "danger",
     busy = false,
     closeOnConfirm = true,
@@ -42,7 +43,7 @@ export function ConfirmDialog({
     const dismiss = () => {
         if (!busy) onClose();
     };
-    useDialog(dialogRef, isOpen, dismiss, cancelRef);
+    useDialog(dialogRef, isOpen, dismiss, { initialFocusRef: cancelRef });
 
     if (!isOpen) return null;
 
@@ -60,7 +61,7 @@ export function ConfirmDialog({
         info: {
             icon: "text-brand",
             iconBg: "bg-brand/10",
-            confirmButton: "bg-brand hover:bg-brand-hover text-black",
+            confirmButton: "bg-brand hover:bg-brand-hover text-[var(--color-on-brand)]",
         },
     };
 
@@ -103,7 +104,7 @@ export function ConfirmDialog({
                     <button
                         onClick={dismiss}
                         aria-disabled={busy || undefined}
-                        aria-label="Close dialog"
+                        aria-label="close dialog"
                         className={cn(
                             "p-1 rounded-full transition-colors text-[var(--text-secondary)] flex-shrink-0",
                             busy ? "opacity-50 cursor-not-allowed" : "hover:bg-white/10 hover:text-white",
@@ -130,7 +131,7 @@ export function ConfirmDialog({
                         aria-busy={busy || undefined}
                         className={cn("flex-1", styles.confirmButton)}
                     >
-                        {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                        {busy && <GradientSpinner size="sm" />}
                         {confirmText}
                     </Button>
                 </div>

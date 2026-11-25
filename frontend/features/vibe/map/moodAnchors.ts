@@ -14,9 +14,8 @@ export interface MoodAnchor {
 const GRID = 6;
 
 /**
- * One label position per mood: the densest pocket of that mood's tracks, found
- * on a coarse 3-D grid and placed at the mean of the tracks in that cell. Moods
- * held by only a sliver of the library get no label.
+ * One label position per mood: the densest pocket of that mood's tracks, found on a coarse 3-D grid and placed at the
+ * mean of the tracks in that cell. Moods held by only a sliver of the library get no label.
  */
 export function computeMoodAnchors(tracks: MapTrack[], maxLabels = 7): MoodAnchor[] {
     const minCount = Math.max(3, Math.round(tracks.length * 0.02));

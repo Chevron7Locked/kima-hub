@@ -2,9 +2,9 @@
  * The M3U import's tier 1 reads a path the way music players read it, and one import reads what it has already read
  * once. Through `importFromM3U`, on the suite DB.
  *
- * - A percent-encoded path, a `file://` URI, a relative path (`./`, `../`), a backslash path and a path that differs only
- *   by case each find the song at tier 1. Each song has a decoy of the same file name in another folder with a lower id,
- *   which the file-name tier would take, so only tier 1 finds the right one.
+ * - A percent-encoded path, a `file://` URI, a relative path (`./`, `../`), a backslash path and a path that differs
+ *   only by case each find the song at tier 1. Each song has a decoy of the same file name in another folder with a
+ *   lower id, which the file-name tier would take, so only tier 1 finds the right one.
  * - A path as typed still wins over its decoded reading, and the exact path over a case-only namesake.
  * - A 1,000-entry M3U for one artist reads that artist's songs once, and a file name once, not once per entry.
  */

@@ -10,14 +10,16 @@ export interface PutStageOptions {
     evidence?: Record<string, unknown>;
     /** Stamp a `done` record as decided by the engine. */
     decided?: boolean;
-    /** Leave a record that is not `done` without an error code, message or class. Default true: it carries a seeded error. */
+    /**
+     * Leave a record that is not `done` without an error code, message or class. Default true: it carries a seeded
+     * error.
+     */
     seedError?: boolean;
 }
 
 /**
- * Writes one TrackStage record, replacing any existing record for the track
- * and stage. A record that is not `done` carries a seeded error unless
- * `seedError` is false; a `done` record never does.
+ * Writes one TrackStage record, replacing any existing record for the track and stage. A record that is not `done`
+ * carries a seeded error unless `seedError` is false; a `done` record never does.
  */
 export async function putStage(
     trackId: string,
@@ -57,7 +59,9 @@ export async function putStage(
     );
 }
 
-/** Deletes every row a spec seeded under `prefix_`, children before parents. `_` is escaped so it matches only itself. */
+/**
+ * Deletes every row a spec seeded under `prefix_`, children before parents. `_` is escaped so it matches only itself.
+ */
 export async function deleteSeededRows(prefix: string): Promise<void> {
     const like = `${prefix.replace(/[\\%_]/g, "\\$&")}\\_%`;
     await prisma.$executeRawUnsafe(`DELETE FROM "TrackStage" WHERE "trackId" LIKE $1`, like);

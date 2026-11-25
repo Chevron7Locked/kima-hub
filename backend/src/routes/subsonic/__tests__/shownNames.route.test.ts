@@ -1,11 +1,11 @@
 /**
- * The last places that looked at the file's name instead of the name shown, and the last places that counted albums by
- * the cached number instead of by what plays. Real routers and the suite database:
+ * Places that must use the name shown, not the file's, and count albums by what plays, not by the cached number. Real
+ * routers and the suite database:
  * - getLyrics finds a song by the title and artist as shown (and by the file's), for any script.
  * - getMusicDirectory (the root), getSimilarSongs and getTopSongs agree with getArtists on which artists have playable
  *   albums: a stale cached count decides nothing.
- * - getArtists and getIndexes carry the same `lastModified`, and file an artist under the accent-folded first letter of its sort
- *   name; a letter outside A-Z keeps its own bucket and "#" holds digits and symbols only.
+ * - getArtists and getIndexes carry the same `lastModified`, and file an artist under the accent-folded first letter of
+ *   its sort name; a letter outside A-Z keeps its own bucket and "#" holds digits and symbols only.
  * - A playlist import finds a song by the title shown too, for any script.
  * - A podcast, episode or audiobook search with a non-ASCII letter reaches the same fields full-text search does.
  */
@@ -90,7 +90,8 @@ beforeAll(async () => {
         artist: "zzshnrawuni", artistShown: "zzshnshownuni", song: "zzshnraw ünï", songShown: "zzshnshown ÉCLAT", lyrics: "uni line",
     });
 
-    // A stale cached count that says "none" for an artist who has a song that plays, and "five" for one whose only file is gone.
+    // A stale cached count that says "none" for an artist who has a song that plays, and "five" for one whose only file
+    // is gone.
     ids.hidden = await seed({ artist: "zzshnhidden", song: "zzshnhidden song", cached: 0 });
     ids.ghost = await seed({ artist: "zzshnghost", song: "zzshnghost song", missing: true, cached: 5 });
     ids.base = await seed({ artist: "zzshnbase", song: "zzshnbase song" });

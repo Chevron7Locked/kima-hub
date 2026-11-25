@@ -1,5 +1,6 @@
 // Recently added lists artists by when their newest library album first arrived, as many as asked for, however many
-// albums the newest artist added. Real database; the router is mounted with a user on the request as the app's auth would put it.
+// albums the newest artist added. Real database; the router is mounted with a user on the request as the app's auth
+// would put it.
 
 import express from "express";
 import request from "supertest";

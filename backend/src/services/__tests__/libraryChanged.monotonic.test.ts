@@ -3,7 +3,8 @@
  * holding the old value, and a save through the one settings writer tells its listeners. Real database, the one real
  * marker: other tests read it, so every time used here is within a few milliseconds of now, never left far ahead of it.
  * Other suites in the same run reset that row too (as saveSystemSettings.test.ts does), so a reset landing between a
- * move and its read is a possible, very rare failure; the one writer takes no row id, so there is no private row to use.
+ * move and its read is a possible, very rare failure; the one writer takes no row id, so there is no private row to
+ * use.
  */
 import { prisma } from "../../utils/db";
 import { getSystemSettings, onSystemSettingsChange, saveSystemSettings } from "../../utils/systemSettings";

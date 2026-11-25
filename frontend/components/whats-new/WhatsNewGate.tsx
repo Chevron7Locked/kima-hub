@@ -111,7 +111,7 @@ export function WhatsNewGate() {
                 setDone((d) => [...new Set([...d, ...current.done])]);
                 setQueue((q) => (q.some((r) => r.version === current.release.version) ? q : [...q, current.release]));
             } catch {
-                notify.error("Couldn't open what's new");
+                notify.error("couldn't open what's new");
             } finally {
                 reopening.current = false;
             }

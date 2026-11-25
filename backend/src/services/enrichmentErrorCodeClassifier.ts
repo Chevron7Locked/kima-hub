@@ -57,9 +57,8 @@ function matchesAny(message: string, patterns: RegExp[]): boolean {
 }
 
 /**
- * Classify an error into one of the four ledger classes. An error with no
- * recognizable signature is INCONCLUSIVE — never a generic "Work" code,
- * so the record keeps its evidence and its retry gate.
+ * Classifies an error into one of the four ledger classes. An error with no recognizable signature is INCONCLUSIVE,
+ * never a generic code, so the record keeps its evidence and its retry gate.
  */
 export function classifyFailure(err: unknown): FailureClass {
     const message = messageOf(err);

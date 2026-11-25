@@ -15,12 +15,9 @@ import { sendStoredFile } from "../utils/sendStoredFile";
 import { runAsRequestWork } from "../utils/stopCheck";
 import type { Audiobook, AudiobookProgress } from "@prisma/client";
 
-/**
- * Access-Control-Allow-Origin for a cover or stream response, using the same
- * allowlist as the global CORS middleware instead of reflecting Origin.
- * Returns `fallback` with no Origin header, null for a disallowed origin (omit
- * the CORS headers then). Shared with routes/podcasts.ts.
- */
+/** Access-Control-Allow-Origin for a cover or stream response, from the same allowlist as the global CORS middleware.
+ * Returns `fallback` with no Origin header, null for a disallowed origin (omit the CORS headers then). Shared with
+ * routes/podcasts.ts. */
 export function resolveCorsOrigin(
     reqOrigin: string | undefined,
     fallback: string = "*"
@@ -40,6 +37,27 @@ export function resolveCorsOrigin(
 }
 
 const router = Router();
+
+const NOT_ENABLED = "Audiobookshelf not enabled";
+
+async function audiobookshelfOn(): Promise<boolean> {
+    const settings = await getSystemSettings();
+    return Boolean(settings?.audiobookshelfEnabled);
+}
+
+/** Progress writes answer 400 `{ error }`, as sync does, while Audiobookshelf is off. Replies itself when it is. */
+async function progressWritable(res: Response): Promise<boolean> {
+    if (await audiobookshelfOn()) return true;
+    res.status(400).json({ error: NOT_ENABLED });
+    return false;
+}
+
+/** The lists answer an empty 200 while Audiobookshelf is off. Replies itself when it is. */
+async function listReadable(res: Response): Promise<boolean> {
+    if (await audiobookshelfOn()) return true;
+    res.status(200).json([]);
+    return false;
+}
 
 // The id goes into requests made with Audiobookshelf's key, and Express has already decoded any %2F in it: only
 // what an Audiobookshelf id can be (letters, digits, "_", "-") is let through.
@@ -92,20 +110,14 @@ function toAudiobookDto(book: Audiobook, progress: AudiobookProgress | null) {
     };
 }
 
-/**
- * GET /audiobooks/continue-listening
+/** GET /audiobooks/continue-listening
  * Get audiobooks the user is currently listening to (for "Continue Listening" section)
- * NOTE: This must come BEFORE the /:id route to avoid matching "continue-listening" as an ID
- */
+ * NOTE: This must come BEFORE the /:id route to avoid matching "continue-listening" as an ID */
 router.get(
     "/continue-listening",
     async (req, res) => {
         try {
-            const settings = await getSystemSettings();
-
-            if (!settings?.audiobookshelfEnabled) {
-                return res.status(200).json([]);
-            }
+            if (!(await listReadable(res))) return;
 
             const recentProgress = await prisma.audiobookProgress.findMany({
                 where: {
@@ -143,11 +155,9 @@ router.get(
     }
 );
 
-/**
- * POST /audiobooks/sync
+/** POST /audiobooks/sync
  * Manually trigger audiobook sync from Audiobookshelf
- * Fetches all audiobooks and caches metadata + cover images locally
- */
+ * Fetches all audiobooks and caches metadata + cover images locally */
 router.post("/sync", async (_req, res) => {
     try {
         const settings = await getSystemSettings();
@@ -155,7 +165,7 @@ router.post("/sync", async (_req, res) => {
         if (!settings?.audiobookshelfEnabled) {
             return res
                 .status(400)
-                .json({ error: "Audiobookshelf not enabled" });
+                .json({ error: NOT_ENABLED });
         }
 
         logger.debug("[Audiobooks] Starting manual audiobook sync...");
@@ -214,11 +224,7 @@ router.post("/sync", async (_req, res) => {
  */
 router.get("/search", async (req, res) => {
     try {
-        const settings = await getSystemSettings();
-
-        if (!settings?.audiobookshelfEnabled) {
-            return res.status(200).json([]);
-        }
+        if (!(await listReadable(res))) return;
 
         const { q } = req.query;
 
@@ -294,11 +300,7 @@ router.get(
     "/series/:seriesName",
     async (req, res) => {
         try {
-            const settings = await getSystemSettings();
-
-            if (!settings?.audiobookshelfEnabled) {
-                return res.status(200).json([]);
-            }
+            if (!(await listReadable(res))) return;
 
             const { seriesName } = req.params;
 
@@ -356,11 +358,9 @@ router.options("/:id/cover/:version([A-Za-z0-9_-]+)?", (req, res) => {
     res.status(204).end();
 });
 
-/**
- * Answers with the cover Audiobookshelf holds, read capped and only as an image, or with the route's 404. It reads
+/** Answers with the cover Audiobookshelf holds, read capped and only as an image, or with the route's 404. It reads
  * through `readPicture` itself rather than `fetchPicture`: the host is the admin's own Audiobookshelf, called with its
- * API key and not through the address guard (which refuses a LAN host).
- */
+ * API key and not through the address guard (which refuses a LAN host). */
 async function proxyAudiobookshelfCover(req: Request, res: Response, id: string, coverUrl: string | null | undefined): Promise<void> {
     const notFound = () => void res.status(404).json({ error: "Cover not found" });
     const settings = coverUrl ? await getSystemSettings() : null;
@@ -399,10 +399,8 @@ async function proxyAudiobookshelfCover(req: Request, res: Response, id: string,
 }
 
 /**
- * GET /audiobooks/:id/cover[/:version]
- * Serve cached cover image from local disk, or proxy from Audiobookshelf if not cached.
- * The version only makes the address new when the cover changes: the file is found without it.
- * NO RATE LIMITING - These are static files served from disk with aggressive caching
+ * GET /audiobooks/:id/cover[/:version]: the cached cover from disk, else proxied from Audiobookshelf. The version
+ * only makes the address new when the cover changes. It has no runaway limit: static files with aggressive caching.
  */
 router.get("/:id/cover/:version([A-Za-z0-9_-]+)?", async (req, res) => {
     try {
@@ -482,16 +480,7 @@ router.get("/:id", async (req, res) => {
 
         const { id } = req.params;
 
-        let audiobook = await prisma.audiobook.findUnique({ where: { id } });
-
-        if (
-            !audiobook ||
-            audiobook.lastSyncedAt < new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) ||
-            audiobook.sectionsJson === null
-        ) {
-            logger.debug(`[AUDIOBOOK] Audiobook ${id} not cached, stale, or missing sections; syncing...`);
-            audiobook = await audiobookCacheService.getAudiobook(id);
-        }
+        const audiobook = await audiobookCacheService.getAudiobook(id);
 
         if (!audiobook) {
             return res.status(404).json({ error: "Audiobook not found" });
@@ -591,11 +580,9 @@ router.get("/:id/stream", async (req, res) => {
         const responseStatus = status || (rangeHeader ? 206 : 200);
         res.status(responseStatus);
 
-        // Set content type - ensure it's audio
         const contentType = upstreamHeader(headers["content-type"]) || "audio/mpeg";
         res.setHeader("Content-Type", contentType);
 
-        // Set other headers
         const upstreamContentLength = upstreamHeader(headers["content-length"]);
         const upstreamAcceptRanges = upstreamHeader(headers["accept-ranges"]);
         if (upstreamContentLength) {
@@ -658,27 +645,23 @@ router.post(
     "/:id/progress",
     async (req, res) => {
         try {
-            const settings = await getSystemSettings();
-
-            if (!settings?.audiobookshelfEnabled) {
-                return res.status(200).json({
-                    success: false,
-                    message: "Audiobookshelf is not configured",
-                });
-            }
+            if (!(await progressWritable(res))) return;
 
             const { id } = req.params;
             const {
                 currentTime: rawCurrentTime,
                 duration: rawDuration,
-                isFinished,
+                isFinished: rawIsFinished,
             } = req.body;
 
-            const currentTime =
-                typeof rawCurrentTime === "number" &&
-                Number.isFinite(rawCurrentTime)
-                    ? Math.max(0, rawCurrentTime)
-                    : 0;
+            if (rawIsFinished !== undefined && typeof rawIsFinished !== "boolean") {
+                return res.status(400).json({ error: "isFinished must be true or false" });
+            }
+            const isFinished = rawIsFinished === true;
+
+            if (typeof rawCurrentTime !== "number" || !Number.isFinite(rawCurrentTime) || rawCurrentTime < 0) {
+                return res.status(400).json({ error: "currentTime must be a number of seconds, 0 or more" });
+            }
             const durationValue =
                 typeof rawDuration === "number" && Number.isFinite(rawDuration)
                     ? Math.max(rawDuration, 0)
@@ -686,7 +669,7 @@ router.post(
 
             logger.debug(
                 `[Audiobook Progress] update from ${req.user!.username} for ${id}: ` +
-                    `${currentTime}s of ${durationValue}s${isFinished ? ", finished" : ""}`
+                    `${rawCurrentTime}s of ${durationValue}s${isFinished ? ", finished" : ""}`
             );
 
             // Pull cached metadata to avoid hitting Audiobookshelf for every update
@@ -712,11 +695,16 @@ router.post(
                 }),
             ]);
 
+            // The library's length (from Audiobookshelf) wins. Without one the player's stands in, and an earlier
+            // save's copy only when the player names none: a copy is never held against a later, real length.
             const fallbackDuration =
-                durationValue ||
                 cachedAudiobook?.duration ||
+                durationValue ||
                 existingProgress?.duration ||
                 0;
+
+            // Players report no time past the end: a time beyond the book's length is its length.
+            const currentTime = fallbackDuration > 0 ? Math.min(rawCurrentTime, fallbackDuration) : rawCurrentTime;
 
             const metadataTitle =
                 cachedAudiobook?.title ||
@@ -729,7 +717,6 @@ router.post(
             const metadataCover =
                 cachedAudiobook?.coverUrl || existingProgress?.coverUrl || null;
 
-            // Update progress in our database
             const progress = await prisma.audiobookProgress.upsert({
                 where: {
                     userId_audiobookshelfId: {
@@ -745,7 +732,7 @@ router.post(
                     coverUrl: metadataCover,
                     currentTime,
                     duration: fallbackDuration,
-                    isFinished: !!isFinished,
+                    isFinished,
                     lastPlayedAt: new Date(),
                 },
                 update: {
@@ -754,7 +741,7 @@ router.post(
                     coverUrl: metadataCover,
                     currentTime,
                     duration: fallbackDuration,
-                    isFinished: !!isFinished,
+                    isFinished,
                     lastPlayedAt: new Date(),
                 },
             });
@@ -801,14 +788,7 @@ router.delete(
     "/:id/progress",
     async (req, res) => {
         try {
-            const settings = await getSystemSettings();
-
-            if (!settings?.audiobookshelfEnabled) {
-                return res.status(200).json({
-                    success: false,
-                    message: "Audiobookshelf is not configured",
-                });
-            }
+            if (!(await progressWritable(res))) return;
 
             const { id } = req.params;
 
@@ -816,7 +796,6 @@ router.delete(
                 `[Audiobook Progress] removing progress for ${id} (${req.user!.username})`
             );
 
-            // Delete progress from our database
             await prisma.audiobookProgress.deleteMany({
                 where: {
                     userId: req.user!.id,

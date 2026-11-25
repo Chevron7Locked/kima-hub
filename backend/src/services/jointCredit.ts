@@ -44,8 +44,7 @@ export function leadingParts(name: string): string[] {
 
 /**
  * The one question MusicBrainz is asked about a name: its exact phrase on artist and alias, in each spelling of the
- * joining word ("a & b", "a and b", "a + b"). Built from the name's letters and digits alone, so every spelling and case
- * of a name is the same question and shares one cached reply.
+ * joining word. Built from the name's letters and digits alone, so every spelling and case shares one cached reply.
  */
 function exactNameQuery(name: string): string {
     // MusicBrainz keeps an apostrophe inside a word ("o'connor", "destiny's"), straight or curly, and has no artist
@@ -80,9 +79,8 @@ export class JointCreditFiler {
     constructor(private readonly lookup: LibraryLookup = libraryArtist) {}
 
     /**
-     * Whether MusicBrainz has an artist whose name or alias is exactly `name` (letters, accents, case and "&" "and"
-     * "+" ignored), or null when it could not say. The client caches what it answered (30 days; none found, 7); a
-     * failure is not cached, so it is remembered here for the run.
+     * Whether MusicBrainz has an artist whose name or alias is exactly `name` (letters, accents, case and "&" "and" "+"
+     * ignored), or null when it could not say. A failure is not cached by the client, so it is remembered here.
      */
     private knows(name: string): Promise<boolean | null> {
         const key = jointKey(name);
@@ -109,7 +107,8 @@ export class JointCreditFiler {
             [hit.name, ...(hit.aliases ?? []).map((alias) => alias.name)].some((n) => typeof n === "string" && jointKey(n) === key),
         );
         if (exact) return true;
-        // MusicBrainz has more artists for the question than it returned, and the one asked about may be among the rest.
+        // MusicBrainz has more artists for the question than it returned, and the one asked about may be among the
+        // rest.
         const total = Number((found.evidence as { count?: unknown }).count);
         if (Number.isFinite(total) && total > hits.length) {
             logger.debug(`[JointCredit] MusicBrainz has ${total} artists for "${name}" and returned ${hits.length}; the name stays where it is`);

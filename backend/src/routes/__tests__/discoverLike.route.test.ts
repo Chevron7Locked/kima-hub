@@ -1,7 +1,7 @@
 /**
- * POST /discover/like claims the album only while it is still ACTIVE, so a
- * concurrent cleanup cannot be undone. A lost claim answers 409 ALBUM_GONE and
- * skips the Lidarr tag removal. Real router, real database; auth, queues, Lidarr and the enrichment wake-up are stood in.
+ * POST /discover/like claims the album only while it is still ACTIVE, so a concurrent cleanup cannot be undone. A lost
+ * claim answers 409 ALBUM_GONE and skips the Lidarr tag removal. Real router, real database; auth, queues, Lidarr and
+ * the enrichment wake-up are stood in.
  */
 
 // Inject an authenticated user; the real middleware would 401 without a session.
@@ -366,7 +366,8 @@ describe('POST /discover/like -- whose Lidarr artist loses the tag', () => {
     });
 });
 
-// Lidarr is the slow, fallible side: the album is the listener's before Lidarr is asked, and what Lidarr does cannot undo it.
+// Lidarr is the slow, fallible side: the album is the listener's before Lidarr is asked, and what Lidarr does cannot
+// undo it.
 describe('POST /discover/like -- the library move comes before the Lidarr tag removal', () => {
     it('has already moved the album into the library when Lidarr is asked', async () => {
         await suggest();

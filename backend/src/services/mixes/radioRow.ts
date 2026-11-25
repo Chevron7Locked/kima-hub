@@ -36,7 +36,10 @@ export interface RadioRowStation {
     cover: string | null;
 }
 
-/** The library's genres with enough songs for a station, most songs first (libraryGenreTotals is the shared tally, counted from playable songs). */
+/**
+ * The library's genres with enough songs for a station, most songs first (libraryGenreTotals is the shared tally,
+ * counted from playable songs).
+ */
 export async function libraryGenres(): Promise<{ genre: string; count: number }[]> {
     return (await libraryGenreTotals())
         .filter((g) => g.songs >= MIN_STATION_SONGS)
@@ -108,9 +111,8 @@ async function withCovers(stations: Omit<RadioRowStation, "cover">[], listener: 
 }
 
 /**
- * Picks the day's covers for every listener whose day has begun since their last pick, in the zone they last asked
- * from (within a week of their last visit), so their first row of the day reads them instead of waiting on the picks.
- * The radio page's list holds the home row's, so one pick serves both.
+ * Picks the day's covers for every listener whose day has begun since their last pick, in the zone they last asked from
+ * (within a week of their last visit). The radio page's list holds the home row's, so one pick serves both.
  */
 export async function warmRadioCovers(): Promise<void> {
     const keys: string[] = [];

@@ -36,6 +36,7 @@ import {
     type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { FractionBar } from "@/components/ui/FractionBar";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 
 interface CacheSectionProps {
@@ -45,21 +46,10 @@ interface CacheSectionProps {
     children?: ReactNode;
 }
 
-function ProgressBar({
-    progress,
-    color = "bg-brand",
-}: {
-    progress: number;
-    color?: string;
-}) {
+function ProgressBar({ progress, color }: { progress: number; color?: string }) {
     return (
         <div className="flex items-center gap-2 flex-1">
-            <div className="flex-1 h-1.5 bg-white/5 rounded-full overflow-hidden">
-                <div
-                    className={`h-full ${color} transition-all duration-200`}
-                    style={{ width: `${Math.min(100, progress)}%` }}
-                />
-            </div>
+            <FractionBar value={progress / 100} fillClassName={color} className="flex-1" />
             <span className="text-xs tabular-nums text-[var(--text-muted)] w-10 text-right">{progress}%</span>
         </div>
     );
@@ -257,42 +247,42 @@ const RERUN_STEPS: Record<EnrichmentRerunStep, { label: string; message: string;
     moods: {
         label: "moods",
         message:
-            "Recomputes every song's moods from its stored sound vector; the mood mixes, stations and song tags " +
-            "follow. No audio is re-read.",
+            "recomputes every song's moods from its stored sound vector; the mood mixes, stations and song tags " +
+            "follow. no audio is re-read.",
         relaysMap: false,
     },
     similarity: {
         label: "similarity + map",
         message:
-            "Rebuilds the feel, the library statistics and the vibe map from scratch. " +
-            "Nothing about your tracks is measured again, so this is the quickest one.",
+            "rebuilds the feel, the library statistics and the vibe map from scratch. " +
+            "nothing about your tracks is measured again, so this is the quickest one.",
         relaysMap: true,
     },
     vectors: {
         label: "sound vectors",
         message:
-            "Re-runs sound vectors for every track, then the moods and the vibe map. " +
-            "Audio analysis and identification are kept.",
+            "re-runs sound vectors for every track, then the moods and the vibe map. " +
+            "audio analysis and identification are kept.",
         relaysMap: true,
     },
     analysis: {
         label: "audio analysis",
         message:
-            "Re-runs audio analysis for every track, then sound vectors, the moods and the vibe map. " +
-            "Identification (which recording each track is) is kept.",
+            "re-runs audio analysis for every track, then sound vectors, the moods and the vibe map. " +
+            "identification (which recording each track is) is kept.",
         relaysMap: true,
     },
     artists: {
         label: "artists",
         message:
-            "Re-runs artist bios, genres and similar artists, then rebuilds the vibe map " +
-            "(its formula reads artist genres). Audio analysis, sound vectors and moods are kept.",
+            "re-runs artist bios, genres and similar artists, then rebuilds the vibe map " +
+            "(its formula reads artist genres). audio analysis, sound vectors and moods are kept.",
         relaysMap: true,
     },
     identification: {
         label: "identification (everything)",
         message:
-            "Same as wiping and re-running everything: identification, artists, audio analysis, " +
+            "same as wiping and re-running everything: identification, artists, audio analysis, " +
             "sound vectors, the moods and the vibe map, all from the start.",
         relaysMap: true,
     },
@@ -302,41 +292,41 @@ const RERUN_STEPS: Record<EnrichmentRerunStep, { label: string; message: string;
 const RERUN_ORDER = Object.keys(RERUN_STEPS) as EnrichmentRerunStep[];
 
 const WIPE_MESSAGE =
-    "Clears what Kima worked out about your music: which recording each track is, audio analysis, vibe data, moods, the vibe map, " +
+    "clears what kima worked out about your music: which recording each track is, audio analysis, vibe data, moods, the vibe map, " +
     "artist bios and similar artists. " +
-    "Then it works it all out again with the new engine. Your music, playlists, plays, likes and edits stay. " +
-    "Takes a few hours on a large library; the vibe map is back when it finishes.";
+    "then it works it all out again with the new engine. your music, playlists, plays, likes and edits stay. " +
+    "takes a few hours on a large library; the vibe map is back when it finishes.";
 
 const confirmMeta: Record<
     NonNullable<ConfirmTarget>,
     { title: string; message: string; confirmText: string }
 > = {
     retryFailedAndBlocked: {
-        title: "Retry What Didn't Work?",
+        title: "retry what didn't work?",
         message:
-        "Re-runs every incomplete track. Complete tracks are skipped. Nothing is deleted.",
-        confirmText: "Retry What Didn't Work",
+        "re-runs every incomplete track. complete tracks are skipped. nothing is deleted.",
+        confirmText: "retry what didn't work",
     },
     redecideEverything: {
-        title: "Start Over on Everything?",
+        title: "start over on everything?",
         message:
-        "Re-processes the whole library. Existing matches are kept. Nothing is deleted. Takes hours on a large library.",
-        confirmText: "Start Over on Everything",
+        "re-processes the whole library. existing matches are kept. nothing is deleted. takes hours on a large library.",
+        confirmText: "start over on everything",
     },
     wipeAndRerun: {
-        title: "Wipe and Re-run Enrichment?",
+        title: "wipe and re-run enrichment?",
         message: WIPE_MESSAGE,
-        confirmText: "Wipe and Re-run",
+        confirmText: "wipe and re-run",
     },
     refileAlbums: {
-        title: "Re-file Albums by Their Tags?",
+        title: "re-file albums by their tags?",
         message:
-            "Reads every song's tags again and files each album under the artist its songs name, joining it to that " +
-            "artist's copy of the album when there is one; artists left with no albums are removed. This fixes albums " +
-            "older versions filed under a cut-off name or split over a guest's name. Albums you edited and Discover's " +
-            "albums stay where they are. Plays, likes and playlists stay with their songs. It runs after any library " +
+            "reads every song's tags again and files each album under the artist its songs name, joining it to that " +
+            "artist's copy of the album when there is one; artists left with no albums are removed. this fixes albums " +
+            "older versions filed under a cut-off name or split over a guest's name. albums you edited and discover's " +
+            "albums stay where they are. plays, likes and playlists stay with their songs. it runs after any library " +
             "scan and takes a few minutes on a large library.",
-        confirmText: "Re-file Albums",
+        confirmText: "re-file albums",
     },
 };
 
@@ -344,9 +334,8 @@ type EnrichmentProgress = Awaited<ReturnType<typeof api.getEnrichmentProgress>>;
 type EnrichmentPhase = NonNullable<NonNullable<Awaited<ReturnType<typeof api.getEnrichmentState>>>["currentPhase"]>;
 
 /**
- * The steps that run after the core enrichment, in the order a cycle runs them, each done by the same counts the
- * server's isFullyComplete waits on (getEnrichmentProgress). Fingerprints that failed and are due a retry are not
- * told apart from given-up ones in the reply, so they are the one thing these cannot name.
+ * The steps that run after the core enrichment, in the order a cycle runs them, each done by the counts the server's
+ * isFullyComplete waits on (getEnrichmentProgress). The reply cannot tell fingerprints due a retry from given-up ones.
  */
 const BACKGROUND_STEPS: { label: string; done: (p: EnrichmentProgress) => boolean }[] = [
     {
@@ -1146,7 +1135,7 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
                             type="range"
                             min={1}
                             max={50}
-                            aria-label="Transcode cache size"
+                            aria-label="transcode cache size"
                             value={settings.transcodeCacheMaxGb}
                             onChange={(e) =>
                                 onUpdate({
@@ -1184,7 +1173,7 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
                             type="range"
                             min={1}
                             max={5}
-                            aria-label="Metadata Fetch Speed"
+                            aria-label="metadata fetch speed"
                             value={enrichmentSpeed}
                             disabled={isConcurrencyLoading}
                             onChange={(e) => {
@@ -1217,7 +1206,7 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
 
                 {!featuresLoading && musicCNN && (
                     <WorkerSliderRow
-                        label="Audio Analysis Workers"
+                        label="audio analysis workers"
                         description="CPU workers for Essentia ML analysis"
                         {...analysisWorkers}
                     />
@@ -1225,7 +1214,7 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
 
                 {!featuresLoading && vibeEmbeddings && (
                     <WorkerSliderRow
-                        label="Vibe Embedding Workers"
+                        label="vibe embedding workers"
                         description="CPU workers for CLAP embeddings (vibe similarity)"
                         {...clapWorkers}
                     />
@@ -1301,7 +1290,7 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
                     title={confirmMeta[confirmTarget].title}
                     message={confirmMeta[confirmTarget].message}
                     confirmText={confirmMeta[confirmTarget].confirmText}
-                    cancelText="Cancel"
+                    cancelText="cancel"
                     variant="danger"
                 />
             )}
@@ -1314,16 +1303,16 @@ export function CacheSection({ settings, onUpdate, children }: CacheSectionProps
                         setRerunConfirmStep(null);
                         void execRerunStep(step);
                     }}
-                    title={`Re-run from ${RERUN_STEPS[rerunConfirmStep].label}?`}
+                    title={`re-run from ${RERUN_STEPS[rerunConfirmStep].label}?`}
                     message={
                         RERUN_STEPS[rerunConfirmStep].message +
                         (RERUN_STEPS[rerunConfirmStep].relaysMap
-                            ? " The vibe map is laid out again when it finishes."
-                            : " The vibe map stays as it is.") +
-                        " Your music, playlists, plays, likes and edits stay."
+                            ? " the vibe map is laid out again when it finishes."
+                            : " the vibe map stays as it is.") +
+                        " your music, playlists, plays, likes and edits stay."
                     }
-                    confirmText="Re-run"
-                    cancelText="Cancel"
+                    confirmText="re-run"
+                    cancelText="cancel"
                     variant="danger"
                 />
             )}

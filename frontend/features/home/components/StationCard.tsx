@@ -20,8 +20,7 @@ interface StationCardProps {
 
 /**
  * A radio station: the cover of a song it plays, washed in the station's colour, with its name and line over the
- * bottom. Until a cover arrives, or when the station has none, the tile is a fade of its colour. The cover loads at once:
- * it arrives after the tile is already on screen, and Chrome held such lazy images up to 3 s before fetching them.
+ * bottom; a fade of its colour until a cover arrives. The cover loads at once: Chrome holds lazy images up to 3 s.
  */
 export const StationCard = memo(function StationCard({ station, cover, onStart, busy = false, disabled = false, index = 0, className }: StationCardProps) {
     const hue = stationHue(station);

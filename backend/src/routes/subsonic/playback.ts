@@ -5,10 +5,10 @@ import { ListenSource, Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { isFileGone } from "../../utils/errors";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { getAudioStreamingService } from "../../services/audioStreaming";
 import { config } from "../../config";
-import { artistPicture, mapSong, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
+import { ARTIST_SELECT, artistPicture, mapSong, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
 import { shownGenresOfSongs } from "../../utils/genreSql";
 import { normalizeArtistName } from "../../services/artistIdentity";
@@ -33,7 +33,9 @@ export const playbackRouter = Router();
 
 type SongTrack = { mime: string | null; filePath: string | null; bitrate: number | null };
 
-/** Streams a playable song: the file as it is ("direct") or the MP3 `choose` names for it. Any other song is not found. */
+/**
+ * Streams a playable song: the file as it is ("direct") or the MP3 `choose` names for it. Any other song is not found.
+ */
 async function streamTrackById(
     req: Request,
     res: Response,
@@ -98,16 +100,7 @@ playbackRouter.all("/getNowPlaying.view", wrap(async (req, res) => {
               include: {
                   album: {
                       include: {
-                          artist: {
-                              select: {
-                                  id: true,
-                                  name: true,
-                                  normalizedName: true,
-                                  displayName: true,
-                                  genres: true,
-                                  userGenres: true,
-                              },
-                          },
+                          artist: ARTIST_SELECT,
                       },
                   },
               },
@@ -147,9 +140,7 @@ playbackRouter.all("/getNowPlaying.view", wrap(async (req, res) => {
 
 playbackRouter.all(["/hls.view", "/hls.m3u8"], wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const streamParams = new URLSearchParams();
     streamParams.set("id", id);
@@ -179,15 +170,9 @@ playbackRouter.all("/getTranscodeStream.view", wrap(async (req, res) => {
     const mediaType = one(req, "mediaType")?.toLowerCase();
     const transcodeParams = one(req, "transcodeParams");
 
-    if (!mediaId) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: mediaId");
-    }
-    if (!mediaType) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: mediaType");
-    }
-    if (!transcodeParams) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: transcodeParams");
-    }
+    if (!mediaId) return missingParam(req, res, "mediaId");
+    if (!mediaType) return missingParam(req, res, "mediaType");
+    if (!transcodeParams) return missingParam(req, res, "transcodeParams");
 
     if (mediaType === "song") {
         const serve = serveFromTranscodeParams(transcodeParams);
@@ -213,7 +198,7 @@ playbackRouter.all("/getTranscodeStream.view", wrap(async (req, res) => {
 
 playbackRouter.all("/stream.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (!id) return missingParam(req, res, "id");
 
     // The same rule as getTranscodeDecision (planSubsonicSong). A refusal is not an error here: older clients send a
     // format by habit and expect a stream, so they get what no format would have given them, and under a cap below
@@ -236,7 +221,7 @@ playbackRouter.all("/stream.view", wrap(async (req, res) => {
 
 playbackRouter.all("/download.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (!id) return missingParam(req, res, "id");
 
     return streamTrackById(req, res, id, () => "direct");
 }));
@@ -245,7 +230,7 @@ playbackRouter.all("/download.view", wrap(async (req, res) => {
 
 playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
     const rawId = one(req, "id");
-    if (!rawId) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (!rawId) return missingParam(req, res, "id");
 
     // Strip the version Kima put after the id (`<id>_<version>`) and any prefix a client applied (ar-, al-, tr-): the
     // version plays no part in finding the cover, only in how long it may be cached.
@@ -291,9 +276,9 @@ playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
         return subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art not found");
     }
 
-    // A cover at an outside address is fetched and served as Kima's own (no redirect: an app may not reach that host, and
-    // `size` applies to it as to a stored cover). Its id does not change with the address, so it is cached for a day, and
-    // Kima keeps the picture a few hours (per address and width) so a page of covers is not a page of fetches.
+    // A cover at an outside address is fetched and served as Kima's own (no redirect: an app may not reach that host,
+    // and `size` applies to it as to a stored cover). Its id does not change with the address, so it is cached for a
+    // day, and Kima keeps the picture a few hours (per address and width) so a page of covers is not a page of fetches.
     if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
         const picture = await externalCoverPicture(coverUrl, coverWidthOf(one(req, "size")));
         if (!picture) return subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art not found");
@@ -328,7 +313,8 @@ playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
 
         const ext = path.extname(file).toLowerCase();
         const contentType = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
-        // Immutable for the id that names the cover as it is now; a day for an id without a version or with an older one.
+        // Immutable for the id that names the cover as it is now; a day for an id without a version or with an older
+        // one.
         const cacheControl = idVersion && idVersion === stored.version ? coverCacheControl(idVersion) : "public, max-age=86400";
         const headers = { "Content-Type": contentType, "Cache-Control": cacheControl, "Access-Control-Allow-Origin": "*" };
         return sendStoredFile(res, file, { headers }, () => void subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art file not found"));
@@ -348,7 +334,7 @@ playbackRouter.all("/scrobble.view", wrap(async (req, res) => {
         .map((id, i) => ({ id, time: times[i] }))
         .filter((p) => p.id !== "");
     const ids = plays.map((p) => p.id);
-    if (ids.length === 0) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (ids.length === 0) return missingParam(req, res, "id");
 
     const userId = req.user!.id;
     // submission=false is "now playing": it starts the public live trip, never a play.
@@ -435,10 +421,8 @@ playbackRouter.all("/createBookmark.view", wrap(async (req, res) => {
     const userId = req.user!.id;
     const id = one(req, "id");
     const positionRaw = one(req, "position");
-    if (!id) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    if (positionRaw === undefined || positionRaw === "") {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: position");
-    }
+    if (!id) return missingParam(req, res, "id");
+    if (positionRaw === undefined || positionRaw === "") return missingParam(req, res, "position");
 
     const position = parseInt(positionRaw, 10);
     if (isNaN(position)) {
@@ -463,7 +447,7 @@ playbackRouter.all("/createBookmark.view", wrap(async (req, res) => {
 playbackRouter.all("/deleteBookmark.view", wrap(async (req, res) => {
     const userId = req.user!.id;
     const id = one(req, "id");
-    if (!id) return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
+    if (!id) return missingParam(req, res, "id");
 
     await prisma.subsonicBookmark.deleteMany({
         where: { userId, trackId: id },
@@ -474,7 +458,10 @@ playbackRouter.all("/deleteBookmark.view", wrap(async (req, res) => {
 
 // ===================== LYRICS =====================
 
-/** The most songs one getLyrics weighs: those with lyrics first, then those spelled exactly as asked, then the smallest ids. */
+/**
+ * The most songs one getLyrics weighs: those with lyrics first, then those spelled exactly as asked, then the smallest
+ * ids.
+ */
 const LYRICS_CANDIDATES_MAX = 200;
 
 playbackRouter.all("/getLyrics.view", wrap(async (req, res) => {
@@ -511,11 +498,9 @@ playbackRouter.all("/getLyrics.view", wrap(async (req, res) => {
                   ${title ? Prisma.sql`(lower(unaccent(t.title)) = ${accentBlind(title)} OR lower(unaccent(t."displayTitle")) = ${accentBlind(title)}) DESC,` : Prisma.empty}
                   t.id LIMIT ${LYRICS_CANDIDATES_MAX}`;
 
-    // The best match: a song with lyrics before one without (a client asks for words, so an exact title with none does
-    // not hide a song that has them), then a song whose title, as shown or in the file, is the one asked for (the same
-    // name as far as case, accents and apostrophes go) before one that only holds it ("tune" is not "tune extended"),
-    // then the smallest id. Lyrics never come from a song other than the best match, so when no candidate has any the
-    // answer is empty.
+    // The best match: a song with lyrics first (a client asks for words), then a song whose title, as shown or in the
+    // file, is the one asked for (same name by case, accents and apostrophes) before one that only holds it, then the
+    // smallest id. Lyrics come only from the best match, so with no lyrics among the candidates the answer is empty.
     const exact = (t: { title: string; displayTitle: string | null }) =>
         title ? sameName(t.displayTitle, title) || sameName(t.title, title) : false;
     const [best] = hits.sort(

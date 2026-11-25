@@ -1,6 +1,6 @@
 /**
- * Every word the interface says is lowercase, to a screen reader too: the accessible names of the episode list's and the
- * album song list's buttons carry no capitals, except a typed title (an episode's own name keeps its case).
+ * Every word the interface says is lowercase, to a screen reader too: the accessible names of the episode list's and
+ * the album song list's buttons carry no capitals, except a typed title (an episode's own name keeps its case).
  */
 import { describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
@@ -63,7 +63,6 @@ describe("accessible names", () => {
                     album={{ id: "al", title: "Album", artist: { name: "Artist" } } as never}
                     source="discovery"
                     currentTrackId={undefined}
-                    colors={null}
                     onPlayTrack={() => {}}
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
@@ -75,6 +74,6 @@ describe("accessible names", () => {
         );
         const found = labels();
         expect(found.length).toBeGreaterThan(1);
-        expect(found.filter((label) => label !== label.toLowerCase())).toEqual([]);
+        expect(withoutTitles(found, "Song").filter((label) => label !== label.toLowerCase())).toEqual([]);
     });
 });

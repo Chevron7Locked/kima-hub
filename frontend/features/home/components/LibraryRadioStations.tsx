@@ -139,7 +139,7 @@ export function LibraryRadioStations() {
                                 if (el) el.scrollTo({ left: index * el.clientWidth, behavior: "smooth" });
                             }}
                             className="group/dot flex items-center justify-center"
-                            aria-label={`Go to page ${index + 1}`}
+                            aria-label={`go to page ${index + 1}`}
                             aria-current={index === currentPage ? "true" : undefined}
                         >
                             <span

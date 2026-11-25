@@ -35,11 +35,9 @@ def pearson(x: np.ndarray, y: np.ndarray) -> dict:
 # (a) triplet agreement -- the similarity question itself
 # --------------------------------------------------------------------------
 def triplet_hits(emb: dict[str, np.ndarray], triplets) -> np.ndarray:
-    """1 where the model's odd one out matches the humans' majority, else 0.
-
-    The model's odd one out is the clip whose removal leaves the most similar
-    (highest cosine) pair -- identical to the rule behind the new engine's
-    446-triplet 67.0% figure."""
+    """1 where the model's odd one out matches the humans' majority, else 0. The model's odd
+    one out is the clip whose removal leaves the highest-cosine pair, the same rule as the
+    engine's 446-triplet 67.0% figure."""
     hits = []
     for a, b, c, odd in triplets:
         ea, eb, ec = emb[a], emb[b], emb[c]

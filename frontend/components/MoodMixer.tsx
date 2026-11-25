@@ -7,7 +7,6 @@ import { Track } from "@/lib/audio-state-context";
 import { useQueryClient } from "@tanstack/react-query";
 import {
     Play,
-    Loader2,
     AudioWaveform,
     X,
     Smile,
@@ -16,14 +15,16 @@ import {
     PartyPopper,
     Flame,
 } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { notify } from "@/lib/notify";
+import { Button } from "@/components/ui/Button";
 
 interface MoodMixerProps {
     isOpen: boolean;
     onClose: () => void;
 }
 
-// The five moods the server sorts tracks into (moodBucketService.MOODS).
+// The five moods the server sorts tracks into (moodBucketService.MOOD_BUCKETS).
 // Keys are the stable API ids; labels are what people see.
 type BucketMood = Extract<MoodType, "happy" | "sad" | "chill" | "aggressive" | "party">;
 
@@ -85,7 +86,7 @@ export function MoodMixer({ isOpen, onClose }: MoodMixerProps) {
             .getMoodBucketPresets()
             .then(setPresets)
             .catch(() => {
-                notify.error("Failed to load mood presets");
+                notify.error("failed to load mood presets");
             })
             .finally(() => setLoading(false));
     }, []);
@@ -130,12 +131,13 @@ export function MoodMixer({ isOpen, onClose }: MoodMixerProps) {
 
                 playTracks(tracks, 0);
 
-                // The mix plays either way; only keeping it for Home can fail (the server refuses one with no playable songs).
+                // The mix plays either way; only keeping it for Home can fail (the server refuses one with no playable
+                // songs).
                 try {
                     await api.saveMoodBucketMix(mood, tracks.map((t) => t.id));
                 } catch (saveError: unknown) {
-                    notify.error("This mix could not be saved", {
-                        message: saveError instanceof Error ? saveError.message : "None of its songs can be played.",
+                    notify.error("this mix could not be saved", {
+                        message: saveError instanceof Error ? saveError.message : "none of its songs can be played.",
                     });
                     return;
                 }
@@ -145,12 +147,12 @@ export function MoodMixer({ isOpen, onClose }: MoodMixerProps) {
 
                 onClose();
             } else {
-                notify.error("Not enough tracks for this mood", {
-                    message: "Analyse more music or choose a different mood.",
+                notify.error("not enough tracks for this mood", {
+                    message: "analyse more music or choose a different mood.",
                 });
             }
         } catch (error: unknown) {
-            notify.error("Failed to generate mix", { message: error instanceof Error ? error.message : undefined });
+            notify.error("failed to generate mix", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setGenerating(null);
         }
@@ -189,18 +191,15 @@ export function MoodMixer({ isOpen, onClose }: MoodMixerProps) {
                             </p>
                         </div>
                     </div>
-                    <button
-                        onClick={onClose}
-                        className="p-2 rounded-full hover:bg-white/10 transition-colors"
-                    >
-                        <X className="w-5 h-5 text-[var(--text-secondary)]" />
-                    </button>
+                    <Button variant="icon" onClick={onClose} aria-label="close">
+                        <X className="w-5 h-5" />
+                    </Button>
                 </div>
 
                 <div className="p-6 overflow-y-auto max-h-[calc(85vh-100px)]">
                     {loading ? (
                         <div className="flex items-center justify-center py-12">
-                            <Loader2 className="w-8 h-8 animate-spin text-brand" />
+                            <GradientSpinner size="md" />
                         </div>
                     ) : (
                         <div className="grid grid-cols-3 gap-3">
@@ -238,7 +237,7 @@ export function MoodMixer({ isOpen, onClose }: MoodMixerProps) {
                                     >
                                         <div className="relative z-(--z-raised)">
                                             {isGenerating ? (
-                                                <Loader2 className="w-8 h-8 text-white animate-spin" />
+                                                <GradientSpinner size="md" />
                                             ) : (
                                                 <Icon className="w-8 h-8 text-white" />
                                             )}

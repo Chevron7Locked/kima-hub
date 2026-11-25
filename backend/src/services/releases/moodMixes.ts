@@ -1,5 +1,5 @@
 /**
- * The mood-mix question after the mood heads were fixed: rebuild (clear the
+ * The mood-mix question: rebuild (clear the
  * saved mix), keep, or save it as a playlist first. A mix under a mood that no
  * longer exists is "retired" and offers only save or remove; unanswered, it stays
  * open on the changelog. Answers are ReleaseChoice rows; every endpoint is repeatable.
@@ -17,7 +17,7 @@ import { PLAYABLE_SONG } from "../../utils/playableSong";
 /** The ReleaseChoice key the answer is stored under (the catalog items are "moods.mixes*"). */
 const MOOD_MIX_DECISION_KEY = "moods.mixes.rebuild";
 /** The release that asks. */
-export const MOOD_MIX_RELEASE = "1.11.0";
+const MOOD_MIX_RELEASE = "1.11.0";
 
 /** "remove" is the retired-mix wording of "rebuild": both clear the mix. */
 export type MoodMixDecision = "rebuild" | "keep" | "remove";
@@ -119,9 +119,8 @@ export async function moodMixState(userId: string): Promise<MoodMixState> {
 export class MoodMixCannotKeepError extends Error {}
 
 /**
- * Record the answer; rebuild and remove clear the saved mix. "keep" on a
- * retired mix throws MoodMixCannotKeepError. Returns mixes removed (0 on a
- * repeat). A cleared mix cannot come back.
+ * Records the answer; rebuild and remove clear the saved mix. "keep" on a retired mix throws MoodMixCannotKeepError.
+ * Returns mixes removed (0 on a repeat). A cleared mix cannot come back.
  */
 export async function decideMoodMixes(
     userId: string,
@@ -153,12 +152,9 @@ export async function decideMoodMixes(
 
 export class MoodMixNotFoundError extends Error {}
 
-/**
- * Save the user's current mood mix (`mixId`, else MoodMixNotFoundError) as a
- * playlist keyed by that id, so repeat saves reuse it and skip tracks already
- * there. A retired mix is named after its old mood. Only the mix's playable songs
- * are saved; when none is, nothing is made or changed and it is MoodMixNotFoundError.
- */
+// Saves the user's current mood mix (`mixId`, else MoodMixNotFoundError) as a playlist keyed by that id, so repeat
+// saves reuse it and skip tracks already there. A retired mix is named after its old mood. Only the mix's playable
+// songs are saved; when none is, nothing is made or changed and it is MoodMixNotFoundError.
 export async function saveMoodMixAsPlaylist(
     userId: string,
     mixId: string,

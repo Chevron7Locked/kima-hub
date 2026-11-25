@@ -4,9 +4,8 @@ import { logger } from "../utils/logger";
 import { APP_VERSION } from "../config";
 
 /**
- * Whether a newer Kima release exists, for the version chip's amber dot.
- * One anonymous request per day per server against GitHub's latest-release
- * endpoint; a failure is silent so an offline install never sees errors.
+ * Whether a newer Kima release exists, for the version chip's amber dot. One anonymous request per day per server
+ * against GitHub's latest-release endpoint; a failure is silent so an offline install never sees errors.
  */
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;

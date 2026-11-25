@@ -1,8 +1,6 @@
-// Imports can open long-lived ioredis clients. Each one is registered (on
-// `net`, the one object every test file's sandbox shares), told never to
-// reconnect, and closed when its file finishes, so the run can exit. The close
-// runs from the test environment's teardown (test-environment.cjs), after every
-// afterAll of the file, so a file's own cleanup can still use Redis.
+// Each ioredis client an import opens is registered (on `net`, which every test file's sandbox shares), told never to
+// reconnect, and closed at the test environment's teardown (test-environment.cjs), after every afterAll of the file,
+// so the file's own cleanup can still use Redis.
 const net = require('net');
 const { zeroDisconnectTimeout } = require('../utils/closeRedisClient');
 

@@ -1,49 +1,39 @@
 /**
  * The listens module: every question about what a person has played.
  *
- * A Play row is one recorded play. A listen is what those rows fold into: a row
- * joins the listen in progress while the song could still be playing, measured
- * from where that listen began. Rows further apart than the track's length
- * always split, so the recursive walk only runs inside short bursts.
+ * A Play row is one recorded play. A listen is what those rows fold into: a row joins the listen in progress while the
+ * song could still be playing, measured from where that listen began. Rows further apart than the track's length always
+ * split, so the recursive walk only runs inside short bursts.
  *
- * There is one way to count. Every count, and every yes or no "has this person
- * played this", reads listens (`listenRows`, `hasListenedSql`, `neverListenedSql`,
- * `listenedMoreThanSql`, `listenCounts`, `listenedArtists`, `recentListenArtists`,
- * `albumsListenedAtLeast`, `withListens`), of one person's own plays of songs on
- * a library album. A play of a Discover song is in no library count; the one
- * read that wants a Discover song's listens is a single song's (`listenRows`
- * with `trackId`), which reads that song's listens wherever its album is. Which
- * of those songs a reader offers is the caller's rule: what is offered to play
- * passes the playable-song rule, and a taste read (`listenedArtists`,
- * `recentListenArtists`, and the readers that seed from them) counts every
- * library song listened to whatever the state of its file, named `librarySong`.
- * The `heard` flag a play is stored with is recorded by the listen rule and read
- * only by the history audit and repair, never by a count.
+ * There is one way to count. Every count, and every yes or no "has this person played this", reads listens
+ * (`listenRows`, `hasListenedSql`, `neverListenedSql`, `listenedMoreThanSql`, `listenCounts`, `listenedArtists`,
+ * `recentListenArtists`, `albumsListenedAtLeast`, `withListens`), of one person's own plays of songs on a library
+ * album. A play of a Discover song is in no library count; the one read that wants a Discover song's listens is a
+ * single song's (`listenRows` with `trackId`), which reads that song's listens wherever its album is. Which of those
+ * songs a reader offers is the caller's rule: what is offered to play passes the playable-song rule, and a taste read
+ * (`listenedArtists`, `recentListenArtists`, and the readers that seed from them) counts every library song listened
+ * to whatever the state of its file, named `librarySong`. The `heard` flag a play is stored with is recorded by the
+ * listen rule and read only by the history audit and repair, never by a count.
  *
- * Kept plays: a song removed with no copy to take its history leaves its plays
- * (`Play.trackId` null, with the song's title, artist, album, recording and
- * length written on each; only a library song's plays are kept, a Discover
- * song's go with it). A kept play counts wherever it can be attributed:
- * - to the present song with its recording id, else with its title, album and
- *   artist names (a library song whose file is there, the best copy when there are
- *   several): it folds with that song's own plays and every count of that song
- *   includes it; when several copies carry the name, the one whose edited title it
- *   carries wins before the better copy that only has that file title;
- * - with no such song, under its stored names (folded as `nameKeySql` folds them,
- *   so spellings of one song are one), in the counts of the stats page and of the
- *   artist readers (an artist or album of that name that the library lists now,
- *   else the stored name). What needs the song's audio (the taste plot, drift, key, shape) or the
- *   song itself (top songs, the songs of an hour or a region) reads the songs
- *   that are there.
+ * Kept plays: a song removed with no copy to take its history leaves its plays (`Play.trackId` null, with the song's
+ * title, artist, album, recording and length written on each; only a library song's plays are kept, a Discover song's
+ * go with it). A kept play counts wherever it can be attributed:
+ * - to the present song with its recording id, else with its title, album and artist names (a library song whose file
+ *   is there, the best copy when there are several): it folds with that song's own plays and every count of that song
+ *   includes it; when several copies carry the name, the one whose edited title it carries wins before the better copy
+ *   that only has that file title;
+ * - with no such song, under its stored names (folded as `nameKeySql` folds them, so spellings of one song are one),
+ *   in the counts of the stats page and of the artist readers (an artist or album of that name that the library lists
+ *   now, else the stored name). What needs the song's audio (the taste plot, drift, key, shape) or the song itself
+ *   (top songs, the songs of an hour or a region) reads the songs that are there.
  *
- * Three readers stay on raw Play rows, because they are not counts:
- * `hasPlayBetween` (the duplicate-play check), `playHistoryPages` and
- * `countPlaysBefore` (the history audit and repair, which must see every row,
- * kept ones included). `listenersOf` names who has any Play row of a song, to
- * lock that history while the song moves: a row is a listen, so existence needs
- * no fold. `keptRecordings` names who has kept plays, for the song-history
- * module's adoption of them by a returning song.
- * Plays are read only here: no other module reads the Play table (the writes that record, relabel, move or delete rows stay with their owners).
+ * Three readers stay on raw Play rows, because they are not counts: `hasPlayBetween` (the duplicate-play check),
+ * `playHistoryPages` and `countPlaysBefore` (the history audit and repair, which must see every row, kept ones
+ * included). `listenersOf` names who has any Play row of a song, to lock that history while the song moves: a row is
+ * a listen, so existence needs no fold. `keptRecordings` names who has kept plays, for the song-history module's
+ * adoption of them by a returning song.
+ * Plays are read only here: no other module reads the Play table (the writes that record, relabel, move or delete rows
+ * stay with their owners).
  */
 
 import { Prisma, type Artist, type ListenSource } from "@prisma/client";
@@ -52,9 +42,8 @@ import { assertSqlName, bestCopyFirst, LIBRARY_LOCATION } from "../../utils/play
 import { artistHasPlayableSongSql } from "../libraryFilters";
 
 /**
- * A song on a library album, whatever the state of its file: a condition on the album alias `al`. What a person listened to
- * is a fact about the listening, so the readers that learn a taste from it (Discover seeding, the artist-similar mix,
- * recommendations) pass this where the readers that offer songs to play pass the playable-song rule.
+ * A song on a library album, whatever the state of its file: a condition on the album alias `al`. Readers that learn a
+ * taste from listening (Discover seeding, the artist-similar mix, recommendations) pass this, not the playable rule.
  */
 export const librarySong = Prisma.sql`al.location = ${LIBRARY_LOCATION}::"AlbumLocation"`;
 
@@ -65,9 +54,8 @@ function alias(name: string, fn: string): Prisma.Sql {
 }
 
 /**
- * The window clause, or nothing at all for "all". The interval text comes from a
- * closed map keyed by a validated `Period`, never from the request, so `Prisma.raw`
- * cannot carry anything a caller supplied.
+ * The window clause, or nothing for "all". The interval text comes from a closed map keyed by a validated `Period`,
+ * never from the request, so `Prisma.raw` cannot carry anything a caller supplied.
  */
 function window(period: Period): Prisma.Sql {
     if (period === "all") return Prisma.empty;
@@ -82,7 +70,10 @@ function bounds(period: Period, since?: Date): Prisma.Sql {
 /** How far back `recentListenArtists` looks before walking the whole history. */
 const RECENT_LISTEN_DAYS = 30;
 
-/** A row closer than this to its listen's start is the same listen. The play-history audit uses it too, so both group alike. */
+/**
+ * A row closer than this to its listen's start is the same listen. The play-history audit uses it too, so both group
+ * alike.
+ */
 export const MIN_LISTEN_WINDOW_SECONDS = 30;
 
 /** The windows the page offers. Rolling, so there is no start-of-month cliff. */
@@ -103,9 +94,15 @@ const WINDOW: Record<Exclude<Period, "all">, string> = {
 export interface ListenScope {
     /** The window the listens began in; all time when left out. */
     period?: Period;
-    /** Only the listens that began at or after it. The walk is narrowed to the songs touched since, each walked whole, so the listens are exact. */
+    /**
+     * Only the listens that began at or after it. The walk is narrowed to the songs touched since, each walked whole,
+     * so the listens are exact.
+     */
     since?: Date;
-    /** Only this song's listens, the narrowest walk, wherever its album is: a Discover song has listens too, though no library count holds them. */
+    /**
+     * Only this song's listens, the narrowest walk, wherever its album is: a Discover song has listens too, though no
+     * library count holds them.
+     */
     trackId?: string;
 }
 
@@ -114,17 +111,16 @@ function codePoints(from: number, to: number): string[] {
     return Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i));
 }
 
-/**
- * Punctuation, spaces and invisible marks outside ASCII that `unaccent` leaves alone and a C-ctype database's `[:punct:]` cannot see (it
- * knows ASCII only). Listed whole, not as a character set: on a database whose encoding is not UTF8 (SQL_ASCII) every
- * byte is a character, so a set would also take bytes out of other letters, while a whole sequence only matches itself.
- * Full-width letters and digits (U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A) are letters of their script and stay.
- */
+// Punctuation, spaces and invisible marks outside ASCII that `unaccent` leaves alone and a C-ctype database's
+// `[:punct:]` cannot see. Listed whole, not as a set: on SQL_ASCII every byte is a character, so a set would take bytes
+// out of other letters. Full-width letters and digits (U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A) are letters of their
+// script and stay.
 const WIDE_PUNCTUATION_AND_SPACE = [
     "\u00a0", // no-break space
     "\u00b4", // acute accent
     "\u00b7", // middle dot
-    "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", // spaces
+    // spaces
+    "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a",
     "\u200b", "\u200c", "\u200d", // zero-width space, non-joiner, joiner
     "\u200e", "\u200f", // left-to-right and right-to-left marks
     "\u2028", "\u2029", // line and paragraph separators
@@ -136,29 +132,22 @@ const WIDE_PUNCTUATION_AND_SPACE = [
     "\u30fb", // katakana middle dot
     ...codePoints(0x3001, 0x3003), // ideographic comma and full stop, ditto mark
     ...codePoints(0x3008, 0x3011), // CJK angle, double angle, corner, white corner and black lenticular brackets
-    ...codePoints(0x3014, 0x301f), // CJK tortoise-shell, white lenticular and other brackets, wave dash, quotation marks
+    // CJK tortoise-shell, white lenticular and other brackets, wave dash, quotation marks
+    ...codePoints(0x3014, 0x301f),
     ...codePoints(0xff01, 0xff0f), // full-width ! to /
     ...codePoints(0xff1a, 0xff20), // full-width : to @
     ...codePoints(0xff3b, 0xff40), // full-width [ to `
     ...codePoints(0xff5b, 0xff65), // full-width { to the half-width ideographic and katakana punctuation
 ].join("|");
 
-/**
- * `nameKey` (nameFold.ts) as SQL, for a column or expression: trimmed, unaccented, lowercased, with only what is known
- * to be punctuation or space removed. It never drops a letter it cannot classify: a database with a C ctype (the
- * all-in-one image's) cannot tell a letter outside ASCII from a symbol, and a fold that deleted whatever it cannot
- * classify would join names such as "Би-2" and "Ди-2". So a name in another script keeps its letters (and its case, which
- * `lower` cannot fold there), and a punctuation mark it does not list stays: that can only miss a match, never make a
- * false one.
- * A name with nothing left keeps itself, so "!!!" still finds "!!!" rather than every other name made of symbols. The
- * argument is a fixed column expression written in code, never a value (it is exported only so the fold can be checked
- * against `nameKey` on a real database). Decomposed text is composed first (NFC, as `nameKey` does) on a database whose
- * encoding is UTF8, the only one Postgres can compose on; the all-in-one image's is SQL_ASCII, where the fold leaves it
- * decomposed. The branch is Postgres's own answer to `server_encoding`, so one statement is right on either. The argument
- * must be a column or expression of one, not a constant: Postgres evaluates `normalize` of a constant while planning,
- * even in a branch that is not taken.
- */
+// `nameKey` (nameFold.ts) as SQL for a column or expression: trimmed, unaccented, lowercased, with only known
+// punctuation and space removed. A name with nothing left keeps itself, so "!!!" still finds "!!!" and not every other
+// name made of symbols. The argument is fixed code, never a value (exported to check against `nameKey`).
 export function nameKeySql(expr: string): Prisma.Sql {
+    // A C-ctype database (the all-in-one image's) cannot tell a letter outside ASCII from a symbol, so an unclassified
+    // letter is never dropped ("Би-2" and "Ди-2" must not join); an unlisted mark stays, so the fold can miss a match,
+    // never make a false one. NFC runs only on UTF8 (via `server_encoding`). `expr` must be a column: Postgres plans
+    // `normalize` of a constant even in the branch not taken.
     const composed = `CASE WHEN current_setting('server_encoding') = 'UTF8' THEN normalize(${expr}, NFC) ELSE ${expr} END`;
     return Prisma.raw(
         `coalesce(nullif(regexp_replace(regexp_replace(lower(unaccent(kima_text_trim(${composed}))), '${WIDE_PUNCTUATION_AND_SPACE}', '', 'g'), '[[:space:][:punct:]]', '', 'g'), ''), ${composed})`,
@@ -166,25 +155,17 @@ export function nameKeySql(expr: string): Prisma.Sql {
 }
 
 /**
- * The folded edited title and the folded file title of the album or song a table alias names, as a set-returning function
- * to put after `CROSS JOIN LATERAL`, so a kept name is compared with either by a plain equality the planner can hash.
- * Name its columns `(key, ord)`: `ord` is 1 for the edited title (which has no key when there is none) and 2 for the file's.
+ * The folded edited title and folded file title of the album or song a table alias names, to put after `CROSS JOIN
+ * LATERAL` so a kept name is compared with either by hashable equality. Columns `(key, ord)`: `ord` 1 edited, 2 file's.
  */
 function shownOrFileTitleKeys(table: "ka" | "k" | "b"): Prisma.Sql {
     return Prisma.sql`unnest(ARRAY[${nameKeySql(`${table}."displayTitle"`)}, ${nameKeySql(`${table}.title`)}]) WITH ORDINALITY`;
 }
 
-/**
- * The CTEs that attribute a person's kept plays: each to the one present song it is found by, first by its recording id,
- * else by its title, album and artist names (compared as `nameKey` folds them, so a name that returns in another case,
- * accent or punctuation is still the name), the best copy winning (`bestCopyFirst`), as `kept_resolved` with the
- * kept play's columns and `matched`, that song's id (null when no present song is found). An album or song is named by
- * its edited title or its file's, so a song given an edited title after its plays were kept is still found. A kept play
- * from a Various Artists album is found on an album of that artist like any other, never on a same-titled album of a
- * named artist.
- * Set-based on purpose: the recording id has no index, so each distinct id is looked for in one pass over the songs, and
- * the names are folded once per row of each table, not once per kept play.
- */
+// The CTEs that attribute a person's kept plays: each to the one present song it is found by, first by recording id,
+// else by title, album and artist names (folded by `nameKey`, once per row of each table), the best copy winning
+// (`bestCopyFirst`), as `kept_resolved` with `matched` (null for none). A Various Artists kept play is found on an
+// album of that artist, never on a same-titled album of a named artist. Set-based: the recording id has no index.
 function keptCtes(userId: string): Prisma.Sql {
     return Prisma.sql`
         kept_plays AS MATERIALIZED (
@@ -245,20 +226,17 @@ function keptCtes(userId: string): Prisma.Sql {
         )`;
 }
 
-/** The ids of the present songs this person's kept plays are attributed to, as a subquery to put after `IN` or `NOT IN`. */
+/**
+ * The ids of the present songs this person's kept plays are attributed to, as a subquery to put after `IN` or `NOT IN`.
+ */
 function keptSongsSql(userId: string): Prisma.Sql {
     return Prisma.sql`WITH ${keptCtes(userId)} SELECT kr.matched FROM kept_resolved kr WHERE kr.matched IS NOT NULL`;
 }
 
-/**
- * A `WITH RECURSIVE` chain ending in `p`, one row per listen of this person's plays of songs on library albums, kept plays
- * attributed as the header says; append the rest of the query (extra CTEs with a leading comma). The date window applies
- * after the walk, or a listen starting before it would look like one starting inside it. `trackId` can narrow the input
- * because the walk is per song, and then the song's listens are read wherever its album is (a Discover song's included,
- * which no other read holds); so can `since`, which walks only the songs with a row at or after it, then keeps the
- * listens that began at or after it.
- * Every row carries `artist_key`, `album_key`, `kept_title` and `kept_artist`: what the stats page counts artists and albums by.
- */
+// A `WITH RECURSIVE` chain ending in `p`, one row per listen of this person's plays of songs on library albums, kept
+// plays attributed as the header says; append the rest of the query (extra CTEs with a leading comma). The date window
+// applies after the walk, or a listen starting before it would look like one starting inside it. `trackId` narrows the
+// input; `since` walks only songs with a row at or after it. Rows carry `artist_key`, `album_key`, `kept_title`, etc.
 export function listenRows(userId: string, scope: ListenScope = {}): Prisma.Sql {
     const { period = "all", since, trackId } = scope;
     const touched = since
@@ -289,11 +267,9 @@ export function listenRows(userId: string, scope: ListenScope = {}): Prisma.Sql 
             JOIN "Track" mt ON mt.id = kr.matched
             JOIN "Album" mal ON mal.id = mt."albumId"
             ${trackId ? Prisma.sql`WHERE mt.id = ${trackId}` : Prisma.empty}`;
-    // One found for no song keeps its stored names. Its artist and album are the ones of that name that the library lists
-    // now (a Discover-only artist is not one), so its listen counts with theirs; with none, the stored names stand in for
-    // them. Its audio features are not kept, so only the counts that need none read it. Plays of one song fold together
-    // by recording id, else by its names as `nameKeySql` folds them, so a song spelled two ways is one song here as it is
-    // when a present song is found for it.
+    // One found for no song keeps its stored names. Its artist and album are the ones of that name the library lists
+    // now, else the stored names; its audio features are not kept, so only counts that need none read it. Plays of one
+    // song fold together by recording id, else by names as `nameKeySql` folds them.
     const lost = trackId
         ? Prisma.empty
         : Prisma.sql`
@@ -382,18 +358,17 @@ export function listenRows(userId: string, scope: ListenScope = {}): Prisma.Sql 
 
 /** The plays of one listener and period, folded into listens once, as a request reads them. */
 export interface FoldedListens {
-    /** A `listenRows`-shaped prefix over the folded table: it ends in `p`, and extra CTEs follow with a leading comma. */
+    /**
+     * A `listenRows`-shaped prefix over the folded table: it ends in `p`, and extra CTEs follow with a leading comma.
+     */
     fold: Prisma.Sql;
     /** The connection the folded table is on, so every query that reads `fold` must run through it. */
     db: Prisma.TransactionClient;
 }
 
-/**
- * Fold the plays once and read the listens as often as `work` likes. Only songs on library albums are folded, since a
- * Discover play is in no statistic. A page that shows several figures from the same listens would otherwise run the whole recursive fold once per figure, all at the same time, each holding a
- * connection. The fold lands in a temporary table that lives until the transaction ends. One request folds once: a
- * request with several sections calls this once and hands the result to each.
- */
+// Fold the plays once and read the listens as often as `work` likes. Only library songs are folded. A page with several
+// figures would otherwise run the recursive fold once per figure, each holding a connection; the fold lands in a
+// temporary table that lives until the transaction ends, and one request folds once.
 export async function withListens<T>(
     userId: string,
     period: Period,
@@ -411,12 +386,9 @@ export async function withListens<T>(
     );
 }
 
-/**
- * Has listened: true of a song this listener has listened to, a fragment for the song's `WHERE`, the song being the query's
- * `Track` under `song`. A song on a Discover album has no listens. Any Play row of the song is a listen and a kept play
- * attributed to it is one, so no fold is needed to tell. An `EXISTS` and an `IN`, because `plays: { some: {} }` becomes a
- * per-song rescan once Play is too large to hash.
- */
+// True of a song this listener has listened to, for the song's `WHERE` (the query's `Track` under `song`). A Discover
+// song has no listens; any Play row or attributed kept play is a listen, so no fold is needed. `EXISTS` and `IN`,
+// because `plays: { some: {} }` becomes a per-song rescan once Play is too large to hash.
 export function hasListenedSql(userId: string, song = "t"): Prisma.Sql {
     const t = alias(song, "hasListenedSql");
     return Prisma.sql`(EXISTS (${listenedOnceSql(userId, t)}) OR ${t}.id IN (${keptSongsSql(userId)}))`;
@@ -435,22 +407,18 @@ function listenedOnceSql(userId: string, t: Prisma.Sql): Prisma.Sql {
 }
 
 /**
- * The ids of songs this listener has listened to more than `count` times. A subquery to put after `IN` or `NOT IN`; the
- * `NOT IN` form reads the few over-listened songs into one hashed list, where counting every song's listens took 2.2 s at
- * 500,000 songs.
+ * The ids of songs this listener has listened to more than `count` times, for `IN` or `NOT IN`: the `NOT IN` form reads
+ * the few over-listened songs into one hashed list, where counting every song's listens took 2.2 s at 500,000 songs.
  */
 export function listenedMoreThanSql(userId: string, count: number): Prisma.Sql {
     // A kept play found for no song has no song id: left in, its null would make every `NOT IN` unknown.
     return Prisma.sql`${listenRows(userId)} SELECT p."trackId" FROM p WHERE p."trackId" IS NOT NULL GROUP BY p."trackId" HAVING count(*) > ${count}`;
 }
 
-/**
- * Each of this listener's songs among those `song` lets through with how many listens it has and when the newest began,
- * most listened first and then the most recently. `song` is a condition on the song (`t`) and its album (`al`): the
- * caller's rule, the playable-song rule usually, and required because what a count offers is never decided here.
- * `since` keeps the listens that began at or after it, `sources` keeps only listens from those sources, `take` stops after
- * that many songs.
- */
+// Each of this listener's songs that `song` lets through, with its listen count and when the newest began, most
+// listened first then most recent. `song` is a condition on the song (`t`) and album (`al`): the caller's rule,
+// required because what a count offers is never decided here. `since` keeps listens at or after it, `sources` only
+// those sources, `take` stops after that many songs.
 export async function listenCounts(
     userId: string,
     args: { song: Prisma.Sql; since?: Date; sources?: ListenSource[]; take?: number },
@@ -469,13 +437,10 @@ export async function listenCounts(
         ${take}`);
 }
 
-/**
- * The album artist of each of this listener's listens of library songs, newest listen first: one entry per listen, so an
- * artist listened to often appears often. It is a taste read, so every listen counts whatever the state of the song's file
- * (the playable-song rule is for what is offered to play, not for what was listened to), and a kept play whose song is gone
- * counts toward the library artist of its name; one whose artist the library does not list reads no artist. `since` keeps
- * the listens that began at or after it; `take` stops after that many listens.
- */
+// The album artist of each of this listener's listens of library songs, newest first, one per listen. A taste read:
+// every listen counts whatever the state of the song's file, and a kept play whose song is gone counts toward the
+// library artist of its name (none when the library does not list it). `since` keeps listens at or after it; `take`
+// stops after that many.
 export async function listenedArtists(
     userId: string,
     args: { since?: Date; take?: number } = {},
@@ -498,9 +463,8 @@ export async function listenedArtists(
 }
 
 /**
- * The albums among `albumIds` that some listener has listened to at least `listens` times over at least `songs` different
- * songs. One listener's listens, not a tally of everyone's: an album is not made someone's by several people each listening
- * once.
+ * The albums among `albumIds` that some one listener has listened to at least `listens` times over at least `songs`
+ * different songs: not a tally of everyone's, since several people each listening once do not make an album someone's.
  */
 export async function albumsListenedAtLeast(
     albumIds: string[],
@@ -593,13 +557,10 @@ async function playHistoryPage(
     });
 }
 
-/**
- * Every Play row of this listener's, oldest first (the row id breaks a tie), a page at a time: for the audit that looks for
- * skips, which must see the whole history but never hold it. Pages are cut by keyset on (playedAt, id), so a page costs
- * the same however deep it is, and each starts strictly after the last row of the one before. Nothing calls it on a page
- * load. `library` says whether the song is on a library album: the audit sequences every play but reports, collapses and
- * removes library plays only. `db` is the transaction to read through, when the caller holds one.
- */
+// Every Play row of this listener's, oldest first (row id breaks ties), a page at a time, for the skip audit that must
+// see the whole history but never hold it. Keyset pages on (playedAt, id) cost the same at any depth. `library` says
+// whether the song is on a library album: the audit sequences every play but reports and removes library plays only.
+// `db` is the caller's transaction.
 export async function* playHistoryPages(
     userId: string,
     options: { db?: Prisma.TransactionClient; pageSize?: number } = {},
@@ -623,8 +584,8 @@ export function countPlaysBefore(userId: string, moment: Date): Promise<number> 
 }
 
 /**
- * Whether this listener has a Play row of the song strictly between `after` and `before`: on a bound is outside, because
- * exactly one duration away the song has finished. Reads through `db`, so a transaction holding the dedupe lock sees its own.
+ * Whether this listener has a Play row of the song strictly between `after` and `before`: on a bound is outside, since
+ * exactly one duration away the song has finished. Reads through `db`, so a transaction holding the lock sees its own.
  */
 export async function hasPlayBetween(
     db: Prisma.TransactionClient,
@@ -637,12 +598,9 @@ export async function hasPlayBetween(
     return found !== null;
 }
 
-/**
- * Who has played each of these songs: one entry per listener and song with a Play row, ordered by listener and then
- * song. Anyone's plays, as the question is about the songs, not one listener. Reads through `db`, so a transaction
- * holding the songs' rows sees its own. The ids go in as one array parameter, so a list of any length is one statement
- * (a statement takes at most 32767 bind parameters).
- */
+// Who has played each of these songs: one entry per listener and song with a Play row, by listener then song. Anyone's
+// plays, read through `db` so a transaction holding the songs' rows sees its own. The ids go in as one array parameter,
+// since a statement takes at most 32767 bind parameters.
 export async function listenersOf(
     db: Prisma.TransactionClient,
     trackIds: string[],
@@ -655,9 +613,8 @@ export async function listenersOf(
 }
 
 /**
- * Who has kept plays, and of which recordings (MusicBrainz recording ids): the plays of songs that left the library with
- * no copy and have not attached to a song again, one entry per listener and recording. `mbids` narrows it to those
- * recordings; left out, every one.
+ * Who has kept plays and of which recordings (MusicBrainz ids): plays of songs that left with no copy and have not
+ * attached to a song again, one entry per listener and recording. `mbids` narrows it; left out, every one.
  */
 export async function keptRecordings(
     db: Prisma.TransactionClient | typeof prisma,
@@ -670,12 +627,10 @@ export async function keptRecordings(
            ${mbids ? Prisma.sql`AND "keptRecordingMbid" = ANY(${mbids}::text[])` : Prisma.empty}`;
 }
 
-/**
- * The artists of this listener's newest listens, one entry per artist, each stamped with when their newest listen began,
- * newest first: `take` artists whenever that many were listened to, however often one of them was. `sources` keeps only
- * listens from those sources. `where` is a condition on the album artist (`ar`), composed by the caller. A kept play whose
- * song is gone counts toward the library artist of its name, as in `listenedArtists`.
- */
+// The artists of this listener's newest listens, one per artist, each stamped with when their newest listen began,
+// newest first: `take` artists however often one repeats. `sources` keeps only those sources; `where` is the caller's
+// condition on the album artist (`ar`). A kept play whose song is gone counts toward the library artist of its name, as
+// in `listenedArtists`.
 export async function recentListenArtists(
     userId: string,
     args: { take: number; sources?: ListenSource[]; where?: Prisma.Sql },

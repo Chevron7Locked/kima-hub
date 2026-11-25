@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { loginAsTestUser, getAuthToken, skipIfEmptyLibrary, username, password } from "./fixtures/test-helpers";
+import { pagePlay, playerPause } from "./fixtures/shared";
 
 const TEST_PLAYLIST_NAME = `e2e-test-${Date.now()}`;
 
@@ -109,7 +110,12 @@ test.describe("Playlists", () => {
         const modal = page.locator("[role='dialog'], .fixed.inset-0").last();
         const playlistOption = modal.getByText(TEST_PLAYLIST_NAME, { exact: false }).first();
         await expect(playlistOption).toBeVisible({ timeout: 5_000 });
+        // Choosing reads the playlist before it adds, so leaving straight after the click can cancel the add.
+        const added = page.waitForResponse(
+            (r) => r.url().includes(`/api/playlists/${playlistId}/items`) && r.request().method() === "POST",
+        );
         await playlistOption.click();
+        expect((await added).ok()).toBe(true);
 
         await page.goto(`/playlist/${playlistId}`);
         await page.waitForLoadState("domcontentloaded");
@@ -204,7 +210,7 @@ test.describe("Playlists", () => {
         await expect(deleteBtn).toBeVisible({ timeout: 5_000 });
         await deleteBtn.click();
 
-        const confirmBtn = page.getByRole("button", { name: "Delete", exact: true });
+        const confirmBtn = page.getByRole("button", { name: "delete", exact: true });
         await expect(confirmBtn).toBeVisible({ timeout: 3_000 });
         await confirmBtn.click();
 
@@ -258,12 +264,11 @@ test.describe("Playlists", () => {
         await page.goto(`/playlist/${playlistId}`);
         await page.waitForLoadState("domcontentloaded");
 
-        const playAllBtn = page.getByLabel("Play all").or(page.getByTitle("Play all")).first();
+        const playAllBtn = pagePlay(page);
         await expect(playAllBtn).toBeVisible({ timeout: 5_000 });
         await playAllBtn.click();
 
-        // Pause button should appear -- playback started (target FullPlayer title to avoid ambiguity)
-        await expect(page.getByTitle("pause", { exact: true })).toBeVisible({ timeout: 8_000 });
+        await expect(playerPause(page)).toBeVisible({ timeout: 8_000 });
 
         await page.request.delete(`/api/playlists/${playlistId}`, {
             headers: { Authorization: `Bearer ${token}` },

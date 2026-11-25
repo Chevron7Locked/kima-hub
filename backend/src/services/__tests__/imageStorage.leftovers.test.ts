@@ -1,7 +1,7 @@
 /**
  * Leftovers around the covers folder: a crash mid-write leaves `.part` files, and a deleted cover leaves its smaller
- * copies; both are swept once, the first time the folder is written to after start, and `storeAsJpeg` is the one write path for a stored picture. Real files in a temp
- * folder.
+ * copies; both are swept once, the first time the folder is written to after start, and `storeAsJpeg` is the one write
+ * path for a stored picture. Real files in a temp folder.
  */
 
 import { randomBytes } from "crypto";

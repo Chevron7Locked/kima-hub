@@ -1,8 +1,8 @@
 /**
- * The catch-up work after start-up: the cache warmup, the audiobook sync, the one-time Discover sort, the artist counts,
- * the image backfill and the one-time cover format repair. Each is a start step that logs its own failure, so one that
- * fails does not stop the next.
- * The long ones are handed `shutdownHasBegun` and stop quietly between batches once the server is shutting down.
+ * The catch-up work after start-up: the cache warmup, the audiobook sync, the one-time Discover sort, the artist
+ * counts, the image backfill and the one-time cover format repair. Each is a start step that logs its own failure, so
+ * one that fails does not stop the next. The long ones are handed `shutdownHasBegun` and stop quietly between batches
+ * once the server is shutting down.
  *
  * `whenEnded()` is what the shutdown's drain waits on before the close steps run: it resolves once the task under way
  * has ended (a batch already running finishes; the next never starts), so none of them touches the database after it

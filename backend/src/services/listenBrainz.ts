@@ -66,10 +66,8 @@ class ListenBrainzService {
     });
 
     /**
-     * The playing user's own LB token, or null when they have not saved
-     * one. Scrobbling is per-user — there is no server-wide token; rows
-     * that are not valid ciphertext (bad key, hand-edited value) fail
-     * closed to null, same policy as `utils/encryption`.
+     * The playing user's own LB token, or null when they have not saved one. Scrobbling is per-user: there is no
+     * server-wide token. A value that is not valid ciphertext fails closed to null (`utils/encryption`).
      */
     async getUserToken(userId: string): Promise<string | null> {
         const row = await prisma.userSettings.findUnique({
@@ -114,12 +112,25 @@ class ListenBrainzService {
         );
     }
 
-    /**
-     * Similar artists from ListenBrainz's similarity model, strongest first. The
-     * model's score is spread over 0.5–0.95 against the batch's strongest, the
-     * range the discover-weekly tiers and the library re-rank read. An artist LB
-     * has no data for is remembered for a day; an error is never remembered.
-     */
+    /** What an earlier call cached under `key`, or null: a miss, or Redis unreadable (logged). */
+    private async cachedResults<T>(key: string): Promise<T | null> {
+        try {
+            const cached = await redisClient.get(key);
+            return cached ? (JSON.parse(cached) as T) : null;
+        } catch (err) {
+            logger.warn("Redis get error:", err);
+            return null;
+        }
+    }
+
+    /** Caches a chart or ranking for 6 hours; these move slowly. An empty one is not remembered. */
+    private async cacheRanked(key: string, results: unknown[]): Promise<void> {
+        if (results.length > 0) await redisClient.setex(key, 21600, JSON.stringify(results));
+    }
+
+    // Similar artists from ListenBrainz's similarity model, strongest first. The model's score is spread over 0.5–0.95
+    // against the batch's strongest, the range the discover-weekly tiers and the library re-rank read. An artist LB has
+    // no data for is remembered for a day; an error is never remembered.
     async getSimilarArtists(
         artistMbid: string,
         artistName: string,
@@ -127,12 +138,8 @@ class ListenBrainzService {
         opts: { interactive?: boolean } = {}
     ): Promise<SimilarArtist[]> {
         const cacheKey = `lb:similar:v2:${artistMbid || artistName}:${limit}`;
-        try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) return JSON.parse(cached) as SimilarArtist[];
-        } catch (err) {
-            logger.warn("Redis get error:", err);
-        }
+        const cached = await this.cachedResults<SimilarArtist[]>(cacheKey);
+        if (cached) return cached;
 
         try {
             const rows = await rateLimiter.execute(
@@ -179,12 +186,8 @@ class ListenBrainzService {
      */
     async getTopChartArtists(limit = 20): Promise<ChartArtist[]> {
         const cacheKey = `lb:chart:artists:${limit}`;
-        try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) return JSON.parse(cached) as ChartArtist[];
-        } catch (err) {
-            logger.warn("Redis get error:", err);
-        }
+        const cached = await this.cachedResults<ChartArtist[]>(cacheKey);
+        if (cached) return cached;
 
         try {
             const data = await this.rateLimitedGet<any>(
@@ -204,10 +207,7 @@ class ListenBrainzService {
                     url: `https://listenbrainz.org/artist/${a.artist_mbid}`,
                     mbid: a.artist_mbid,
                 }));
-            if (results.length > 0) {
-                // Charts move slowly; cache 6h.
-                await redisClient.setex(cacheKey, 21600, JSON.stringify(results));
-            }
+            await this.cacheRanked(cacheKey, results);
             return results;
         } catch (error) {
             logger.warn("ListenBrainz sitewide chart error:", error);
@@ -215,34 +215,24 @@ class ListenBrainzService {
         }
     }
 
-    /**
-     * An artist's most-listened recordings across all of ListenBrainz,
-     * strongest first. The popularity endpoint needs a token (any user's;
-     * it is gated against scrapers, not use), so the playing user's own
-     * scrobble token unlocks it. The artist page's "Popular" section reads
-     * this; with no token or no data the caller falls to Deezer and the
-     * local floor. Ranked data moves slowly; cached 6h.
-     */
+    // An artist's most-listened recordings across all of ListenBrainz, strongest first. The popularity endpoint needs a
+    // token (any user's; it is gated against scrapers, not use), so the playing user's own scrobble token unlocks it.
+    // The artist page's "Popular" section reads this; with no token or no data the caller falls to Deezer and the local
+    // floor. Cached 6h.
     async getTopRecordingsForArtist(
         artistMbid: string,
         userId: string,
         limit = 10
     ): Promise<LbTopRecording[]> {
-        // ListenBrainz requires an auth token on popularity endpoints
-        // (anonymous calls now get 401 at their gateway). That is an
-        // opt-in bonus for users who connected ListenBrainz for scrobbling:
-        // anyone without a token skips straight to the Deezer tier, so
-        // nothing in Kima asks a user to sign up anywhere.
+        // ListenBrainz requires an auth token on popularity endpoints (anonymous calls get 401). That is an opt-in
+        // bonus for users who connected ListenBrainz for scrobbling: anyone without a token skips to the Deezer tier,
+        // so nothing asks a user to sign up anywhere.
         const token = await this.getUserToken(userId);
         if (!token) return [];
 
         const cacheKey = `lb:top-rec:${artistMbid}:${limit}`;
-        try {
-            const cached = await redisClient.get(cacheKey);
-            if (cached) return JSON.parse(cached) as LbTopRecording[];
-        } catch (err) {
-            logger.warn("Redis get error:", err);
-        }
+        const cached = await this.cachedResults<LbTopRecording[]>(cacheKey);
+        if (cached) return cached;
 
         try {
             const rows = await this.rateLimitedGet<any>(
@@ -263,9 +253,7 @@ class ListenBrainzService {
                     listeners: Number(r.total_user_count) || 0,
                     playCount: Number(r.total_listen_count) || 0,
                 }));
-            if (results.length > 0) {
-                await redisClient.setex(cacheKey, 21600, JSON.stringify(results));
-            }
+            await this.cacheRanked(cacheKey, results);
             return results;
         } catch (error) {
             // An error is not "no data": the caller decides what a failed
@@ -276,10 +264,8 @@ class ListenBrainzService {
     }
 
     /**
-     * Submit listens (scrobbling) with the playing user's own token. With
-     * no token configured this is a silent no-op (returns false) — Kima's
-     * play log is local and stays the source of truth; LB is a mirror,
-     * never the record.
+     * Submit listens (scrobbling) with the playing user's own token. With no token this is a silent no-op (returns
+     * false): Kima's play log is local and stays the source of truth; LB is a mirror, never the record.
      */
     async submitListens(
         userId: string,

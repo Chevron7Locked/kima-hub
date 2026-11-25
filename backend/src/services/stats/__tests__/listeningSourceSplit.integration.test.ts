@@ -1,6 +1,6 @@
 /**
- * The stats page's "where plays came from" split, on the real database. Plays carry only LIBRARY or SUBSONIC; a play of a
- * song on a Discover album is in no segment (Kevin, 2026-11-15: statistics count library plays only), so neither the
+ * The stats page's "where plays came from" split, on the real database. Plays carry only LIBRARY or SUBSONIC; a play of
+ * a song on a Discover album is in no segment (statistics count library plays only), so neither the
  * split nor any other figure shows it.
  */
 import { prisma } from "../../../utils/db";

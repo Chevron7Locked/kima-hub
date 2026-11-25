@@ -1,7 +1,7 @@
 /**
- * POST /share and DELETE /share/:token (authenticated); the cover route. GET /share/:token is in publicShare.route.test.ts. Streaming and cover
- * routes need real files and are left out; their path guard is tested directly.
- * Real router, real auth and real database.
+ * POST /share and DELETE /share/:token (authenticated); the cover route. GET /share/:token is in
+ * publicShare.route.test.ts. Streaming and cover routes need real files and are left out; their path guard is tested
+ * directly. Real router, real auth and real database.
  */
 
 import express from 'express';
@@ -631,6 +631,19 @@ describe('GET /share/:token/stream/:trackId -- only a playable song streams', ()
                 const res = await get(token, songs.playable, headers);
                 expect(res.status).toBe(410);
             }
+        });
+
+        it.each([
+            ['.ape', 'audio/x-ape'],
+            ['.wv', 'audio/x-wavpack'],
+            ['.flac', 'audio/flac'],
+            ['.xyz', 'audio/mpeg'],
+        ])("answers the library player's content type for a %s song", async (ext, type) => {
+            const filePath = `${DIR}/typed${ext}`;
+            fs.writeFileSync(path.join(config.music.musicPath, filePath), BYTES);
+            const song = await prisma.track.create({ data: { albumId, title: `typed${ext}`, duration: 100, trackNo: 20, filePath, fileModified: new Date(), fileSize: BYTES.length } });
+            const res = await get((await own({}, song.id)).token, song.id);
+            expect([ext, res.status, res.headers['content-type']]).toEqual([ext, 200, type]);
         });
 
         it('keeps the song out of the browser cache, so a link that is revoked or expired stops playing', async () => {

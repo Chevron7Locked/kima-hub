@@ -1,7 +1,8 @@
 /**
  * Queuing a user's Discover Weekly job. The job id is the user and the generation week, so a second add is ignored by
- * the queue; a job that already finished this week is put back to waiting in one step, never removed first, so a failure
- * between the two steps cannot leave the week with no job. Real BullMQ queue on the suite's Redis, no worker running.
+ * the queue; a job that already finished this week is put back to waiting in one step, never removed first, so a
+ * failure between the two steps cannot leave the week with no job. Real BullMQ queue on the suite's Redis, no worker
+ * running.
  */
 import { Worker } from "bullmq";
 import { discoverQueue } from "../../../workers/queues";

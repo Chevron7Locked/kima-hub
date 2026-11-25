@@ -1,4 +1,6 @@
-/* The backend addresses of one share, as the browser reaches them. The token is encoded wherever it sits in an address. */
+/*
+ * The backend addresses of one share, as the browser reaches them. The token is encoded wherever it sits in an address.
+ */
 
 const base = (token: string) => `/api/share/${encodeURIComponent(token)}`;
 

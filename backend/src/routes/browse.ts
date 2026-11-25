@@ -105,7 +105,6 @@ router.get("/genres/:id/playlists", async (req, res) => {
         const genreId = parseInt(req.params.id);
         const limit = parseLimit(req.query.limit, 20, 50);
 
-        // Get genre name first
         const genres = await deezerService.getGenres();
         const genre = genres.find(g => g.id === genreId);
 
@@ -126,11 +125,9 @@ router.get("/genres/:id/playlists", async (req, res) => {
     }
 });
 
-/**
- * POST /api/browse/playlists/parse
+/** POST /api/browse/playlists/parse
  * Parse a Spotify or Deezer URL and return playlist info
- * This is the main entry point for URL-based imports
- */
+ * This is the main entry point for URL-based imports */
 router.post("/playlists/parse", async (req, res) => {
     try {
         const { url } = req.body;

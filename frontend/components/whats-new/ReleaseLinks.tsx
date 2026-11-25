@@ -7,7 +7,10 @@ import type { ReleaseLink } from "./types";
 const BUTTON =
     "min-h-11 py-2.5 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-white text-sm font-medium flex items-center gap-2 transition-colors";
 
-/** A release item's links, as one row of buttons: a page in the app, or an http or https address that opens in a new tab. */
+/**
+ * A release item's links, as one row of buttons: a page in the app, or an http or https address that opens in a new
+ * tab.
+ */
 export function ReleaseLinks({ links, onFollow }: { links: ReleaseLink[]; onFollow?: (e: React.MouseEvent) => void }) {
     if (links.length === 0) return null;
     return (

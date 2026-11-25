@@ -1,7 +1,8 @@
 import * as settings from "../../utils/systemSettings";
 import { libraryChangedAt, markLibraryChanged } from "../../services/libraryChanged";
 
-// The real writer, taken before any spy exists: a spy set over a spy that is still in place would otherwise call itself.
+// The real writer, taken before any spy exists: a spy set over a spy that is still in place would otherwise call
+// itself.
 const realSave = settings.saveSystemSettings;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -12,7 +13,10 @@ export async function markedTime(at?: Date): Promise<Date> {
     return new Date(await libraryChangedAt());
 }
 
-/** Whether the library-changed marker (services/libraryChanged.ts) moved while `work` ran: the real marker, on the suite database. */
+/**
+ * Whether the library-changed marker (services/libraryChanged.ts) moved while `work` ran: the real marker, on the suite
+ * database.
+ */
 export async function markerMoves(work: () => Promise<unknown>): Promise<boolean> {
     const before = (await markedTime()).getTime();
     await tick();

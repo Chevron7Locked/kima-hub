@@ -57,7 +57,7 @@ export function TrackMenu({ track, at, avoidRight = 0, onClose, onPlay, onVibe, 
         <div
             ref={ref}
             role="menu"
-            aria-label={`Actions for ${track.title}`}
+            aria-label={`actions for ${track.title}`}
             className="vibe-glass vibe-glass--solid fixed z-(--z-dropdown) w-56 rounded-xl p-1.5 animate-fade-in"
             style={{ left: pos.x, top: pos.y }}
         >

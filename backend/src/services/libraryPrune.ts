@@ -4,9 +4,9 @@ import { markLibraryChangedQuietly } from "./libraryChanged";
 import { deleteAlbums, deleteEmptyArtists } from "./library/albumDelete";
 
 /**
- * Albums with no songs go, then artists with no albums, with their keeps (see
- * library/albumDelete.ts). When it removed anything it moves the library-changed marker once, at the end: a client may
- * have listed an item a moment before its last song went, so any removal counts, and one move after them all is enough.
+ * Albums with no songs go, then artists with no albums, with their keeps (library/albumDelete.ts). When anything was
+ * removed it moves the library-changed marker once at the end: a client may have listed an item a moment before its
+ * last song went.
  */
 export async function pruneEmptyAlbumsAndArtists(): Promise<{ albums: number; artists: number }> {
     const orphanedAlbums = await prisma.album.findMany({

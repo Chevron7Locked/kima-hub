@@ -7,7 +7,9 @@ import { Settings, RefreshCw, LogOut, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/lib/auth-context";
 import { notify } from "@/lib/notify";
+import { Button } from "@/components/ui/Button";
 import { KimaMark } from "@/components/ui/KimaMark";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { APP_VERSION } from "@/lib/version";
 import { openWhatsNewOrChangelog } from "@/components/whats-new/WhatsNewGate";
 import { useVersionChip } from "@/components/whats-new/useVersionChip";
@@ -85,13 +87,9 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
                             kima
                         </span>
                     </Link>
-                    <button
-                        onClick={onClose}
-                        className="w-9 h-9 flex items-center justify-center text-[var(--text-muted)] hover:text-white transition-colors duration-200 rounded-full hover:bg-white/10"
-                        aria-label="close menu"
-                    >
+                    <Button variant="icon" onClick={onClose} aria-label="close menu" className="-my-1 -mr-2">
                         <X className="w-5 h-5" />
-                    </button>
+                    </Button>
                 </div>
 
                 <nav
@@ -135,12 +133,7 @@ export function MobileSidebar({ isOpen, onClose }: MobileSidebarProps) {
                                 ),
                             )}
                         >
-                            <RefreshCw
-                                className={cn(
-                                    "w-5 h-5",
-                                    isSyncing && "animate-spin",
-                                )}
-                            />
+                            {isSyncing ? <GradientSpinner size="sm" className="w-5 h-5" /> : <RefreshCw className="w-5 h-5" />}
                             <span className="text-sm font-medium">
                                 {isSyncing ? "syncing..." : "sync library"}
                             </span>

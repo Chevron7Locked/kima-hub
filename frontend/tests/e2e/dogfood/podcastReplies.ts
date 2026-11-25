@@ -4,9 +4,8 @@ import type { APIRequestContext, APIResponse } from "@playwright/test";
 export const SEED_SHOW = "1450241676";
 
 /**
- * The answers Kima's podcast routes give when a service outside Kima failed: Apple's directory or a show's feed did
- * not answer (502), Apple has no such chart or show, Apple does not know the show, nothing is at the feed address
- * (404 with those exact messages), or the feed could not be read (422). Any other failure is Kima's own.
+ * The answers Kima's podcast routes give when a service outside Kima failed: Apple's directory or a show's feed did not
+ * answer (502); Apple has no such chart, show or feed (404, those exact messages); the feed could not be read (422).
  */
 const OUTSIDE_FAILURES: Array<{ status: number; error?: string }> = [
     { status: 502 },
@@ -39,9 +38,8 @@ export async function outsideFailure(res: APIResponse, what: string): Promise<st
 type ShowPick = { show: { itunesId: string; title: string } } | { none: string };
 
 /**
- * The first show on Apple's top chart that the signed-in user does not follow yet, so a journey that
- * follows and then unfollows never removes a show the listener had before. Asks the server's preview
- * of each of the first 20 chart shows whether it is followed.
+ * The first show on Apple's top chart that the signed-in user does not follow yet, so a journey that follows and then
+ * unfollows never removes a show the listener had before. Asks the server about each of the first 20 chart shows.
  */
 export async function pickUnfollowedShow(
     api: Pick<APIRequestContext, "get">,

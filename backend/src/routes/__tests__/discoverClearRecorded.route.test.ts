@@ -165,7 +165,8 @@ describe("Lidarr deletes the album (recorded)", () => {
         // Lidarr removes the files; Kima does not, so the temp file is still there.
         expect(fs.existsSync(moon.file)).toBe(true);
         expect(await trayRow()).toBeNull();
-        // Lidarr's artists are left to their own run, asked for and not waited on: the clear asked Lidarr about no artist.
+        // Lidarr's artists are left to their own run, asked for and not waited on: the clear asked Lidarr about no
+        // artist.
         expect(discoverArtistsQueue.add).toHaveBeenCalledTimes(1);
         expect(lidarr!.asked.filter((a) => a.path === "/api/v1/artist" || a.path.startsWith("/api/v1/artist?"))).toEqual([]);
         expect(lidarr!.asked.filter((a) => a.method === "DELETE" && a.path.startsWith("/api/v1/artist/"))).toEqual([]);
@@ -246,8 +247,9 @@ describe("Lidarr has no album for a release-group id (recorded empty lookup)", (
         expect(await prisma.album.count({ where: { id: orphan.albumId } })).toBe(1);
         expect(fs.existsSync(orphan.file)).toBe(true);
 
-        // Discover's own finished download of it (not from Soulseek, so Lidarr is asked) is the record that makes the album Discover's to clear (as
-        // createDiscoveryDownloadJob writes it); an album no Discover record names goes back to the library instead.
+        // Discover's own finished download of it (not from Soulseek, so Lidarr is asked) is the record that makes the
+        // album Discover's to clear (as createDiscoveryDownloadJob writes it); an album no Discover record names goes
+        // back to the library instead.
         const batch = await prisma.discoveryBatch.create({ data: { userId: USER, weekStart: WEEK, targetSongCount: 10, status: "completed" } });
         await prisma.downloadJob.create({
             data: {

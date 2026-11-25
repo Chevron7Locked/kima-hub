@@ -97,11 +97,9 @@ interface Case {
     seeded: boolean;
     /** Weekday the mix exists on (0 = Sunday); it is drawn for dates on that day. */
     day?: number;
-    /**
-     * "repeat": the clause depends on the date and the draw is not seeded, so call 40 times on one date. "grouped": the
-     * clause depends on what the date picks (a decade, a genre) and the draw is seeded, so call on GROUPED_CALLS dates
-     * and judge the spread over the mixes that picked what the first one did.
-     */
+    // "repeat": the clause depends on the date and the draw is not seeded, so call 40 times on one date.
+    // "grouped": the clause depends on what the date picks (a decade, a genre) and the draw is seeded, so call on
+    // GROUPED_CALLS dates and judge the spread over the mixes that picked what the first one did.
     spread?: "dates" | "repeat" | "grouped";
     /** At most 2 songs per artist (mixes/artistCap.ts), as the mood mixes; Your Top 20 and Rediscover have no cap. */
     capped?: boolean;

@@ -6,10 +6,8 @@ import { logger } from "../utils/logger";
 const router = Router();
 
 /**
- * GET /api/system/features
- * Which analyzer features are available, and whether this user's player reports what it plays
- * for the public live feed: only on an instance with the public vibe switched on, and only for
- * its public user. Everywhere else the player sends nothing.
+ * GET /api/system/features: which analyzer features are available, and whether this user's player reports what it
+ * plays for the public live feed (only with the public vibe on, and only for its public user).
  */
 router.get("/features", async (req, res) => {
     try {

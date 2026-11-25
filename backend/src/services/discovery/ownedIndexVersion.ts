@@ -1,8 +1,8 @@
 /**
- * Whether the owned-album snapshot behind Discover's ownership checks (discoverySeeding) is still current. It is cached for
- * minutes, so whatever writes an artist's MusicBrainz id, moves an album into or out of the library, or changes which
- * albums are owned calls `forgetOwnedIndex`, and the next check rebuilds it. A leaf module, so a writer anywhere can import
- * it without pulling in Discover.
+ * Whether the owned-album snapshot behind Discover's ownership checks (discoverySeeding) is still current. It is cached
+ * for minutes, so whatever writes an artist's MusicBrainz id, moves an album into or out of the library, or changes
+ * which albums are owned calls `forgetOwnedIndex`, and the next check rebuilds it. A leaf module, so a writer anywhere
+ * can import it without pulling in Discover.
  */
 let version = 0;
 

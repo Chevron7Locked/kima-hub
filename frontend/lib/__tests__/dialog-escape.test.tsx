@@ -28,6 +28,15 @@ function Dialogs({ inner }: { inner: boolean }) {
     );
 }
 
+describe("a confirm dialog given no button texts", () => {
+    it("says confirm and cancel in lowercase", async () => {
+        root = createRoot(document.body.appendChild(document.createElement("div")));
+        await act(async () => root!.render(<ConfirmDialog isOpen onClose={() => {}} onConfirm={() => {}} title="sure?" message="" />));
+        const buttons = Array.from(document.querySelectorAll('[role="dialog"] button')).map((b) => b.textContent?.trim());
+        expect(buttons).toEqual(expect.arrayContaining(["confirm", "cancel"]));
+    });
+});
+
 const titles = () => Array.from(document.querySelectorAll('[role="dialog"] h3, [role="dialog"] h2')).map((h) => h.textContent);
 
 describe("Escape and open dialogs", () => {
@@ -67,7 +76,7 @@ describe("a confirm dialog while its action runs", () => {
         await press("Escape");
         await act(async () => {
             document.querySelector<HTMLElement>('[role="dialog"]')!.parentElement!.click();
-            document.querySelector<HTMLButtonElement>('button[aria-label="Close dialog"]')!.click();
+            document.querySelector<HTMLButtonElement>('button[aria-label="close dialog"]')!.click();
         });
         expect(onClose).not.toHaveBeenCalled();
         expect(titles()).toEqual(["busy"]);

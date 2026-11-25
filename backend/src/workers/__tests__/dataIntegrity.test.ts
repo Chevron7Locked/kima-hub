@@ -68,7 +68,9 @@ describe("data integrity check", () => {
         const ARTIST = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
         const NAMESAKE = "9c9f1380-2016-4671-bd33-fe2d94d1ed44";
 
-        /** A DISCOVER album by artist id `held`, and a suggestion of the same name and title for artist id `suggested`. */
+        /**
+         * A DISCOVER album by artist id `held`, and a suggestion of the same name and title for artist id `suggested`.
+         */
         async function seed(suggested: string | null, held: string | null) {
             await prisma.user.create({ data: { id: id("user9"), username: id("user9"), passwordHash: "x" } });
             await prisma.artist.create({ data: { id: id("art9"), name: "Twin Namesake", identityKey: id("k9"), mbid: held } });
@@ -250,7 +252,8 @@ describe("data integrity check", () => {
         await prisma.artist.create({ data: { id: id("o_bare"), name: "Dint bare", identityKey: id("o_bk") } });
         await prisma.ownedAlbum.create({ data: { artistId: id("o_bare"), rgMbid: id("o_rg"), source: "native_scan" } });
 
-        // An artist with no albums is not one a client lists, and whatever emptied it moved the marker then, so removing it leaves the marker.
+        // An artist with no albums is not one a client lists, and whatever emptied it moved the marker then, so
+        // removing it leaves the marker.
         let report!: Awaited<ReturnType<typeof runDataIntegrityCheck>>;
         expect(await markerMoves(async () => { report = await runDataIntegrityCheck(); })).toBe(false);
 

@@ -45,9 +45,8 @@ const EDITABLE: Record<MetadataEditorProps["type"], readonly string[]> = {
 };
 
 /**
- * A field as the form shows it, so that leaving a box as blank as it was is no change: a year that is unset, 0 or
- * cleared (NaN) is an empty year box (null, which removes the override when sent), an unset genre list is the empty
- * list, and an unset text is empty text.
+ * A field as the form shows it, so a box left as blank as it was is no change: an unset, 0 or cleared (NaN) year is an
+ * empty year box (null, which removes the override when sent); an unset genre list or text is empty.
  */
 function shown(field: string, value: unknown): unknown {
     if (field === "year") return typeof value === "number" && Number.isFinite(value) && value !== 0 ? value : null;
@@ -119,7 +118,7 @@ export function MetadataEditor({
             onSave?.(null);
             setIsOpen(false);
         } catch (error: unknown) {
-            notify.error("Failed to reset metadata", { message: error instanceof Error ? error.message : undefined });
+            notify.error("failed to reset metadata", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setIsResetting(false);
         }
@@ -145,7 +144,7 @@ export function MetadataEditor({
             onSave?.(response);
             setIsOpen(false);
         } catch (error: unknown) {
-            notify.error("Failed to update metadata", { message: error instanceof Error ? error.message : undefined });
+            notify.error("failed to update metadata", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setIsSaving(false);
         }
@@ -161,7 +160,7 @@ export function MetadataEditor({
                 onClick={handleOpen}
                 className="p-2 rounded-full bg-black/40 hover:bg-black/60 transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal"
                 title={`Edit ${type} metadata`.toLowerCase()}
-                aria-label={`Edit ${type} metadata`}
+                aria-label={`edit ${type} metadata`}
             >
                 <Edit className="w-4 h-4 text-white" />
             </button>
@@ -193,7 +192,7 @@ export function MetadataEditor({
                             </h2>
                             <button
                                 onClick={handleClose}
-                                aria-label="Close"
+                                aria-label="close"
                                 className="p-2 hover:bg-white/10 rounded-full transition-all"
                             >
                                 <X className="w-6 h-6 text-white" />
@@ -318,7 +317,7 @@ export function MetadataEditor({
                                                 .filter(Boolean)
                                         )
                                     }
-                                    placeholder="Rock, Alternative, Indie"
+                                    placeholder="rock, alternative, indie"
                                     className="w-full px-4 py-2 bg-[#181818] border border-white/10 rounded text-white focus:border-white/30 focus:outline-none"
                                 />
                                 {currentData._originalGenres &&
@@ -406,7 +405,7 @@ export function MetadataEditor({
                                                 (formData.heroUrl ||
                                                 formData.coverUrl)!
                                             }
-                                            alt="Preview"
+                                            alt="preview"
                                             width={128}
                                             height={128}
                                             className="w-32 h-32 object-cover rounded"

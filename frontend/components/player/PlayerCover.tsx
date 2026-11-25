@@ -16,7 +16,7 @@ interface PlayerCoverProps {
 /** The cover tile in the docked players: the playing item's art, linking to the item when it has a page. */
 export function PlayerCover({ href, coverUrl, title, isPlaying, className }: PlayerCoverProps) {
     const tile = (
-        <div className={cn("relative w-full h-full bg-gradient-to-br from-[#2a2a2a] to-[#1a1a1a] rounded-lg overflow-hidden flex items-center justify-center", "transition-transform duration-300", isPlaying && "scale-[1.03]")}>
+        <div className={cn("art w-full h-full rounded-md flex items-center justify-center", "transition-transform duration-300", isPlaying && "scale-[1.03]")}>
             {coverUrl ? (
                 <CachedImage
                     key={coverUrl}

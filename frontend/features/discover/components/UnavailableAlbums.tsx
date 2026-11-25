@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Play, Pause, Music, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { Music, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { cn } from "@/lib/cn";
+import { TrackRow } from "@/components/ui/TrackRow";
 import { UnavailableAlbum } from "../types";
 import { tierColors, tierLabels } from "../constants";
 
@@ -52,7 +54,7 @@ export function UnavailableAlbums({
                         disabled={isRetrying}
                         className="text-warning hover:text-warning hover:bg-warning/10"
                     >
-                        <RefreshCw className={cn("w-3 h-3", isRetrying && "animate-spin")} />
+                        {isRetrying ? <GradientSpinner size="sm" /> : <RefreshCw className="w-3 h-3" />}
                         Retry All
                     </Button>
                 )}
@@ -65,93 +67,63 @@ export function UnavailableAlbums({
                             Listen to 30-second previews below!
                         </p>
                     </div>
-                    <div className="divide-y divide-[#1c1c1c]">
-                {unavailable.map((album) => {
-                    const isPreviewPlaying = currentPreview === album.id;
-                    const attemptLabel =
-                        album.attemptNumber === 0
-                            ? "Original Recommendation"
-                            : `Replacement #${album.attemptNumber}`;
+                    <div>
+                        {unavailable.map((album, index) => {
+                            const isPreviewPlaying = currentPreview === album.id;
+                            const attemptLabel =
+                                album.attemptNumber === 0
+                                    ? "original recommendation"
+                                    : `replacement #${album.attemptNumber}`;
 
-                    return (
-                        <div
-                            key={album.id}
-                            className={cn(
-                                "flex items-center gap-4 px-4 py-3 hover:bg-[var(--bg-hover)] transition-colors group",
-                                (album.attemptNumber ?? 0) > 0 &&
-                                    "pl-12 bg-[var(--bg-hover)]/30"
-                            )}
-                        >
-                            <div className="w-8 flex items-center justify-center">
-                                {album.previewUrl ? (
-                                    <button
-                                        onClick={() =>
-                                            onTogglePreview(
-                                                album.id,
-                                                album.artist,
-                                                album.title
-                                            )
-                                        }
-                                        className="w-8 h-8 flex items-center justify-center"
-                                    >
-                                        {isPreviewPlaying ? (
-                                            <Pause className="w-4 h-4 text-warning fill-current" />
-                                        ) : (
-                                            <Play className="w-4 h-4 text-warning fill-current ml-0.5" />
-                                        )}
-                                    </button>
-                                ) : (
-                                    <Music className="w-4 h-4 text-[var(--text-muted)]" />
-                                )}
-                            </div>
-
-                            <div className="w-12 h-12 bg-[#181818] rounded flex items-center justify-center shrink-0">
-                                <Music className="w-6 h-6 text-[var(--text-muted)]" />
-                            </div>
-
-                            <div className="flex-1 min-w-0">
-                                <h3 className="text-sm font-medium text-white truncate">
-                                    {album.album}
-                                </h3>
-                                <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] truncate">
-                                    <span>{album.artist}</span>
-                                    {album.previewUrl && (
-                                        <>
-                                            <span>•</span>
-                                            <span className="text-warning">
-                                                30s Preview
-                                            </span>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="hidden md:flex items-center gap-2">
-                                <span
-                                    className={cn(
-                                        "px-2 py-1 rounded-full text-xs font-medium bg-white/5",
-                                        tierColors[album.tier]
-                                    )}
-                                >
-                                    {tierLabels[album.tier]}
-                                </span>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                <span
-                                    className={cn(
-                                        "px-2 py-1 rounded-full text-xs font-medium whitespace-nowrap",
-                                        album.attemptNumber === 0
-                                            ? "bg-warning/20 border border-warning/30 text-warning"
-                                            : "bg-white/10 border border-white/10 text-[var(--text-secondary)]"
-                                    )}
-                                >
-                                    {attemptLabel}
-                                </span>
-                            </div>
-                        </div>
-                    );
-                })}
+                            return (
+                                <TrackRow
+                                    key={album.id}
+                                    rowProps={{ "data-track-index": index }}
+                                    className={cn("px-4", (album.attemptNumber ?? 0) > 0 && "pl-12")}
+                                    columns="grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_110px_180px]"
+                                    index={index}
+                                    current={isPreviewPlaying}
+                                    playing={isPreviewPlaying}
+                                    onPlay={() => onTogglePreview(album.id, album.artist, album.title)}
+                                    unplayable={album.previewUrl ? undefined : "no preview available"}
+                                    playLabels={{
+                                        play: `play a preview of ${album.album}`,
+                                        pause: `stop the preview of ${album.album}`,
+                                    }}
+                                    title={album.album}
+                                    subtitle={album.artist}
+                                    coverUrl={null}
+                                    titleBadge={
+                                        album.previewUrl ? (
+                                            <span className="shrink-0 text-xs text-warning">30s preview</span>
+                                        ) : undefined
+                                    }
+                                    extras={[
+                                        <span
+                                            key="tier"
+                                            className={cn(
+                                                "px-2 py-1 rounded-full text-xs font-medium bg-white/5",
+                                                tierColors[album.tier],
+                                            )}
+                                        >
+                                            {tierLabels[album.tier]}
+                                        </span>,
+                                    ]}
+                                    actions={
+                                        <span
+                                            className={cn(
+                                                "px-2 py-1 rounded-full text-xs font-medium whitespace-nowrap",
+                                                album.attemptNumber === 0
+                                                    ? "bg-warning/20 border border-warning/30 text-warning"
+                                                    : "bg-white/10 border border-white/10 text-[var(--text-secondary)]",
+                                            )}
+                                        >
+                                            {attemptLabel}
+                                        </span>
+                                    }
+                                />
+                            );
+                        })}
                     </div>
                 </>
             )}

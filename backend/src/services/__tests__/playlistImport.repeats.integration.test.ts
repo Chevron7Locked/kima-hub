@@ -1,8 +1,8 @@
 /**
- * A playlist an import makes keeps a song the source lists more than once, one item per listing, in the source's
- * order, and what the import counts as matched is listings, not distinct songs. A later refresh or scan adds one copy for each
- * waiting entry, and a waiting entry that resolves to a song already in the playlist joins as
- * another copy. Real database and Redis.
+ * A playlist an import makes keeps a song the source lists more than once, one item per listing, in the source's order,
+ * and what the import counts as matched is listings, not distinct songs. A later refresh or scan adds one copy for each
+ * waiting entry, and a waiting entry that resolves to a song already in the playlist joins as another copy. Real
+ * database and Redis.
  */
 jest.mock("../deezer", () => ({
     deezerService: { getTrackPreview: jest.fn().mockResolvedValue(null) },

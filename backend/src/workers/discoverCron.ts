@@ -1,9 +1,4 @@
-/**
- * Discover Weekly Cron Scheduler
- *
- * Generates Discover Weekly playlists on Monday at 05:00, the start of the
- * user's week, so fresh music is waiting in the morning.
- */
+/** Discover Weekly cron: generates the playlists on Monday at 05:00, the start of the user's week. */
 
 import { logger } from "../utils/logger";
 import cron, { ScheduledTask } from "node-cron";
@@ -25,7 +20,6 @@ export function startDiscoverWeeklyCron() {
         logger.debug("[DiscoverCron] Triggered");
 
         try {
-            // Get all users with Discover Weekly enabled
             const configs = await prisma.userDiscoverConfig.findMany({
                 where: {
                     enabled: true,
@@ -52,8 +46,8 @@ export function startDiscoverWeeklyCron() {
                     } catch (e) {
                         if (!(e instanceof LockUnavailableError)) throw e;
                         // Nobody can be asked who holds the lock. The job id is the same for this user and week, so the
-                        // queue ignores a second add: queueing without the lock cannot double the job, and skipping would
-                        // leave the user with no Discover this week.
+                        // queue ignores a second add: queueing without the lock cannot double the job, and skipping
+                        // would leave the user with no Discover this week.
                         logger.warn(`[DiscoverCron] no lock for ${config.userId} (${e.message}), enqueuing without it`);
                         await enqueue();
                     }

@@ -54,7 +54,9 @@ async function song(name: string, filePath: string): Promise<string> {
     return id(name);
 }
 
-/** Waits until some statement in this database is blocked on a lock, so a test acts only once the move under test waits. */
+/**
+ * Waits until some statement in this database is blocked on a lock, so a test acts only once the move under test waits.
+ */
 async function waitUntilBlocked(): Promise<void> {
     for (let i = 0; i < 200; i++) {
         const [row] = await prisma.$queryRawUnsafe<Array<{ n: number }>>(

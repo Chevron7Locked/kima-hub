@@ -1,5 +1,5 @@
 import path from "path";
-import { Router, Response } from "express";
+import { Router, Request, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { refuseRequest, safeError } from "../utils/errors";
@@ -36,7 +36,9 @@ import { albumShownChange, artistShownChange, songTitleChanged } from "../servic
 
 const router = Router();
 
-/** A field of a metadata edit that is not what it should be; the reason names the field and the rule, never the value. */
+/**
+ * A field of a metadata edit that is not what it should be; the reason names the field and the rule, never the value.
+ */
 class BadField extends Error {}
 
 /** Text cannot hold a null character (the database refuses it), so one is the caller's mistake, not a server fault. */
@@ -49,13 +51,10 @@ function textOverride(field: string, raw: unknown): string | null {
   return raw.trim() === "" ? null : raw;
 }
 
-/**
- * The address of an artist's picture or an album's cover: a full http or https address, or a picture Kima stored itself
- * (`native:` and a path inside the covers folder), or null (or blank text) to remove the override. A client loads the
- * address in a page and the cover proxy fetches it, so any other kind (`javascript:`, `file:`, `data:`, no scheme, a path
- * that leaves the covers folder, a folder instead of a picture) is refused. The stored address has no blanks around it
- * and its scheme is in lower case, the form Subsonic's cover lookup tests for.
- */
+/** The address of an artist's picture or an album's cover: a full http or https address, a picture Kima stored itself
+ * (`native:` and a path inside the covers folder), or null or blank to remove the override. Anything else is refused,
+ * since a client loads it and the cover proxy fetches it. It is stored trimmed with a lower-case scheme, as Subsonic's
+ * cover lookup tests for. */
 function coverAddressOverride(field: string, raw: unknown): string | null {
   const text = textOverride(field, raw);
   if (text === null) return null;
@@ -108,6 +107,27 @@ function respondIfDeleted(res: Response, error: unknown, entity: string): boolea
   return true;
 }
 
+/** Answers a failed metadata edit: a refused field, an MBID taken by another row, a row deleted meanwhile, or a 500. */
+function answerEditFailure(
+  req: Request,
+  res: Response,
+  error: unknown,
+  entity: "artist" | "album" | "track",
+  mbidField = "MBID",
+): void {
+  if (error instanceof BadField) {
+    refuseRequest(req, res, error.message);
+    return;
+  }
+  if (error instanceof DuplicateMbidError) {
+    res.status(409).json({ error: `${mbidField} ${error.mbidValue} is already in use by another ${entity}` });
+    return;
+  }
+  if (!respondIfDeleted(res, error, entity)) {
+    safeError(res, `Update ${entity} metadata`, error);
+  }
+}
+
 // What a metadata edit and a metadata reset send back, so the editor sees the same row either way.
 const ARTIST_EDIT_REPLY = { albums: { select: { id: true, title: true, year: true, coverUrl: true } } } as const;
 const ALBUM_EDIT_REPLY = {
@@ -119,9 +139,8 @@ const TRACK_EDIT_REPLY = {
 } as const;
 
 /**
- * The names (and, for an artist or album, the picture and genres, and for an album its year) a row shows, read inside the transaction `tx` with the row held
- * until it ends. A plain read would let a second edit that overlaps this one pass between the read and the write, and
- * "did what is shown change" would be judged against a value that is already gone. Null when the row does not exist.
+ * The names (and picture, genres, year) a row shows, read inside the transaction `tx` with the row held until it ends,
+ * so a second overlapping edit cannot pass between the read and the write. Null when the row does not exist.
  */
 async function lockedArtistShown(tx: Prisma.TransactionClient, id: string) {
   const rows = await tx.$queryRaw<Array<{
@@ -238,11 +257,9 @@ router.post("/stop", async (_req, res) => {
   }
 });
 
-/**
- * POST /enrichment/retry-failed-and-blocked
+/** POST /enrichment/retry-failed-and-blocked
  * Re-queue every stage question still owed an answer. Nothing is reset: done
- * answers are not re-asked and terminal ones wait for a human. Admin only.
- */
+ * answers are not re-asked and terminal ones wait for a human. Admin only. */
 router.post("/retry-failed-and-blocked", async (_req, res) => {
   try {
     const work = await retryFailedAndBlocked();
@@ -261,11 +278,9 @@ router.post("/retry-failed-and-blocked", async (_req, res) => {
   }
 });
 
-/**
- * POST /enrichment/re-decide-everything
+/** POST /enrichment/re-decide-everything
  * Re-open every stage question so the sweep asks again. Deletes no answers and
- * never re-runs AcoustID on a track that has a recordingMbid. Admin only.
- */
+ * never re-runs AcoustID on a track that has a recordingMbid. Admin only. */
 router.post("/re-decide-everything", async (_req, res) => {
   try {
     const { reopened } = await redecideEverything();
@@ -289,11 +304,8 @@ const STEP_NAMES: Partial<Record<RerunStep, string>> = {
 };
 
 /**
- * POST /enrichment/rerun
- * Re-run the enrichment from one of its six steps: the step's answers and
- * everything that depends on them are cleared and worked out again
- * (services/enrichmentRestart.ts). Person-decided answers and everything
- * people made stay. Admin only.
+ * POST /enrichment/rerun: re-runs the enrichment from one of its six steps, clearing the step's answers and everything
+ * that depends on them (services/enrichmentRestart.ts). Person-decided answers and what people made stay. Admin only.
  */
 router.post("/rerun", async (req, res) => {
   try {
@@ -316,10 +328,8 @@ router.post("/rerun", async (req, res) => {
 });
 
 /**
- * POST /enrichment/wipe-and-rerun
- * Clear what the enrichment steps worked out and run them again from the start
- * (services/enrichmentRestart.ts). The library, file identities and everything
- * people made stay. Admin only.
+ * POST /enrichment/wipe-and-rerun: clears what the enrichment steps worked out and runs them again from the start
+ * (services/enrichmentRestart.ts). The library, file identities and what people made stay. Admin only.
  */
 router.post("/wipe-and-rerun", async (_req, res) => {
   try {
@@ -333,11 +343,9 @@ router.post("/wipe-and-rerun", async (_req, res) => {
   }
 });
 
-/**
- * POST /enrichment/sync
+/** POST /enrichment/sync
  * Trigger incremental enrichment (only processes pending items)
- * Fast sync that picks up new content without re-processing everything
- */
+ * Fast sync that picks up new content without re-processing everything */
 router.post("/sync", async (_req, res) => {
   try {
     const result = await startEnrichmentNow();
@@ -352,11 +360,9 @@ router.post("/sync", async (_req, res) => {
   }
 });
 
-/**
- * GET /enrichment/failures
+/** GET /enrichment/failures
  * Enrichment failures with filtering: track stages from TrackStage, artists and
- * podcasts from the ledger, in the EnrichmentFailure shape.
- */
+ * podcasts from the ledger, in the EnrichmentFailure shape. */
 router.get("/failures", async (req, res) => {
   try {
     const { entityType, includeSkipped, includeResolved, limit, offset } =
@@ -410,7 +416,6 @@ router.post("/retry", async (req, res) => {
     // Reset retry count for these failures
     await enrichmentFailureService.resetRetryCount(ids);
 
-    // Get the failures to determine what to retry
     const failures = await Promise.all(
       ids.map((id) => enrichmentFailureService.getFailure(id)),
     );
@@ -498,11 +503,9 @@ router.post("/retry", async (req, res) => {
   }
 });
 
-/**
- * PUT /enrichment/artists/:id/metadata
+/** PUT /enrichment/artists/:id/metadata
  * Update artist metadata manually (non-destructive overrides)
- * User edits are stored as overrides; canonical data preserved for API lookups
- */
+ * User edits are stored as overrides; canonical data preserved for API lookups */
 router.put("/artists/:id/metadata", async (req, res) => {
     try {
       const { name, bio, genres, heroUrl, mbid } = req.body;
@@ -530,13 +533,13 @@ router.put("/artists/:id/metadata", async (req, res) => {
       }
       const newMbid = mbidInput("mbid", mbid);
 
-      // Set override flag
       if (hasOverrides) {
         updateData.hasUserOverrides = true;
       }
 
       // A new id and the rest of the edit are stored together or not at all. The name shown before the edit is read in
-      // the same transaction, with the row held, so an edit that overlaps another is judged against the name it replaced.
+      // the same transaction, with the row held, so an edit that overlaps another is judged against the name it
+      // replaced.
       const { artist, before } = await prisma.$transaction(async (tx) => {
         const before = await lockedArtistShown(tx, req.params.id);
         // sortName follows displayName. Clearing the override files the artist under its canonical name.
@@ -552,30 +555,20 @@ router.put("/artists/:id/metadata", async (req, res) => {
       if (newMbid !== null) forgetOwnedIndex();
       await forgetArtistHero(req.params.id);
 
-      // A shown name, picture and genre list are what a Subsonic client lists, so an edit that changes any of them moves the
-      // library's change marker. An edit that sends what is already shown, a new MBID (it changes neither), or an artist
-      // no client lists (Discover's, or one whose songs are missing or corrupt) moves nothing.
+      // A shown name, picture and genre list are what a Subsonic client lists, so an edit that changes any of them
+      // moves the library's change marker. An edit that sends what is already shown, a new MBID (it changes neither),
+      // or an artist no client lists (Discover's, or one whose songs are missing or corrupt) moves nothing.
       const artistChange = before && artistShownChange(before, artist);
       if (artistChange) await markLibraryChangedIfListed(() => artistIsListed(req.params.id), `an artist's ${artistChange} edit`);
       res.json(artist);
     } catch (error) {
-      if (error instanceof BadField) return refuseRequest(req, res, error.message);
-      if (error instanceof DuplicateMbidError) {
-        return res.status(409).json({
-          error: `MBID ${error.mbidValue} is already in use by another artist`,
-        });
-      }
-      if (!respondIfDeleted(res, error, "artist")) {
-        safeError(res, "Update artist metadata", error);
-      }
+      answerEditFailure(req, res, error, "artist");
     }
   });
 
-/**
- * PUT /enrichment/albums/:id/metadata
+/** PUT /enrichment/albums/:id/metadata
  * Update album metadata manually (non-destructive overrides)
- * User edits are stored as overrides; canonical data preserved for API lookups
- */
+ * User edits are stored as overrides; canonical data preserved for API lookups */
 router.put("/albums/:id/metadata", async (req, res) => {
     try {
       const { title, year, genres, coverUrl, rgMbid } = req.body;
@@ -608,13 +601,13 @@ router.put("/albums/:id/metadata", async (req, res) => {
       }
       const newRgMbid = mbidInput("rgMbid", rgMbid);
 
-      // Set override flag
       if (hasOverrides) {
         updateData.hasUserOverrides = true;
       }
 
       // A new id and the rest of the edit are stored together or not at all. The title shown before the edit is read in
-      // the same transaction, with the row held, so an edit that overlaps another is judged against the title it replaced.
+      // the same transaction, with the row held, so an edit that overlaps another is judged against the title it
+      // replaced.
       const { album, moved, before } = await prisma.$transaction(async (tx) => {
         const before = await lockedAlbumShown(tx, req.params.id);
         // sortName follows displayTitle, like the artist override. artistSortName is text-generic, so it serves albums
@@ -635,23 +628,13 @@ router.put("/albums/:id/metadata", async (req, res) => {
       if (albumChange) await markLibraryChangedIfListed(() => albumIsListed(req.params.id), `an album's ${albumChange} edit`);
       res.json(album);
     } catch (error) {
-      if (error instanceof BadField) return refuseRequest(req, res, error.message);
-      if (error instanceof DuplicateMbidError) {
-        return res.status(409).json({
-          error: `rgMbid ${error.mbidValue} is already in use by another album`,
-        });
-      }
-      if (!respondIfDeleted(res, error, "album")) {
-        safeError(res, "Update album metadata", error);
-      }
+      answerEditFailure(req, res, error, "album", "rgMbid");
     }
   });
 
-/**
- * PUT /enrichment/tracks/:id/metadata
+/** PUT /enrichment/tracks/:id/metadata
  * Update track metadata manually (non-destructive overrides)
- * User edits are stored as overrides; canonical data preserved
- */
+ * User edits are stored as overrides; canonical data preserved */
 router.put("/tracks/:id/metadata", async (req, res) => {
   try {
     const { title, trackNo } = req.body;
@@ -675,7 +658,6 @@ router.put("/tracks/:id/metadata", async (req, res) => {
       hasOverrides = true;
     }
 
-    // Set override flag
     if (hasOverrides) {
       updateData.hasUserOverrides = true;
     }
@@ -698,10 +680,7 @@ router.put("/tracks/:id/metadata", async (req, res) => {
     }
     res.json(track);
   } catch (error) {
-    if (error instanceof BadField) return refuseRequest(req, res, error.message);
-    if (!respondIfDeleted(res, error, "track")) {
-      safeError(res, "Update track metadata", error);
-    }
+    answerEditFailure(req, res, error, "track");
   }
 });
 
@@ -886,7 +865,6 @@ router.put("/concurrency", async (req, res) => {
 
     await saveSystemSettings({ enrichmentConcurrency: clampedConcurrency });
 
-    // Update rate limiter concurrency multiplier
     rateLimiter.updateConcurrencyMultiplier(clampedConcurrency);
 
     logger.debug(

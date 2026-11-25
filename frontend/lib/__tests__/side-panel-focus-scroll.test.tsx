@@ -1,7 +1,7 @@
 /**
  * Opening or closing the desktop side panel moves keyboard focus without scrolling anything. Closed, the panel sits
- * slid past the screen's edge inside a clipped row; a plain focus() on its hide button scrolled that row sideways to
- * reveal the button, which threw the whole page left for a frame as the panel opened.
+ * slid past the screen's edge inside a clipped row; a plain focus() on its hide button scrolls that row sideways to
+ * reveal the button, which throws the whole page left for a frame as the panel opens.
  */
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";

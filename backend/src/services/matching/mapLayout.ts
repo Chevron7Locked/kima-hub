@@ -62,9 +62,8 @@ export function layoutEpochs(tracks: number): number {
 }
 
 /**
- * Each track's own scale (umap_.py smooth_knn_dist): ρ the distance to its nearest neighbour, σ found by 64
- * halvings so its neighbours' strengths add up to log₂ k, never below 0.001 × the mean distance. Column 0 is
- * left out of the sum, as umap-learn leaves it out.
+ * Each track's own scale (umap_.py smooth_knn_dist): ρ the distance to its nearest neighbour, σ found by 64 halvings so
+ * its neighbours' strengths add up to log₂ k, never below 0.001 × the mean distance. Column 0 is left out of the sum.
  */
 export function smoothKnnDist(graph: Graph, localConnectivity: number): { rho: Float64Array; sigma: Float64Array } {
     const { rows, k, dist } = graph;
@@ -160,11 +159,9 @@ export function fuzzyGraph(graph: Graph, epochs: number): { head: Int32Array; ta
     return { head, tail, weight };
 }
 
-/**
- * The moves (umap layouts.py optimize_layout_euclidean): each edge pulls its tracks together by the derivative
- * of log q, q = 1/(1 + a·d²ᵇ), and pushes against random tracks by the derivative of log(1 − q); every move is
- * clipped to ±4; the step size falls linearly from `alpha0` to 0. Edges are visited in proportion to their weight.
- */
+// The moves (umap layouts.py optimize_layout_euclidean): each edge pulls its tracks together by the derivative of log
+// q, q = 1/(1 + a·d²ᵇ), and pushes against random tracks by the derivative of log(1 − q); every move is clipped to ±4;
+// the step size falls linearly from `alpha0` to 0. Edges are visited in proportion to their weight.
 function optimize(
     head: Float64Array,
     tail: Float64Array,
@@ -234,7 +231,10 @@ function optimize(
     }
 }
 
-/** Every track's position (rows × 3): the fuzzy graph of its neighbours, `start` stretched to 0–10 per axis, then the moves. */
+/**
+ * Every track's position (rows × 3): the fuzzy graph of its neighbours, `start` stretched to 0–10 per axis, then the
+ * moves.
+ */
 export function layout(graph: Graph, start: Float64Array, seed = SEED): Float64Array {
     const n = graph.rows;
     const epochs = layoutEpochs(n);
@@ -254,12 +254,10 @@ export function layout(graph: Graph, start: Float64Array, seed = SEED): Float64A
     return pos;
 }
 
-/**
- * New tracks among laid-out ones (umap_.py transform): their neighbours' strengths with local connectivity 0,
- * a start at the strength-weighted mean of those neighbours (init_graph_transform), then 100 passes (30 above
- * 10,000 new tracks) at a quarter of the step size with every laid-out track held still. Row i of `graph` lists
- * new track i's nearest laid-out tracks, nearest first.
- */
+// New tracks among laid-out ones (umap_.py transform): their neighbours' strengths with local connectivity 0, a start
+// at the strength-weighted mean of those neighbours (init_graph_transform), then 100 passes (30 above 10,000 new
+// tracks) at a quarter of the step size with every laid-out track held still. Row i of `graph` lists new track i's
+// nearest laid-out tracks, nearest first.
 export function place(fitted: Float64Array, fittedCount: number, graph: Graph, seed = SEED): Float64Array {
     const { rows, k, idx } = graph;
     const { pos, weight } = transformStart(fitted, graph);
@@ -347,11 +345,9 @@ function symmetricEigen(m: number[][]): { values: number[]; vectors: number[][] 
     return { values: order.map(([val]) => val), vectors: v.map((row) => order.map(([, i]) => row[i])) };
 }
 
-/**
- * The 3 main axes of the centred n × d matrix behind `multiply` (X·v) and `multiplyT` (Xᵀ·u), as scores n × 3
- * (track-major): subspace iteration on XᵀX with 10 extra directions from a seeded start, then the 3 largest Ritz
- * pairs; each axis's sign set so its largest entry is positive, as scikit-learn's svd_flip does.
- */
+// The 3 main axes of the centred n × d matrix behind `multiply` (X·v) and `multiplyT` (Xᵀ·u), as scores n × 3
+// (track-major): subspace iteration on XᵀX with 10 extra directions from a seeded start, then the 3 largest Ritz pairs;
+// each axis's sign set so its largest entry is positive, as scikit-learn's svd_flip does.
 export function principalScores(
     n: number,
     d: number,
@@ -489,12 +485,10 @@ function project(frame: ColourFrame, pos: Float64Array, i: number): [number, num
     ];
 }
 
-/**
- * The colour field: the map centred, scaled to unit spread and turned rigidly onto the colour plane
- * so its axes line up with arousal and valence (orthogonal Procrustes, 3 × 2); each track takes the mean of its
- * area's 50 nearest tracks on the map; its colour is its place along the hue circle from the calm pole, as a share
- * of the library's range: 0 is the logo's azure end, 1 its amber end. `feel` is n × 2 standardised (valence, arousal).
- */
+// The colour field: the map centred, scaled to unit spread and turned rigidly onto the colour plane so its axes line up
+// with arousal and valence (orthogonal Procrustes, 3 × 2); each track takes the mean of its area's 50 nearest tracks on
+// the map; its colour is its place along the hue circle from the calm pole as a share of the library's range: 0 is the
+// logo's azure end, 1 its amber end. `feel` is n × 2 standardised (valence, arousal).
 export function colourField(pos: Float64Array, n: number, feel: Float64Array): { frame: ColourFrame; colour: Float64Array } {
     const centre = [0, 1, 2].map((d) => {
         let s = 0;

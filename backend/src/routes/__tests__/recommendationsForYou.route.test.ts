@@ -1,7 +1,8 @@
 /**
  * GET /recommendations/for-you seeds from the artists of the listener's 50 most recent plays of playable songs: a
  * Discover or missing song's plays seed nothing, another listener's plays seed nothing, and the three most played
- * artists give their similar artists. `limit` is a number from 1 to 50, 10 when absent or not a number. Real test database.
+ * artists give their similar artists. `limit` is a number from 1 to 50, 10 when absent or not a number. Real test
+ * database.
  */
 jest.mock("../../utils/redis", () => ({ redisClient: { mget: jest.fn(async () => []), get: jest.fn(async () => null) } }));
 jest.mock("../../middleware/auth", () => ({
@@ -81,8 +82,9 @@ beforeAll(async () => {
             await prisma.similarArtist.create({ data: { fromArtistId: id(`art_${seed}`), toArtistId: id(`${seed}_sim_${k}`), weight: 1 } });
         }
     }
-    // A listener whose one seed artist has 12 similar artists the library already owns (weighted highest) and 13 it does
-    // not. The unowned ones share one weight and are inserted in reverse id order, so only the tie-break orders them.
+    // A listener whose one seed artist has 12 similar artists the library already owns (weighted highest) and 13 it
+    // does not. The unowned ones share one weight and are inserted in reverse id order, so only the tie-break orders
+    // them.
     await seedArtist("q");
     for (let k = 0; k < 12; k++) {
         const owned = id(`q_owned_${k}`);
@@ -95,8 +97,9 @@ beforeAll(async () => {
         await prisma.artist.create({ data: { id: free, name: `q free ${k}`, normalizedName: `q free ${k}`, identityKey: id(`qfk_${k}`) } });
         await prisma.similarArtist.create({ data: { fromArtistId: id("art_q"), toArtistId: free, weight: 1 } });
     }
-    // A listener with two seed artists, b1 played more. b1 has a light similar artist, b2 a heavy one and one both share
-    // (heavier from b2), and a tied pair. Each seed also lists the other and itself, at the highest weight of all.
+    // A listener with two seed artists, b1 played more. b1 has a light similar artist, b2 a heavy one and one both
+    // share (heavier from b2), and a tied pair. Each seed also lists the other and itself, at the highest weight of
+    // all.
     await seedArtist("b1");
     await seedArtist("b2");
     await similarTo("b1", "b_light", 1);
@@ -162,7 +165,8 @@ describe("the limit query value", () => {
     it("gives what was asked for within 1 to 50", async () => {
         expect(await count("?limit=3")).toBe(3);
         expect(await count("?limit=1")).toBe(1);
-        // The cap of 50 itself is parseLimit's, tested in library/__tests__/paging.test.ts: three seeds give at most 30 here.
+        // The cap of 50 itself is parseLimit's, tested in library/__tests__/paging.test.ts: three seeds give at most 30
+        // here.
         expect(await count("?limit=9999")).toBe(20);
     });
 
@@ -182,7 +186,8 @@ describe("a seed artist whose most similar artists the library already owns", ()
     };
 
     it("still gives `limit` artists when enough unowned ones exist", async () => {
-        // The 12 owned artists weigh most: taking the top ten similar artists first and dropping owned ones after would give none.
+        // The 12 owned artists weigh most: taking the top ten similar artists first and dropping owned ones after would
+        // give none.
         expect(await forYou("?limit=10")).toHaveLength(10);
         expect(await forYou("?limit=13")).toHaveLength(13);
         expect(await forYou("?limit=30")).toHaveLength(13);

@@ -47,9 +47,8 @@ const mapComputeModule = require.resolve("./mapCompute");
 let running: Promise<MapUpdate> | null = null;
 
 /**
- * One run of the map part of the similarity step; concurrent callers share it. `inputsSettled` says the library's
- * artist genres, analysis and sound vectors are all settled: a library is laid out only then, since its layout is
- * permanent and every later track is placed around it.
+ * One run of the map part of the similarity step; concurrent callers share it. `inputsSettled` says the artist genres,
+ * analysis and sound vectors are all settled: a library is laid out only then, since its layout is permanent.
  */
 export function updateMap(inputsSettled: boolean): Promise<MapUpdate> {
     running ??= update(inputsSettled).finally(() => {
@@ -136,11 +135,9 @@ async function mapStatus(): Promise<{ laidOut: boolean; complete: boolean }> {
     return { laidOut, complete: laidOut && Number(counts?.unplaced ?? 0) === 0 };
 }
 
-/**
- * Writes map rows only while the state they were computed from still stands. The state row is locked first, and a
- * re-run deletes that row before the stored map, so the two queue on the one row: a re-run that came first leaves
- * nothing to lock and the write is dropped; a write that came first finishes, and the re-run then clears it.
- */
+// Writes map rows only while the state they were computed from still stands. The state row is locked first, and a
+// re-run deletes that row before the stored map, so the two queue on the one row: a re-run that came first leaves
+// nothing to lock and the write is dropped; a write that came first finishes, and the re-run then clears it.
 async function writeWhileStateStands(write: (tx: Prisma.TransactionClient) => Promise<void>): Promise<boolean> {
     return prisma.$transaction(
         async (tx) => {

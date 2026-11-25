@@ -1,7 +1,7 @@
 /**
- * The audiobook cover cache and the scanner's embedded-art extractor write pictures the way every other stored picture is
- * written: converted to JPEG, whole or not at all. Real files in a temp folder; Audiobookshelf and the tag reader are
- * stubbed.
+ * The audiobook cover cache and the scanner's embedded-art extractor write pictures the way every other stored picture
+ * is written: converted to JPEG, whole or not at all. Real files in a temp folder; Audiobookshelf and the tag reader
+ * are stubbed.
  */
 
 import { randomBytes } from "crypto";
@@ -60,7 +60,9 @@ function streamOf(total: number) {
     });
     return { state, body };
 }
-/** A picture that reads fine but is over the cap: trailing bytes after the end of the image are ignored by the decoder. */
+/**
+ * A picture that reads fine but is over the cap: trailing bytes after the end of the image are ignored by the decoder.
+ */
 async function oversized(): Promise<Buffer> {
     return Buffer.concat([await picture("jpeg"), Buffer.alloc(CAP)]);
 }

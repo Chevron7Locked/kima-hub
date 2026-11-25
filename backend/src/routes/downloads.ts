@@ -81,7 +81,8 @@ router.post("/", requireAcquirePermission, async (req, res) => {
             logger.warn(`[DOWNLOAD] Release group ${mbid}: ${failureCause(group)}`);
         }
 
-        // One active job per user per album: the unique index stops two concurrent requests, and the loser takes the winner.
+        // One active job per user per album: the unique index stops two concurrent requests, and the loser takes the
+        // winner.
         const jobResult = await prisma.$transaction(async (tx) => {
             const existingJob = await downloadJobs.findActive({ userId, type: "album", targetMbid: mbid }, tx);
             if (existingJob) {

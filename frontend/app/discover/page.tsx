@@ -51,14 +51,14 @@ export default function DiscoverWeeklyPage() {
                 refreshBatchStatus();
                 setTimeout(() => reloadData(), 15000);
             } else {
-                notify.info("No albums to retry", { message: result.message });
+                notify.info("no albums to retry", { message: result.message });
             }
         } catch (error) {
             console.error("Failed to retry unavailable albums:", error);
             if ((error as { status?: number })?.status === 409) {
-                notify.error("A discovery batch is already in progress");
+                notify.error("a discovery batch is already in progress");
             } else {
-                notify.error("Failed to retry unavailable albums");
+                notify.error("failed to retry unavailable albums");
             }
         } finally {
             setRetryingUnavailable(false);
@@ -132,16 +132,16 @@ export default function DiscoverWeeklyPage() {
     const getProgressLabel = () => {
         if (!batchStatus?.active) return null;
         if (batchStatus.status === "scanning") {
-            return "Finding artists…";
+            return "finding artists…";
         }
         if (batchStatus.status === "downloading") {
             const completed = batchStatus.completed ?? 0;
             const total = batchStatus.total ?? 0;
             return total > 0
-                ? `Downloading albums (${completed} / ${total})…`
-                : "Downloading albums…";
+                ? `downloading albums (${completed} / ${total})…`
+                : "downloading albums…";
         }
-        return "Working…";
+        return "working…";
     };
 
     if (loading) {
@@ -213,70 +213,64 @@ export default function DiscoverWeeklyPage() {
                                 </section>
                             </div>
                         ) : (
-                            <div className="max-w-3xl mx-auto py-16">
-                                <div className="relative overflow-hidden rounded-lg border-2 border-white/10 bg-gradient-to-br from-[#0f0f0f] to-[#0a0a0a] p-12">
-                                    <div className="flex items-center gap-3 mb-8 pb-4 border-b border-white/10">
-                                        <div className={cn("w-2 h-2", isGenerating ? "bg-white/30" : "bg-success")} />
-                                        <span className="text-xs tabular-nums text-[var(--text-secondary)]">
-                                            {isGenerating ? "Generating" : "Ready"}
-                                        </span>
-                                    </div>
-
-                                    <h2 className="text-xl font-bold tracking-tight text-white mb-3">
-                                        This week&apos;s playlist
-                                    </h2>
-
-                                    <p className="text-sm text-[var(--text-muted)] mb-6 leading-relaxed">
-                                        Kima finds artists similar to ones you already love, picks a representative track
-                                        from each, then builds your weekly playlist.
-                                    </p>
-
-                                    {/* What building it does, including the downloads, shown before it starts. */}
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8">
-                                        <div className="border border-white/10 rounded-lg p-4 bg-white/[0.02]">
-                                            <div className="text-xs text-[var(--text-muted)] mb-1">Finds</div>
-                                            <div className="text-xs text-[var(--text-secondary)] leading-snug">Artists similar to the ones you play, from close matches to wild cards</div>
-                                        </div>
-                                        <div className="border border-white/10 rounded-lg p-4 bg-white/[0.02]">
-                                            <div className="text-xs text-[var(--text-muted)] mb-1">Downloads</div>
-                                            <div className="text-xs text-[var(--text-secondary)] leading-snug">Whole albums through Lidarr or Soulseek, kept apart from your library</div>
-                                        </div>
-                                        <div className="border border-white/10 rounded-lg p-4 bg-white/[0.02]">
-                                            <div className="text-xs text-[var(--text-muted)] mb-1">Cleans up</div>
-                                            <div className="text-xs text-[var(--text-secondary)] leading-snug">Unliked albums are removed at the end of the week; like a song to keep its album</div>
-                                        </div>
-                                    </div>
-
-                                    {canAcquire ? (
-                                        <button
-                                            onClick={handleGenerate}
-                                            disabled={isGenerating}
-                                            aria-label={isGenerating ? "Playlist generation in progress" : "Build this week's playlist"}
-                                            className={cn(
-                                                "w-full py-4 px-6 border-2 rounded-lg font-bold text-sm transition-all duration-300 min-h-[52px] focus-visible:outline-2 focus-visible:outline-[var(--color-brand)] focus-visible:outline-offset-2",
-                                                isGenerating
-                                                    ? "border-white/20 bg-white/5 text-[var(--text-muted)] cursor-not-allowed"
-                                                    : "border-[var(--color-brand)] bg-[var(--color-brand)] text-black hover:bg-[var(--color-brand-hover)] hover:border-[var(--color-brand-hover)] hover:scale-[1.02]"
-                                            )}
-                                        >
-                                            {isGenerating ? (
-                                                <span className="flex items-center justify-center gap-3">
-                                                    <GradientSpinner size="sm" />
-                                                    {getProgressLabel()}
-                                                </span>
-                                            ) : (
-                                                <span className="flex items-center justify-center gap-3">
-                                                    <RefreshCw className="w-4 h-4" />
-                                                    Build This Week&apos;s Playlist
-                                                </span>
-                                            )}
-                                        </button>
-                                    ) : (
-                                        <p className="text-sm text-[var(--text-muted)]">
-                                            Building this playlist downloads albums: {ACQUIRE_LOCKED}.
-                                        </p>
-                                    )}
+                            <div className="max-w-3xl pt-8 pb-16">
+                                <div className="flex items-center gap-2 mb-4">
+                                    <span aria-hidden="true" className={cn("size-2 rounded-full", isGenerating ? "bg-white/30" : "bg-success")} />
+                                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+                                        {isGenerating ? "Generating" : "Ready"}
+                                    </span>
                                 </div>
+
+                                <h2 className="text-xl font-bold tracking-tight text-white mb-3">
+                                    This week&apos;s playlist
+                                </h2>
+
+                                <p className="max-w-[60ch] text-sm text-[var(--text-muted)] mb-8 leading-relaxed">
+                                    Kima finds artists similar to ones you already love, picks a representative track
+                                    from each, then builds your weekly playlist.
+                                </p>
+
+                                {/* What building it does, including the downloads, shown before it starts. */}
+                                <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 border-t border-white/10 pt-5 mb-10">
+                                    <div>
+                                        <dt className="text-xs font-semibold text-white mb-1">Finds</dt>
+                                        <dd className="text-xs text-[var(--text-secondary)] leading-snug">Artists similar to the ones you play, from close matches to wild cards</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs font-semibold text-white mb-1">Downloads</dt>
+                                        <dd className="text-xs text-[var(--text-secondary)] leading-snug">Whole albums through Lidarr or Soulseek, kept apart from your library</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs font-semibold text-white mb-1">Cleans up</dt>
+                                        <dd className="text-xs text-[var(--text-secondary)] leading-snug">Unliked albums are removed at the end of the week; like a song to keep its album</dd>
+                                    </div>
+                                </dl>
+
+                                {canAcquire ? (
+                                    <Button
+                                        variant="primary"
+                                        size="lg"
+                                        onClick={handleGenerate}
+                                        disabled={isGenerating}
+                                        aria-label={isGenerating ? "playlist generation in progress" : "build this week's playlist"}
+                                    >
+                                        {isGenerating ? (
+                                            <>
+                                                <GradientSpinner size="sm" />
+                                                {getProgressLabel()}
+                                            </>
+                                        ) : (
+                                            <>
+                                                <RefreshCw className="w-4 h-4" />
+                                                build this week&apos;s playlist
+                                            </>
+                                        )}
+                                    </Button>
+                                ) : (
+                                    <p className="text-sm text-[var(--text-muted)]">
+                                        building this playlist downloads albums: {ACQUIRE_LOCKED}.
+                                    </p>
+                                )}
                             </div>
                         )}
                 </div>

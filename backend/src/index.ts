@@ -52,7 +52,6 @@ app.use(
                 Array.isArray(config.allowedOrigins) &&
                 config.allowedOrigins.length > 0
             ) {
-                // Check against specific allowed origins if configured
                 if (config.allowedOrigins.includes(origin)) {
                     callback(null, true);
                 } else {
@@ -230,7 +229,6 @@ async function main() {
     await checkPostgresConnection();
     await checkRedisConnection();
 
-    // Check for admin password reset
     await checkPasswordReset();
 
     // A stop signal during the checks above has already run the shutdown, which had no server to close: do not listen.
@@ -275,7 +273,6 @@ const listeningStartSteps: StartStep[] = [
     {
         name: "music configuration",
         run: async () => {
-            // Initialize music configuration (reads from SystemSettings)
             const { initializeMusicConfig } = await import("./config");
             await initializeMusicConfig();
         },
@@ -329,8 +326,8 @@ const listeningStartSteps: StartStep[] = [
     {
         name: "identity key repair",
         run: async () => {
-            // Artist and album keys the July 2026 upgrade computed on a SQL_ASCII database (names outside English letters) are
-            // corrected before any worker can scan and look those rows up by name.
+            // Corrects artist and album keys computed on a SQL_ASCII database (names outside English letters) before
+            // any worker can scan and look those rows up by name.
             try {
                 const { repairIdentityKeys } = await import("./services/identityKeyRepair");
                 await repairIdentityKeys();
@@ -341,13 +338,11 @@ const listeningStartSteps: StartStep[] = [
     },
     {
         name: "workers",
-        // Initialize BullMQ workers
         run: async () => void (await import("./workers")),
     },
     {
         name: "queue dashboard",
         run: async () => {
-            // Set up Bull Board dashboard
             const { createBullBoard } = await import("@bull-board/api");
             const { BullMQAdapter } = await import("@bull-board/api/bullMQAdapter");
             const { ExpressAdapter } = await import("@bull-board/express");
@@ -459,12 +454,9 @@ let healthCheckInterval: NodeJS.Timeout | null = null;
 let podcastCleanupInterval: NodeJS.Timeout | null = null;
 let webhookCleanupInterval: NodeJS.Timeout | null = null;
 
-/**
- * Longest a shutdown may take before the process exits anyway (code 1). It covers the 3 s drain below, with room for
+/** Longest a shutdown may take before the process exits anyway (code 1). It covers the 3 s drain below, with room for
  * the workers, Redis and the database to close, and ends before Docker's default 10 s stop timeout sends SIGKILL, so
- * the log says the shutdown stalled instead of the process vanishing without a word. `tsx watch` waits for the old process to exit before it starts the next, so a shutdown
- * that stalled would otherwise hang a restart for good.
- */
+ * the log says the shutdown stalled. `tsx watch` waits for the old process to exit, so a stall would hang a restart. */
 const SHUTDOWN_DEADLINE_MS = 8_000;
 
 const gracefulShutdown = createShutdown({
@@ -490,11 +482,9 @@ const gracefulShutdown = createShutdown({
             if (webhookCleanupInterval) clearInterval(webhookCleanupInterval);
         },
     ],
-    // Let the batch and import checks a settled download job started, and the webhook events being processed,
-    // finish while the queues and the database are still open. One waiting on Lidarr for a minute is not held for:
-    // both wait together for the same moment. A webhook event left unfinished is replayed by the reconciliation job
-    // on the next start. The start-up catch-up work (cache warmup, audiobook sync, artist counts, image backfill) is
-    // waited for too: the batch under way finishes, the next never starts, and the wait ends at the deadline.
+    // Lets the batch and import checks a settled download job started, the webhook events in process and the start-up
+    // catch-up work finish while the queues and the database are open; all wait together, up to the deadline. An
+    // unfinished webhook event is replayed by the reconciliation job on the next start.
     drain: async () => {
         const { whenIdle } = await import("./services/downloads/jobs");
         const { whenWebhooksIdle } = await import("./services/webhookHandlers");
@@ -508,7 +498,6 @@ const gracefulShutdown = createShutdown({
 // Work a request starts (an admin backfill, a re-file) stops between batches once this shutdown has begun.
 useShutdownCheck(gracefulShutdown.hasBegun);
 
-// Handle termination signals
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 

@@ -1,8 +1,8 @@
 /**
  * The day's seeded draws made in the database (seededTrackIds, seededKeySql) against the same draws made in memory
  * (drawIds, seededOrder) on a real Postgres. Each mix that draws in the database is checked against the draw its
- * filter, read through Prisma, gives in memory, so the SQL filters are proven to pick the same songs. The library
- * has twelve artists; the mixes with the per-artist cap (all but Rediscover) are checked against that draw capped at 2 per
+ * filter, read through Prisma, gives in memory, so the SQL filters are proven to pick the same songs. The library has
+ * twelve artists; the mixes with the per-artist cap (all but Rediscover) are checked against that draw capped at 2 per
  * artist, worked out here.
  */
 import { Prisma } from "@prisma/client";
@@ -254,8 +254,8 @@ describe("each mix that draws in the database picks what its Prisma filter picks
             const matching = await idsWhere({ album: getEffectiveDecadeWhereClause(decade) });
             expect(mix!.trackIds).toEqual(await capped(drawIds(matching, matching.length, seedOf(mix!.id))));
         }
-        // A decade is offered when it has 15 songs and its artists can fill 8 songs at 2 each; worked out here from every
-        // library song. Every decade picked is one of those, and the 40 days reach several.
+        // A decade is offered when it has 15 songs and its artists can fill 8 songs at 2 each; worked out here from
+        // every library song. Every decade picked is one of those, and the 40 days reach several.
         const tracks = await prisma.track.findMany({
             where: PLAYABLE_SONG,
             select: { album: { select: { artistId: true, displayYear: true, originalYear: true, year: true } } },
@@ -273,8 +273,8 @@ describe("each mix that draws in the database picks what its Prisma filter picks
         const songs = (decade: number) => [...(perDecade.get(decade)?.values() ?? [])].reduce((sum, n) => sum + n, 0);
         const offered = new Set([...perDecade.keys()].filter((d) => songs(d) >= 15 && reach(d) >= 8));
         expect(decades).toEqual(offered);
-        // This library: the 1970s and 2010s songs are by too few artists for 8 at 2 each, and are never picked. The 1980s
-        // and 1990s are where the display and original years disagree on some albums.
+        // This library: the 1970s and 2010s songs are by too few artists for 8 at 2 each, and are never picked. The
+        // 1980s and 1990s are where the display and original years disagree on some albums.
         expect(decades).toEqual(new Set(PINNED_DECADES));
         for (const thin of [1970, 2010]) expect([thin, songs(thin) > 0, reach(thin) < 8]).toEqual([thin, true, true]);
     });

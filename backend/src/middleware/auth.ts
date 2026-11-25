@@ -5,7 +5,8 @@ import jwt from "jsonwebtoken";
 import { findApiKeyUser } from "../services/users/apiKeyStore";
 import { ACQUIRE_REFUSED, mayAcquire } from "../utils/acquirePermission";
 
-// JWT_SECRET, or SESSION_SECRET when it is unset (the backend image's entrypoint and the all-in-one start script generate it).
+// JWT_SECRET, or SESSION_SECRET when it is unset (the backend image's entrypoint and the all-in-one start script
+// generate it).
 const JWT_SECRET = process.env.JWT_SECRET || process.env.SESSION_SECRET;
 
 if (!JWT_SECRET) {
@@ -93,11 +94,9 @@ export function generateRefreshToken(user: {
     );
 }
 
-/**
- * In-process 30 s cache of the user row every authenticated request needs.
+/** In-process 30 s cache of the user row every authenticated request needs.
  * SECURITY: `tokenVersion` (which revokes tokens) is read from here, so every
- * site that bumps it calls `invalidateUserCache`; the TTL backstops the rest.
- */
+ * site that bumps it calls `invalidateUserCache`; the TTL backstops the rest. */
 const USER_CACHE_TTL_MS = 30_000;
 
 interface CachedUser {
@@ -191,7 +190,6 @@ async function authenticateRequest(
     req: Request,
     checkQueryToken: boolean = false
 ): Promise<AuthUser | null> {
-    // Check session-based auth
     if (req.session?.userId) {
         try {
             const user = await loadUser(req.session.userId);
@@ -207,7 +205,6 @@ async function authenticateRequest(
         }
     }
 
-    // Check for API key in X-API-Key header
     const apiKey = req.headers["x-api-key"] as string;
     if (apiKey) {
         try {
@@ -227,7 +224,6 @@ async function authenticateRequest(
         }
     }
 
-    // Check JWT token in Authorization header
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith("Bearer ")
         ? authHeader.substring(7)

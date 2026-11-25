@@ -1,8 +1,6 @@
-/**
- * The release window's endpoints, at /api/whats-new (/api/releases is the
+/** The release window's endpoints, at /api/whats-new (/api/releases is the
  * Release Radar). The server decides what is pending; a client cannot claim a
- * release was seen, since that would suppress a consent prompt.
- */
+ * release was seen, since that would suppress a consent prompt. */
 
 import { Router } from "express";
 import { z } from "zod";
@@ -29,6 +27,12 @@ import {
 import { invalidRequest, refuseRequest } from "../utils/errors";
 
 const router = Router();
+
+router.param("version", (_req, res, next, version: string) => {
+    if (!findRelease(version)) return res.status(404).json({ error: "Unknown release" });
+    next();
+});
+
 /** GET /whats-new/pending — the newest release, until this user closes it; older ones live on the changelog. */
 router.get("/pending", async (req, res) => {
     try {
@@ -81,8 +85,6 @@ router.get("/open", async (req, res) => {
         res.status(500).json({ error: "Failed to load open requirements" });
     }
 });
-
-// The 1.11 mood-mix question (services/releases/moodMixes.ts).
 
 /** GET /whats-new/mood-mixes — the user's saved mix, and what they decided. */
 router.get("/mood-mixes", async (req, res) => {
@@ -143,7 +145,6 @@ const choiceSchema = z.object({ key: z.string().min(1), enabled: z.boolean() });
 router.post("/:version/choice", async (req, res) => {
     try {
         const { version } = req.params;
-        if (!findRelease(version)) return res.status(404).json({ error: "Unknown release" });
 
         const { key, enabled } = choiceSchema.parse(req.body);
         // The GPU choice changes a system setting, so only an admin may apply it,
@@ -173,16 +174,12 @@ router.post("/:version/choice", async (req, res) => {
 });
 
 /**
- * POST /whats-new/:version/dismiss — close it.
- *
- * Anything unanswered is settled here at its default. The response names the
- * keys that covered, so the client can show what was just decided on the user's
- * behalf rather than hiding it.
+ * POST /whats-new/:version/dismiss: closes it. Anything unanswered is settled at its default, and the response names
+ * those keys so the client can show what was decided on the user's behalf.
  */
 router.post("/:version/dismiss", async (req, res) => {
     try {
         const { version } = req.params;
-        if (!findRelease(version)) return res.status(404).json({ error: "Unknown release" });
 
         const { recordedDefaults } = await dismissRelease(req.user!.id, version);
         res.json({ version, dismissed: true, recordedDefaults });

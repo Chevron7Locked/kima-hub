@@ -53,7 +53,8 @@ async function discoverAlbum(tag: string, opts: { orphan?: boolean } = {}) {
     const track = await prisma.track.create({
         data: { title: `${MARK} ${tag} song`, albumId: album.id, trackNo: 1, duration: 100, filePath: `/${MARK}-outside/${tag}.flac`, fileModified: new Date(), fileSize: 1000 },
     });
-    // Discover's own download record, as createDiscoveryDownloadJob writes it: the proof the files are Discover's to delete.
+    // Discover's own download record, as createDiscoveryDownloadJob writes it: the proof the files are Discover's to
+    // delete.
     const batch = await prisma.discoveryBatch.create({ data: { userId: listener, weekStart: new Date(), targetSongCount: 10, status: "completed" } });
     await prisma.downloadJob.create({
         data: {

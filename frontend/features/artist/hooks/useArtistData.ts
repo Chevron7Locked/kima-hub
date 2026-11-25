@@ -1,6 +1,6 @@
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { queryKeys } from "@/hooks/useQueries";
+import { queryKeys, retryOnceUnlessNotFound } from "@/hooks/useQueries";
 import { api } from "@/lib/api";
 import { useDownloadContext } from "@/lib/download-context";
 import { ArtistSource } from "../types";
@@ -36,7 +36,7 @@ export function useArtistData() {
         },
         enabled: !!id,
         staleTime: 10 * 60 * 1000,
-        retry: (failures, error) => (error as { status?: number }).status !== 404 && failures < 1,
+        retry: retryOnceUnlessNotFound,
     });
 
     // Refetch when downloads complete (active count decreases)

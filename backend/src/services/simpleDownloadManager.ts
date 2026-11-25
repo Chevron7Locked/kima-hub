@@ -210,7 +210,10 @@ class SimpleDownloadManager {
         }
     }
 
-    /** Retries twice when Lidarr is down or locked, unless it is paused; null from addAlbum means it did not take the album. */
+    /**
+     * Retries twice when Lidarr is down or locked, unless it is paused; null from addAlbum means it did not take the
+     * album.
+     */
     private async addAlbumToLidarr(
         ...args: Parameters<typeof lidarrService.addAlbum>
     ): Promise<NonNullable<Awaited<ReturnType<typeof lidarrService.addAlbum>>>> {
@@ -285,9 +288,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Another job already has Lidarr fetching this album, so this one takes the
-     * same download instead of starting a second search, which Lidarr would turn
-     * away because the album is already in its queue.
+     * Another job already has Lidarr fetching this album, so this one takes the same download instead of starting a
+     * second search, which Lidarr would turn away because the album is already in its queue.
      */
     private async joinActiveDownload(
         jobId: string,
@@ -494,12 +496,10 @@ class SimpleDownloadManager {
         };
     }
 
-    /**
-     * A download Lidarr imported brought none of the jobs' album. With junk removal off the jobs fail
-     * saying so. With it on, a single-album release is marked failed in Lidarr (blocklisted; a bundle
-     * is left alone) and each album under its retry limit is searched again; one at the limit is not,
-     * because Lidarr's album search ignores monitoring.
-     */
+    // A download Lidarr imported brought none of the jobs' album. With junk removal off the jobs fail saying so. With
+    // it on, a single-album release is marked failed in Lidarr (blocklisted; a bundle is left alone) and each album
+    // under its retry limit is searched again; one at the limit is not, because Lidarr's album search ignores
+    // monitoring.
     private async onFailedRelease(
         jobs: { id: string; userId: string; subject: string; discoveryBatchId: string | null; metadata: Prisma.JsonValue; lidarrAlbumId: number | null }[],
         downloadId: string,
@@ -522,9 +522,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Counts a failed download once against every job on its album, ignoring Lidarr's report of a
-     * removal Kima made. Lidarr searches again while any job is under its user's retry limit; one at
-     * its limit moves on or fails, and the album is unmonitored once none wants it.
+     * Counts a failed download once against every job on its album, ignoring Lidarr's report of a removal Kima made.
+     * Lidarr searches again while any job is under its user's retry limit; one at its limit moves on or fails.
      */
     async onImportFailed(
         downloadId: string,
@@ -617,9 +616,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Lidarr parked a download for a person (tracks missing, or junk left to the user's own setup) or
-     * imported only part of an album: the job waits until the album is whole or a new grab carries on.
-     * The user is told once, when the job first waits. `onlyJobs` limits it to those jobs.
+     * Lidarr parked a download for a person (tracks missing, or junk left to the user's own setup) or imported only
+     * part of an album: the job waits until the album is whole or a new grab carries on. The user is told once.
      */
     async onImportParked(downloadId: string, reason: string, onlyJobs?: string[]): Promise<number> {
         const jobs = await prisma.downloadJob.findMany({
@@ -628,12 +626,10 @@ class SimpleDownloadManager {
         return (await downloadJobs.park(jobs, reason)).length;
     }
 
-    /**
-     * The user cancelled these jobs: a running download leaves Lidarr's queue without a blocklist or new search
-     * unless another active job shares it or wants its album (even one with no download yet), and an album no other
-     * active job wants is unmonitored. Each download and album is handled on its own: a failure is logged and the
-     * rest still go. The caller deletes the rows.
-     */
+    // The user cancelled these jobs: a running download leaves Lidarr's queue without a blocklist or new search unless
+    // another active job shares it or wants its album (even one with no download yet), and an album no other active job
+    // wants is unmonitored. Each download and album is handled alone: a failure is logged and the rest still go. The
+    // caller deletes the rows.
     async cancelJobs(jobs: { id: string; status: string; lidarrRef: string | null; lidarrAlbumId: number | null }[]): Promise<void> {
         const active = jobs.filter((j) => downloadJobs.isActive(j.status));
         const cancelled = active.map((j) => j.id);
@@ -663,8 +659,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * The user removes these jobs: Lidarr lets go of the running ones (a Lidarr that cannot be reached does not stop the
-     * removal), then the rows go (`downloadJobs.remove`). Returns how many rows came off the list.
+     * The user removes these jobs: Lidarr lets go of the running ones (a Lidarr that cannot be reached does not stop
+     * the removal), then the rows go (`downloadJobs.remove`). Returns how many rows came off the list.
      */
     async removeJobs(jobs: { id: string; status: string; lidarrRef: string | null; lidarrAlbumId: number | null }[]): Promise<number> {
         try {
@@ -712,12 +708,10 @@ class SimpleDownloadManager {
         return (await downloadJobs.complete([job], { mergedWithJob: duplicate.id })).length > 0;
     }
 
-    /**
-     * Jobs waiting on something other than a running download. A pending job not started in 10 minutes
-     * fails unless held for Lidarr. A job with no download takes the one Lidarr queued for its album,
-     * waits while a search runs, and fails with Lidarr's reason when the search grabs nothing or 15
-     * minutes pass since the last search. Returns how many failed.
-     */
+    // Jobs waiting on something other than a running download. A pending job not started in 10 minutes fails unless
+    // held for Lidarr. A job with no download takes the one Lidarr queued for its album, waits while a search runs, and
+    // fails with Lidarr's reason when the search grabs nothing or 15 minutes pass since the last search. Returns how
+    // many failed.
     async checkWaitingJobs(snapshot: ReconciliationSnapshot | null): Promise<number> {
         const now = Date.now();
         const active = await prisma.downloadJob.findMany({
@@ -809,9 +803,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Complete processing jobs whose album Lidarr now holds in full, matched by
-     * Lidarr's album id or the album's MusicBrainz id, catching imports whose
-     * webhook never arrived, and scan each album into the library.
+     * Complete processing jobs whose album Lidarr now holds in full, matched by Lidarr's album id or the album's
+     * MusicBrainz id (catching imports whose webhook never arrived), and scan each album into the library.
      */
     async reconcileWithLidarr(snapshot: ReconciliationSnapshot | null): Promise<{ reconciled: number }> {
         if (!snapshot) return { reconciled: 0 };
@@ -833,9 +826,8 @@ class SimpleDownloadManager {
     }
 
     /**
-     * A job whose download left Lidarr's queue without completing: when Lidarr
-     * queued another release for the same album, the job follows it; otherwise
-     * it fails after missing from the queue for three cycles in a row.
+     * A job whose download left Lidarr's queue without completing: when Lidarr queued another release for the same
+     * album the job follows it; otherwise it fails after missing from the queue for three cycles in a row.
      */
     async syncWithLidarrQueue(snapshot: ReconciliationSnapshot | null): Promise<{ cancelled: number }> {
         if (!snapshot) return { cancelled: 0 };

@@ -5,14 +5,14 @@
  * Three differences are by design or by the database, and asserted here as such:
  * - a name with no letters or digits has no `nameKey` ("") but keeps itself in SQL, so a kept "!!!" finds "!!!" and not
  *   every other symbol-only name;
- * - SQL composes decomposed text first only on a UTF8 database (Postgres can do that on no other, and the suite's is not
- *   one; nameKeySqlUtf8.integration.test.ts runs the fold on one), so here a letter that only exists composed folds apart
- *   from its decomposed form, while `nameKey` joins them;
- * - a database with a C ctype (the all-in-one image's, and the suite's) cannot tell a letter outside ASCII from a symbol,
- *   so the fold removes only what it knows is punctuation or space and keeps every other letter. A name in another
- *   script keeps its own letters there, and keeps its case (`lower` does not fold them), so "Би-2" and "би-2" are two
- *   keys. That can only miss a match, never make a false one. A UTF8 database with a real locale folds those scripts
- *   as `nameKey` does.
+ * - SQL composes decomposed text first only on a UTF8 database (Postgres can do that on no other, and the suite's is
+ *   not one; nameKeySqlUtf8.integration.test.ts runs the fold on one), so here a letter that only exists composed folds
+ *   apart from its decomposed form, while `nameKey` joins them;
+ * - a database with a C ctype (the all-in-one image's, and the suite's) cannot tell a letter outside ASCII from a
+ *   symbol, so the fold removes only what it knows is punctuation or space and keeps every other letter. A name in
+ *   another script keeps its own letters there, and keeps its case (`lower` does not fold them), so "Би-2" and "би-2"
+ *   are two keys. That can only miss a match, never make a false one. A UTF8 database with a real locale folds those
+ *   scripts as `nameKey` does.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../../utils/db";
@@ -87,7 +87,8 @@ describe("nameKeySql", () => {
     });
 
     it("takes out a listed mark whole and never the bytes it shares with other letters", async () => {
-        // "Р" ends in the byte a no-break space ends in and "р" in a byte the bullet contains; a character-set strip would eat them.
+        // "Р" ends in the byte a no-break space ends in and "р" in a byte the bullet contains; a character-set strip
+        // would eat them.
         const [a, b, c] = await sqlKeys(["Рим\u00a0\u00b7р\u2022", "Рим р", "Рим\u200d\ufeff\u2029р"]);
 
         expect(a).toBe(b);
@@ -104,7 +105,8 @@ describe("nameKeySql", () => {
     });
 
     it("composes a decomposed letter that has no unaccented form as nameKey does on a UTF8 database, and not on any other", async () => {
-        // The composing is `normalize`, which Postgres runs on a UTF8 database only (nameKeySqlUtf8.integration.test.ts).
+        // The composing is `normalize`, which Postgres runs on a UTF8 database only
+        // (nameKeySqlUtf8.integration.test.ts).
         const [{ encoding }] = await prisma.$queryRaw<Array<{ encoding: string }>>`SELECT current_setting('server_encoding') AS encoding`;
         const composed = "Ай";
         const decomposed = "Ай";

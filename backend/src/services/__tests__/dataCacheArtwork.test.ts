@@ -222,8 +222,8 @@ describe("dataCache asks every source, not just one", () => {
 });
 
 /**
- * A picture the cache finds and stores for a listed artist or album is a change a Subsonic client shows: the library marker
- * moves (once per window, through services/shownChanges.ts), unless a person's own picture covers it or no client lists it.
+ * A picture the cache stores for a listed artist or album moves the library marker (once per window), unless a
+ * person's own picture covers it or no client lists it.
  */
 describe("dataCache found pictures and the library marker", () => {
     const withSong = (kind: "playable" | "discover") =>
@@ -285,7 +285,9 @@ describe("dataCache found pictures and the library marker", () => {
     });
 });
 
-/** An artist shows its own picture when one is set, else the found one: an emptied own picture ("") is not a picture. */
+/**
+ * An artist shows its own picture when one is set, else the found one: an emptied own picture ("") is not a picture.
+ */
 describe("an emptied own artist picture", () => {
     const HERO = "native:artists/found.jpg";
     beforeEach(async () => {

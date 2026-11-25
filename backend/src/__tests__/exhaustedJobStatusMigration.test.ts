@@ -1,6 +1,6 @@
 /**
- * The migration that turns download jobs left in the old "exhausted" status into "failed", the status a job that ran out
- * of attempts is written with. Run the way an install runs it: a scratch database migrated up to just before it,
+ * The migration that turns download jobs left in the old "exhausted" status into "failed", the status a job that ran
+ * out of attempts is written with. Run the way an install runs it: a scratch database migrated up to just before it,
  * holding jobs under each status, then migrated the rest of the way. Real Postgres; the scratch database is dropped
  * after.
  */

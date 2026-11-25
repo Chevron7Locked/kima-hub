@@ -1,7 +1,7 @@
 /**
- * An import whose preview cannot be kept for its worker is failed at once, with its reason, and never queued: the worker
- * would only throw "Preview not found" later. The person is told once, as for any failed import. Real database and Redis;
- * the queue is stubbed so a queued import can be seen.
+ * An import whose preview cannot be kept for its worker is failed at once, with its reason, and never queued: the
+ * worker would only throw "Preview not found" later. The person is told once, as for any failed import. Real database
+ * and Redis; the queue is stubbed so a queued import can be seen.
  */
 const mockQueueAdd = jest.fn();
 jest.mock("../../workers/queues", () => ({ importQueue: { add: (...args: unknown[]) => mockQueueAdd(...args) } }));

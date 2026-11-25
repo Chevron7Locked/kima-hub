@@ -104,7 +104,9 @@ it("a corrupt song that sounds like the listener's night song is not in the mix"
     expect(leaked).toEqual([]);
 });
 
-/** One played night song and the songs nearest to it (the similar fill's candidates), with each one's album and artist. */
+/**
+ * One played night song and the songs nearest to it (the similar fill's candidates), with each one's album and artist.
+ */
 async function seedAndNear() {
     await prisma.$executeRaw`DELETE FROM matching_state`;
     await buildMatching();

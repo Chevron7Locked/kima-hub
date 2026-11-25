@@ -98,7 +98,7 @@ export function MiniPlayer() {
                 style={{
                     bottom: "calc(var(--nav-h) + var(--standalone-safe-area-bottom, 0px) + 8px)",
                 }}
-                aria-label="Show player"
+                aria-label="show player"
                 title="show player"
             >
                 <div
@@ -121,7 +121,7 @@ export function MiniPlayer() {
                             <div className="relative flex items-center gap-2 pl-3 pr-2 py-3">
                                 <ChevronLeft className="w-4 h-4 text-white flex-shrink-0" />
                                 {coverUrl ? (
-                                    <div className="relative w-12 h-12 rounded-lg overflow-hidden">
+                                    <div className="art w-12 h-12 rounded-md">
                                         <CachedImage
                                             src={coverUrl}
                                             alt={title}
@@ -188,7 +188,7 @@ export function MiniPlayer() {
                     {/* Album Art - expand button for keyboard/AT users */}
                     <button
                         className="relative w-12 h-12 flex-shrink-0 rounded-[12px] overflow-hidden bg-black/30 shadow-[0_3px_6px_rgba(0,0,0,0.45)] landscape-short:w-10 landscape-short:h-10"
-                        aria-label="Expand player"
+                        aria-label="expand player"
                         onClick={(e) => {
                             e.stopPropagation();
                             openOverlay();
@@ -239,7 +239,7 @@ export function MiniPlayer() {
                         className="flex items-center gap-1.5 flex-shrink-0"
                         onClick={(e) => e.stopPropagation()}
                         role="group"
-                        aria-label="Playback controls"
+                        aria-label="playback controls"
                     >
                         <VibeToggleButton
                             unavailable={!canSkip}

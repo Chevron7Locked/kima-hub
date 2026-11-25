@@ -7,9 +7,9 @@
  * - K: only a tag that is no genre (an internal marker). Shown: the album's jazz.
  * - U: zydeco and ska, neither ranked. Shown: ska, zydeco (name order).
  * - B: only a tag equal to its artist's name. Shown: the album's jazz.
- * The album itself keeps showing its own genre. A song is found under its own tags by the genre filters of getSongsByGenre
- * and getRandomSongs and counted under them by getGenres, and under its album's genre only when it has no tag of its own;
- * the album filters and album counts stay on the album's genres.
+ * The album itself keeps showing its own genre. A song is found under its own tags by the genre filters of
+ * getSongsByGenre and getRandomSongs and counted under them by getGenres, and under its album's genre only when it has
+ * no tag of its own; the album filters and album counts stay on the album's genres.
  */
 
 import express from "express";

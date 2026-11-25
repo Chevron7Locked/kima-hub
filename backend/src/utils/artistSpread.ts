@@ -4,21 +4,21 @@ import crypto from "crypto";
  * A random play order that spreads each artist's songs through the whole order, so a station whose pool is mostly one
  * artist does not play them in long runs. Every item is kept; only the order is chosen.
  *
- * 1. Spread, after Spotify's balanced shuffle: an artist with c songs gets them in a random order, about 1/c of the
- *    way apart, each gap varying from 0.8 to 1.2 of that, from a random offset in the first gap. Unlike Spotify's one
- *    sorted line (where others bunch, a big artist bunches too), artists take places in the order itself, largest
- *    first, each spread evenly over the places still free.
+ * 1. Spread: an artist with c songs gets them in a random order, about 1/c of the way apart, each gap varying from
+ *    0.8 to 1.2 of that, from a random offset in the first gap. Artists take places in the order itself, largest
+ *    first, each spread evenly over the places still free, so a big artist does not bunch.
  * 2. Repair: two songs of one artist can still land side by side. The order is rebuilt from those places, taking the
- *    earliest song whose artist is not the one just played. Songs can be ordered with no artist
- *    twice in a row exactly when the largest artist has at most one more song than all the others together (each
- *    pair of its songs needs another song between them); while that holds the rebuild keeps it, playing that artist
- *    first whenever it has exactly one more song than the others left.
+ *    earliest song whose artist is not the one just played. An order with no artist twice in a row exists exactly
+ *    when the largest artist has at most one more song than all the others together (each pair of its songs needs
+ *    another song between them). While that holds the rebuild keeps it, playing that artist first whenever it has
+ *    exactly one more song than the others left.
  * 3. When one artist has more songs than that, runs of it cannot be avoided. Each other song stands alone between
  *    runs of the big artist, and those runs differ in length by at most one, the longer ones spaced evenly from a
  *    random start: the shortest longest run possible.
  *
  * 4. `follows` continues an order that came before (a station starting its pool over): the first song is not by the
- *    artist just played, where that is possible, and the songs heard last stay out of the first places (keepRecentLate).
+ *    artist just played, where that is possible, and the songs heard last stay out of the first places
+ *    (keepRecentLate).
  *
  * Cost: O(n log n), from a tree over the free places and a heap over the artists; `random` is called about twice per
  * item.
@@ -56,7 +56,8 @@ function spreadOnce<T>(items: readonly T[], artistOf: (item: T) => string, rando
         else byArtist.set(artist, [item]);
     }
 
-    // Step 1. Largest artist first (ties in random order), each artist's songs shuffled and spread over the free places.
+    // Step 1. Largest artist first (ties in random order), each artist's songs shuffled and spread over the free
+    // places.
     const names = [...byArtist.keys()];
     shuffleInPlace(names, random);
     names.sort((a, b) => byArtist.get(b)!.length - byArtist.get(a)!.length);
@@ -90,11 +91,9 @@ function spreadOnce<T>(items: readonly T[], artistOf: (item: T) => string, rando
     return withoutRepeats(placed, queues, previous);
 }
 
-/**
- * Step 2: the spread order with no artist twice in a row; the caller has checked that one exists. `previous` is the
+/** Step 2: the spread order with no artist twice in a row; the caller has checked that one exists. `previous` is the
  * artist played just before the order (-1 for none); it does not open the order unless it must: with exactly one song
- * more than all the others, it has to come first and last.
- */
+ * more than all the others, it has to come first and last. */
 function withoutRepeats<T>(placed: { artist: number; item: T }[], queues: number[][], previous: number): T[] {
     const heads = new Int32Array(queues.length);
     const remaining = Int32Array.from(queues, (q) => q.length);
@@ -148,12 +147,10 @@ function popCurrent(heap: MinHeap, queues: number[][], heads: Int32Array): { ran
     }
 }
 
-/**
- * Step 3: the big artist's `big` songs in `others + 1` runs, each other song alone between two runs. `big % runs` of
+/** Step 3: the big artist's `big` songs in `others + 1` runs, each other song alone between two runs. `big % runs` of
  * the runs are one song longer, at evenly spaced places from a random start. Both sets keep their spread order. When
  * the big artist was just played (`openWithOther`), the order opens with another song instead, in `others` runs, so
- * its last run and the next first run do not meet; with no other song there is nothing to open with.
- */
+ * its last run and the next first run do not meet; with no other song there is nothing to open with. */
 function runsOfMajority<T>(
     placed: { artist: number; item: T }[],
     largest: number,
@@ -182,13 +179,10 @@ function runsOfMajority<T>(
     return order;
 }
 
-/**
- * Step 4: the songs `follows.recent` names out of the first `window` places (at most half the order), changing which
- * song takes which place but never which artist plays where, so steps 1-3 hold. First each artist's recent songs take
- * its latest places. An artist still left with a recent song early then trades all its places with an artist of as
- * many songs and none of them recent, chosen at random, whose latest places are late enough; a trade never puts the
- * artist just played first. Where no such artist exists (a small pool) the song stays early.
- */
+/** Step 4: moves the songs `follows.recent` names out of the first `window` places (at most half the order) without
+ * changing which artist plays where. Recent songs take their artist's latest places; an artist still early trades its
+ * places with a random artist of equal size, no recent songs and late enough places, never putting the artist just
+ * played first. A small pool may leave a song early. */
 function keepRecentLate<T>(order: T[], artistOf: (item: T) => string, follows: Follows<T>, random: () => number): T[] {
     const isRecent = follows.recent!;
     const window = Math.min(follows.window!, Math.floor(order.length / 2));
@@ -329,11 +323,9 @@ class MinHeap {
     }
 }
 
-/**
- * Numbers in [0, 1) that one seed always repeats, so a station can rebuild the same order: xoshiro128** (Blackman and
+/** Numbers in [0, 1) that one seed always repeats, so a station can rebuild the same order: xoshiro128** (Blackman and
  * Vigna, prng.di.unimi.it) started from the SHA-256 of the seed. Hashing for every number cost about 0.3 s per 500,000
- * songs; this generator costs a few milliseconds.
- */
+ * songs; this generator costs a few milliseconds. */
 export function randomFromSeed(seed: string): () => number {
     const digest = crypto.createHash("sha256").update(seed).digest();
     let a = digest.readUInt32LE(0);

@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import { subsonicCoverLimiter, subsonicLimiter } from "../../middleware/rateLimiter";
 import { subsonicAuth } from "../../middleware/subsonicAuth";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { scanQueue } from "../../workers/queues";
 import { requestScan } from "../../workers/scanRequest";
 import { requireSubsonicAdmin } from "./userHelpers";
@@ -46,9 +46,9 @@ import { one } from "../../utils/subsonicParams";
 
 export const subsonicRouter = Router();
 
-// Subsonic auth queries the database on every request. 1500 a minute per IP
-// leaves room for clients such as Symfonium that sync one album per request.
-// It counts every request before sign-in; a signed-in cover request is counted by the cover limit instead (after sign-in).
+// Subsonic auth queries the database on every request. 1500 a minute per IP leaves room for clients such as Symfonium
+// that sync one album per request. It counts every request before sign-in; a signed-in cover request is counted by the
+// cover limit instead (after sign-in).
 subsonicRouter.use(subsonicLimiter);
 
 // Normalize paths: append .view suffix if missing for client compatibility.
@@ -63,9 +63,7 @@ subsonicRouter.use((req: Request, _res: Response, next) => {
 // OpenSubsonic tokenInfo is API key based and does not require Subsonic user auth.
 subsonicRouter.all("/tokenInfo.view", wrap(async (req: Request, res: Response) => {
     const apiKey = one(req, "apiKey");
-    if (!apiKey) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: apiKey");
-    }
+    if (!apiKey) return missingParam(req, res, "apiKey");
 
     const keyUser = await findApiKeyUser(apiKey);
     if (!keyUser) {

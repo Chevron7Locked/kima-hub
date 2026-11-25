@@ -1,7 +1,7 @@
 /**
- * Every Discover matcher in discoverClearing uses the one artist-identity rule (discoverEvidence's sameArtist): the same
- * names under another artist's MusicBrainz id are a namesake and never match; a missing or `temp-` id still matches by
- * name. Real database; Lidarr's removal is stubbed, as lidarrRemoval's own tests cover it.
+ * Every Discover matcher in discoverClearing uses the one artist-identity rule (discoverEvidence's sameArtist): the
+ * same names under another artist's MusicBrainz id are a namesake and never match; a missing or `temp-` id still
+ * matches by name. Real database; Lidarr's removal is stubbed, as lidarrRemoval's own tests cover it.
  */
 
 jest.mock("../lidarrRemoval", () => ({
@@ -76,7 +76,10 @@ const suggestion = (
         },
     });
 
-/** A finished Discover download of the album, from Soulseek (or Lidarr, with an album id), naming the artist under `artistMbid`. */
+/**
+ * A finished Discover download of the album, from Soulseek (or Lidarr, with an album id), naming the artist under
+ * `artistMbid`.
+ */
 async function discoverJob(
     artistMbid: string | null,
     extra: { userId?: string; source?: "soulseek" | "lidarr"; lidarrAlbumId?: number; targetMbid?: string | null; batchStatus?: string } = {},

@@ -41,11 +41,9 @@ async function libraryEnrichedBefore(date: string): Promise<boolean> {
     return row?.older === true;
 }
 
-/**
- * The release this user is shown on their next visit: the newest one, until they close it. Older releases are never
- * shown in the window, closed or not, so a new user or someone who skipped versions sees only the newest; the older
- * ones, with their questions and actions, stay on the changelog page (changelogFor).
- */
+// The release this user is shown on their next visit: the newest one, until they close it. Older releases are never
+// shown in the window, so a new user or someone who skipped versions sees only the newest; the older ones, with their
+// questions and actions, stay on the changelog page (changelogFor).
 export async function pendingReleases(userId: string): Promise<Release[]> {
     const newest = [...RELEASES].sort(byDate).at(-1);
     if (!newest) return [];
@@ -61,10 +59,8 @@ const byDate = (a: Release, b: Release) =>
     a.date === b.date ? a.version.localeCompare(b.version) : a.date < b.date ? -1 : 1;
 
 /**
- * The newest release as this user would be shown it, closed or not, to read
- * again, with what is already settled: each choice's answer (the GPU one is the
- * setting as it stands, whoever changed it) and the mood-mix question once the
- * user decided it.
+ * The newest release as this user would be shown it, closed or not, to read again, with what is settled: each choice's
+ * answer (the GPU one is the setting as it stands) and the mood-mix question once the user decided it.
  */
 export async function currentReleaseFor(
     userId: string,
@@ -206,9 +202,8 @@ async function actionSettled(
 }
 
 /**
- * The permanent changelog: every release, newest first, filtered to this user,
- * each item carrying what the server knows — the answer recorded, the action
- * actually run, or a quiet "open" until it is. Reading it never writes anything.
+ * The permanent changelog: every release, newest first, filtered to this user, each item carrying what the server knows
+ * (the answer recorded, the action actually run, or a quiet "open" until it is). Reading it never writes anything.
  */
 export async function changelogFor(userId: string): Promise<{ releases: ChangelogRelease[]; openCount: number }> {
     const enrichedBefore = enrichedBeforeOnce();
@@ -279,9 +274,8 @@ export async function openRequirements(userId: string): Promise<{ count: number;
 }
 
 /**
- * A `/choice` for a key the release never asked about. `moods.mixes.rebuild`
- * is refused too: it is an action, answered through `decideMoodMixes`, which
- * refuses "keep" on a retired mix.
+ * A `/choice` for a key the release never asked about. `moods.mixes.rebuild` is refused too: it is an action, answered
+ * through `decideMoodMixes`, which refuses "keep" on a retired mix.
  */
 export class UnknownChoiceError extends Error {}
 

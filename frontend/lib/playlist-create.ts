@@ -5,10 +5,8 @@ import { newRequestKey } from "@/lib/request-key";
 type Held = { key: string; name: string; isPublic: boolean };
 
 /**
- * Making a playlist from a form, safe to retry. A create that failed (its answer may only have been lost) is retried
- * with the same key, so the server returns the playlist the first try made instead of a second one. The server refuses
- * a key that comes again with another name or visibility, so an edited form is a new create with a new key; so is the
- * next create once one went through. `forget` drops the key, for a form that starts afresh.
+ * Making a playlist from a form, safe to retry. A failed create is retried with the same key, so the server returns
+ * the playlist the first try made. An edited form, or the next create after a success, is a new key; `forget` drops it.
  */
 export function usePlaylistCreate() {
     const held = useRef<Held | null>(null);

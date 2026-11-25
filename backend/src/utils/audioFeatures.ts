@@ -27,12 +27,10 @@ export function toAudioFeaturesDTO(track: AudioFeatures): AudioFeatures {
   };
 }
 
-/**
- * Prisma `select` fragment for the 8 columns `toAudioFeaturesDTO` reads. Spread into
+/** Prisma `select` fragment for the 8 columns `toAudioFeaturesDTO` reads. Spread into
  * a track `select` on list/collection endpoints so `audioFeatures` can be inlined
  * without over- or under-selecting. Endpoints that fetch full tracks via `include`
- * already have these columns and don't need this.
- */
+ * already have these columns and don't need this. */
 export const AUDIO_FEATURE_SELECT = {
   bpm: true,
   energy: true,

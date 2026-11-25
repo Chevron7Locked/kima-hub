@@ -1,4 +1,7 @@
-/** POST /browse/playlists/parse: which site a pasted playlist address belongs to. The route and the address readers are real. */
+/**
+ * POST /browse/playlists/parse: which site a pasted playlist address belongs to. The route and the address readers are
+ * real.
+ */
 jest.mock("../../middleware/auth", () => ({ requireAuthOrToken: (_req: unknown, _res: unknown, next: () => void) => next() }));
 
 import express from "express";

@@ -1,7 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-/** A song in a stats list: its title over its artist, and what the list says about it (a count, an action) on the right. */
+/**
+ * A song in a stats list: its title over its artist, and what the list says about it (a count, an action) on the right.
+ */
 export function StatTrackRow({
     title,
     artist,

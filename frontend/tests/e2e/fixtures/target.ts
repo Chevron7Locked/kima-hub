@@ -47,13 +47,8 @@ const TEST_COPY_MARKER = "__kima-test-copy__";
 export type DestructiveVerdict = { ok: true } | { ok: false; reason: string };
 
 /**
- * Whether tests that delete or rebuild what a real server keeps (play history, enrichment, sound vectors,
- * album folders, GPU settings) may run against this server. Such a test checks this before its first change.
- * All three must hold: the server is on the exact-address allowlist (never the
- * production port), the run was opted in for exactly this address, and the
- * signed-in account owns a playlist named TEST_COPY_MARKER.
- *
- * @param playlistNames names of the playlists the signed-in user owns
+ * Whether tests that delete or rebuild what a real server keeps may run against it. All three must hold: the exact
+ * address is allowlisted (never production), the run opted in, and the account owns a playlist named TEST_COPY_MARKER.
  */
 export async function destructiveVerdict(baseUrl: string, playlistNames: () => Promise<string[]>): Promise<DestructiveVerdict> {
     const target = hostPort(baseUrl);

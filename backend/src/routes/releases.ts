@@ -70,7 +70,6 @@ router.get("/radar", async (req, res) => {
         const daysBack = parseInt(req.query.daysBack as string) || 30;
         const daysAhead = parseInt(req.query.daysAhead as string) || 90;
 
-        // Calculate date range
         const startDate = new Date(now);
         startDate.setDate(startDate.getDate() - daysBack);
         
@@ -133,11 +132,7 @@ router.get("/radar", async (req, res) => {
     }
 });
 
-/**
- * POST /releases/download/:albumMbid
- * 
- * Download a release from the radar
- */
+/** POST /releases/download/:albumMbid: downloads a release from the radar. */
 const downloadReleaseSchema = z.object({
     artistName: z.string().min(1),
     albumTitle: z.string().min(1),

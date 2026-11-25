@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
         caughtErrorsIgnorePattern: "^_",
         destructuredArrayIgnorePattern: "^_",
       }],
+      // Comments only: code width is the formatter's.
+      "max-len": ["error", { code: 100000, comments: 120, ignoreUrls: true }],
       "kima/no-toast": "error",
       "kima/no-uppercase-styling": "error",
     },

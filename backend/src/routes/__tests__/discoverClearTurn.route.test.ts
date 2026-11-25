@@ -1,5 +1,6 @@
 /**
- * One Discover clear per person at a time, an unlike never runs during one, and a clear that fails says why. Real test database and Redis; Lidarr is off.
+ * One Discover clear per person at a time, an unlike never runs during one, and a clear that fails says why. Real test
+ * database and Redis; Lidarr is off.
  */
 
 jest.mock("../../middleware/auth", () => {

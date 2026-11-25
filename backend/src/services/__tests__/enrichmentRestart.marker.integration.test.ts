@@ -1,7 +1,7 @@
 /**
- * An artists re-run wipes every artist's enriched genres, which a Subsonic client shows on the artist, on its albums and on
- * its songs. The library change marker (services/libraryChanged.ts) moves once after the reset when a library artist
- * lost genres it showed, and stays put when nothing a client lists changed. Real suite database.
+ * An artists re-run wipes every artist's enriched genres, which a Subsonic client shows on the artist, on its albums
+ * and on its songs. The library change marker (services/libraryChanged.ts) moves once after the reset when a library
+ * artist lost genres it showed, and stays put when nothing a client lists changed. Real suite database.
  */
 import { prisma } from "../../utils/db";
 import { rerunEnrichment } from "../enrichmentRestart";

@@ -70,10 +70,9 @@ MODEL_VERSION = 'laion-clap-music-onnx-v1'
 # A stage job id ends in its claim: <key>-<attempt>-r<redelivered> (backend `claimOf`).
 CLAIM_IN_JOB_ID = re.compile(r'-(\d+)-r(\d+)$')
 
-# Zero-shot valence/arousal: score = sigmoid(a * margin + b), calibrate_platt.py's fit for the music model, chosen in
-# the music-switch-2026-10-17 fits.json (lab archive): valence fitted on Memo2496, arousal on DEAM (the Memo2496 fit pinned 18% of
-# a rock-heavy library at >= 0.99). The general model's fit is eval/calibration/platt-memo2496.json. A new model
-# needs a new fit.
+# Zero-shot valence/arousal: score = sigmoid(a * margin + b), calibrate_platt.py's fit for the music model, per axis:
+# valence on Memo2496, arousal on DEAM (the Memo2496 fit pinned 18% of a rock-heavy library at >= 0.99). The general
+# model's fit is eval/calibration/platt-memo2496.json. A new model needs a new fit.
 VA_CALIB = {'valence': (8.264, 0.249), 'arousal': (10.654, 0.018)}
 
 # The zero-shot prompt groups. A changed prompt changes every stored score that reads it.
@@ -111,12 +110,9 @@ WINDOW_SECONDS = 10
 def compute_window_offsets(duration: float,
                            count: int = WINDOW_COUNT,
                            window_seconds: float = WINDOW_SECONDS) -> list:
-    """Start offsets, in seconds, for `count` windows of `window_seconds`.
-
-    A long track gets windows starting at 10/30/50/70/90% of its length; a short
-    one gets only the non-overlapping windows that fit, tiled from 0 to the end.
-    No window reads past `duration`.
-    """
+    """Start offsets, in seconds, for `count` windows of `window_seconds`: at 10/30/50/70/90%
+    of a long track; for a short one, only the non-overlapping windows that fit, tiled from 0.
+    No window reads past `duration`."""
     if duration <= 0:
         return [0.0] * count
     count = max(1, int(count))
@@ -148,12 +144,8 @@ def compute_window_offsets(duration: float,
 
 
 class CLAPAnalyzer:
-    """
-    LAION CLAP model wrapper for generating audio and text embeddings.
-
-    Runs LAION-CLAP's music checkpoint (music_audioset_epoch_15_esc_90.14, HTSAT-base audio encoder)
-    exported to ONNX. Supports idle model unloading to free memory when no work is pending.
-    """
+    """LAION CLAP wrapper for audio and text embeddings: the music checkpoint (HTSAT-base audio encoder) as ONNX.
+    Unloads the model when idle to free memory."""
 
     def __init__(self):
         self.onnx_backend = None
@@ -587,12 +579,10 @@ class BullMQVibeWorker:
             pass
 
     async def _publish_inflight(self) -> None:
-        """Publish how many jobs this worker is computing right now, so the
-        backend sees a new batch start within a second of taking it, not at the
-        next heartbeat. The write carries the heartbeat expiry (see
-        INFLIGHT_TTL_SECONDS), so a crash's leftover count lapses on its own.
-        A missed write must not break the job: _beat writes the
-        same key, so the next beat makes it up."""
+        """Publish how many jobs this worker is computing now, so the backend sees a batch start
+        within a second, not at the next heartbeat. The key expires with the heartbeat
+        (INFLIGHT_TTL_SECONDS), so a crash's count lapses. A missed write doesn't fail the job:
+        _beat writes the same key."""
         client = self._redis_client
         if client is None:
             return

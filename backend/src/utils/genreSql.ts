@@ -1,18 +1,18 @@
 /**
- * The genre key (genreKey), the one rule for the genres an album shows (shownAlbumGenres), the album filter Subsonic uses
- * (libraryAlbumIdsOfGenre: exactly that genre), the song filter (songGenreFilterSql: exactly that genre for Subsonic, or
- * that genre and genres containing it for the radio stations and the web's search) and the genre lists (computeGenreTotals,
- * libraryGenreTotals, librarySongGenreTotals). An album shows its own merged genres, else its artist's; a song shows its own
- * tags (most voted first, shownGenresOfSongs), else its album's.
+ * The genre key (genreKey), the one rule for the genres an album shows (shownAlbumGenres), the album filter Subsonic
+ * uses (libraryAlbumIdsOfGenre: exactly that genre), the song filter (songGenreFilterSql: exactly that genre for
+ * Subsonic, or that genre and genres containing it for the radio stations and the web's search) and the genre lists
+ * (computeGenreTotals, libraryGenreTotals, librarySongGenreTotals). An album shows its own merged genres, else its
+ * artist's; a song shows its own tags (most voted first, shownGenresOfSongs), else its album's.
  *
  * Which genre a thing is found and counted under follows what it shows:
  * - Album filters and album counts (libraryAlbumIdsOfGenre, libraryGenreTotals) work by the album's genres.
  * - Song filters and the song-level list (songGenreFilterSql, librarySongGenreTotals, Subsonic's getSongsByGenre,
- *   getRandomSongs and getGenres) work by the genres a song shows: a song with a usable tag of its own is found and counted
- *   under its own tags only, a song with none under its album's. A genre only songs carry lists with no albums.
+ *   getRandomSongs and getGenres) work by the genres a song shows: a song with a usable tag of its own is found and
+ *   counted under its own tags only, a song with none under its album's. A genre only songs carry lists with no albums.
  *
- * Matching and totals are computed in TypeScript, never in SQL: a database in the SQL_ASCII encoding can neither normalize
- * nor lower-case beyond ASCII, and the rule is one every surface shares.
+ * Matching and totals are computed in TypeScript, never in SQL: a database in the SQL_ASCII encoding can neither
+ * normalize nor lower-case beyond ASCII, and the rule is one every surface shares.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
@@ -21,17 +21,15 @@ import { albumHasPlayableSongSql } from "../services/libraryFilters";
 import { assertSqlName, playableSongSql } from "./playableSong";
 
 /**
- * Spaces (any width, no-break included), hyphens, dashes and the minus sign, underscores, slashes, dots and middle dots,
- * apostrophes, and the invisible soft hyphen, zero-width space and byte-order mark.
+ * Spaces (any width, no-break included), hyphens, dashes and the minus sign, underscores, slashes, dots and middle
+ * dots, apostrophes, and the invisible soft hyphen, zero-width space and byte-order mark.
  */
 const GENRE_KEY_STRIP = /[\s\u00a0\u202f\u00ad\u200b\ufeff_/.\u00b7'\u2018\u2019\u2010-\u2015\u2043\u2212-]+/g;
 
-/**
- * A genre name as one genre: in one Unicode form (an accent typed as its own mark reads as the accented letter, a
+/** A genre name as one genre: in one Unicode form (an accent typed as its own mark reads as the accented letter, a
  * full-width hyphen as a hyphen), lower-cased, without the characters above, so "Hip Hop", "hip-hop" and "HipHop"
  * read as one (#235). Letters of every script are kept, so different words stay apart; a name made only of the
- * characters above has the key ''.
- */
+ * characters above has the key ''. */
 export function genreKey(name: string | null | undefined): string {
     return (name ?? "").normalize("NFKC").toLowerCase().replace(GENRE_KEY_STRIP, "");
 }
@@ -66,13 +64,9 @@ export interface GenreAlbum {
     userGenres?: unknown;
 }
 
-/**
- * The genres an album shows, the one rule for the album, its songs, the genre filters and the genre list. The album's own
- * merged genres (getMergedGenres: the person's list when set, else the enriched one), else its artist's. An internal
- * marker (a tag starting "_"), an empty tag and a tag equal to the artist's own name (a band named "Jazz" tagged "jazz")
- * are no genre, and an album left with none shows its artist's. The first is the genre it shows; the rest are the ones it
- * answers to.
- */
+/** The genres an album shows: its own merged genres (getMergedGenres: the person's list when set, else the enriched
+ * one), else its artist's. A "_" marker, an empty tag and a tag equal to the artist's name are no genre. The first is
+ * the genre it shows; the rest are the ones it answers to. */
 export function shownAlbumGenres(album: GenreAlbum, artist: GenreArtist): string[] {
     const ofAlbum = usableGenres(getMergedGenres(album), artist);
     return ofAlbum.length > 0 ? ofAlbum : usableGenres(getMergedGenres(artist), artist);
@@ -88,20 +82,17 @@ function usableGenres(names: string[], artist: GenreArtist): string[] {
 }
 
 /**
- * The genres a song shows, given its own tags already in the order to show them: the same tags an album drops are dropped
- * here, and a song left with none shows what its album shows (shownAlbumGenres). The first is the genre it shows.
+ * The genres a song shows, given its own tags already in the order to show them: the tags an album drops are dropped
+ * here, and a song left with none shows what its album shows (shownAlbumGenres). The first is its genre.
  */
 export function shownSongGenres(own: readonly string[] | undefined, album: GenreAlbum, artist: GenreArtist): string[] {
     const mine = usableGenres([...(own ?? [])], artist);
     return mine.length > 0 ? mine : shownAlbumGenres(album, artist);
 }
 
-/**
- * The own genre tags of these songs (the genres of each identified recording), by song id, each list most voted first: by
- * the place kept with the tag, tags stored before places were kept after the ranked ones, ties in code-unit name order
- * (not localeCompare: the same order on every host, so the first tag is the same everywhere). A song with none is not in
- * the map.
- */
+// The own genre tags of these songs (the genres of each identified recording), by song id, each list most voted first:
+// by the place kept with the tag, tags stored before places were kept after the ranked ones, ties in code-unit name
+// order (not localeCompare, so the first tag is the same on every host). A song with none is not in the map.
 async function ownSongGenres(trackIds: readonly string[]): Promise<Map<string, string[]>> {
     const byTrack = new Map<string, { name: string; rank: number | null }[]>();
     if (trackIds.length === 0) return new Map();
@@ -133,8 +124,8 @@ export interface GenreSong {
 }
 
 /**
- * The genres each of these songs shows, by song id: its own tags (most voted first), else its album's. The one call every
- * song list makes for its genre fields; every song given is in the map.
+ * The genres each of these songs shows, by song id: its own tags (most voted first), else its album's. The one call
+ * every song list makes for its genre fields; every song given is in the map.
  */
 export async function shownGenresOfSongs(songs: readonly GenreSong[]): Promise<Map<string, string[]>> {
     const own = await ownSongGenres(songs.map((s) => s.id));
@@ -170,29 +161,22 @@ async function libraryAlbumIdsWhere(genreValue: string, matches: (name: string, 
         .map((row) => row.id);
 }
 
-/**
- * The ids of the library's albums that show exactly this genre (any spelling of it, genreKey), the filter Subsonic's
+/** The ids of the library's albums that show exactly this genre (any spelling of it, genreKey), the filter Subsonic's
  * genre lists (byGenre, getSongsByGenre, getRandomSongs) use: "rock" lists the albums of "rock" and "Rock", not of
- * "punk rock", the same genres getGenres lists, as Subsonic and Navidrome do.
- */
+ * "punk rock", the same genres getGenres lists, as Subsonic and Navidrome do. */
 export async function libraryAlbumIdsOfGenre(genreValue: string): Promise<string[]> {
     return libraryAlbumIdsWhere(genreValue, genreIsWanted);
 }
 
 /**
- * How a requested genre is compared with the genres a thing shows: `exact` is that genre in any spelling and no other (the
- * Subsonic genre filters), `contains` also takes genres that contain it ("hip hop" answers "alternative hip-hop"; the radio
- * stations and the web's search, which look for music near a genre).
+ * How a requested genre is compared with the genres a thing shows: `exact` is that genre in any spelling and no other
+ * (the Subsonic genre filters), `contains` also takes genres that contain it ("hip hop" answers "alternative hip-hop").
  */
 export type GenreMatch = "exact" | "contains";
 
-/**
- * A SQL condition on the playable songs that show this genre (any spelling of it), for a query that names the song
- * `"Track"` as `songAlias` and its album as `albumAlias`: a song with a usable tag of its own is in when one of its tags
- * matches and out otherwise, a song with none is in when its album shows a matching genre. `match` says what matches
- * (GenreMatch); the Subsonic filters take the default, exactly that genre. A genre nothing shows, or an empty name,
- * matches no song. The database lists the candidate songs and their tags; the names are compared here.
- */
+/** A SQL condition on the playable songs that show this genre, for a query naming the song `songAlias` and its album
+ * `albumAlias`: a song with a usable tag of its own matches by its tags, one with none by its album's genres. `match`
+ * (GenreMatch) defaults to exactly that genre. An unknown or empty genre matches no song. Names are compared here. */
 export async function songGenreFilterSql(
     genreValue: string,
     songAlias: string,
@@ -250,23 +234,20 @@ export interface GenreTotals {
     albums: number;
 }
 
-/** A playable song with a genre tag of its own: the album it sits on, its artist (for dropping a tag that names it) and its tags. */
+/**
+ * A playable song with a genre tag of its own: the album it sits on, its artist (for dropping a tag that names it) and
+ * its tags.
+ */
 export interface OwnTaggedSong {
     albumId: string;
     artist: GenreArtist;
     tags: readonly string[];
 }
 
-/**
- * The genre list, computed once for every surface that shows one (Subsonic's getGenres and the radio stations). Each
- * album counts under the genres it shows (shownAlbumGenres), so a genre a person added shows and counts like an enriched
- * one and a genre a person removed counts under neither. Without `ownTagged`, a song counts under its album's genres. With
- * it (the playable songs that have tags of their own), a song with a usable tag of its own counts under those tags, once
- * per genre, and not under its album's; its album still counts under the genres it shows, so a genre only songs carry
- * lists with no albums. Spellings of one genre are one genre (genreKey) listed under the spelling carrying the most
- * songs; each album is counted once per genre, so an album tagged "Hip-Hop" AND "hip hop" adds its songs once. Each
- * caller keeps its own output shape and thresholds.
- */
+/** The genre list every surface shows. Each album counts once per genre it shows (shownAlbumGenres); spellings of one
+ * genre (genreKey) are one genre, listed under the spelling with the most songs. Without `ownTagged` a song counts
+ * under its album's genres; with it, a song with a usable tag of its own counts under those tags only, once per
+ * genre, and a genre only songs carry lists with no albums. */
 export function computeGenreTotals(albums: GenreCountedAlbum[], ownTagged: readonly OwnTaggedSong[] = []): GenreTotals[] {
     const songs = new Map<string, number>();
     const counted = new Map<string, number>();
@@ -319,9 +300,8 @@ export function computeGenreTotals(albums: GenreCountedAlbum[], ownTagged: reado
 }
 
 /**
- * Every library album with a genre tag of its own or its artist's and a playable song, with the playable songs it holds,
- * counted from the songs themselves. Nothing cached is read: a count kept on the album can be stale (a file went missing
- * since the last scan) and can include songs that cannot play.
+ * Every library album with a genre tag of its own or its artist's and a playable song, with the playable songs it
+ * holds, counted from the songs themselves. Nothing cached is read: a count kept on the album can be stale.
  */
 async function libraryGenreAlbums(): Promise<GenreCountedAlbum[]> {
     const rows = await prisma.$queryRaw<
@@ -372,8 +352,8 @@ export async function libraryGenreTotals(): Promise<GenreTotals[]> {
 }
 
 /**
- * The genre list of the library as its songs show it (Subsonic's getGenres): each song under its own tags, else its album's
- * genres, so it agrees with songGenreFilterSql.
+ * The genre list of the library as its songs show it (Subsonic's getGenres): each song under its own tags, else its
+ * album's genres, so it agrees with songGenreFilterSql.
  */
 export async function librarySongGenreTotals(): Promise<GenreTotals[]> {
     const [albums, ownTagged] = await Promise.all([libraryGenreAlbums(), libraryOwnTaggedSongs()]);

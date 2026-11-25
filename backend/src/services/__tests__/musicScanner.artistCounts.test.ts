@@ -1,6 +1,6 @@
 /**
- * After a scan, the artists whose songs or albums it added, changed, flagged missing, brought back or marked corrupt are
- * recounted, the artist a song left included, and no others. Real scanner, temp directory, test database and artist
+ * After a scan, the artists whose songs or albums it added, changed, flagged missing, brought back or marked corrupt
+ * are recounted, the artist a song left included, and no others. Real scanner, temp directory, test database and artist
  * counts; the counts are recomputed in the background, so the test waits for them.
  */
 

@@ -62,9 +62,8 @@ function retryJobInput(
 }
 
 /**
- * Opens the retry's job inside the transaction `retryOnce` runs, together with the clearing of the failed one. Pass the
- * failed job's Discover batch so the replacement stays in it. A song with a job already running makes the insert meet
- * the active-track index, which `retryOnce` answers.
+ * Opens the retry's job inside the transaction `retryOnce` runs, with the clearing of the failed one. Pass the failed
+ * job's Discover batch so the replacement stays in it. A song with a job already running meets the active-track index.
  */
 export function createRetryJob(
     userId: string,
@@ -86,13 +85,13 @@ export function openRetryJob(userId: string, pendingTrack: PlaylistPendingTrack)
     return downloadJobs.createOnce(retryJobInput(userId, pendingTrack, null));
 }
 
-export async function failRetryJob(jobId: string, error: string): Promise<void> {
+async function failRetryJob(jobId: string, error: string): Promise<void> {
     await downloadJobs.fail([{ id: jobId }], error);
 }
 
 export const NO_SOURCES = "No matching files found";
-/** What a retry's answer carries beside `NO_SOURCES` so a client tells "Soulseek has no files" without reading the words. */
-export const NO_SOURCES_CODE = "NO_SOURCES";
+/** What a retry's answer carries beside `NO_SOURCES` so a client tells "Soulseek has no files" by code. */
+const NO_SOURCES_CODE = "NO_SOURCES";
 
 /**
  * Soulseek's files for the job's pending song. With none, or when the search itself fails, the job is failed with the
@@ -138,7 +137,8 @@ export async function downloadSources(
             await failRetryJob(job.id, result.error || "Download failed");
             return;
         }
-        // The scan is asked for before the job reads completed, so nobody who sees it completed finds the scan still to come.
+        // The scan is asked for before the job reads completed, so nobody who sees it completed finds the scan still to
+        // come.
         await requestScan({
             userId: job.userId,
             source: scanSource,
@@ -147,11 +147,45 @@ export async function downloadSources(
             priority: 1,
             removeOnComplete: true,
         }).catch((error) => logger.error(`[Pending retry] Could not queue a scan for job ${job.id}:`, error));
-        // A job cancelled while the file downloaded stays cancelled; the file is on disk, so the scan above was asked for anyway.
+        // A job cancelled while the file downloaded stays cancelled; the file is on disk, so the scan above was asked
+        // for anyway.
         const settled = await downloadJobs.complete([job], { filePath: result.filePath });
         if (settled.length === 0) logger.debug(`[Pending retry] Job ${job.id} was settled before its download finished`);
     } catch (error: any) {
         logger.error(`[Pending retry] Download of job ${job.id} failed:`, error);
         await failRetryJob(job.id, error?.message || "Download exception").catch(() => undefined);
     }
+}
+
+export type PendingRetryOutcome =
+    | { started: { sourceCount: number } }
+    | { refused: { status: 404 | 502; error: string; code?: string } };
+
+/**
+ * Runs one retry of the job's pending song, the job already open: Soulseek must be set up, the search must answer and
+ * find files. A refusal has failed the job with its reason; otherwise the download runs in the background.
+ */
+export async function startPendingRetry(
+    job: DownloadJob,
+    pendingTrack: PlaylistPendingTrack,
+    scanSource: string
+): Promise<PendingRetryOutcome> {
+    const target = await soulseekTarget();
+    if ("problem" in target) {
+        await failRetryJob(job.id, target.problem);
+        return { refused: { status: 502, error: target.problem } };
+    }
+
+    let matches: Matches;
+    try {
+        matches = await findSources(job, pendingTrack);
+    } catch (error: any) {
+        // findSources has already failed the job.
+        logger.error(`[Retry] Soulseek search for job ${job.id} failed:`, error);
+        return { refused: { status: 502, error: error?.message || "Soulseek search failed" } };
+    }
+    if (matches.length === 0) return { refused: { status: 404, error: NO_SOURCES, code: NO_SOURCES_CODE } };
+
+    void downloadSources(job, pendingTrack, matches, target.musicPath, scanSource);
+    return { started: { sourceCount: matches.length } };
 }

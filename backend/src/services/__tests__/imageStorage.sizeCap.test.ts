@@ -1,7 +1,7 @@
 /**
- * Stored pictures have a size cap of 20 MB: a download over it is refused by its Content-Length or, when none is sent or
- * it understates, by the bytes counted as they stream in (the download is aborted past the cap); a local artist picture
- * is refused by its size on disk before it is read. Real files in a temp folder.
+ * Stored pictures have a size cap of 20 MB: a download over it is refused by its Content-Length or, when none is sent
+ * or it understates, by the bytes counted as they stream in (the download is aborted past the cap); a local artist
+ * picture is refused by its size on disk before it is read. Real files in a temp folder.
  */
 
 import { randomBytes } from "crypto";

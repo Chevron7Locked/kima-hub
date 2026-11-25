@@ -38,9 +38,8 @@ class SourcePauseController {
     }
 
     /**
-     * Pause `source` until `opts.until`. Idempotent: re-pausing refreshes
-     * the deadline and the reason, and — because `source` is unique — this
-     * is still one row, not one row per waiting track.
+     * Pauses `source` until `opts.until`. Idempotent: re-pausing refreshes the deadline and the reason, and `source` is
+     * unique, so it stays one row, not one per waiting track.
      */
     async pause(source: SourceName, opts: PauseOptions): Promise<void> {
         await prisma.$executeRawUnsafe(
@@ -67,9 +66,8 @@ class SourcePauseController {
     }
 
     /**
-     * True while `source` is paused. A pause whose deadline has lapsed is
-     * already released — the deadline is the truth, so a restart or a long
-     * idle stretch never observes a lingering pause.
+     * True while `source` is paused. A pause whose deadline has lapsed is already released (the deadline is the truth),
+     * so a restart or a long idle stretch never sees a lingering pause.
      */
     async isPaused(source: SourceName, now: Date = new Date()): Promise<boolean> {
         const rows = await prisma.$queryRawUnsafe<Array<{ source: string }>>(
@@ -111,10 +109,8 @@ class SourcePauseController {
     }
 
     /**
-     * Handle a source refusal: if `err` carries a rate-limit signal, pause
-     * ONLY that source for the window and report it handled — the failure
-     * is NOT counted (no attempt consumed, no `failed` mark). Returns true
-     * when the error was source-caused and parked, false otherwise.
+     * Handles a source refusal: if `err` carries a rate-limit signal, pauses only that source for the window and says
+     * so; no attempt is consumed and no `failed` mark made. Returns true when parked, false otherwise.
      */
     async handleRateLimit(
         source: SourceName,

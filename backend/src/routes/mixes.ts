@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { logger } from "../utils/logger";
 import { programmaticPlaylistService } from "../services/mixes";
 import { nightZone } from "../services/mixes/nightPlays";
@@ -56,11 +56,9 @@ async function readZones(userId: string): Promise<Record<string, CachedZone>> {
     }
 }
 
-/**
- * Stores `mixes` as this zone's list beside the other zones' still-fresh ones. Two zones built at the same moment can
+/** Stores `mixes` as this zone's list beside the other zones' still-fresh ones. Two zones built at the same moment can
  * drop each other's list; that costs one rebuild and never serves a wrong list, so no lock is taken. A failed write
- * does not fail the request.
- */
+ * does not fail the request. */
 async function cacheMixes(userId: string, zone: string, mixes: any[]): Promise<void> {
     const kept = await readZones(userId);
     const now = Date.now();
@@ -106,6 +104,19 @@ async function loadTracksInMixOrder(trackIds: string[]): Promise<any[]> {
     return trackIds.flatMap((id) => byId.get(id) ?? []);
 }
 
+/** The signed-in person's mix named by `:id`; answers 404 and returns undefined when they have no such mix. */
+async function ownMixOr404(req: Request<{ id: string }>, res: Response) {
+    const mixes = await getMixesForUser(req.user!.id, requestedZone(req));
+    const mix = mixes.find((m: any) => m.id === req.params.id);
+    if (!mix) res.status(404).json({ error: "Mix not found" });
+    return mix;
+}
+
+/** A mix with its songs, in the order the mix lists them. */
+async function mixWithTracks(mix: { trackIds: string[] }) {
+    return { ...mix, tracks: await loadTracksInMixOrder(mix.trackIds) };
+}
+
 router.get("/", async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -146,12 +157,7 @@ router.get("/mood/buckets/:mood", async (req, res) => {
             });
         }
 
-        const orderedTracks = await loadTracksInMixOrder(mix.trackIds);
-
-        res.json({
-            ...mix,
-            tracks: orderedTracks,
-        });
+        res.json(await mixWithTracks(mix));
     } catch (error) {
         logger.error("Get mood bucket mix error:", error);
         res.status(500).json({ error: "Failed to get mood mix" });
@@ -243,13 +249,8 @@ router.post("/:id/save", async (req, res) => {
         const mixId = req.params.id;
         const customName = req.body.name;
 
-        const mixes = await getMixesForUser(userId, requestedZone(req));
-
-        const mix = mixes.find((m: any) => m.id === mixId);
-
-        if (!mix) {
-            return res.status(404).json({ error: "Mix not found" });
-        }
+        const mix = await ownMixOr404(req, res);
+        if (!mix) return;
 
         const existingPlaylist = await prisma.playlist.findFirst({
             where: {
@@ -319,24 +320,10 @@ router.post("/:id/save", async (req, res) => {
 
 router.get("/:id", async (req, res) => {
     try {
-        const userId = req.user!.id;
-        const mixId = req.params.id;
+        const mix = await ownMixOr404(req, res);
+        if (!mix) return;
 
-        const mixes = await getMixesForUser(userId, requestedZone(req));
-
-        // Find the specific mix
-        const mix = mixes.find((m: any) => m.id === mixId);
-
-        if (!mix) {
-            return res.status(404).json({ error: "Mix not found" });
-        }
-
-        const orderedTracks = await loadTracksInMixOrder(mix.trackIds);
-
-        res.json({
-            ...mix,
-            tracks: orderedTracks,
-        });
+        res.json(await mixWithTracks(mix));
     } catch (error) {
         logger.error("Get mix error:", error);
         res.status(500).json({ error: "Failed to get mix" });

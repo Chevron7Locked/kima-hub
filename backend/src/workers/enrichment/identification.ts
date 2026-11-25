@@ -76,9 +76,8 @@ async function askWithinBudget<T>(
 }
 
 /**
- * True when the fingerprint stage closed with no fingerprint to come (failed for good, or set aside by a person): the question
- * is settled as "never", so identification skips AcoustID and records the skip.
- * Open fingerprint states never reach here; the prerequisite gate holds them.
+ * True when the fingerprint stage closed with no fingerprint to come (failed for good, or set aside by a person): the
+ * question is settled as "never", so identification skips AcoustID and records the skip. Open states never reach here.
  */
 async function fingerprintStageSettledFailed(trackId: string): Promise<boolean> {
     const rows = await prisma.$queryRawUnsafe<
@@ -92,11 +91,9 @@ async function fingerprintStageSettledFailed(trackId: string): Promise<boolean> 
     return !!row && (row.status === "blocked" || (row.status === "failed" && !row.retryable));
 }
 
-/**
- * True when saved replies alone settle the song's AcoustID question, so no request is needed: walking its
+/** True when saved replies alone settle the song's AcoustID question, so no request is needed: walking its
  * questions in order, each has a saved reply, up to one with a pick (the later ones are then never asked).
- * A question without a saved reply, or none at all, is false: while AcoustID is paused that song waits.
- */
+ * A question without a saved reply, or none at all, is false: while AcoustID is paused that song waits. */
 async function answeredFromSavedReplies(questions: FingerprintQuestion[], title: string): Promise<boolean> {
     for (const q of questions) {
         const answer = await acoustidService.savedAnswer(q.duration, q.fingerprint, title);
@@ -111,12 +108,10 @@ type CatalogueRecording = AlbumCatalogue["recordings"][number];
 /** What the album chain answered: this track's row plus the album-level answers. */
 type CatalogueAnswer = AlbumFacts & { entry: CatalogueRecording };
 
-/**
- * Find our file in its album's tracklist: title, version and length must agree (`recordingAgrees`). A row
+/** Find our file in its album's tracklist: title, version and length must agree (`recordingAgrees`). A row
  * credited to the track's artist wins, since two songs on a compilation can share a title. With none, the
  * album vouches for the artist (a name written another way) only when exactly one row is the track. Rows
- * carrying the file's ISRC are tried first.
- */
+ * carrying the file's ISRC are tried first. */
 function matchCatalogueRecording(
     recordings: CatalogueRecording[],
     expected: ExpectedRecording,
@@ -497,7 +492,9 @@ export async function identifyTrack(
     }
 }
 
-/** Set the ISRC MusicBrainz gives for the identified recording, or clear an earlier MusicBrainz one when it has none. */
+/**
+ * Set the ISRC MusicBrainz gives for the identified recording, or clear an earlier MusicBrainz one when it has none.
+ */
 async function replaceRecordingIsrc(trackId: string, isrc: string | null): Promise<void> {
     const code = normalizeIsrc(isrc);
     await prisma.track.update({
@@ -506,12 +503,10 @@ async function replaceRecordingIsrc(trackId: string, isrc: string | null): Promi
     });
 }
 
-/**
- * Give untagged albums their MusicBrainz id before their songs are handed out, so each song's
+/** Give untagged albums their MusicBrainz id before their songs are handed out, so each song's
  * job reads the album's tracklist by that id; the backlog of albums whose songs are already
  * identified is worked through as well. Holds the dispatch for about one round's budget at
- * most (identifyAlbumsBySound); a failure only means this round names no album.
- */
+ * most (identifyAlbumsBySound); a failure only means this round names no album. */
 async function identifyAlbumsForWork(work: Array<{ trackId: string }>): Promise<void> {
     try {
         const rows = work.length > 0
@@ -529,11 +524,9 @@ async function identifyAlbumsForWork(work: Array<{ trackId: string }>): Promise<
     }
 }
 
-/**
- * Ask AcoustID about the songs coming up in batches before their jobs run (AcoustID's limit
+/** Ask AcoustID about the songs coming up in batches before their jobs run (AcoustID's limit
  * is per app key, shared by every install on it). Never holds the dispatch back: a failure
- * here only means each job asks for itself.
- */
+ * here only means each job asks for itself. */
 async function prefetchAcoustidForWork(work: Array<{ trackId: string }>): Promise<void> {
     if (work.length === 0) return;
     try {

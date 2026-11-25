@@ -1,7 +1,7 @@
 /**
- * The ranking pass every vibe feature uses: the library scored against a weighted set
- * of input tracks with the matching formula, `Σ_i w_i · s(t, i)`, in one exact scan. Eligible tracks have a sound vector of the
- * probe's model, current feel, and a present file.
+ * The ranking pass every vibe feature uses: the library scored against a weighted set of input tracks with the matching
+ * formula, `Σ_i w_i · s(t, i)`, in one exact scan. Eligible tracks have a sound vector of the probe's model, current
+ * feel, and a present file.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
@@ -118,9 +118,8 @@ export function weightedTracks(ctx: MatchingContext, inputs: WeightedInput[]): W
 }
 
 /**
- * One input set's score for the row in scope: the sound term against `Σ w ĉ`, the
- * feel term against `Σ w v` (v rebuilt from stored feel and the library's mean and
- * SD), and the artist bonus read from `bonus`.
+ * One input set's score for the row in scope: the sound term against `Σ w ĉ`, the feel term against `Σ w v` (v rebuilt
+ * from stored feel and the library's mean and SD), and the artist bonus read from `bonus`.
  */
 function scoreSql(inputs: WeightedTrack[], bonus: Prisma.Sql): Prisma.Sql {
     const { sound, feel } = blendSoundFeel(inputs);
@@ -141,7 +140,10 @@ function standardisedFeel(state: MatchingState): Prisma.Sql {
     return Prisma.sql`(SELECT ${v} AS v, ${a} AS a)`;
 }
 
-/** Every eligible track (file present, not marked corrupt, in the library) except `exclude`, with the `select` columns and one score per set, named by `names`. */
+/**
+ * Every eligible track (file present, not marked corrupt, in the library) except `exclude`, with the `select` columns
+ * and one score per set, named by `names`.
+ */
 function scoreQuery(
     ctx: MatchingContext,
     sets: WeightedTrack[][],
@@ -178,12 +180,9 @@ function tally(keys: string[]): { keys: string[]; counts: number[] } {
     return { keys: [...counts.keys()], counts: [...counts.values()] };
 }
 
-/**
- * The top `limit` rows of `scored` (LibraryTrack's columns and `score`) with at most
- * MAX_PER_ALBUM per album and MAX_PER_ARTIST per artist, each `counted` track taking
- * one place in its own album and artist. Keeping the best rows per album, then per
- * artist among those, is the same as walking the ranked list in order.
- */
+// The top `limit` rows of `scored` (LibraryTrack's columns and `score`) with at most MAX_PER_ALBUM per album and
+// MAX_PER_ARTIST per artist, each `counted` track taking one place in its own album and artist. Keeping the best rows
+// per album, then per artist among those, is the same as walking the ranked list in order.
 async function capRanked(scored: Prisma.Sql, counted: Counted[], limit: number): Promise<RankedTrack[]> {
     const albums = tally(counted.map((c) => c.albumId));
     const artists = tally(counted.map((c) => c.artistId));
@@ -235,9 +234,8 @@ export async function rankMatches(
 }
 
 /**
- * The `limit` eligible tracks closest to one input set, best first, with no artist or album cap and the inputs
- * themselves included (an input is among its own closest matches) unless `exclude` names them. The ordering and the
- * limit are applied in the database, so only `limit` rows come back whatever the library's size.
+ * The `limit` eligible tracks closest to one input set, best first, with no artist or album cap; the inputs are
+ * included unless `exclude` names them. Ordering and limit run in the database, so only `limit` rows come back.
  */
 export async function topScores(
     ctx: MatchingContext,

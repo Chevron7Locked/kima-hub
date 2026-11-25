@@ -32,11 +32,9 @@ export interface FingerprintItem {
     jobId: string;
 }
 
-/**
- * The time one fingerprint question gets before it is recorded as a timed-out failure. It stays above fpcalc's own
+/** The time one fingerprint question gets before it is recorded as a timed-out failure. It stays above fpcalc's own
  * timeout (which kills the run), so a pool slot never frees while fpcalc is still running; the margin covers the
- * reads and writes around the run.
- */
+ * reads and writes around the run. */
 export const FINGERPRINT_BUDGET_MS = FPCALC_TIMEOUT_MS + 15_000;
 
 /** Evidence on a recording no-match that could not ask AcoustID: the file had no fingerprint. */
@@ -64,11 +62,9 @@ async function reopenRecordingThatNeverAskedAcoustid(trackId: string): Promise<v
     }
 }
 
-/**
- * Answer one fingerprint question with local fpcalc and store the fingerprint
+/** Answer one fingerprint question with local fpcalc and store the fingerprint
  * whatever identification later finds, since dedupe uses it too. A stored
- * fingerprint is reused, never recomputed. Failures go through stageRecords.fail.
- */
+ * fingerprint is reused, never recomputed. Failures go through stageRecords.fail. */
 export async function answerFingerprint(item: FingerprintItem): Promise<void> {
     try {
         const track = await prisma.track.findUnique({
@@ -209,11 +205,9 @@ export async function waitForFingerprintWork(): Promise<void> {
     await pool.settled();
 }
 
-/**
- * The fingerprint stage's turn: offer the songs owed a fingerprint, in their own window so busier stages cannot
+/** The fingerprint stage's turn: offer the songs owed a fingerprint, in their own window so busier stages cannot
  * starve it, and start each in the pool. With no fpcalc binary the questions stay pending (owed, not failed):
- * installing chromaprint is what answers them, and nothing is marked done that was not measured.
- */
+ * installing chromaprint is what answers them, and nothing is marked done that was not measured. */
 export async function runFingerprints(offer: StageOffer): Promise<number> {
     if (!(await featureDetection.getFeatures()).fpcalc) return 0;
     const work = await offer.nextWork(await offer.window());

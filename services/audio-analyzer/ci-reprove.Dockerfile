@@ -2,7 +2,7 @@
 # from the committed .pb sources and gates it against the vendored reference
 # answers. Not used by any shipped image: the images COPY the vendored ONNX
 # and run the same gate, without TensorFlow.
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 WORKDIR /reprove
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

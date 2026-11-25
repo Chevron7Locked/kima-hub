@@ -1,13 +1,14 @@
 /**
  * Three rules of the M3U import that playlist apps and Navidrome share. Through `importFromM3U`, on the suite DB.
  *
- * - Tier 2 (the file name): when the entry names both an artist and a title, both must agree with the song; one agreeing
- *   field is enough only when the entry has only that field. A miss can still match at tiers 3 and 4.
+ * - Tier 2 (the file name): when the entry names both an artist and a title, both must agree with the song; one
+ *   agreeing field is enough only when the entry has only that field. A miss can still match at tiers 3 and 4.
  * - A file name that more than one library song answers to is skipped, not given to the lowest id: the song sharing the
  *   most trailing path with the entry wins, and equally long hits are skipped (a bare name is a path of one segment).
  * - Tier 4 breaks a score tie by the exact artist, then the lowest id.
  * - Tier 4 scores titles by their words in any order, not by subset: a short title is not any longer title that
- *   contains it ("Love" is not "Love Me Do"), while a featured credit or a remaster note does not count against a title.
+ *   contains it ("Love" is not "Love Me Do"), while a featured credit or a remaster note does not count against a
+ *   title.
  * - Tier 4 finds an artist by the longest word of the entry's name, or by the whole name when every word is short, so
  *   "U2" and "Bo Burnham" reach it and "The Beatles" does not look for "the".
  * - When no entry matches, no playlist is made, the owner gets an "import failed" notification, and the import throws
@@ -23,7 +24,10 @@ jest.setTimeout(120_000);
 
 const P = "zz-m3u-rules";
 const USER = `${P}-user`;
-/** Artists the tier 4 tests seed under names no other test uses (every word short, a short word first, credits), removed by name. */
+/**
+ * Artists the tier 4 tests seed under names no other test uses (every word short, a short word first, credits), removed
+ * by name.
+ */
 const SHORT_ARTISTS = ["zq", "zq xy", "zq zzburnham", "zq & xy", "zzbeetles", "zzqueen", "zzqueen zzlatifah", "zzpinkish zzfloyd", "zzjayz feat. zzkanye", "zzsimon & zzgarf", "zzhall, zzoates / zzthird", "zzflorence + zzmachine", "zzhall/zzoates", "zz/xy"];
 
 async function cleanup() {
@@ -37,7 +41,9 @@ async function cleanup() {
     await prisma.artist.deleteMany({ where: { name: { in: SHORT_ARTISTS } } });
 }
 
-/** One artist and album holding the songs given as [id suffix, title, file path stored relative to the music folder]. */
+/**
+ * One artist and album holding the songs given as [id suffix, title, file path stored relative to the music folder].
+ */
 async function seedSongs(key: string, artistName: string, songs: [string, string, string][]) {
     const artist = await prisma.artist.create({ data: { name: artistName, normalizedName: normalizeArtistName(artistName), identityKey: artistIdentityKey(artistName) } });
     const album = await prisma.album.create({
@@ -307,7 +313,8 @@ describe("tier 4 finds the artist by the longest word of its name", () => {
         expect(await match(entry("/nowhere/zq-nothing.flac", "zq & xy", "two zzamp"))).toBe(`${P}-t4x-a`);
     });
 
-    // The titles differ from the stored ones in word order only, which tier 3's exact compare refuses and tier 4 accepts.
+    // The titles differ from the stored ones in word order only, which tier 3's exact compare refuses and tier 4
+    // accepts.
     it("reaches a one-word artist whose name is shorter than three letters (U2)", async () => {
         expect(await match(entry("/nowhere/zq-nothing.flac", "zq", "one zzshort"))).toBe(`${P}-t4s-a`);
     });

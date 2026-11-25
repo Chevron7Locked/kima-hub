@@ -8,16 +8,16 @@ import { Mic2, Plus, RefreshCw, Rss, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { notify } from "@/lib/notify";
-import { cn } from "@/lib/cn";
 import { subscribeQueryEvent } from "@/lib/query-events";
 import { scrollMainToTop } from "@/lib/scroll";
 import { coverArtUrl } from "@/lib/cover-art";
 import { usePodcastsQuery, usePodcastCategoriesQuery, usePodcastChartQuery, usePodcastListeningQuery, usePodcastsForYouQuery, queryKeys, refreshFollowedShows } from "@/hooks/useQueries";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { Pagination } from "@/components/ui/Pagination";
-import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SectionHeader, SectionHeaderAction, SectionHeaderSelect } from "@/components/ui/SectionHeader";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { PodcastSearch } from "@/features/podcast/components/PodcastSearch";
 import { PodcastShelf } from "@/features/podcast/components/PodcastShelf";
@@ -59,7 +59,7 @@ export default function PodcastsPage() {
             queryClient.invalidateQueries({ queryKey: queryKeys.podcasts() });
             queryClient.invalidateQueries({ queryKey: queryKeys.podcastsListening() });
         } catch (error) {
-            notify.error("Couldn't refresh your podcasts", { message: error instanceof Error ? error.message : undefined });
+            notify.error("couldn't refresh your podcasts", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setIsRefreshingAll(false);
         }
@@ -186,48 +186,41 @@ export default function PodcastsPage() {
                             title="your shows"
                             count={podcasts.length}
                             action={
-                                <div className="flex items-center gap-2">
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
+                                <>
+                                    <SectionHeaderAction
+                                        icon={isRefreshingAll ? <GradientSpinner size="sm" /> : <RefreshCw className="size-[18px]" />}
+                                        label={isRefreshingAll ? "checking every show for new episodes" : "check every show for new episodes"}
                                         onClick={handleRefreshAll}
                                         disabled={isRefreshingAll}
-                                        title="check every show for new episodes"
-                                        aria-label="check every show for new episodes"
-                                    >
-                                        <RefreshCw className={cn("size-3.5", isRefreshingAll && "animate-spin")} />
-                                        <span className="hidden md:inline">{isRefreshingAll ? "checking" : "check for new episodes"}</span>
-                                    </Button>
-                                    <select
+                                    />
+                                    <SectionHeaderSelect
                                         value={sortBy}
                                         onChange={(e) => {
                                             setSortBy(e.target.value as ShowSort);
                                             setCurrentPage(1);
                                         }}
                                         aria-label="sort your shows"
-                                        className="cursor-pointer rounded-lg border-2 border-white/10 bg-[var(--bg-primary)] px-3 py-1.5 text-xs text-white focus:border-brand/50 focus:outline-none [&>option]:bg-[var(--bg-primary)]"
                                     >
                                         <option value="title">title</option>
                                         <option value="author">author</option>
                                         <option value="latest">latest episode</option>
-                                    </select>
+                                    </SectionHeaderSelect>
                                     {podcasts.length > 25 && (
-                                        <select
+                                        <SectionHeaderSelect
                                             value={itemsPerPage}
                                             onChange={(e) => {
                                                 setItemsPerPage(Number(e.target.value));
                                                 setCurrentPage(1);
                                             }}
                                             aria-label="shows per page"
-                                            className="cursor-pointer rounded-lg border-2 border-white/10 bg-[var(--bg-primary)] px-3 py-1.5 text-xs tabular-nums text-white focus:border-brand/50 focus:outline-none [&>option]:bg-[var(--bg-primary)]"
                                         >
                                             <option value={25}>25</option>
                                             <option value={50}>50</option>
                                             <option value={100}>100</option>
                                             <option value={250}>250</option>
-                                        </select>
+                                        </SectionHeaderSelect>
                                     )}
-                                </div>
+                                </>
                             }
                         />
                         <div className="grid-media" data-tv-section="your-shows">
@@ -250,8 +243,12 @@ export default function PodcastsPage() {
 
                 {forYou.map((row) => (
                     <section key={row.category.id} data-tv-section={`for-you-${row.category.id}`}>
-                        <SectionHeader type="podcast" title={`for you · ${row.category.name}`} showAllHref={pathFor("/podcasts/category", row.category.id)} />
-                        <p className="-mt-2 mb-3 text-xs text-[var(--text-muted)]">because you follow {row.because.join(" and ")}</p>
+                        <SectionHeader
+                            type="podcast"
+                            title={`for you · ${row.category.name}`}
+                            note={`because you follow ${row.because.join(" and ")}`}
+                            showAllHref={pathFor("/podcasts/category", row.category.id)}
+                        />
                         <PodcastShelf podcasts={row.podcasts} />
                     </section>
                 ))}

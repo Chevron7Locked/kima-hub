@@ -18,12 +18,9 @@ export class KeyParamsMismatch extends Error {
 
 const hashOf = (data: NewPlaylist) => createHash("sha256").update(JSON.stringify([data.name, data.isPublic])).digest("hex");
 
-/**
- * Makes `userId` a playlist. With a key, a repeat of the same key and the same parameters by the same person within 24
- * hours returns the playlist the first one made, so a retry after a lost answer makes no second one; the same key with
- * another name or visibility throws `KeyParamsMismatch` (a playlist made before parameters were kept takes any repeat).
- * Without a key it always makes a new one.
- */
+// Makes `userId` a playlist. With a key, a repeat of the same key and parameters by the same person within 24 hours
+// returns the playlist the first one made, so a retry after a lost answer makes no second one; the same key with
+// another name or visibility throws `KeyParamsMismatch`. Without a key it always makes a new one.
 export async function createPlaylist(userId: string, data: NewPlaylist, key?: string) {
     if (!key) return prisma.playlist.create({ data: { userId, ...data }, select: playlistFields });
 

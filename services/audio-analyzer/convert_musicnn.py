@@ -51,13 +51,9 @@ def _load_graph(pb_path):
 
 
 def _run_body(g, patches, output_name):
-    """The body graph over patches in groups of BATCH, as the composite does.
-
-    Essentia's TensorflowPredict squeezes singleton dimensions except the batch
-    (tensorflowpredict.cpp TensorToTF), so the graph takes (batch, 187, 96).
-    isTrainingName defaults empty and model/Placeholder_1 stays unfed, matching
-    Essentia's default behaviour on these graphs.
-    """
+    """The body graph over patches in groups of BATCH, as the composite does. The input is
+    (batch, 187, 96) because Essentia's TensorflowPredict squeezes all but the batch dimension;
+    model/Placeholder_1 stays unfed, as with Essentia's empty isTrainingName default."""
     import tensorflow as tf
     out = []
     with tf.compat.v1.Session(graph=g) as sess:

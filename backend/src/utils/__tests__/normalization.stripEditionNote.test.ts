@@ -1,7 +1,7 @@
 /**
- * stripEditionNote is the one rule for an edition note after a dash, shared by title and album matching, the MusicBrainz
- * release-group search, artist-name correction and the Soulseek search strings. The dash needs a space on each side, and
- * what follows the keyword may only be years and known note words, so a real subtitle is kept.
+ * stripEditionNote is the one rule for an edition note after a dash, shared by title and album matching, the
+ * MusicBrainz release-group search, artist-name correction and the Soulseek search strings. The dash needs a space on
+ * each side, and what follows the keyword may only be years and known note words, so a real subtitle is kept.
  */
 import { stripEditionNote } from "../normalization";
 

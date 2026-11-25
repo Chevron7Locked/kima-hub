@@ -34,9 +34,8 @@ export function formatDuration(seconds: number): string {
 }
 
 /**
- * How long what is playing is, for the progress bar and for seeking alike. A multi-file audiobook is its whole
- * stored length (the engine sees one file at a time). Anything else is the engine's length once it has one (a feed's
- * stored length misses stitched-in ads, a tag can be off), and the stored length until then.
+ * How long what is playing is, for the progress bar and seeking. A multi-file audiobook is its whole stored length;
+ * anything else is the engine's length once it has one (a feed's stored length misses ads), else the stored length.
  */
 export function playbackLength({ multiFile, stored, engine }: { multiFile: boolean; stored: number; engine: number }): number {
     if (multiFile) return stored > 0 ? stored : 0;

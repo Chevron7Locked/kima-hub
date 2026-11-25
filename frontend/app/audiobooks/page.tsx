@@ -25,6 +25,7 @@ import { shuffleArray } from "@/lib/shuffle";
 import { Pagination } from "@/components/ui/Pagination";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Button } from "@/components/ui/Button";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { scrollMainToTop } from "@/lib/scroll";
 import type { Audiobook } from "@/features/audiobook/types";
 import { coverArtUrl } from "@/lib/cover-art";
@@ -44,7 +45,7 @@ function BookCard({ book, index }: { book: Audiobook; index: number }) {
             aspect="portrait"
             index={index}
             progress={book.progress?.isFinished ? undefined : book.progress?.progress}
-            corner={book.progress?.isFinished && <CheckCircle className="w-5 h-5 text-success" aria-label="Finished" />}
+            corner={book.progress?.isFinished && <CheckCircle className="w-5 h-5 text-success" aria-label="finished" />}
         />
     );
 }
@@ -247,7 +248,7 @@ export default function AudiobooksPage() {
 
     const handleShuffleAudiobooks = () => {
         if (audiobooks.length === 0) {
-            notify.error("No audiobooks to shuffle");
+            notify.error("no audiobooks to shuffle");
             return;
         }
         const shuffled = shuffleArray(audiobooks);
@@ -266,18 +267,18 @@ export default function AudiobooksPage() {
                 error?: string;
             }>("/audiobooks/sync", {});
             if (!res?.success) {
-                notify.error("Audiobook sync failed", { message: res?.error });
+                notify.error("audiobook sync failed", { message: res?.error });
                 return;
             }
             const r = res.result;
             if (r && r.failed > 0) {
-                notify.error("Some audiobooks failed to sync", {
-                    message: `Synced ${r.synced}, failed ${r.failed}${r.errors[0] ? `: ${r.errors[0]}` : ""}`,
+                notify.error("some audiobooks failed to sync", {
+                    message: `synced ${r.synced}, failed ${r.failed}${r.errors[0] ? `: ${r.errors[0]}` : ""}`,
                 });
             }
             await queryClient.refetchQueries({ queryKey: queryKeys.audiobooks() });
         } catch (error) {
-            notify.error("Audiobook sync failed", { message: (error as Error)?.message });
+            notify.error("audiobook sync failed", { message: (error as Error)?.message });
         } finally {
             setIsSyncing(false);
         }
@@ -412,8 +413,8 @@ export default function AudiobooksPage() {
                             disabled={isSyncing}
                             title="sync audiobooks from audiobookshelf"
                         >
-                            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                            <span className="hidden sm:inline">{isSyncing ? "Syncing..." : "Sync"}</span>
+                            {isSyncing ? <GradientSpinner size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                            <span className="hidden sm:inline">{isSyncing ? "syncing..." : "sync"}</span>
                         </Button>
 
                         <span className="hidden md:inline text-xs tabular-nums text-[var(--text-muted)] ml-auto">

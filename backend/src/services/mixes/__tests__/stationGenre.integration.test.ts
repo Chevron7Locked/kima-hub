@@ -1,6 +1,6 @@
 /**
- * The genre station plays the songs that show the genre, or a genre that contains it: a song's own genre tags decide when it
- * has any, else its album's (songGenreFilterSql with the contains match). Real database.
+ * The genre station plays the songs that show the genre, or a genre that contains it: a song's own genre tags decide
+ * when it has any, else its album's (songGenreFilterSql with the contains match). Real database.
  */
 import { prisma } from "../../../utils/db";
 import { selectRadioTracks } from "../stationSelection";

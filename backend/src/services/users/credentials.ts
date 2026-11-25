@@ -28,11 +28,9 @@ export function totpStep(secret: string, token: string): number | null {
     return match ? now + match.delta : null;
 }
 
-/**
- * The two-factor secret of an account that has it on, readable, or null when none is stored or the key cannot read it
- * (an unreadable credential). Either way the stored value is left as it is, and the reason is logged, so the caller
- * can refuse the request instead of treating the account as having no second factor.
- */
+// The two-factor secret of an account that has it on, readable, or null when none is stored or the key cannot read it
+// (an unreadable credential). Either way the stored value is left as it is and the reason is logged, so the caller can
+// refuse the request instead of treating the account as having no second factor.
 export function readTwoFactorSecret(userId: string, stored: string | null): string | null {
     if (!stored) {
         logger.warn(`[2FA] ${userId} has two-factor on but no secret stored; refusing`);
@@ -59,8 +57,8 @@ async function spendTotpStep(userId: string, step: number, db: Db = prisma): Pro
 }
 
 /**
- * A recovery code is sixteen hex characters (8 random bytes); lists made before that hold eight. An authenticator code is
- * six numerals, so the two are never mistaken.
+ * A recovery code is sixteen hex characters (8 random bytes); lists made before that hold eight. An authenticator code
+ * is six numerals, so the two are never mistaken.
  */
 const RECOVERY_CODE = /^([A-F0-9]{8}|[A-F0-9]{16})$/i;
 
@@ -97,7 +95,7 @@ export function readPendingTwoFactorSecret(stored: string | null, madeAt: Date |
 
 /**
  * Logs that a person's recovery-code list cannot be read by the current key (an unreadable credential). A sign-in that
- * sends a code calls it once, so the cause shows in the log whatever kind of code was sent. Nothing is changed or refused.
+ * sends a code calls it once, whatever kind of code was sent. Nothing is changed or refused.
  */
 export function warnIfRecoveryListUnreadable(userId: string, stored: string | null): void {
     if (!stored) return;
@@ -109,9 +107,8 @@ export function warnIfRecoveryListUnreadable(userId: string, stored: string | nu
 }
 
 /**
- * Spends the second factor a person sent: a recovery code (when it is shaped like one) or an authenticator code for
- * their secret. True when it was right and is now used up, so it cannot be used again. Sign-in, turning 2FA off and
- * new recovery codes all take it through here.
+ * Spends the second factor a person sent: a recovery code (when shaped like one) or an authenticator code for their
+ * secret. True when it was right and is now used up. Sign-in, turning 2FA off and new recovery codes all take it.
  */
 export async function spendSecondFactor(
     user: { id: string; recoveryCodes: string | null },
@@ -127,12 +124,9 @@ export async function spendSecondFactor(
 /** Thrown inside the transaction to undo a spend whose change landed nothing. */
 class ChangeNotMade extends Error {}
 
-/**
- * What `spendAndChange` came to: the code was wrong, the code was right but the change landed nothing (so the code is
- * not spent), both happened, or the transaction did not finish (`busy`: the database had no time or connection for it,
- * or another transaction beat it to the same rows; nothing was spent or changed, and the same request can be sent
- * again).
- */
+// What `spendAndChange` came to: the code was wrong, the code was right but the change landed nothing (so the code is
+// not spent), both happened, or the transaction did not finish (`busy`: no time or connection, or another transaction
+// beat it to the same rows; nothing was spent or changed, and the same request can be sent again).
 export type SpendAndChange<T> =
     | { outcome: "wrong-code" }
     | { outcome: "not-changed" }
@@ -140,12 +134,10 @@ export type SpendAndChange<T> =
     | { outcome: "changed"; value: T };
 
 
-/**
- * Spends a person's second-factor code and makes the change it allows, in one transaction: the code is used up only if
- * the change lands. `change` runs after the spend, on the same transaction, and returns null when it wrote nothing
- * (2FA was turned off in between); the spend is then undone. The spend leaves the person's row locked until the
- * transaction ends, so whatever `change` reads from it cannot change under it.
- */
+// Spends a person's second-factor code and makes the change it allows, in one transaction: the code is used up only if
+// the change lands. `change` runs after the spend, on the same transaction, and returns null when it wrote nothing (2FA
+// was turned off in between); the spend is then undone. The spend leaves the person's row locked until the end, so
+// whatever `change` reads from it cannot change under it.
 export async function spendAndChange<T>(
     user: { id: string; recoveryCodes: string | null },
     secret: string,
@@ -183,11 +175,9 @@ export function newRecoveryCodes(): { codes: string[]; stored: string } {
     return { codes, stored: encrypt(hashes.join(",")) };
 }
 
-/**
- * Replaces a person's whole recovery list with ten new codes, if 2FA is still on. Returns the new codes to show once, or
- * null when 2FA was turned off and nothing was written. Called after the caller's own code was spent in the same
- * transaction, which holds the row, so no other request changes the list between the spend and this write.
- */
+// Replaces a person's whole recovery list with ten new codes, if 2FA is still on. Returns the new codes to show once,
+// or null when 2FA was turned off and nothing was written. Called after the caller's own code was spent in the same
+// transaction, which holds the row, so no other request changes the list between the spend and this write.
 export async function replaceRecoveryCodes(userId: string, db: Db = prisma): Promise<string[] | null> {
     const fresh = newRecoveryCodes();
     const written = await db.user.updateMany({
@@ -216,14 +206,15 @@ export async function turnOffTwoFactor(userId: string, db: Db = prisma): Promise
     return written.count === 1;
 }
 
-/** The most tries to spend a code while other sign-ins keep changing the list: each lost try means another spent one of ten. */
+/**
+ * The most tries to spend a code while other sign-ins keep changing the list: each lost try means another spent one of
+ * ten.
+ */
 const MAX_SPEND_TRIES = 10;
 
-/**
- * Spends one recovery code of a person: true when it was in their list and is now gone. The write only lands if the
- * list is still the one the code was found in. When another sign-in changed the list first, it is read again and the
- * code looked for in it, so two honest sign-ins with different codes both succeed, while one code sent twice works once.
- */
+// Spends one recovery code of a person: true when it was in their list and is now gone. The write only lands if the
+// list is still the one the code was found in; when another sign-in changed it first, it is read again and the code
+// looked for in it, so two honest sign-ins with different codes both succeed, while one code sent twice works once.
 async function spendRecoveryCode(userId: string, encryptedCodes: string | null, code: string, db: Db = prisma): Promise<boolean> {
     const hash = crypto.createHash("sha256").update(code.toUpperCase()).digest("hex");
     let current = encryptedCodes;
@@ -233,7 +224,8 @@ async function spendRecoveryCode(userId: string, encryptedCodes: string | null, 
         try {
             codes = decrypt(current).split(",");
         } catch {
-            // An unreadable list is kept as it is, and no code is taken from it. A sign-in logs it (warnIfRecoveryListUnreadable).
+            // An unreadable list is kept as it is, and no code is taken from it. A sign-in logs it
+            // (warnIfRecoveryListUnreadable).
             return false;
         }
         const index = codes.indexOf(hash);

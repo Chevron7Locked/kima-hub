@@ -1,6 +1,7 @@
 /**
- * A week's Discover album is found by release-group id, by artist and title, or last by the artist's normalised name
- * (a credit like "Low & Friends" for "Low"); every way returns only songs whose files are there and were read. Real database.
+ * A week's Discover album is found by release-group id, by artist and title, or last by the artist's normalised name (a
+ * credit like "Low & Friends" for "Low"); every way returns only songs whose files are there and were read. Real
+ * database.
  */
 import { prisma } from "../../utils/db";
 import { discoverWeeklyService } from "../discoverWeekly";

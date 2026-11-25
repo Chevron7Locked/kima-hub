@@ -1,6 +1,7 @@
 // Every path takes 1 MB, except the playback state, which the global parser leaves unread: its mount reads up to 5 MB
 // after the access check (routes/__tests__/lateMounts.route.test.ts covers that against the real server). The skip goes
-// by whole path segment, in any case (Express matches routes without regard to case), so a path that only starts like the playback state's is still read, at 1 MB.
+// by whole path segment, in any case (Express matches routes without regard to case), so a path that only starts like
+// the playback state's is still read, at 1 MB.
 
 import express from "express";
 import request from "supertest";

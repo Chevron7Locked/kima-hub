@@ -76,8 +76,12 @@ export const SubsonicError = {
     CLIENT_TOO_OLD: 20,
     SERVER_TOO_OLD: 30,
     WRONG_CREDENTIALS: 40,
-    TOKEN_AUTH_NOT_SUPPORTED: 41,
     INVALID_API_KEY: 44,
     NOT_AUTHORIZED: 50,
     NOT_FOUND: 70,
 } as const;
+
+/** Code 10 naming the parameter a request left out; returns the reply so a route can `return` it. */
+export function missingParam(req: Request, res: Response, name: string) {
+    return subsonicError(req, res, SubsonicError.MISSING_PARAM, `Required parameter is missing: ${name}`);
+}

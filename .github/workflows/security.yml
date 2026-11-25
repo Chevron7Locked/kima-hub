@@ -72,7 +72,7 @@ jobs:
         # Weekly and on demand only: a pull request already builds this image in
         # pr-checks.yml.
         if: github.event_name != 'pull_request'
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04 # Playwright 1.58 cannot install Chromium on 26.04
         timeout-minutes: 30
 
         steps:

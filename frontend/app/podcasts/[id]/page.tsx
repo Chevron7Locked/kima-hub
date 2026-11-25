@@ -101,7 +101,7 @@ export default function PodcastDetailPage() {
             const pick = newest.find((ep) => !ep.progress?.isFinished) ?? newest[0];
             if (pick) handlePlayEpisode(pick, podcast);
         } catch (error) {
-            notify.error("Couldn't load the latest episode", { message: error instanceof Error ? error.message : undefined });
+            notify.error("couldn't load the latest episode", { message: error instanceof Error ? error.message : undefined });
         }
     };
 

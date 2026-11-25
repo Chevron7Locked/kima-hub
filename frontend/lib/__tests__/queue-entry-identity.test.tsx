@@ -140,7 +140,7 @@ const rows = () => [...container.querySelectorAll<HTMLElement>("[data-track-inde
 /** The places (0-based) of the playlist rows shown as playing. */
 const playingRows = () => rows().filter((r) => r.getAttribute("aria-current") === "true").map((r) => Number(r.dataset.trackIndex));
 const startRow = (place: number) =>
-    act(async () => rows()[place].querySelector<HTMLButtonElement>('button[aria-label="play"]')!.click());
+    act(async () => rows()[place].querySelector<HTMLButtonElement>('button[aria-label^="play"]')!.click());
 
 async function mountPage(list = A_B_A) {
     listed = list;
@@ -172,6 +172,17 @@ beforeEach(() => preload.mockClear());
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
+});
+
+describe("a playlist with a song that can no longer be played", () => {
+    it("marks the row unavailable in words and cannot start it", async () => {
+        await mountPage([{ id: "item-1", track: song("A") }, { id: "item-2", track: song("B"), unavailable: true } as (typeof A_B_A)[number]]);
+
+        const [playable, gone] = rows();
+        expect(playable.textContent).not.toContain("unavailable");
+        expect(gone.textContent).toContain("unavailable");
+        expect(gone.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+    });
 });
 
 describe("a playlist that lists a song twice, [A, B, A]", () => {
@@ -245,7 +256,7 @@ describe("the button on a playlist row", () => {
         await mountPage();
         await startRow(1);
         await status("playing");
-        expect(rowButton(1).getAttribute("aria-label")).toBe("pause");
+        expect(rowButton(1).getAttribute("aria-label")).toBe("pause B");
         engine.load.mockClear();
 
         await press(1);
@@ -261,7 +272,7 @@ describe("the button on a playlist row", () => {
         await status("playing");
         await press(1);
         await status("paused");
-        expect(rowButton(1).getAttribute("aria-label")).toBe("play");
+        expect(rowButton(1).getAttribute("aria-label")).toBe("play B");
         engine.load.mockClear();
 
         await press(1);

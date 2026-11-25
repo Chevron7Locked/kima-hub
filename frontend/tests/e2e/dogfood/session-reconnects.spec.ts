@@ -65,7 +65,7 @@ test("the session counts a dropped event stream reconnecting, and not a sign-out
         await page.goto("/settings");
         await expect.poll(() => session.sseConnectionCount, { message: "the stream did not open on the settings page", timeout: 20_000 }).toBe(opensBefore + 2);
         await settle(page, 1500);
-        await page.getByRole("button", { name: "Logout", exact: true }).click({ timeout: 10_000 });
+        await page.getByRole("button", { name: "logout", exact: true }).click({ timeout: 10_000 });
         await page.waitForURL(/login/, { timeout: 20_000 });
         const opensBeforeSignIn = session.sseConnectionCount;
         await signIn(false);

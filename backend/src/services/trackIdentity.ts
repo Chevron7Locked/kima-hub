@@ -96,12 +96,10 @@ class TrackIdentityService {
         };
     }
 
-    /**
-     * The track's genres are its identified recording's: this set replaces whatever an earlier answer left, and each
-     * keeps its place in `genreNames` (the most voted first) as its rank. Songs of one album finish together with the
-     * same new genres: inserts skip duplicates, waiting for a genre another song is creating, and go in name order so
-     * two songs never wait on each other.
-     */
+    // The track's genres are its identified recording's: this set replaces whatever an earlier answer left, and each
+    // keeps its place in `genreNames` (most voted first) as its rank. Songs of one album finish together with the same
+    // new genres: inserts skip duplicates, wait for a genre another song is creating, and go in name order so two songs
+    // never wait on each other.
     async populateTrackGenres(trackId: string, genreNames: string[]): Promise<void> {
         const ordered = [...new Set(genreNames)];
         const names = [...ordered].sort();

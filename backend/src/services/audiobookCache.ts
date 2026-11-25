@@ -9,9 +9,8 @@ import type { StopCheck } from "../utils/stopCheck";
 import { audiobookCoversPath, dropResizedCopies, MAX_PICTURE_BYTES, readCapped, storeAsJpeg } from "./imageStorage";
 
 /**
- * Service to sync audiobooks from Audiobookshelf and cache them locally
- * This allows us to serve audiobook metadata from our database instead of hitting
- * the Audiobookshelf API every time, dramatically improving performance
+ * Syncs audiobooks from Audiobookshelf into the database, so audiobook metadata is served locally instead of from its
+ * API on every request.
  */
 
 const PRUNE_PAGE_SIZE = 500;
@@ -51,17 +50,10 @@ class AudiobookCacheService {
         }
     }
 
-    /**
-     * Sync all audiobooks from Audiobookshelf to our database.
-     *
-     * One run at a time: a call made while one runs waits for it and answers what it answers (the running call keeps
-     * its own stop check). The run is claimed before the first await, so two calls in the same tick share one, and
-     * released when it ends, whether it succeeded or failed.
-     *
-     * `shouldStop` is asked before each book and each page of the prune: once it says yes the sync ends quietly with
-     * what it did. A stop before the prune prunes nothing, since the list was not gone through; a stop between pages
-     * leaves the rest of the stale books for the next sync. A run where a book failed, or where the listing came back partial, prunes nothing either.
-     */
+    // Sync all audiobooks from Audiobookshelf. One run at a time: a call made while one runs waits for it and answers
+    // what it answers; the run is claimed before the first await. `shouldStop` is asked before each book and each page
+    // of the prune: once yes, the sync ends quietly. A stop before the prune, a failed book or a partial listing prunes
+    // nothing; a stop between pages leaves the rest of the stale books for the next sync.
     syncAll(stop: StopCheck = {}): Promise<SyncResult> {
         if (this.currentSync) {
             logger.debug("[AUDIOBOOK] Sync already running; waiting for it");
@@ -161,11 +153,9 @@ class AudiobookCacheService {
         }
     }
 
-    /**
-     * Deletes the stored books Audiobookshelf no longer lists. The stored ids are read a page at a time (by id) and
-     * the absent ones of each page deleted as one batch, so no query carries every id. A stop is checked before each
-     * page: what was deleted stays deleted, and the rest waits for the next sync. Returns how many were deleted.
-     */
+    // Deletes the stored books Audiobookshelf no longer lists. Stored ids are read a page at a time and the absent ones
+    // of each page deleted as one batch, so no query carries every id. A stop is checked before each page: what was
+    // deleted stays deleted, the rest waits for the next sync. Returns how many were deleted.
     private async pruneAbsent(liveIds: Set<string>, shouldStop: () => boolean): Promise<number> {
         let pruned = 0;
         let after: string | null = null;
@@ -196,8 +186,7 @@ class AudiobookCacheService {
 
     /**
      * Removes the cached cover of a book that is gone, with its smaller copies. Only a file directly in the cover cache
-     * folder is removed: the stored path is a database value, and no other file is ours to delete. A failure only leaves
-     * the file, as the prune itself is done.
+     * folder is removed, as the stored path is a database value. A failure only leaves the file.
      */
     private async removeCachedCover(localCoverPath: string | null): Promise<void> {
         if (!localCoverPath || path.dirname(path.resolve(localCoverPath)) !== path.resolve(this.coverCacheDir)) return;
@@ -430,9 +419,8 @@ class AudiobookCacheService {
     }
 
     /**
-     * Download a cover image and save it locally
-     * Returns where it was saved and the version of the picture saved (the version clients' addresses carry), or null if
-     * cover caching is not available (permissions issue) or the cover could not be saved
+     * Download a cover image and save it locally. Returns where it was saved and the version of the picture saved, or
+     * null if cover caching is not available (permissions) or the cover could not be saved.
      */
     private async downloadCover(
         audiobookId: string,

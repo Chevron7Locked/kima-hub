@@ -2,8 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 /**
  * SQL against the database of the stack under test, run inside its all-in-one container (KIMA_CONTAINER, on this
- * machine's Docker) with that container's own psql. Returns null when no container is named: the caller records what did not run.
- * Only for state no request can create, such as play history written by an older version.
+ * machine's Docker) with that container's own psql. Returns null when no container is named: the caller records what
+ * did not run. Only for state no request can create, such as play history written by an older version.
  */
 export function stackSql(sql: string): string | null {
     const container = process.env.KIMA_CONTAINER;
@@ -31,7 +31,10 @@ export function stackLog(since?: Date): string {
     return `${out.stdout}\n${out.stderr}`;
 }
 
-/** When the named container was created (epoch ms), from `docker inspect`. Throws when no container is named or Docker fails. */
+/**
+ * When the named container was created (epoch ms), from `docker inspect`. Throws when no container is named or Docker
+ * fails.
+ */
 export function stackCreatedAt(): number {
     const container = process.env.KIMA_CONTAINER;
     if (!container) throw new Error("KIMA_CONTAINER is not set");

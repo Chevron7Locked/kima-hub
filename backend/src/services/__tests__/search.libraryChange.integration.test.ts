@@ -1,6 +1,6 @@
 /**
- * A cached search ends when the library a client lists changes: a song that goes missing, or a Discover song that a like
- * moves to the library, is not offered or withheld from a cached answer. Real database and Redis.
+ * A cached search ends when the library a client lists changes: a song that goes missing, or a Discover song that a
+ * like moves to the library, is not offered or withheld from a cached answer. Real database and Redis.
  */
 import { prisma } from "../../utils/db";
 import { redisClient, waitForRedisReady } from "../../utils/redis";

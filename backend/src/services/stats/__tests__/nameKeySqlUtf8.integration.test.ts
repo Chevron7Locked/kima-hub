@@ -1,8 +1,8 @@
 /**
- * `nameKeySql` on a database whose encoding is UTF8. The suite's own database is SQL_ASCII, like a real install's, where
- * Postgres cannot compose text, so this builds a throwaway UTF8 database beside it (same server, C locale, `unaccent` and
- * the trim function the fold calls) and runs the fold there. The fold there composes decomposed text first, as `nameKey`
- * does; the SQL_ASCII branch is asserted in nameKeySql.integration.test.ts.
+ * `nameKeySql` on a database whose encoding is UTF8. The suite's own database is SQL_ASCII, like a real install's,
+ * where Postgres cannot compose text, so this builds a throwaway UTF8 database beside it (same server, C locale,
+ * `unaccent` and the trim function the fold calls) and runs the fold there. The fold there composes decomposed text
+ * first, as `nameKey` does; the SQL_ASCII branch is asserted in nameKeySql.integration.test.ts.
  */
 import fs from "fs";
 import path from "path";
@@ -66,7 +66,8 @@ describe("nameKeySql on a UTF8 database", () => {
 
         const [a, b, c, d, e] = await keys(utf8, names);
 
-        // The C locale cannot lower a Cyrillic capital, so the letters keep their case; what matters is that the two forms join.
+        // The C locale cannot lower a Cyrillic capital, so the letters keep their case; what matters is that the two
+        // forms join.
         expect(b).toBe(a);
         expect(nameKey(decomposed)).toBe(nameKey(composed));
         expect(c).toBe(d);

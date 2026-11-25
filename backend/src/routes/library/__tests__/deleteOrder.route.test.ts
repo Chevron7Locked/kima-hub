@@ -1,7 +1,8 @@
 /**
  * The admin delete routes commit the database delete first and remove files after it: a delete that fails leaves the
  * files, and a file that will not go is logged and never leaves rows without files. Real database and real files, in a
- * temporary music root; the album-delete module is made to fail, or the file system to refuse, only where the test says.
+ * temporary music root; the album-delete module is made to fail, or the file system to refuse, only where the test
+ * says.
  */
 
 jest.mock("../../../middleware/auth", () => {
@@ -111,7 +112,7 @@ describe("a delete that fails leaves the files", () => {
     });
 });
 
-describe("a file that will not go is logged and never undoes the delete", () => {
+describe("a file that will not go is logged, counted in the reply, and never undoes the delete", () => {
     const refuse = () =>
         jest.spyOn(fs, "unlinkSync").mockImplementation(() => {
             throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
@@ -124,6 +125,7 @@ describe("a file that will not go is logged and never undoes the delete", () => 
         const res = await request(app).delete(`/tracks/${P}_song`);
 
         expect(res.status).toBe(200);
+        expect(res.body.filesNotRemoved).toBe(1);
         expect((await rowsLeft()).songs).toBe(0);
     });
 
@@ -135,6 +137,7 @@ describe("a file that will not go is logged and never undoes the delete", () => 
 
         expect(res.status).toBe(200);
         expect(res.body.deletedFiles).toBe(0);
+        expect(res.body.filesNotRemoved).toBe(1);
         expect((await rowsLeft()).albums).toBe(0);
     });
 
@@ -145,6 +148,8 @@ describe("a file that will not go is logged and never undoes the delete", () => 
         const res = await request(app).delete(`/artists/${P}_artist`);
 
         expect(res.status).toBe(200);
+        expect(res.body.deletedFiles).toBe(0);
+        expect(res.body.filesNotRemoved).toBe(1);
         expect((await rowsLeft()).artists).toBe(0);
     });
 });
@@ -157,6 +162,7 @@ describe("a delete that works", () => {
         const res = await request(app).delete(`/tracks/${P}_song`);
 
         expect(res.status).toBe(200);
+        expect(res.body.filesNotRemoved).toBe(0);
         expect(fs.existsSync(onDisk)).toBe(false);
         expect(await rowsLeft()).toEqual({ songs: 0, albums: 0, artists: 1 });
         expect(await prisma.shareLink.count({ where: { token: `${P}_tok` } })).toBe(0);

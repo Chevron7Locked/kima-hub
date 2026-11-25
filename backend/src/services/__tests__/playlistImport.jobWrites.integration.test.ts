@@ -1,8 +1,8 @@
 /**
  * An import's row and its playlist are never seen apart, and a late write to the row changes only what it owns. The
- * playlist, its songs, its waiting entries and the job's link to it commit together, so a scan or a dismissal that finds
- * the playlist finds its job; the writes that close an import (completing it, failing it) leave the counts and the
- * listing that a dismissal or a scan changed alone. Real database and Redis.
+ * playlist, its songs, its waiting entries and the job's link to it commit together, so a scan or a dismissal that
+ * finds the playlist finds its job; the writes that close an import (completing it, failing it) leave the counts and
+ * the listing that a dismissal or a scan changed alone. Real database and Redis.
  */
 jest.mock("../deezer", () => ({
     deezerService: { getTrackPreview: jest.fn().mockResolvedValue(null) },
@@ -120,7 +120,8 @@ describe("building the playlist", () => {
     it("keeps a dismissal that lands as soon as the playlist exists", async () => {
         const entries = [matched(), waiting(1), waiting(2)];
         const job = importJob(entries);
-        // The background retry starts once the playlist is made; a person dismissing an entry meanwhile is the same race.
+        // The background retry starts once the playlist is made; a person dismissing an entry meanwhile is the same
+        // race.
         let retry: Promise<boolean> = Promise.resolve(false);
         jest.spyOn(playlistImportService as any, "autoRetryPendingTracks").mockImplementation(() => {
             retry = (async () => {
@@ -302,7 +303,8 @@ describe("one build per import", () => {
         const first = importJob(entries);
         await build(first);
         const linked = first.createdPlaylistId!;
-        // The row is back at "scanning" for a late step, still linked; a build holding a copy from before the link runs now.
+        // The row is back at "scanning" for a late step, still linked; a build holding a copy from before the link runs
+        // now.
         await prisma.spotifyImportJob.update({ where: { id: JOB }, data: { status: "scanning" } });
 
         await build(importJob(entries));

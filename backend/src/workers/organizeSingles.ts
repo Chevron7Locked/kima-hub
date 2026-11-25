@@ -52,12 +52,10 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
     const soulseekDir = path.join(musicPath, "Soulseek");
     const migrationMarker = path.join(musicPath, ".soulseek-migrated");
 
-    // Check if already migrated
     if (await pathExists(migrationMarker)) {
         return; // Already migrated
     }
 
-    // Check if Soulseek directory exists
     if (!(await pathExists(soulseekDir))) {
         // No Soulseek folder, mark as migrated
         try {
@@ -112,12 +110,10 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
     let failed = 0;
     for (const filePath of audioFiles) {
         try {
-            // Get relative path from Soulseek folder
             const relativePath = path.relative(soulseekDir, filePath);
             const parts = relativePath.split(path.sep);
             const filename = parts[parts.length - 1];
 
-            // Parse folder structure to get artist/album
             let artist = "Unknown Artist";
             let album = "Unknown Album";
 
@@ -144,7 +140,6 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
                 continue;
             }
 
-            // Create destination directory (idempotent - won't fail if exists)
             try {
                 await mkdir(destDir, { recursive: true });
             } catch (err) {
@@ -173,14 +168,12 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
                     await cleanEmptyDirs(path.join(dir, entry.name));
                 }
             }
-            // Check if directory is now empty
             if ((await readdir(dir)).length === 0 && dir !== soulseekDir) {
                 await rmdir(dir);
             }
         };
         await cleanEmptyDirs(soulseekDir);
 
-        // Remove Soulseek folder if empty
         if ((await readdir(soulseekDir)).length === 0) {
             await rmdir(soulseekDir);
             sessionLog('ORGANIZE', 'Removed empty Soulseek folder');

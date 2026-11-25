@@ -172,9 +172,8 @@ async function remember(key: string, url: string | null): Promise<void> {
 }
 
 /**
- * One lookup per record at a time: callers arriving while a lookup runs wait on
- * it, so a page of thirty covers opened by five people makes thirty calls, not
- * 150. In-process on purpose, so there is no lock to expire or leak.
+ * One lookup per record at a time: callers arriving while a lookup runs wait on it, so a page of thirty covers opened
+ * by five people makes thirty calls, not 150. In-process on purpose, so there is no lock to expire or leak.
  */
 const inFlight = new Map<string, Promise<ArtworkResult | null>>();
 

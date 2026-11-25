@@ -31,10 +31,8 @@ interface Fingerprint {
 }
 
 /**
- * A real fpcalc failure. With `-ignore-errors` set, a non-zero exit cannot be
- * explained by a single damaged frame — it is a genuine failure of the run —
- * so the error carries the exit code and fpcalc's stderr text verbatim:
- * classifyFailure reads the message and routes the stage record accordingly.
+ * A real fpcalc failure. With `-ignore-errors` set, a non-zero exit fails the run, not one damaged frame, so the error
+ * carries the exit code and fpcalc's stderr verbatim: classifyFailure reads the message and routes the stage record.
  */
 class FpcalcFailure extends Error {
     readonly exitCode: number;
@@ -52,9 +50,8 @@ class FpcalcFailure extends Error {
 }
 
 /**
- * Runs `fpcalc` (Chromaprint) for AcoustID. The Docker image installs it; where
- * it is missing the AcoustID path is disabled rather than crashing the worker.
- * Availability is probed once.
+ * Runs `fpcalc` (Chromaprint) for AcoustID. The Docker image installs it; where it is missing the AcoustID path is
+ * disabled rather than crashing the worker. Availability is probed once.
  */
 class FpcalcService {
     private available: boolean | null = null;
@@ -72,10 +69,8 @@ class FpcalcService {
     }
 
     /**
-     * Fingerprint an audio file; throws on any failure. Runs with `-ignore-errors`
-     * so a bad frame is skipped rather than ending the run and truncating the
-     * fingerprint, as the analyzer does. A non-zero exit is then a real failure,
-     * and its stdout is not parsed.
+     * Fingerprints an audio file; throws on any failure. Runs with `-ignore-errors` so a bad frame is skipped rather
+     * than truncating the fingerprint, as the analyzer does; a non-zero exit is then a real failure.
      */
     async fingerprintFile(filePath: string): Promise<Fingerprint> {
         if (!(await this.isAvailable())) {

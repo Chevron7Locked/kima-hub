@@ -95,11 +95,9 @@ describe("the one door for artwork", () => {
         clock = jest.spyOn(Date, "now").mockImplementation(() => start + (reads++ === 0 ? 0 : 3_000));
     };
 
-    /**
-     * A page that stops waiting leaves its lookup running, and that lookup then checks the candidate address with
-     * fetch. Asking for the same record joins the lookup still in flight, so the test ends only once it has finished
-     * against the spied fetch, never the real one after this file is done.
-     */
+    // A page that stops waiting leaves its lookup running, and that lookup then checks the candidate address with
+    // fetch. Asking for the same record joins that lookup, so the test ends only after it has finished against the
+    // spied fetch, never the real one after this file is done.
     const outlivedLookup = () => findAlbumArtwork({ ...ALBUM, candidateUrl: GUESS });
 
     describe("album covers", () => {

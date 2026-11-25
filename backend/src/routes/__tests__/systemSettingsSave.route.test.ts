@@ -1,5 +1,4 @@
-// Saving settings stores them in the database and nowhere else: a partial save leaves every file alone (the old
-// .env mirror wrote LIDARR_ENABLED=false on any save without the Lidarr fields, into a file nothing reads), and
+// Saving settings stores them in the database and nowhere else: a partial save leaves every file alone, and
 // the saved transcode cache size is what startup loads. Real database, real token.
 
 import express from "express";

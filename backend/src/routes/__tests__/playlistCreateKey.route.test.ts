@@ -1,7 +1,7 @@
 /**
- * POST /playlists with an `Idempotency-Key` header: a repeat of the same key by the same person returns the playlist the
- * first one made, so a retry after a lost answer does not leave a second playlist. A key is kept for 24 hours. With no
- * header the route behaves as it always did (the iOS app sends none). Real router and database, real tokens.
+ * POST /playlists with an `Idempotency-Key` header: a repeat of the same key by the same person returns the playlist
+ * the first one made, so a retry after a lost answer does not leave a second playlist. A key is kept for 24 hours. With
+ * no header the route makes a playlist every time (the iOS app sends none). Real router and database, real tokens.
  */
 
 import express from "express";

@@ -29,9 +29,8 @@ interface StepRecord {
 }
 
 /**
- * Console noise that is not worth failing a deployment over. Keep it short and
- * specific: a loose pattern stops the walkthrough reporting real faults, so each
- * one carries its reason.
+ * Console noise that is not worth failing a deployment over. Keep it short and specific: a loose pattern stops the
+ * walkthrough reporting real faults, so each one carries its reason.
  */
 const IGNORED_CONSOLE = [
     // React DevTools nag, printed once per page load in development builds.
@@ -153,9 +152,8 @@ export class DogfoodSession {
     }
 
     /**
-     * Whether a failure was declared expected. The status must match too, so an allowed 404 never excuses a 500.
-     * The cover proxy's 404 (no such picture) and 502 (the picture's host is down) are always expected: they are its
-     * correct answers, and the page then draws no picture.
+     * Whether a failure was declared expected. The status must match too, so an allowed 404 never excuses a 500. The
+     * cover proxy's 404 and 502 are always expected: they are its correct answers, and the page draws no picture.
      */
     private isExpected(url: string, textOrStatus: string): boolean {
         if (/\/api\/library\/cover-art\b/.test(url) && /\b(404|502)\b/.test(textOrStatus)) return true;
@@ -199,9 +197,8 @@ export class DogfoodSession {
     }
 
     /**
-     * Runs one interaction. The callback returns what the step observed (a track count,
-     * a stream URL, a playlist id); the report shows it, so a reader can tell "the page
-     * rendered" from "the page rendered the user's actual music".
+     * Runs one interaction. The callback returns what the step observed (a track count, a stream URL, a playlist id);
+     * the report shows it, so a reader can tell "the page rendered" from "the page rendered the user's actual music".
      */
     async step(name: string, fn: () => Promise<Observed | void>): Promise<void> {
         this.currentStep = name;
@@ -241,9 +238,8 @@ export class DogfoodSession {
     }
 
     /**
-     * The page must never scroll sideways. A horizontal scrollbar means something spilled
-     * out of its container, which on a phone is the difference between a usable screen and
-     * a broken one. One pixel of tolerance covers sub-pixel rounding in the layout engine.
+     * The page must never scroll sideways: a horizontal scrollbar means something spilled out of its container, which
+     * on a phone makes the screen unusable. One pixel of tolerance covers sub-pixel rounding in the layout engine.
      */
     private async checkLayout(): Promise<void> {
         // The app shell scrolls inside #main-content, so the document alone never overflows.
@@ -300,9 +296,8 @@ export class DogfoodSession {
     }
 
     /**
-     * Fails on any violation no journey's own check caught: one that arrived after that check ran (a late console
-     * error, a response landing after the last step), or in a journey that stopped before its check. Each is named by
-     * its journey. A failed step's own failure is left out: its test already failed with it.
+     * Fails on any violation no journey's own check caught: one that arrived after that check ran, or in a journey
+     * that stopped before its check. Each is named by its journey. A failed step's own failure is left out.
      */
     assertNoneLeft(): void {
         const left = this.violations.filter((v) => !v.detail.startsWith("[reported]") && v.kind !== "assertion");
@@ -428,9 +423,8 @@ export function playableRows(page: Page) {
 }
 
 /**
- * Opens the album with this id (chosen from the server's own list) and waits for its playable rows.
- * Clicks the album's card when it is on screen, so the session keeps its state; otherwise loads its page.
- * A phone passes `tap` to use touch.
+ * Opens the album with this id (chosen from the server's own list) and waits for its playable rows. Clicks the album's
+ * card when it is on screen, so the session keeps its state; otherwise loads its page. A phone passes `tap`.
  */
 export async function openAlbumById(page: Page, albumId: string, opts: { tap?: boolean; timeoutMs?: number } = {}): Promise<void> {
     const timeoutMs = opts.timeoutMs ?? 15_000;

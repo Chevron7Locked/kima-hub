@@ -4,14 +4,10 @@ import { enrichmentFailureService } from "./enrichmentFailureService";
 import { assignCategories } from "./podcastCatalog";
 import { dropCachedEpisode } from "./podcastDownload";
 
-/**
- * Fetch a stored show's feed again and store its episodes: new ones are added, and one already stored takes the
- * feed's current title, description, audio address, length, size and date (keeping its id, so a person's progress
- * stays). An episode whose audio address changed loses its cached copy, so the old audio is not served under the new
- * address. The feed's ETag and Last-Modified are saved only once all of that is stored, so a refresh that fails
- * partway reads the feed again next time instead of being answered "not modified". Null when the show is not stored.
- * Shared by the refresh route, the Subsonic refresh and the podcast worker.
- */
+// Fetches a stored show's feed again and stores its episodes: new ones are added; one already stored takes the feed's
+// current title, description, audio address, length, size and date (keeping its id, so progress stays). An episode
+// whose audio address changed loses its cached copy. The feed's ETag and Last-Modified are saved only once all that is
+// stored. Null when the show is not stored. Shared by the refresh route, the Subsonic refresh and the podcast worker.
 export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisodesCount: number; totalEpisodes: number } | null> {
     const podcast = await prisma.podcast.findUnique({ where: { id: podcastId } });
     if (!podcast) return null;

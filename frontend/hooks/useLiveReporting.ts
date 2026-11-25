@@ -84,10 +84,8 @@ interface Sent {
 const queueKeyOf = (queue: LiveQueueEntry[]) => queue.map((e) => e.trackId).join(",");
 
 /**
- * Reports the web player's play, pause, seek, track and up-next changes for the
- * public live trip. It runs only when the server says this user's listening is the
- * public one (`liveReporting` from /system/features); everywhere else it sends nothing.
- * A 404 from the server still silences it for the session.
+ * Reports the web player's play, pause, seek, track and up-next changes for the public live trip. Runs only when
+ * /system/features says this user's listening is the public one (`liveReporting`); a 404 silences it for the session.
  */
 export function useLiveReporting(
     controller: LiveController | null,

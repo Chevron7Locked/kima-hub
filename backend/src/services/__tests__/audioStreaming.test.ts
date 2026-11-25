@@ -85,9 +85,8 @@ function makeReq(headers: Record<string, string> = {}) {
 }
 
 /**
- * Build a mock Express response that IS a proper Writable stream (PassThrough),
- * so that fs.createReadStream(...).pipe(res) works in tests.
- * Express-specific API (status/set/end) is layered on top.
+ * A mock Express response that is a real Writable (PassThrough), so fs.createReadStream(...).pipe(res) works in tests.
+ * Express's status/set/end are layered on top.
  */
 function makeRes() {
     const through = new PassThrough({ autoDestroy: false });
@@ -326,7 +325,8 @@ describe("streamFileWithRangeSupport for a file that is gone", () => {
             await svc.streamFileWithRangeSupport({ headers: { range: "bytes=0-" } } as any, emptyRanged, emptyFile, "audio/flac");
             expect(emptyRanged.statusCode).toBe(404);
 
-            // A client that cached the file's entity tag before it emptied is told the file is gone, not "not modified".
+            // A client that cached the file's entity tag before it emptied is told the file is gone, not "not
+            // modified".
             const emptyCached = answer();
             const emptyStats = fs.statSync(emptyFile);
             const emptyEtag = `"${emptyStats.ino}-${emptyStats.size}-${emptyStats.mtimeMs}"`;
@@ -905,11 +905,8 @@ describe("transcodeQueue max concurrency", () => {
     });
 });
 
-// ---------------------------------------------------------------------------
-// The web player's order (no Subsonic options): original as is; else a cached
-// transcode before any look at the file; else the file itself when already
-// within the tier; else a transcode.
-// ---------------------------------------------------------------------------
+// The web player's order (no Subsonic options): original as is; else a cached transcode before any look at the file;
+// else the file itself when already within the tier; else a transcode.
 
 describe("getStreamFilePath without options (the web player)", () => {
     let tmpDir: string;

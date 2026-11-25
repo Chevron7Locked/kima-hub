@@ -30,8 +30,7 @@ const caseBlindRegex = (text: string): string =>
 
 /**
  * A Postgres regular expression that matches any text holding `query`, ignoring letter case in every script. Postgres
- * on SQL_ASCII folds ASCII case only, so each letter is written out as the forms it can take. The query is also tried
- * in its decomposed form (the accent as a separate character), the other way the same text can be stored.
+ * on SQL_ASCII folds ASCII case only, so each letter is written as the forms it can take; the decomposed one is tried.
  */
 export function foldedPattern(query: string): string {
     const composed = query.normalize("NFC");
@@ -41,10 +40,17 @@ export function foldedPattern(query: string): string {
         : `(?:${caseBlindRegex(composed)}|${caseBlindRegex(decomposed)})`;
 }
 
+/** Rows read by id come back in the order of `found`. */
+export async function inOrder<T extends { id: string }>(found: { id: string }[], load: (ids: string[]) => Promise<T[]>): Promise<T[]> {
+    const ids = found.map((r) => r.id);
+    if (ids.length === 0) return [];
+    const byId = new Map((await load(ids)).map((row) => [row.id, row]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 /**
  * One page of matching rows, in the order `idsOf` gives. An ASCII query is answered by `ascii` (the database's own
- * case-insensitive match, page and all). Any other query asks `idsOf` for the page's ids, which the database finds with
- * `foldedPattern`, then `load` reads only those rows. The ids come back at most `limit` at a time.
+ * case-insensitive match, page and all). Any other asks `idsOf` for the page's ids (`foldedPattern`); `load` reads.
  */
 export async function searchRows<T extends { id: string }>(
     query: string,
@@ -55,15 +61,12 @@ export async function searchRows<T extends { id: string }>(
     load: (ids: string[]) => Promise<T[]>,
 ): Promise<T[]> {
     if (!hasNonAscii(query)) return ascii({ skip: offset, take: limit });
-    const ids = (await idsOf(foldedPattern(query), { skip: offset, take: limit })).map((r) => r.id);
-    if (ids.length === 0) return [];
-    const byId = new Map((await load(ids)).map((row) => [row.id, row]));
-    return ids.flatMap((id) => byId.get(id) ?? []);
+    return inOrder(await idsOf(foldedPattern(query), { skip: offset, take: limit }), load);
 }
 
 /**
- * A SQL condition that holds when any of `columns` (SQL expressions, such as `a.name`) holds `text`, ignoring letter case.
- * ASCII text is matched by the database; any other text by `foldedPattern`, since the database folds ASCII case only.
+ * A SQL condition that holds when any of `columns` (SQL expressions, such as `a.name`) holds `text`, ignoring letter
+ * case. ASCII text is matched by the database; any other text by `foldedPattern`.
  */
 export function containsSql(columns: Prisma.Sql[], text: string): Prisma.Sql {
     const lowered = text.toLowerCase();
@@ -72,13 +75,15 @@ export function containsSql(columns: Prisma.Sql[], text: string): Prisma.Sql {
     return Prisma.sql`(${Prisma.join(tests, " OR ")})`;
 }
 
-/** `text` as the database's `lower(unaccent())` folds it: "Café" and "cafe" fold alike (the fold the stored name keys use). */
+/**
+ * `text` as the database's `lower(unaccent())` folds it: "Café" and "cafe" fold alike (the fold the stored name keys
+ * use).
+ */
 export const accentBlind = (text: string): string => pgLower(unaccent(text.normalize("NFC")));
 
 /**
  * `containsSql`, and also true when the columns hold `text` apart from accents: "cafe" finds "Café". The text is folded
- * here as `lower(unaccent())` folds a column there (pgTextRules keeps the two alike), so a query that is already
- * accented finds what it did before and its unaccented spellings too.
+ * here as `lower(unaccent())` folds a column there (pgTextRules keeps the two alike), so an accented query matches too.
  */
 export function containsAccentBlindSql(columns: Prisma.Sql[], text: string): Prisma.Sql {
     const folded = accentBlind(text);

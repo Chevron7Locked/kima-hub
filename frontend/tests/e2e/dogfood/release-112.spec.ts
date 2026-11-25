@@ -4,7 +4,7 @@
  */
 import { test, expect, devices, Browser, BrowserContext, Page, APIRequestContext } from "@playwright/test";
 import { DogfoodSession } from "./session";
-import { settle, softwareWebGL, readPlayer, escapeRegExp } from "../fixtures/shared";
+import { settle, softwareWebGL, readPlayer, escapeRegExp, songRowTitles, playerPause, pagePlay } from "../fixtures/shared";
 import { destructiveVerdict, ownedPlaylistNames, requireBaseUrl } from "../fixtures/target";
 import { LibraryPicker } from "../fixtures/picker";
 
@@ -57,7 +57,9 @@ async function serverQueue(api: APIRequestContext, token: string): Promise<strin
     return ((state?.queue ?? []) as Array<{ id: string }>).map((q) => q.id);
 }
 
-/** Opens a browser window signed in as the test user, with the session recorder attached and the sign-in checked clean. */
+/**
+ * Opens a browser window signed in as the test user, with the session recorder attached and the sign-in checked clean.
+ */
 /** Opens the window and signs in; a failed sign-in still writes its report and closes the window. */
 async function startSession(browser: Browser, reportDir: string) {
     expect(username && password, "KIMA_TEST_USERNAME and KIMA_TEST_PASSWORD must be set").toBeTruthy();
@@ -118,10 +120,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
             });
 
             const rows = () => page.locator("[data-track-index]");
-            const shownTitles = () =>
-                rows().evaluateAll((els) =>
-                    els.map((el) => (el.querySelector("p.text-sm.font-bold") ?? el.querySelector("p"))?.textContent?.trim() ?? ""),
-                );
+            const shownTitles = () => songRowTitles(rows());
             const storedIds = async (): Promise<string[]> => {
                 const r = await api.get(`/api/playlists/${playlistId}?order=asc`, { headers: bearer(token) });
                 expect(r.ok()).toBeTruthy();
@@ -150,8 +149,8 @@ test.describe("Release 1.12 (non-podcast)", () => {
             });
 
             await session.step("playing it queues the songs in the order shown", async () => {
-                await page.getByRole("button", { name: "Play all" }).click();
-                await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
+                await pagePlay(page).click();
+                await playerPause(page).waitFor({ timeout: 15_000 });
                 const want = [...ids].reverse();
                 await expect
                     .poll(
@@ -159,7 +158,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
                         { timeout: 20_000, message: "the saved queue never matched the order shown" },
                     )
                     .toEqual(want);
-                await page.getByTitle("pause", { exact: true }).click();
+                await playerPause(page).click();
             });
 
             await session.step("the choice is remembered after a reload", async () => {
@@ -257,7 +256,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
             const dialog = page.getByRole("dialog");
             await expect(dialog).toBeVisible();
             const started = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/enrichment/rerun"));
-            await dialog.getByRole("button", { name: "Re-run", exact: true }).click();
+            await dialog.getByRole("button", { name: "re-run", exact: true }).click();
             const resp = await started;
             expect(resp.status(), "the re-run request was refused").toBe(200);
             expect(resp.request().postDataJSON()).toEqual({ step: "similarity" });
@@ -266,8 +265,8 @@ test.describe("Release 1.12 (non-podcast)", () => {
         });
 
         await session.step("the server really redoes it, then finishes", async () => {
-            // The map is wiped when the re-run starts, so the server answers "computing" (or similarity shows owed work)
-            // until the fresh layout lands. Seeing that proves the re-run ran; leaving it proves it finished.
+            // The map is wiped when the re-run starts, so the server answers "computing" (or similarity shows owed
+            // work) until the fresh layout lands. Seeing that proves the re-run ran; leaving it proves it finished.
             let sawBusy = false;
             await expect
                 .poll(
@@ -411,7 +410,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
                 const heading = page.getByRole("heading", { name: /user management|users/i }).first();
                 await expect(heading).toBeVisible({ timeout: 15_000 });
                 await heading.scrollIntoViewIfNeeded();
-                await page.locator("main").getByPlaceholder("Username", { exact: true }).fill(memberName);
+                await page.locator("main").getByPlaceholder("username", { exact: true }).fill(memberName);
                 await page.locator("main").getByPlaceholder("Password (6+ chars)").fill(memberPass);
                 const create = page.locator("main").getByRole("button", { name: /^create$/i });
                 await expect(create).toBeEnabled();
@@ -435,7 +434,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
                 // A new member has unread release news; it opens over the page, so read it and close it first.
                 const news = member.getByRole("dialog");
                 await expect(news).toBeVisible({ timeout: 10_000 });
-                await news.getByRole("button", { name: "Close", exact: true }).click();
+                await news.getByRole("button", { name: "close", exact: true }).click();
                 await expect(news).toHaveCount(0);
                 const me = await (await member.request.get("/api/auth/me", { headers: bearer(memberToken) })).json();
                 expect(me.role, "the new user must be a member, not an admin").toBe("user");
@@ -549,7 +548,7 @@ test.describe("Release 1.12 (non-podcast)", () => {
             if (pending.length > 0) {
                 const win = page.getByRole("dialog");
                 await expect(win, "unread news exists but the version number did not open What's new").toBeVisible({ timeout: 10_000 });
-                await win.getByRole("button", { name: "Close", exact: true }).click();
+                await win.getByRole("button", { name: "close", exact: true }).click();
                 await expect(win).toHaveCount(0);
             } else {
                 await page.waitForURL(/\/changelog/, { timeout: 10_000 });
@@ -627,8 +626,8 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
                 ({ playlistId, ids, titles } = await buildPlaylist(api, token, `${RUN_TAG}-queue`));
                 await page.goto(`/playlist/${playlistId}`);
                 await expect(page.locator("[data-track-index]")).toHaveCount(4, { timeout: 15_000 });
-                await page.getByRole("button", { name: "Play all" }).click();
-                await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
+                await pagePlay(page).click();
+                await playerPause(page).waitFor({ timeout: 15_000 });
                 return { playlistId, first: titles[0] };
             });
 
@@ -787,7 +786,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
             const shown = await tiles.evaluateAll((els) =>
                 els.map((el) => ({
                     href: el.getAttribute("href"),
-                    name: el.textContent?.trim() ?? "",
+                    name: el.querySelector("h3")?.textContent?.trim() ?? "",
                     images: el.querySelectorAll("img").length,
                 })),
             );
@@ -896,7 +895,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
             expect(res.status()).toBe(200);
             const tracks = ((await res.json()).tracks ?? []) as Array<{ id: string }>;
             expect(tracks.length, "the station answered with no songs").toBeGreaterThan(0);
-            await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 20_000 });
+            await playerPause(page).waitFor({ timeout: 20_000 });
             await expect.poll(playingId, { timeout: 15_000 }).not.toBe("");
             const playing = await playingId();
             expect(tracks.map((t) => t.id), `the player is on ${playing}, which the "${genre}" station did not return`).toContain(playing);
@@ -926,7 +925,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
             const answer = page.waitForResponse((r) => r.url().includes("/api/library/radio?") && r.url().includes("type=mood") && r.url().includes("limit=100"));
             await tile.click();
             const tracks = ((await (await answer).json()).tracks ?? []) as Array<{ id: string }>;
-            await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 20_000 });
+            await playerPause(page).waitFor({ timeout: 20_000 });
             await expect.poll(playingId, { timeout: 15_000 }).not.toBe("");
             expect(tracks.map((t) => t.id)).toContain(await playingId());
             await page.getByTitle("pause", { exact: true }).click();
@@ -1081,7 +1080,8 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
                     await page.setViewportSize({ width: w, height: h });
                     await page.goto("/collection?tab=albums");
                     await expect(page.locator('a[href^="/album/"]').first()).toBeVisible({ timeout: 15_000 });
-                    // The desktop's open panel carries over in storage and covers the page as a sheet below the desktop width.
+                    // The desktop's open panel carries over in storage and covers the page as a sheet below the desktop
+                    // width.
                     const sheet = page.getByRole("button", { name: "close activity" });
                     if (await sheet.isVisible().catch(() => false)) await sheet.click();
                     const inside = async (box: { x: number; y: number; width: number; height: number }) => {
@@ -1093,7 +1093,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
 
                     if (w >= 640) {
                         // Beside a phone the controls sit on the toolbar line: no button, no overlay.
-                        await expect(page.getByRole("button", { name: /^Refine/ })).toBeHidden();
+                        await expect(page.getByRole("button", { name: /^refine/ })).toBeHidden();
                         const bar = page.getByRole("group", { name: "Refine options" });
                         await expect(bar).toBeVisible();
                         await inside((await bar.boundingBox())!);
@@ -1112,10 +1112,10 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
                         return { size: `${w}x${h}`, choices: 3 + (await sort.locator("option").count()) + 4 };
                     }
 
-                    await page.getByRole("button", { name: /^Refine/ }).click({ timeout: 10_000 });
+                    await page.getByRole("button", { name: /^refine/ }).click({ timeout: 10_000 });
                     const panel = page.locator("#refine-panel");
                     await expect(panel).toBeVisible();
-                    await expect(panel).toHaveAttribute("aria-label", "Refine options");
+                    await expect(panel).toHaveAttribute("aria-label", "refine options");
                     // The sheet slides in; measure once it has stopped.
                     await expect
                         .poll(() => panel.evaluate((el) => el.getAnimations().every((a) => a.playState === "finished")))
@@ -1141,7 +1141,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
                     await expect(page).not.toHaveURL(/[?&]per=/);
                     await page.getByRole("button", { name: "Close refine panel" }).click();
                     await expect(panel).toHaveCount(0);
-                    await expect(page.getByRole("button", { name: /^Refine/ })).toBeFocused();
+                    await expect(page.getByRole("button", { name: /^refine/ })).toBeFocused();
                     return { size: `${w}x${h}`, choices: count };
                 });
             }
@@ -1237,7 +1237,7 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
             await expect(dialog).toContainText(/re-file albums by their tags/i);
             firstStamp = await stampOf();
             const started = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/library/refile"));
-            await dialog.getByRole("button", { name: "Re-file Albums", exact: true }).click();
+            await dialog.getByRole("button", { name: "re-file albums", exact: true }).click();
             expect((await started).status(), "the re-file was not queued").toBe(202);
             await expect(page.getByText(/re-filing albums\. the result will show in your notifications/i)).toBeVisible({ timeout: 10_000 });
         });
@@ -1297,7 +1297,8 @@ test.describe("Release 1.12 (library, panels, stations)", () => {
             // Offered only to servers set up before 1.12; a fresh install never sees it.
             if (current.release.items.some((i) => i.key === "albums.refile")) {
                 expect(current.done, "the window does not show the re-file as done").toContain("albums.refile");
-                // While 1.12 is unread, its window must not ask for the re-file again; once read it is not shown at all.
+                // While 1.12 is unread, its window must not ask for the re-file again; once read it is not shown at
+                // all.
                 const pending = (await (await api.get("/api/whats-new/pending", { headers: bearer(token) })).json()) as {
                     releases: Array<{ version: string; items: Array<{ key: string }> }>;
                 };

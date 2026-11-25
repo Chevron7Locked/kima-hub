@@ -17,8 +17,8 @@ export function coveredTrackSql(alias: string): Prisma.Sql {
 }
 
 /**
- * The condition for a query over `track_moods m JOIN track_embeddings te ... JOIN "Track" t`: the scores are current for
- * the weights and the sound vector's model, and the track is covered (coveredTrackSql).
+ * The condition for a query over `track_moods m JOIN track_embeddings te ... JOIN "Track" t`: the scores are current
+ * for the weights and the sound vector's model, and the track is covered (coveredTrackSql).
  */
 export const SCORED_SONGS_RULE = Prisma.sql`m.weights = ${MOOD_HEADS.version} AND te.model_version = ${MOOD_HEADS.model}
       AND ${coveredTrackSql("t")}`;

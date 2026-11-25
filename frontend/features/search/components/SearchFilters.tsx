@@ -70,7 +70,7 @@ export function SearchFilters({
                             className={cn(
                                 "flex items-center gap-2 rounded-lg px-3 sm:px-4 py-2 min-h-[44px] text-sm font-medium transition-colors duration-150",
                                 isActive
-                                    ? "bg-brand text-black"
+                                    ? "bg-brand text-[var(--color-on-brand)]"
                                     : "text-[var(--text-secondary)] hover:text-white hover:bg-white/5",
                             )}
                         >

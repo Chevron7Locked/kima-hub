@@ -227,8 +227,8 @@ describe("reading the history in pages", () => {
     // history took five seconds. Six rounds still give both Discover shapes, all four songs and rows that span pages.
     const ROUNDS = 6;
     // What is left of those round trips (a page of one row is a query per row) can still pass the 5 s default when the
-    // database is starved of CPU (measured 4.4 s with the machine's every core busy, against 0.3 s idle), so the cases that read
-    // a history in small pages have room for that.
+    // database is starved of CPU (measured 4.4 s with the machine's every core busy, against 0.3 s idle), so the cases
+    // that read a history in small pages have room for that.
     const CHATTY = 20_000;
     /** A history with listens that span pages, Discover plays between library ones, and rows sharing one instant. */
     const mixed = () => {
@@ -238,10 +238,12 @@ describe("reading the history in pages", () => {
             const song = `s${i % 4}`;
             rows.push(play(`a${i}`, t, 200, song), play(`b${i}`, t + 10, 200, song), play(`c${i}`, t + 20, 200, song));
             if (i % 2 === 0) {
-                // A Discover play 40 seconds after the last row: a library skip, proven only by the Discover play ending it.
+                // A Discover play 40 seconds after the last row: a library skip, proven only by the Discover play
+                // ending it.
                 rows.push(play(`d${i}`, t + 60, 200, `d${i % 4}`, false, "disc"));
             } else {
-                // A fourth row, and a Discover play too late to prove anything: unclear, with two rows a collapse may drop.
+                // A fourth row, and a Discover play too late to prove anything: unclear, with two rows a collapse may
+                // drop.
                 rows.push(play(`e${i}`, t + 30, 200, song), play(`d${i}`, t + 150, 200, `d${i % 4}`, false, "disc"));
             }
         }
@@ -275,7 +277,8 @@ describe("reading the history in pages", () => {
         expect(audit.collapsibleRows).toBeGreaterThan(0);
         expect(audit.skipped).toBeGreaterThan(0);
         expect(await collapseDuplicateRows(USER, { pageSize: 3 })).toEqual({ removed: audit.collapsibleRows });
-        // A collapse keeps each listen's first and last rows, so no verdict moved: each skipped listen has two rows left.
+        // A collapse keeps each listen's first and last rows, so no verdict moved: each skipped listen has two rows
+        // left.
         const tracks = Array.from({ length: 4 }, (_, i) => `${P}s${i}`);
         expect(await removeFalseStarts(USER, tracks, { pageSize: 3 })).toEqual({ removed: audit.skipped * 2, tracks: audit.tracks.length });
         expect(await collapseDuplicateRows(USER, { pageSize: 3 })).toEqual({ removed: 0 });
@@ -331,7 +334,8 @@ describe("a play landing while the audit reads and deletes", () => {
     });
 
     it("is seen by the collapse in the same way", async () => {
-        // Three rows of one listen: the middle one would be collapsed. A fourth row lands, and the collapse must judge four.
+        // Three rows of one listen: the middle one would be collapsed. A fourth row lands, and the collapse must judge
+        // four.
         await given([play("a", 0, 200), play("b", 40, 200), play("c", 80, 200)]);
         const flight = await recordingInFlight(async (tx) => {
             await tx.play.create({ data: { id: `${P}late`, userId: USER, trackId: `${P}t1`, playedAt: new Date(T0 + 60_000) } });

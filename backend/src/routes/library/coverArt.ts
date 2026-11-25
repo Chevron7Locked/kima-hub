@@ -36,9 +36,9 @@ const FIXED_PICTURE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const FALLBACK_CACHE_CONTROL = "public, max-age=300";
 
 /**
- * Every cover answer's headers: readable from any page (with credentials for a named origin). A picture fetched from
- * another address is cached for good; a stored cover is too when its address carries a version, and is asked about again
- * each time when it does not (see `coverCacheControl`).
+ * Every cover answer's headers: readable from any page (with credentials for a named origin). A picture from another
+ * address is cached for good; a stored cover is too when its address carries a version, and is asked about again each
+ * time when it does not (see `coverCacheControl`).
  */
 function coverHeaders(origin: string | undefined, cacheControl = FIXED_PICTURE_CACHE_CONTROL): Record<string, string> {
   return {
@@ -123,12 +123,9 @@ async function serveAudiobookCover(
   return res.send(picture.bytes);
 }
 
-/**
- * A cover stored in the covers folder: 400 for a path outside it. When the file is gone, the album it belonged to is
- * looked up in every artwork source, and what is found is remembered and returned for the caller to serve through
- * Kima (never a redirect off-site: the web app's service worker may only fetch Kima itself); otherwise 404.
- * Returns the address to serve, or null once it has answered.
- */
+/** A cover stored in the covers folder: 400 for a path outside it. When the file is gone, its album is looked up in
+ * every artwork source; what is found is remembered and returned to serve through Kima (never an off-site redirect:
+ * the service worker may only fetch Kima itself), else 404. Returns the address to serve, or null once answered. */
 async function serveStoredCover(address: string, size: string | undefined, req: Request, res: Response): Promise<string | null> {
   const { relativePath: nativePath, version } = parseStoredCover(address)!;
   const file = resolveInCoversDir(nativePath);
@@ -142,7 +139,8 @@ async function serveStoredCover(address: string, size: string | undefined, req: 
   }
 
   logger.warn(`[COVER-ART] Stored cover not found: ${file}, asking the artwork sources`);
-  // The file is named for its album, under albums/ (or, for a cover stored outside albums/, in the covers folder itself).
+  // The file is named for its album, under albums/ (or, for a cover stored outside albums/, in the covers folder
+  // itself).
   const albumId = path.basename(nativePath, ".jpg");
   try {
     const album = await prisma.album.findUnique({

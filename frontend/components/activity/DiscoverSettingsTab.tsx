@@ -2,9 +2,11 @@
 
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import { ActivitySubpanel } from "./ActivitySubpanel";
 import { api, answeredByKima } from "@/lib/api";
 import { notify } from "@/lib/notify";
-import { Trash2, Loader2, ArrowLeft } from "lucide-react";
+import { Trash2 } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import type { DiscoverConfig } from "@/features/discover/types";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
@@ -64,7 +66,8 @@ export function DiscoverSettingsTab({
 }: DiscoverSettingsTabProps) {
     const [isClearing, setIsClearing] = useState(false);
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
-    // Changes not yet sent, merged across sliders so a second slider moved inside the wait keeps the first one's change.
+    // Changes not yet sent, merged across sliders so a second slider moved inside the wait keeps the first one's
+    // change.
     const pendingRef = useRef<SavedSettings>({});
 
     // Sends what is waiting now. It reads only refs, so the copy the leave-time cleanup holds is current.
@@ -112,7 +115,8 @@ export function DiscoverSettingsTab({
             const parts = [
                 result.likedMoved > 0 && `moved ${albums(result.likedMoved)} you liked to your library.`,
                 result.activeDeleted > 0 && `deleted ${albums(result.activeDeleted)}.`,
-                // Lidarr refusing, a file Kima could not delete, or Lidarr off: the server's own alert lists them and why.
+                // Lidarr refusing, a file Kima could not delete, or Lidarr off: the server's own alert lists them and
+                // why.
                 kept > 0 && `kept ${albums(kept)} the clear could not finish; the alert says why.`,
             ].filter(Boolean);
             notify.info("discover playlist cleared", {
@@ -138,14 +142,7 @@ export function DiscoverSettingsTab({
     }
 
     return (
-        <div className="h-full flex flex-col bg-[var(--bg-primary)]">
-            <div className="flex items-center gap-3 px-5 py-4 border-b-2 border-white/20">
-                <Button variant="icon" onClick={onBack} title="back to activity" aria-label="Back to activity">
-                    <ArrowLeft className="w-4 h-4" />
-                </Button>
-                <h3 className="text-sm font-bold text-white">Settings</h3>
-            </div>
-
+        <ActivitySubpanel title="Settings" onBack={onBack}>
             <div className="flex-1 overflow-y-auto p-5 space-y-8">
                 <ConfigSlider
                     label="Playlist Size"
@@ -193,7 +190,7 @@ export function DiscoverSettingsTab({
                     <Button variant="danger" onClick={() => setConfirmClear(true)} disabled={isClearing} className="w-full">
                         {isClearing ? (
                             <>
-                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <GradientSpinner size="sm" />
                                 Processing
                             </>
                         ) : (
@@ -213,6 +210,6 @@ export function DiscoverSettingsTab({
                 message="liked albums move to your library and the rest are deleted. this cannot be undone."
                 confirmText="clear"
             />
-        </div>
+        </ActivitySubpanel>
     );
 }

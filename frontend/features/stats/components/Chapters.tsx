@@ -15,9 +15,8 @@ export interface Chapter {
 }
 
 /**
- * One panel per chapter, side by side. Tabs, digit keys and a sideways swipe
- * move between them, the URL hash names the open one, and nothing on the
- * page scrolls vertically. `aside` sits at the end of the tab row on compact screens.
+ * One panel per chapter, side by side. Tabs, digit keys and a sideways swipe move between them, the URL hash names the
+ * open one, and nothing on the page scrolls vertically. `aside` sits at the end of the tab row on compact screens.
  */
 export function Chapters({ chapters, aside }: { chapters: Chapter[]; aside?: React.ReactNode }) {
     const track = useRef<HTMLDivElement>(null);

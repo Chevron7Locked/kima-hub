@@ -20,18 +20,31 @@ export function untrackImportSearches(importJobId: string): void {
   importSearches.delete(importJobId);
 }
 
-/**
- * The one place an import's running searches are stopped. Every way an import ends reaches it: a write that closes the
- * import (`updateImportJobFields` with a failed or cancelled status) and stopping its downloads at the source
- * (`stopImportDownloadsAtSource`, which a cancel, a clean-up and a failure that removes the import all pass through).
- * Safe to reach twice, and for an import not running in this process.
- */
+// The one place an import's running searches are stopped. Every way an import ends reaches it: a write that closes the
+// import (`updateImportJobFields` with a failed or cancelled status) and `stopImportDownloadsAtSource` (a cancel, a
+// clean-up and a failure that removes the import all pass through). Safe to reach twice, and for an import not running
+// in this process.
 export function abortImportSearches(importJobId: string): void {
   importSearches.get(importJobId)?.abort();
 }
 
 export const IMPORT_JOB_KEY = (id: string) => `import:job:${id}`;
 export const IMPORT_JOB_TTL = 24 * 60 * 60; // 24 hours
+
+/** The fields an import page shows: written to the job's row on every save and sent with every progress event. */
+const shownFields = (job: ImportJob) => ({
+  playlistName: job.playlistName,
+  status: job.status,
+  progress: job.progress,
+  albumsTotal: job.albumsTotal,
+  albumsCompleted: job.albumsCompleted,
+  tracksMatched: job.tracksMatched,
+  tracksTotal: job.tracksTotal,
+  tracksDownloadable: job.tracksDownloadable,
+  createdPlaylistId: job.createdPlaylistId,
+  error: job.error,
+});
+
 /**
  * Save import job to both database and Redis cache for cross-process sharing
  */
@@ -42,30 +55,12 @@ export async function saveImportJob(job: ImportJob): Promise<void> {
       id: job.id,
       userId: job.userId,
       spotifyPlaylistId: job.spotifyPlaylistId,
-      playlistName: job.playlistName,
-      status: job.status,
-      progress: job.progress,
-      albumsTotal: job.albumsTotal,
-      albumsCompleted: job.albumsCompleted,
-      tracksMatched: job.tracksMatched,
-      tracksTotal: job.tracksTotal,
-      tracksDownloadable: job.tracksDownloadable,
-      createdPlaylistId: job.createdPlaylistId,
-      error: job.error,
+      ...shownFields(job),
       sourceUrl: job.sourceUrl,
       pendingTracks: job.pendingTracks as any,
     },
     update: {
-      playlistName: job.playlistName,
-      status: job.status,
-      progress: job.progress,
-      albumsTotal: job.albumsTotal,
-      albumsCompleted: job.albumsCompleted,
-      tracksMatched: job.tracksMatched,
-      tracksTotal: job.tracksTotal,
-      tracksDownloadable: job.tracksDownloadable,
-      createdPlaylistId: job.createdPlaylistId,
-      error: job.error,
+      ...shownFields(job),
       // A job row made before its listing was known keeps the listing it later saves, not an empty one.
       pendingTracks: job.pendingTracks as any,
       updatedAt: new Date(),
@@ -86,12 +81,10 @@ async function cacheAndAnnounceImportJob(job: ImportJob): Promise<void> {
   announceImportProgress(job);
 }
 
-/**
- * Change only the fields given on an import's row, then cache and announce the row as the database holds it. A write
- * that closes an import (it failed) uses this instead of `saveImportJob`, so the counts and listing that a dismissal or
- * a scan changed since the job was read are not written back over. A write that finds the row in an excepted state, or
- * gone, changes nothing and announces nothing: the page already heard of whatever put the row there. False then.
- */
+// Change only the fields given on an import's row, then cache and announce the row as the database holds it. A write
+// that closes an import uses this, not `saveImportJob`, so counts and listing that a dismissal or scan changed since
+// the job was read are not written back over. A row in an excepted state, or gone, changes and announces nothing (the
+// page already heard); returns false then.
 export async function updateImportJobFields(
   importJobId: string,
   data: Prisma.SpotifyImportJobUncheckedUpdateManyInput,
@@ -114,9 +107,8 @@ export async function updateImportJobFields(
 }
 
 /**
- * An album finished downloading: the counts only go up. Albums finish at the same time and a webhook may have moved the
- * import on, so a write that carries a lower count than the row holds leaves it. Not written to a closed import.
- * Announced when a row was written.
+ * An album finished downloading: the counts only go up. Albums finish together and a webhook may have moved the import
+ * on, so a write with a lower count than the row holds leaves it. Not written to a closed import. Announced on a write.
  */
 export async function recordAlbumProgress(importJobId: string, albumsCompleted: number, progress: number): Promise<boolean> {
   const written = await prisma.$executeRaw`
@@ -142,11 +134,9 @@ export async function getStoredImportJob(importJobId: string): Promise<ImportJob
 
 export const CLOSED_IMPORT_STATES: ImportJob["status"][] = ["completed", "failed", "cancelled"];
 
-/**
- * Whether the import is still open in the database: its stored status, not this process's memory, so a stop from
- * another process (the worker and the API run apart in the split image) holds the searches here too. An import whose
- * row is gone is over. When it is over, this process's searches for it are aborted as well.
- */
+// Whether the import is still open in the database: its stored status, not this process's memory, so a stop from
+// another process (the worker and API run apart in the split image) holds the searches here too. An import whose row is
+// gone is over; then this process's searches for it are aborted as well.
 export async function importStillOpen(importJobId: string): Promise<boolean> {
   const row = await prisma.spotifyImportJob.findUnique({ where: { id: importJobId }, select: { status: true } });
   const open = !!row && !CLOSED_IMPORT_STATES.includes(row.status as ImportJob["status"]);
@@ -154,14 +144,10 @@ export async function importStillOpen(importJobId: string): Promise<boolean> {
   return open;
 }
 
-/**
- * An import is over (failed or cancelled by its person): its running searches are aborted, and its downloads still
- * pending or processing are stopped at the source, through the download manager's own cancel step, as a single
- * download's cancel does. Lidarr's queue entry goes and the album is no longer watched, except what another live job (another import's, a person's own download) still
- * shares. Nobody is told: the import's one notice is its own. A Lidarr that cannot be reached is logged, not raised:
- * the import is over either way. Returns the unfinished downloads it found, for the caller to close or delete; settled
- * ones are left alone. The manager is loaded when called, as it and the import load each other.
- */
+// An import is over (failed or cancelled by its person): its running searches are aborted, and its downloads still
+// pending or processing are stopped at the source through the download manager's cancel step. Lidarr's queue entry
+// goes and the album is no longer watched, except what another live job shares. Nobody is told: the import's one notice
+// is its own. An unreachable Lidarr is logged. Returns the unfinished downloads it found, for the caller to close.
 export async function stopImportDownloadsAtSource(importJobId: string): Promise<{ id: string }[]> {
   abortImportSearches(importJobId);
   const unfinished = await prisma.downloadJob.findMany({
@@ -177,16 +163,10 @@ export async function stopImportDownloadsAtSource(importJobId: string): Promise<
   return unfinished;
 }
 
-/**
- * Fails an import from outside the import (the stuck-work check, the stale-job cleanup). It leaves only a state that is
- * not final, so an import another path completed, cancelled or failed keeps its outcome and its reason. When it fails the
- * import it tells the person's open import page and their notification tray (as every other failure of an import does),
- * and cancels the import's downloads still pending or processing, in Lidarr too (`stopImportDownloadsAtSource`) and
- * then here, so nothing goes on fetching for an import that is over. The import is failed first: the check each
- * cancelled download asks of its import then finds it closed and leaves it, with its reason, and tells nobody
- * again. A download that cannot be cancelled is logged, not raised: the
- * import has failed either way. False, and nothing else done, when the import was already closed or is gone.
- */
+// Fails an import from outside it (the stuck-work check, the stale-job cleanup). An import already in a final state
+// keeps its outcome. It tells the person's import page and tray, and cancels the import's pending or processing
+// downloads (in Lidarr via `stopImportDownloadsAtSource`, then here); the import is failed first, so each cancelled
+// download finds it closed and tells nobody again. An uncancellable download is logged. False when closed or gone.
 export async function failImportJob(importJobId: string, error: string): Promise<boolean> {
   if (!(await updateImportJobFields(importJobId, { status: "failed", error }, CLOSED_IMPORT_STATES))) return false;
 
@@ -203,13 +183,10 @@ export async function failImportJob(importJobId: string, error: string): Promise
   return true;
 }
 
-/**
- * Marks an import as building its playlist: its status and progress, and its listing only when the row has none yet
- * (a row made before the listing was known). The link to a playlist, the counts and a listing a dismissal changed are
- * the row's own and are left alone, and the build reads the row's listing, not its own older copy (a song dismissed
- * while the build waited stays dismissed). A job with no row yet gets one. False when the row is already linked to a
- * playlist or closed, so there is nothing to build.
- */
+// Marks an import as building its playlist: its status and progress, and its listing only when the row has none yet.
+// The link to a playlist, the counts and a listing a dismissal changed are the row's own and are left alone, and the
+// build reads the row's listing (a song dismissed while the build waited stays dismissed). A job with no row yet gets
+// one. False when the row is already linked or closed.
 export async function markBuilding(job: ImportJob): Promise<boolean> {
   const row = await prisma.spotifyImportJob.findUnique({ where: { id: job.id } });
   if (!row) {
@@ -240,27 +217,13 @@ export function announceImportProgress(job: ImportJob): void {
   eventBus.emit({
     type: "import:progress",
     userId: job.userId,
-    payload: {
-      jobId: job.id,
-      playlistName: job.playlistName,
-      status: job.status,
-      progress: job.progress,
-      albumsTotal: job.albumsTotal,
-      albumsCompleted: job.albumsCompleted,
-      tracksMatched: job.tracksMatched,
-      tracksTotal: job.tracksTotal,
-      tracksDownloadable: job.tracksDownloadable,
-      createdPlaylistId: job.createdPlaylistId,
-      error: job.error,
-    },
+    payload: { jobId: job.id, ...shownFields(job) },
   });
 }
 
-/**
- * Tell the person's open import page the counts of the import that made `playlistId`, as the database holds them now.
- * A write to a playlist's waiting entries (a dismissal, a scan placing songs) changes those counts without saving the
- * job, so it calls this after it commits. A playlist no import made has nothing to announce.
- */
+// Tell the person's open import page the counts of the import that made `playlistId`, as the database holds them now. A
+// write to a playlist's waiting entries (a dismissal, a scan placing songs) changes those counts without saving the
+// job, so it calls this after it commits. A playlist no import made has nothing to announce.
 export async function announceImportCounts(playlistId: string): Promise<void> {
   try {
     const row = await prisma.spotifyImportJob.findFirst({
@@ -353,14 +316,15 @@ export function notifyImportFailed(job: ImportJob): void {
 /** An import past its downloads: finished, given up, or scanning and building its playlist. */
 export const HANDED_OFF_STATES: ImportJob["status"][] = ["completed", "failed", "cancelled", "scanning", "creating_playlist"];
 
-/** The states the downloads check does not act in: an import not yet downloading (queued or fetching), and one already past its downloads. */
+/**
+ * The states the downloads check does not act in: an import not yet downloading (queued or fetching), and one already
+ * past its downloads.
+ */
 export const NOT_WAITING_FOR_DOWNLOADS: ImportJob["status"][] = ["pending", "fetching", ...HANDED_OFF_STATES];
 
-/**
- * Records what the downloads check found: only its own fields, and only on an import still waiting for its downloads.
- * The check read the import some time ago, so a person's cancel (the row is gone) or a path that closed or handed the
- * import on in the meantime is not written over. False when nothing was written.
- */
+// Records what the downloads check found: only its own fields, and only on an import still waiting for its downloads.
+// The check read the import some time ago, so a person's cancel (the row is gone) or a path that closed or handed it on
+// meanwhile is not written over. False when nothing was written.
 export async function recordDownloadsCheck(job: ImportJob, fields: { status?: ImportJob["status"]; error?: string }): Promise<boolean> {
   const written = await updateImportJobFields(job.id, { progress: job.progress, ...fields }, NOT_WAITING_FOR_DOWNLOADS);
   // The first move to scanning is stamped, so a scan that never finishes is timed from there: not from its last

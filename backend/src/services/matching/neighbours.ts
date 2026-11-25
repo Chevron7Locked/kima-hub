@@ -29,9 +29,8 @@ function idOrder(tracks: MatchTrack[]): Int32Array {
 }
 
 /**
- * Scores every row track against every column track with the formula, four rows per sweep over the columns, and
- * hands each row's scores to `onRow` (the array is reused). Rows are visited grouped by artist, so each artist's
- * genre bonuses are built once.
+ * Scores every row track against every column track with the formula, four rows per sweep over the columns, and hands
+ * each row's scores to `onRow` (the array is reused). Rows are visited grouped by artist.
  */
 function scoreRows(
     rows: MatchTrack[],

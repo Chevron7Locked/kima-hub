@@ -1,6 +1,6 @@
 /**
- * The one way to count plays, asked through the listens module's interface on the real suite database. Every count reads
- * listens (plays folded by the listen rule), of one person's own plays of library songs, with their kept plays
+ * The one way to count plays, asked through the listens module's interface on the real suite database. Every count
+ * reads listens (plays folded by the listen rule), of one person's own plays of library songs, with their kept plays
  * attributed wherever a stored recording id or names find a present song.
  */
 import { ListenSource, Prisma } from "@prisma/client";
@@ -30,8 +30,8 @@ const SECOND = 1000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-// Songs: s1..s4 on X's library album (s2 carries a recording id), s5..s6 on Y's, d1 on Z's Discover album, m1 missing and
-// c1 corrupt on X's, w1..w2 on W's library album, v1 on V's.
+// Songs: s1..s4 on X's library album (s2 carries a recording id), s5..s6 on Y's, d1 on Z's Discover album, m1 missing
+// and c1 corrupt on X's, w1..w2 on W's library album, v1 on V's.
 const SONGS: Array<[string, string]> = [
     ["s1", "alb_x"], ["s2", "alb_x"], ["s3", "alb_x"], ["s4", "alb_x"], ["s5", "alb_y"], ["s6", "alb_y"],
     ["d1", "alb_z"], ["m1", "alb_x"], ["c1", "alb_x"], ["w1", "alb_w"], ["w2", "alb_w"], ["v1", "alb_v"],
@@ -90,7 +90,8 @@ beforeAll(async () => {
             play(A, "m1", ago(3 * HOUR)),
             play(A, "c1", ago(4 * HOUR)),
             play(A, "s4", ago(5 * HOUR), "SUBSONIC"),
-            // A's kept plays: s2's recording is back (found by recording id), s6 is found by names, one has gone for good.
+            // A's kept plays: s2's recording is back (found by recording id), s6 is found by names, one has gone for
+            // good.
             kept(A, ago(2 * DAY), { title: "s2", artist: "Gone Artist", album: "Gone Album", mbid: id("rec_s2") }),
             kept(A, ago(3 * DAY), { title: "s2", artist: "Gone Artist", album: "Gone Album", mbid: id("rec_s2") }),
             kept(A, ago(6 * HOUR), { title: "s6", artist: "Counting y", album: "Counting Album y" }),
@@ -98,7 +99,8 @@ beforeAll(async () => {
             // B: a play of s4, and of the Discover song.
             play(B, "s4", ago(HOUR)),
             play(B, "d1", ago(2 * HOUR)),
-            // W: A listened to w1 twice, B to w2 twice; no one listened three times. V: ten seconds apart is one listen.
+            // W: A listened to w1 twice, B to w2 twice; no one listened three times. V: ten seconds apart is one
+            // listen.
             play(A, "w1", ago(3 * DAY)), play(A, "w1", ago(2.5 * DAY)),
             play(B, "w2", ago(3 * DAY)), play(B, "w2", ago(2.5 * DAY)),
             play(A, "v1", ago(DAY)), play(A, "v1", ago(DAY - 10 * SECOND)),
@@ -158,7 +160,8 @@ describe("listen rows", () => {
             data: [base, { ...base, id: ids[1], playedAt: ago(5 * DAY - 10 * SECOND) }, { ...base, id: ids[2], playedAt: ago(5 * DAY - 60 * SECOND) }],
         });
         try {
-            // Ten seconds on is inside the 30-second window, a minute on is not: two new listens, beside the one already there.
+            // Ten seconds on is inside the 30-second window, a minute on is not: two new listens, beside the one
+            // already there.
             expect((await rows(A)).filter((r) => r.kept_title === "Lost")).toHaveLength(3);
         } finally {
             await prisma.play.deleteMany({ where: { id: { in: ids } } });
@@ -321,15 +324,16 @@ describe("listen counts", () => {
 
 describe("the artists of listens", () => {
     it("is one artist per listen, newest first, so an artist listened to often appears often", async () => {
-        // Newest three of A's listens of library songs: s5 (1h), the missing m1 (3h), the corrupt c1 (4h). The Discover song d1 (2h) is no library listen.
+        // Newest three of A's listens of library songs: s5 (1h), the missing m1 (3h), the corrupt c1 (4h). The Discover
+        // song d1 (2h) is no library listen.
         expect((await listenedArtists(A, { take: 3 })).map((a) => a.id)).toEqual([id("art_y"), id("art_x"), id("art_x")]);
     });
 
     it("counts every listen of a library song whatever the state of its file, repeats once, and goes back only as far as since", async () => {
         const all = await listenedArtists(A);
         expect(all.map((a) => a.id)).not.toContain(id("art_z"));
-        // x: s1 x5, s2 x2, s3, s4, m1 and c1 (a missing or corrupt file is still a song listened to) = 11; y: s5 x2, s6 and the
-        // kept play with no song, counted with the library artist of its name = 4; w1 x2; v1.
+        // x: s1 x5, s2 x2, s3, s4, m1 and c1 (a missing or corrupt file is still a song listened to) = 11; y: s5 x2, s6
+        // and the kept play with no song, counted with the library artist of its name = 4; w1 x2; v1.
         const per = new Map<string, number>();
         for (const a of all) per.set(a.id, (per.get(a.id) ?? 0) + 1);
         expect([...per.entries()].sort()).toEqual([[id("art_v"), 1], [id("art_w"), 2], [id("art_x"), 11], [id("art_y"), 4]]);

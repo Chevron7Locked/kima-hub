@@ -1,8 +1,9 @@
 /**
- * A person's edit or reset of a shown name, or of a picture that shows in its place, moves the library-changed marker only when a client lists the edited item
- * (Subsonic's `lastModified`): a song with a playable file on a library album, and an album or artist holding one.
- * An edit of a Discover item or of one whose songs are missing or corrupt leaves it, and so does a reset that changes
- * no name a client shows. Real router, real admin token, real database and the real marker.
+ * A person's edit or reset of a shown name, or of a picture that shows in its place, moves the library-changed marker
+ * only when a client lists the edited item (Subsonic's `lastModified`): a song with a playable file on a library album,
+ * and an album or artist holding one. An edit of a Discover item or of one whose songs are missing or corrupt leaves
+ * it, and so does a reset that changes no name a client shows. Real router, real admin token, real database and the
+ * real marker.
  */
 import express from "express";
 import type { Prisma } from "@prisma/client";
@@ -28,7 +29,10 @@ const post = (path: string) => request(app).post(path).set("Authorization", asAd
 
 type Kind = "playable" | "discover" | "missing" | "corrupt";
 
-/** An artist `key` with one album and one song, listed or not as `kind` says; `shown` gives all three an edited name for a reset to clear. */
+/**
+ * An artist `key` with one album and one song, listed or not as `kind` says; `shown` gives all three an edited name for
+ * a reset to clear.
+ */
 async function seed(key: string, kind: Kind, shown = true) {
     const artist = await prisma.artist.create({
         data: { id: `${P}art_${key}`, name: `${P}artist ${key}`, normalizedName: `${P}artist ${key}`, identityKey: `${P}ik_${key}`, ...(shown ? { displayName: "Edited" } : {}) },
@@ -190,11 +194,9 @@ describe("a marker that cannot be asked or written", () => {
     });
 });
 
-/**
- * What happens to the marker, and what the call answers, when `firstGotIn` (another request's edit) is stored after `call`
- * has begun and before the transaction that stores its own edit. The spy is set inside the work: the marker's own write
- * is a transaction too.
- */
+// What the marker does, and what the call answers, when `firstGotIn` (another request's edit) is stored after `call`
+// has begun and before the transaction that stores its own edit. The spy is set inside the work, because the marker's
+// own write is a transaction too.
 async function overlapped(call: () => request.Test, firstGotIn: () => Promise<unknown>): Promise<{ moved: boolean; status: number }> {
     let status = 0;
     const moved = await markerMoves(async () => {
@@ -217,8 +219,8 @@ async function overlapped(call: () => request.Test, firstGotIn: () => Promise<un
 }
 
 describe("two edits of the same name that overlap", () => {
-    // The first request stored the name the second one sends. The second replaces it with itself, so what a client lists
-    // did not change by it: it is judged against the name it replaced, not the one it found when it began.
+    // The first request stored the name the second one sends. The second replaces it with itself, so what a client
+    // lists did not change by it: it is judged against the name it replaced, not the one it found when it began.
     it("leave the marker alone for the one that replaces a name with itself (edit)", async () => {
         const s = await seed("ov", "playable", false);
         const artist = await overlapped(
@@ -389,11 +391,9 @@ describe("an artist's picture left in the cache", () => {
     });
 });
 
-/**
- * The genres a client lists for an artist are the ones a person set when they set any, else the enriched ones (getMergedGenres),
- * in that order: Subsonic's getGenres, its genre filters and the genre on every song, album and artist read them. An
- * album's own genres and year are the next describe.
- */
+// The genres a client lists for an artist are the ones a person set when they set any, else the enriched ones
+// (getMergedGenres): Subsonic's getGenres, its genre filters and the genre on every song, album and artist read them.
+// Albums are the next describe.
 describe("editing or resetting the genres an artist shows", () => {
     const withGenres = async (key: string, kind: Kind, genres: string[], userGenres: string[]) => {
         const s = await seed(key, kind, false);
@@ -412,7 +412,8 @@ describe("editing or resetting the genres an artist shows", () => {
 
     it("leaves the marker when the genres shown stay the same", async () => {
         const s = await withGenres("gns", "playable", ["Rock", "Pop"], []);
-        // The person's list equals the enriched one that was showing; a repeat; a duplicate that is dropped; a clear of nothing.
+        // The person's list equals the enriched one that was showing; a repeat; a duplicate that is dropped; a clear of
+        // nothing.
         expect(await markerMoves(() => put(`/enrichment/artists/${s.artist}/metadata`, { genres: ["Rock", "Pop"] }))).toBe(false);
         expect(await markerMoves(() => put(`/enrichment/artists/${s.artist}/metadata`, { genres: ["Rock", "Pop"] }))).toBe(false);
         expect(await markerMoves(() => put(`/enrichment/artists/${s.artist}/metadata`, { genres: ["Rock", "Pop", "Rock"] }))).toBe(false);
@@ -461,11 +462,9 @@ describe("editing or resetting the genres an artist shows", () => {
 
 });
 
-/**
- * An album shows the year `displayYear ?? originalYear ?? year` and its own merged genres (the person's list when set, else the
- * enriched one) to Subsonic clients, so an edit or a reset that changes either moves the marker, and one that does not
- * (a year under a displayYear or an originalYear, a repeat) does not.
- */
+// An album shows the year `displayYear ?? originalYear ?? year` and its own merged genres to Subsonic clients, so an
+// edit or reset that changes either moves the marker, and one that does not (a year under a displayYear or an
+// originalYear, a repeat) does not.
 describe("editing or resetting the year and genres an album shows", () => {
     const withAlbum = async (key: string, kind: Kind, data: Prisma.AlbumUpdateInput) => {
         const s = await seed(key, kind, false);

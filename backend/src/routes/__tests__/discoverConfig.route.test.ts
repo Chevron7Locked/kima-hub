@@ -1,7 +1,7 @@
 /**
- * The Discover settings (GET/PATCH /discover/config): a listener with none yet starts at the schema's defaults, 10 songs
- * a week; the slider's size round-trips; a first save stores numbers whatever form they arrive in; a value the route
- * cannot store is refused with 400, never a 500. Real database and router; auth is passed through.
+ * The Discover settings (GET/PATCH /discover/config): a listener with none yet starts at the schema's defaults, 10
+ * songs a week; the slider's size round-trips; a first save stores numbers whatever form they arrive in; a value the
+ * route cannot store is refused with 400, never a 500. Real database and router; auth is passed through.
  */
 
 jest.mock("../../middleware/auth", () => ({

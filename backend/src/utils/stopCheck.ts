@@ -2,14 +2,15 @@
  * How long-running background work learns that the server is shutting down, and how the shutdown learns which work a
  * person's request started.
  *
- * Work that goes through many batches takes `{ shouldStop }` and asks it between batches: once it says yes the work ends
- * quietly with what it did, so none of it touches the database after the shutdown has closed it. A wait inside that
- * work (`sleepUnlessStopped`) and a download (`stopSignal`) end within a moment of the stop instead of running out.
+ * Work that goes through many batches takes `{ shouldStop }` and asks it between batches: once it says yes the work
+ * ends quietly with what it did, so none of it touches the database after the shutdown has closed it. A wait inside
+ * that work (`sleepUnlessStopped`) and a download (`stopSignal`) end within a moment of the stop instead of running
+ * out.
  *
- * Work a person's request starts (an admin backfill, a re-file, a sync) cannot be handed the shutdown by its caller,
- * so it starts through `runAsRequestWork`: the work is handed `shutdownStop()`, which follows the running server's
- * shutdown once `index.ts` has registered it, and is counted, so the shutdown's drain (`whenRequestWorkEnded`) waits for
- * it as it does for the start-up catch-up work. Until a shutdown is registered (in a test, or a script) nothing is
+ * Work a person's request starts (an admin backfill, a re-file, a sync) cannot be handed the shutdown by its caller, so
+ * it starts through `runAsRequestWork`: the work is handed `shutdownStop()`, which follows the running server's
+ * shutdown once `index.ts` has registered it, and is counted, so the shutdown's drain (`whenRequestWorkEnded`) waits
+ * for it as it does for the start-up catch-up work. Until a shutdown is registered (in a test, or a script) nothing is
  * shutting down.
  */
 
@@ -86,11 +87,9 @@ export async function whenRequestWorkEnded(): Promise<void> {
     while (requestWork.size > 0) await Promise.allSettled([...requestWork]);
 }
 
-/**
- * Runs work that is not given a stop check by its caller (a download inside an enrichment step or a cache fill) with a
+/** Runs work that is not given a stop check by its caller (a download inside an enrichment step or a cache fill) with a
  * signal that aborts once the server's shutdown has begun, so the work ends within a moment instead of running out its
- * own timeout. The watching ends with the work, whether it answers or fails.
- */
+ * own timeout. The watching ends with the work, whether it answers or fails. */
 export async function withShutdownSignal<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const { signal, release } = stopSignal(shutdownStop());
     try {

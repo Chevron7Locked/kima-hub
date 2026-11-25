@@ -1,7 +1,7 @@
 /**
- * A raw statement that stamps a timestamp column such as `updatedAt` or `missingSince` stamps from this process's clock, as Prisma does for its own
- * writes: the scan compares those columns with its own start time, and the database's clock (a container's can be
- * milliseconds ahead of the host's) must not move that comparison. Real suite database.
+ * A raw statement that stamps a timestamp column such as `updatedAt` or `missingSince` stamps from this process's
+ * clock, as Prisma does for its own writes: the scan compares those columns with its own start time, and the database's
+ * clock (a container's can be milliseconds ahead of the host's) must not move that comparison. Real suite database.
  */
 import { prisma } from "../db";
 import { nodeClock } from "../nodeClock";

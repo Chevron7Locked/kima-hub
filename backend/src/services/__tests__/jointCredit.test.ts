@@ -1,8 +1,8 @@
 /**
  * A joint credit with no MusicBrainz ids is filed under its first artist when that artist is already in the library and
  * MusicBrainz knows no artist by the full joint name; the scanner and the re-file both do it. The real MusicBrainz
- * client, rate limiter bypassed, with only its HTTP reply stood in (a search reply in MusicBrainz's own shape); the real
- * database and scanner on a temp directory.
+ * client, rate limiter bypassed, with only its HTTP reply stood in (a search reply in MusicBrainz's own shape); the
+ * real database and scanner on a temp directory.
  */
 
 jest.mock("../../utils/logger", () => require("./helpers/scannerMocks").loggerMock());
@@ -75,7 +75,10 @@ const hasPhrase = (name: string, phrase: string) => {
 const phrasesOf = (query: string) => [...query.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
 
 
-/** Artists MusicBrainz "knows"; any other name answers with no artists. `down` makes every call fail like a dropped connection. */
+/**
+ * Artists MusicBrainz "knows"; any other name answers with no artists. `down` makes every call fail like a dropped
+ * connection.
+ */
 let known: string[];
 /** Artists that match every question, listed before the real one, as a common name's namesakes do. */
 let crowd: string[];

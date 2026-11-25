@@ -116,7 +116,8 @@ describe("an artist with more than 50 songs, the wanted one on the highest id", 
 
     it("the full-credit first-word sweep finds it", async () => {
         const title = `${P} three wanted`;
-        // "V.A." reads as Various Artists for the first two sweeps; only the full credit's first word finds this artist.
+        // "V.A." reads as Various Artists for the first two sweeps; only the full credit's first word finds this
+        // artist.
         await seed("three", "qzcthree v.a. band", LAST_IS(title));
         expect(await previewMatch("V.A.", title)).toBe(highest("three"));
     });

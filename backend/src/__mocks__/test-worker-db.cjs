@@ -13,14 +13,20 @@ function workerDatabaseName(baseUrl, workerId) {
     return `${databaseNameOf(baseUrl)}_w${workerId}`;
 }
 
-/** Same connection (host/port/user/pass/query params) as `baseUrl`, pointed at that worker's own database instead of the shared one. */
+/**
+ * Same connection (host/port/user/pass/query params) as `baseUrl`, pointed at that worker's own database instead of the
+ * shared one.
+ */
 function workerDatabaseUrl(baseUrl, workerId) {
     const u = new URL(baseUrl);
     u.pathname = `/${workerDatabaseName(baseUrl, workerId)}`;
     return u.toString();
 }
 
-/** Same connection as `baseUrl`, pointed at Postgres's own always-present admin database -- never the template db itself, which Postgres refuses to clone FROM while anything (including the cloning connection) is connected TO it. */
+/**
+ * Same connection as `baseUrl`, pointed at Postgres's own always-present admin database -- never the template db
+ * itself, which Postgres refuses to clone FROM while anything (including the cloning connection) is connected TO it.
+ */
 function adminDatabaseUrl(baseUrl) {
     const u = new URL(baseUrl);
     u.pathname = "/postgres";

@@ -11,17 +11,10 @@ import { logger } from "../utils/logger";
 import { lockPlayHistory, PLAY_HISTORY_REPAIR_MAX_MS, requiredListenSeconds } from "./playRecording";
 import { MIN_LISTEN_WINDOW_SECONDS, playHistoryPages, type PlayHistoryRow } from "./stats/listens";
 
-/*
- * Rows are grouped into listens first: rows for one track closer together than
- * the track's length are one listen. A listen's span (first row to last) is a
- * floor on what was heard, so it is "heard" if the span clears the threshold,
- * "skipped" only if span plus the gap to the next play still falls short.
- *
- * Every play of the person's is in the sequence that bounds a listen, Discover
- * ones too (a Discover song started right after a library one still ended it),
- * but only library plays are listens: nothing reports, collapses or removes a
- * Discover play.
- */
+// Rows are grouped into listens first: rows of one track closer together than its length are one listen. A listen's
+// span (first row to last) is a floor on what was heard: "heard" if the span clears the threshold, "skipped" only if
+// span plus the gap to the next play still falls short. Every play of the person's bounds a listen, Discover ones too,
+// but only library plays are listens: nothing reports, collapses or removes a Discover play.
 
 type ListenVerdict = "heard" | "unclear" | "skipped" | "never-counts";
 
@@ -75,12 +68,10 @@ interface OpenListen {
     window: number;
 }
 
-/**
- * Walks the person's history in pages and hands over each listen once it is complete, in no particular order (`ordinal`
- * says where it began). Holds only what the gap rule needs: the one library play waiting for the next play of anything
- * to tell its gap, and the listens whose window is still open. A listen is complete when a later row of its track opens
- * another one, when its window has passed, or at the end.
- */
+// Walks the person's history in pages and hands over each listen once complete, in no particular order (`ordinal` says
+// where it began). Holds only the one library play waiting for the next play of anything to tell its gap, and the
+// listens whose window is still open. A listen is complete when a later row of its track opens another, when its window
+// has passed, or at the end.
 async function walkListens(userId: string, onListen: (listen: Listen) => void, read: HistoryRead = {}): Promise<void> {
     const open = new Map<string, OpenListen>();
     let began = 0;
@@ -136,7 +127,8 @@ async function walkListens(userId: string, onListen: (listen: Listen) => void, r
             if (waiting) settle(waiting, (p.playedAt.getTime() - waiting.playedAt.getTime()) / 1000);
             waiting = p.library ? p : null;
         }
-        // Nothing still to come is earlier than this page's last row, so a listen whose window has passed by then is complete.
+        // Nothing still to come is earlier than this page's last row, so a listen whose window has passed by then is
+        // complete.
         const now = page[page.length - 1].playedAt.getTime();
         for (const [trackId, o] of open) {
             if ((now - o.listen.startedAt.getTime()) / 1000 >= o.window) {
@@ -150,9 +142,8 @@ async function walkListens(userId: string, onListen: (listen: Listen) => void, r
 }
 
 /**
- * Every listen in a user's history, in the order they began, with what can and cannot be shown about it.
- *
- * Holds every listen at once, so it is for tests and scripts: the audit and the repairs walk the history without keeping it.
+ * Every listen in a user's history, in the order they began, with what can and cannot be shown about it. Holds every
+ * listen at once, so it is for tests and scripts: the audit and the repairs walk the history without keeping it.
  */
 export async function listensOf(userId: string, read: HistoryRead = {}): Promise<Listen[]> {
     const listens: Listen[] = [];
@@ -169,9 +160,8 @@ interface FalseStartTrack {
     /** Listens on this track that can be proven to have been skipped. */
     skipped: number;
     /**
-     * Listens of a track under 30 seconds, which can never register a play.
-     * Counted apart from `skipped` and never deleted: the length decides this, not
-     * whether anyone stayed.
+     * Listens of a track under 30 seconds, which can never register a play. Counted apart from `skipped` and never
+     * deleted: the length decides this, not whether anyone stayed.
      */
     tooShort: number;
     /** Listens the span alone proves were heard. Nothing inferred. */
@@ -319,11 +309,9 @@ export async function auditFalseStarts(userId: string, read: AuditRead = {}): Pr
     };
 }
 
-/**
- * Reads the history and deletes what `pick` chooses in one transaction holding the person's play-history lock, so a play
- * recorded meanwhile (a late sync, say) waits for the delete instead of landing between it and the read it would
- * have changed. `pick` walks the history through the transaction it is given and returns the play ids to delete, and nothing else is ever deleted.
- */
+// Reads the history and deletes what `pick` chooses in one transaction holding the person's play-history lock, so a
+// play recorded meanwhile (a late sync) waits instead of landing between the read and the delete. `pick` walks the
+// history through the transaction it is given and returns the play ids to delete; nothing else is deleted.
 async function repair(
     userId: string,
     pick: (tx: Prisma.TransactionClient) => Promise<{ ids: string[]; tracks: number }>,
@@ -351,9 +339,8 @@ export async function collapseDuplicateRows(userId: string, read: AuditRead = {}
 }
 
 /**
- * The rows a collapse may delete: everything between a listen's first and last
- * rows. Keeping both preserves the span every verdict is measured from, so no
- * verdict changes. Pure, so it can be tested without a database.
+ * The rows a collapse may delete: everything between a listen's first and last rows. Keeping both preserves the span
+ * every verdict is measured from, so no verdict changes. Pure, so it can be tested without a database.
  */
 export function collapseCandidates(listens: Listen[]): string[] {
     return listens.flatMap((l) => (l.playIds.length > 2 ? l.playIds.slice(1, -1) : []));
@@ -372,9 +359,8 @@ async function deletePlayIdsInChunks(tx: Prisma.TransactionClient, userId: strin
 }
 
 /**
- * Delete the provable skips on the given tracks. Play ids never come from the
- * client, and verdicts are recomputed against current data so a stale review
- * screen cannot delete a play that no longer looks like a skip. Ignored tracks win.
+ * Delete the provable skips on the given tracks. Play ids never come from the client, and verdicts are recomputed
+ * against current data, so a stale review screen cannot delete a play no longer a skip. Ignored tracks win.
  */
 export async function removeFalseStarts(
     userId: string,
@@ -410,7 +396,8 @@ export async function removeFalseStarts(
 /** Stop raising these tracks. Deletes nothing; counting is unaffected. */
 export async function ignoreTracks(userId: string, trackIds: string[]): Promise<{ ignored: number }> {
     if (trackIds.length === 0) return { ignored: 0 };
-    // An id that is no library song (deleted since the audit listed it, made up, or a Discover song) is skipped, not a failure.
+    // An id that is no library song (deleted since the audit listed it, made up, or a Discover song) is skipped, not a
+    // failure.
     const tracks = await prisma.track.findMany({
         where: { id: { in: trackIds }, album: { location: "LIBRARY" } },
         select: { id: true },

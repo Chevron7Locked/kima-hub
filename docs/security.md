@@ -11,7 +11,7 @@ Kima needs two secrets: one that signs sessions and login tokens (`SESSION_SECRE
 - Never commit a `.env` file, and never change the encryption key on an install that already has saved credentials.
 - Kima refuses to start with a missing encryption key or the placeholder `default-encryption-key-change-me`. A key shorter than 32 characters starts with a warning.
 
-Credentials saved in Settings are encrypted with XChaCha20-Poly1305. API keys you create are stored only as SHA-256 hashes; the plain key is shown once, when it is created.
+Credentials saved in Settings are encrypted with XChaCha20-Poly1305. API keys you create are never stored as plain text: each is kept as a SHA-256 hash, plus (for keys made in 1.13.1 or later) a copy encrypted the same way, which Subsonic apps that sign in with a hash of the key and a salt need. The plain key is shown once, when it is created.
 
 ## Accounts and sessions
 
@@ -27,7 +27,7 @@ Credentials saved in Settings are encrypted with XChaCha20-Poly1305. API keys yo
 
 ## API keys and client tokens
 
-Scripts and other programs can sign in with an API key sent in an `X-API-Key` header. Create and revoke keys in Settings, under You > Apps. Subsonic clients can use one as well; see [subsonic.md](subsonic.md).
+Scripts and other programs can sign in with an API key sent in an `X-API-Key` header. Create and revoke keys in Settings, under You > Apps. Subsonic clients can use one as well; see [subsonic.md](subsonic.md). A copy of your database without `SETTINGS_ENCRYPTION_KEY` holds no working key. Your account password is never kept in a form that can be read back, and never works with a Subsonic app's `t=` and `s=` sign-in.
 
 Audio streams that a player has to open by address use a short-lived ticket that works only for streaming, so the main login token does not have to appear in the address.
 

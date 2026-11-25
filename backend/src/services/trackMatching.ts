@@ -33,9 +33,8 @@ export interface MatchCandidate {
 }
 
 /**
- * The candidates one library song gives the matcher: one for each name it is known by, so either name finds it. A person
- * who edited the title adds the title shown; one who edited the artist's name adds the name shown. Every twin carries the
- * song's id, so whichever the ladder reaches first (or ties between) answers with the same song.
+ * The candidates one library song gives the matcher: one for each name it is known by. A person who edited the title
+ * adds the title shown; one who edited the artist's name adds the name shown. Every twin carries the song's id.
  */
 export function toMatchCandidates(t: {
   id: string;
@@ -64,12 +63,9 @@ export interface MatchResult {
   confidence: number;
 }
 
-/**
- * Match one source track against a pool; the first strategy that hits wins.
- * `requireArtistMatch` (default true) keeps exact, containment and prefix
- * matches to the same artist; without it a bare title must match exactly or at
- * similarity >= 85. The weighted title/artist blends scan the whole pool.
- */
+// Matches one source track against a pool; the first strategy that hits wins. `requireArtistMatch` (default true) keeps
+// exact, containment and prefix matches to the same artist; without it a bare title must match exactly or at similarity
+// >= 85. The weighted title/artist blends scan the whole pool.
 export function matchTrackToLibrary(
   source: SourceTrack,
   candidates: MatchCandidate[],

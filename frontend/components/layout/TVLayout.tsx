@@ -12,6 +12,7 @@ import { formatTime, clampTime, formatMediaDuration } from "@/lib/format";
 import { RefreshCw, SkipBack, SkipForward, Shuffle, Repeat } from "lucide-react";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { KimaMark } from "@/components/ui/KimaMark";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { shownTitle } from "@/lib/track-title";
 import { useLibrarySync } from "@/hooks/useLibrarySync";
 import { NAV, isCurrentNav } from "./navItems";
@@ -237,7 +238,7 @@ export function TVLayout({ children }: { children: React.ReactNode }) {
                     className="tv-sync-btn"
                     title="sync library"
                 >
-                    <RefreshCw className={cn("w-4 h-4", isSyncing && "animate-spin")} />
+                    {isSyncing ? <GradientSpinner size="sm" className="w-4 h-4" /> : <RefreshCw className="w-4 h-4" />}
                 </button>
             </header>
 

@@ -79,7 +79,7 @@ export function useAudiobookActions(
       refetch();
     } catch (error) {
       console.error("Failed to mark as completed:", error);
-      notify.error("Failed to mark as completed");
+      notify.error("failed to mark as completed");
     }
   }, [
     audiobook,
@@ -112,7 +112,7 @@ export function useAudiobookActions(
       refetch();
     } catch (error) {
       console.error("Failed to reset progress:", error);
-      notify.error("Failed to reset progress");
+      notify.error("failed to reset progress");
     }
   }, [
     audiobookId,

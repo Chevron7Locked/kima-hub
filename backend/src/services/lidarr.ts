@@ -70,9 +70,8 @@ export function looksLikeBundle(r: { discography?: boolean; title?: string }): b
 }
 
 /**
- * Does the bundle's title claim the wanted album? Title mention, or a year range
- * ("2017-2024") containing the album's release year, which is how Lidarr links a
- * discography release to albums.
+ * Does the bundle's title claim the wanted album? A title mention, or a year range ("2017-2024") holding the album's
+ * release year, which is how Lidarr links a discography release to albums.
  */
 export function bundleCoversAlbum(releaseTitle: string | undefined, albumTitle: string, albumYear?: number): boolean {
     const rt = (releaseTitle ?? "").toLowerCase();
@@ -103,7 +102,7 @@ function isTransient(error: any): boolean {
  * What a Discover caller brings to `addAlbum`: the check that puts Discover's tag back on an artist Kima's records show
  * is Discover's. A library request passes nothing.
  */
-export interface DiscoveryAdd {
+interface DiscoveryAdd {
     restoreTag(artist: LidarrArtist, tagId: number): Promise<"tagged" | "not Discover's" | "refused">;
 }
 
@@ -252,9 +251,8 @@ class LidarrService {
     }
 
     /**
-     * Adds the artist with this MusicBrainz id, monitoring nothing on its own:
-     * each album Kima asks for is monitored when it is added. Returns null when
-     * Lidarr does not know the id; Lidarr errors are thrown.
+     * Adds the artist with this MusicBrainz id, monitoring nothing on its own: each album Kima asks for is monitored
+     * when added. Null when Lidarr does not know the id; Lidarr errors are thrown.
      */
     async addArtist(
         mbid: string,
@@ -616,9 +614,8 @@ class LidarrService {
     }
 
     /**
-     * A finished search either grabbed a release, or nothing was grabbed and the
-     * error says why in Lidarr's own words. A library request whose only
-     * candidates were bundles turned down for albums already owned grabs one.
+     * A finished search either grabbed a release, or nothing was grabbed and the error says why in Lidarr's own words.
+     * A library request whose only candidates were bundles turned down for albums already owned grabs one.
      */
     async finishSearch(
         search: SearchCommand,
@@ -648,7 +645,10 @@ class LidarrService {
         throw await this.nothingGrabbedError(albumId, albumTitle, after);
     }
 
-    /** Whether Lidarr holds every track of an album, for the edition it monitors; an album it no longer has is not whole. */
+    /**
+     * Whether Lidarr holds every track of an album, for the edition it monitors; an album it no longer has is not
+     * whole.
+     */
     async albumWhole(albumId: number): Promise<boolean> {
         const client = await this.requireClient();
         try {
@@ -668,9 +668,8 @@ class LidarrService {
     }
 
     /**
-     * Marks an imported single-album grab failed as Lidarr's own "mark as failed" does:
-     * the release is blocklisted and, with "redownload failed" on, Lidarr searches again.
-     * False for a bundle (it would search every album it covers) or a download with no grab.
+     * Marks an imported single-album grab failed as Lidarr's own "mark as failed" does: the release is blocklisted and,
+     * with "redownload failed" on, Lidarr searches again. False for a bundle or a download with no grab.
      */
     async markDownloadFailed(downloadId: string): Promise<boolean> {
         await this.ensureInitialized();
@@ -702,7 +701,10 @@ class LidarrService {
         await new Promise((resolve) => setTimeout(resolve, this.ARTIST_REFRESH_WAIT_MS));
     }
 
-    /** Adds exactly this album to an artist already in Lidarr, by its MusicBrainz id; null when Lidarr's metadata does not know it. */
+    /**
+     * Adds exactly this album to an artist already in Lidarr, by its MusicBrainz id; null when Lidarr's metadata does
+     * not know it.
+     */
     private async addAlbumById(artist: LidarrArtist, rgMbid: string): Promise<LidarrAlbum | null> {
         const { data: found } = await this.client!.get<LidarrAlbum[]>("/api/v1/album/lookup", {
             params: { term: `lidarr:${rgMbid}` },
@@ -721,12 +723,9 @@ class LidarrService {
         return data;
     }
 
-    /**
-     * Grabs a multi-album bundle covering the album, as Lidarr's "download anyway" does, when Lidarr has
-     * no objection or refused only because other albums in it are owned. An album search never lists a
-     * bundle, so the artist's releases are searched. Any other rejection leaves it alone. True when the
-     * grab started.
-     */
+    // Grabs a multi-album bundle covering the album, as Lidarr's "download anyway" does, when Lidarr has no objection
+    // or refused only because other albums in it are owned. An album search never lists a bundle, so the artist's
+    // releases are searched. Any other rejection leaves it alone. True when the grab started.
     private async tryBundleGrab(artistId: number, album: { title: string; releaseDate?: string; id: number }): Promise<boolean> {
         let releases: any[] = [];
         try {
@@ -932,17 +931,23 @@ class LidarrService {
         return counts;
     }
 
-    /** Delete an album from Lidarr; a 404 counts as done. Callers go through discovery/lidarrRemoval. */
-    async deleteAlbumById(albumId: number, deleteFiles: boolean): Promise<void> {
-        const client = await this.requireClient();
+    /**
+     * Deletes an album or artist by Lidarr id without an import-list exclusion; one already gone (404) counts as done.
+     */
+    private async deleteResource(client: AxiosInstance, resource: "album" | "artist", id: number, deleteFiles: boolean): Promise<void> {
         try {
-            await client.delete(`/api/v1/album/${albumId}`, {
+            await client.delete(`/api/v1/${resource}/${id}`, {
                 params: { deleteFiles, addImportListExclusion: false },
                 timeout: this.API_TIMEOUT_DEFAULT,
             });
         } catch (error: any) {
             if (error.response?.status !== 404) throw error;
         }
+    }
+
+    /** Delete an album from Lidarr; a 404 counts as done. Callers go through discovery/lidarrRemoval. */
+    async deleteAlbumById(albumId: number, deleteFiles: boolean): Promise<void> {
+        await this.deleteResource(await this.requireClient(), "album", albumId, deleteFiles);
     }
 
     /** The album Lidarr holds under this release-group id, or null when it has none. Errors throw. */
@@ -1196,9 +1201,8 @@ class LidarrService {
     }
 
     /**
-     * The artists that still carry Discover's tag, read without changing anything: null when Lidarr is not set up,
-     * and an error when it does not answer, so a caller never mistakes an unreachable Lidarr for "no artist is
-     * tagged". A missing tag means none is.
+     * The artists that still carry Discover's tag, read without changing anything. Null when Lidarr is not set up; an
+     * error when it does not answer, so an unreachable Lidarr is never read as "no artist is tagged".
      */
     async readDiscoveryTaggedArtists(): Promise<LidarrArtist[] | null> {
         await this.ensureInitialized();
@@ -1272,11 +1276,9 @@ class LidarrService {
         }
     }
 
-    /**
-     * Deletes one artist so that it stays deleted. An artist deleted while Lidarr's refresh of it still runs is added
-     * back when that refresh saves its albums ("Adding missing parent artist"), so the delete waits for any refresh of
-     * the artist, before and after, and counts only once Lidarr has no artist with its MusicBrainz id.
-     */
+    // Deletes one artist so that it stays deleted. Lidarr adds an artist back when its own refresh saves the albums
+    // ("Adding missing parent artist"), so the delete waits for any refresh of the artist, before and after, and counts
+    // only once Lidarr has no artist with its MusicBrainz id.
     private async removeArtist(lidarrId: number, deleteFiles: boolean): Promise<{ success: boolean; message: string }> {
         const client = this.client!;
         let artist: LidarrArtist;
@@ -1289,14 +1291,7 @@ class LidarrService {
         if (!(await this.waitForArtistRefresh(lidarrId))) {
             return { success: false, message: `Lidarr is still refreshing ${artist.artistName}, and would add it back if deleted now` };
         }
-        try {
-            await client.delete(`/api/v1/artist/${lidarrId}`, {
-                params: { deleteFiles, addImportListExclusion: false },
-                timeout: this.API_TIMEOUT_DEFAULT,
-            });
-        } catch (error: any) {
-            if (error.response?.status !== 404) throw error;
-        }
+        await this.deleteResource(client, "artist", lidarrId, deleteFiles);
         this.invalidateArtistCache();
         if (!(await this.waitForArtistRefresh(lidarrId))) {
             return { success: false, message: `Lidarr is still refreshing ${artist.artistName} and may add it back` };
@@ -1338,9 +1333,8 @@ class LidarrService {
     }
 
     /**
-     * Delete a queue item; with blocklist Lidarr never grabs that release again,
-     * and unless skipRedownload it searches for another. A 404 counts as success.
-     * Callers go through lidarrRemovals.removeFailedDownload.
+     * Delete a queue item; with blocklist Lidarr never grabs that release again, and unless skipRedownload it searches
+     * for another. A 404 counts as success. Callers go through lidarrRemovals.removeFailedDownload.
      */
     async removeQueueItem(
         item: { id: number; title?: string },
@@ -1458,9 +1452,8 @@ class LidarrService {
     }
 
     /**
-     * Everything the download watcher needs in one fetch: Lidarr's queue as it
-     * reports each item, and the albums it holds in full. Null when Lidarr is
-     * off, paused, or any fetch fails: a partial snapshot would read as missing downloads.
+     * Everything the download watcher needs in one fetch: Lidarr's queue as it reports each item, and the albums it
+     * holds in full. Null when Lidarr is off, paused, or any fetch fails: a partial snapshot would read as missing.
      */
     async getReconciliationSnapshot(): Promise<ReconciliationSnapshot | null> {
         await this.ensureInitialized();
@@ -1539,7 +1532,7 @@ export function downloadProgress(item: LidarrQueueItem): number | undefined {
     return Math.round(((item.size - item.sizeleft) / item.size) * 100);
 }
 
-export interface CalendarRelease {
+interface CalendarRelease {
     id: number;
     title: string;
     artistName: string;

@@ -1,8 +1,6 @@
-/**
- * With "Auto sync library" on, periodically requests a full scan so files added
+/** With "Auto sync library" on, periodically requests a full scan so files added
  * outside the download pipeline are picked up. requestScan dedupes, so a tick
- * while a scan is queued or running does nothing.
- */
+ * while a scan is queued or running does nothing. */
 
 import { logger } from "../utils/logger";
 import cron, { ScheduledTask } from "node-cron";

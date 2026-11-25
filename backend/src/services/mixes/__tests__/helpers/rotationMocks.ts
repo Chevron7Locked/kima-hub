@@ -3,7 +3,10 @@
  * `jest.mock(path, () => require("./helpers/rotationMocks").<name>())`.
  */
 
-/** The discovery generators spelled out: automocking the module loads the similar-artist lookup, whose client keeps Jest from exiting. */
+/**
+ * The discovery generators spelled out: automocking the module loads the similar-artist lookup, whose client keeps Jest
+ * from exiting.
+ */
 export const discoveryMixesMock = () => ({
     generateTopTracksMix: jest.fn(),
     generateRediscoverMix: jest.fn(),

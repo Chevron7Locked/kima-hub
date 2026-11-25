@@ -17,7 +17,8 @@ import Link from "next/link";
 import { useNotifications, type Notification } from "@/hooks/useNotifications";
 import { timeAgo } from "@/lib/relative-time";
 import { ListHeader } from "./ListHeader";
-import { ActivityIcon } from "./ActivityIcon";
+import { ActivityRow } from "./ActivityRow";
+import { RowAction } from "./DownloadRow";
 
 export function NotificationsTab() {
     const {
@@ -90,66 +91,58 @@ export function NotificationsTab() {
                     const link = getLink(notification);
 
                     return (
-                        <li
+                        <ActivityRow
                             key={notification.id}
-                            className="group relative flex items-start gap-2.5 px-3 py-2 transition-colors duration-150 hover:bg-white/[0.04] focus-within:bg-white/[0.04]"
-                        >
-                            <ActivityIcon unread={!notification.read}>{getIcon(notification.type)}</ActivityIcon>
-
-                            <div className="min-w-0 flex-1">
-                                <p
-                                    className={cn(
-                                        "truncate text-[13px] leading-5",
-                                        notification.read ? "text-[var(--text-secondary)]" : "text-[var(--text-primary)]",
-                                    )}
-                                >
-                                    {/* The dot is for the eye; a screen reader hears the word. */}
-                                    {!notification.read && <span className="sr-only">new: </span>}
-                                    {notification.title}
-                                </p>
-                                {notification.message && (
-                                    <p className="line-clamp-2 text-xs leading-4 text-[var(--text-muted)]">
-                                        {notification.message}
-                                    </p>
-                                )}
-                                <p className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-[var(--text-muted)]">
-                                    {timeAgo(notification.createdAt)}
-                                    {link && (
-                                        <Link
-                                            href={link}
-                                            className="inline-flex items-center gap-1 rounded-sm text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand/60"
+                            icon={getIcon(notification.type)}
+                            unread={!notification.read}
+                            actions={
+                                <>
+                                    {!notification.read && (
+                                        <RowAction
+                                            label={`mark ${notification.title} as read`}
+                                            onClick={() => handleMarkAsRead(notification.id)}
                                         >
-                                            view
-                                            <ExternalLink aria-hidden="true" className="h-2.5 w-2.5" />
-                                        </Link>
+                                            <Check aria-hidden="true" className="h-3.5 w-3.5" />
+                                        </RowAction>
                                     )}
-                                </p>
-                            </div>
-
-                            {/* Shown on hover or focus where there is a pointer; always on a touch screen. */}
-                            <div className="flex shrink-0 items-center can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-within:opacity-100 transition-opacity">
-                                {!notification.read && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleMarkAsRead(notification.id)}
-                                        title="mark as read"
-                                        aria-label={`mark ${notification.title} as read`}
-                                        className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] outline-none transition-colors hover:bg-white/[0.08] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-brand/60"
+                                    <RowAction
+                                        label={`dismiss ${notification.title}`}
+                                        onClick={() => handleClear(notification.id)}
+                                        danger
                                     >
-                                        <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                                    </button>
+                                        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                                    </RowAction>
+                                </>
+                            }
+                        >
+                            <p
+                                className={cn(
+                                    "truncate text-[13px] leading-5",
+                                    notification.read ? "text-[var(--text-secondary)]" : "text-[var(--text-primary)]",
                                 )}
-                                <button
-                                    type="button"
-                                    onClick={() => handleClear(notification.id)}
-                                    title="dismiss"
-                                    aria-label={`dismiss ${notification.title}`}
-                                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] outline-none transition-colors hover:bg-danger/10 hover:text-danger-light focus-visible:ring-2 focus-visible:ring-brand/60"
-                                >
-                                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                                </button>
-                            </div>
-                        </li>
+                            >
+                                {/* The dot is for the eye; a screen reader hears the word. */}
+                                {!notification.read && <span className="sr-only">new: </span>}
+                                {notification.title}
+                            </p>
+                            {notification.message && (
+                                <p className="line-clamp-2 text-xs leading-4 text-[var(--text-muted)]">
+                                    {notification.message}
+                                </p>
+                            )}
+                            <p className="mt-1 flex items-center gap-2 text-[11px] tabular-nums text-[var(--text-muted)]">
+                                {timeAgo(notification.createdAt)}
+                                {link && (
+                                    <Link
+                                        href={link}
+                                        className="inline-flex items-center gap-1 rounded-sm text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand/60"
+                                    >
+                                        view
+                                        <ExternalLink aria-hidden="true" className="h-2.5 w-2.5" />
+                                    </Link>
+                                )}
+                            </p>
+                        </ActivityRow>
                     );
                 })}
             </ul>

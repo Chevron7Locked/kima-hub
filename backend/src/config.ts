@@ -51,7 +51,6 @@ let musicConfig: MusicConfig = {
     reconcileMode: parseReconcileMode(process.env),
 };
 
-// Initialize music configuration asynchronously
 export async function initializeMusicConfig() {
     try {
         musicConfig = { ...(await validateMusicConfig()), reconcileMode: musicConfig.reconcileMode };
@@ -104,6 +103,9 @@ function readPublicVibe(): { token: string; username: string } | null {
 
 export const APP_VERSION = packageJson.version;
 export const USER_AGENT = `Kima/${APP_VERSION} (https://github.com/Chevron7Locked/kima-hub)`;
+// Podcast audio is asked for without the address: NYT's Simplecast chain refuses or stalls an identity carrying one.
+// The stream and the background download share it, so the copy played is the copy cached.
+export const PODCAST_AUDIO_USER_AGENT = `Kima/${APP_VERSION}`;
 
 export const config = {
     version: APP_VERSION,

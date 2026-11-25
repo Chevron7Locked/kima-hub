@@ -24,12 +24,9 @@ function refileSummary(r: RefileResult): string {
     ].join("; ");
 }
 
-/**
- * The album re-file, run on the scan queue. A run counts as done (closing the 1.12 release item) only when songs
- * were read and every album could be re-filed. It is request-started work: the shutdown's drain waits for it, and a
- * shutdown ends it between albums, which is not a finished run (nothing is recorded, and the admin is told to run it
- * again).
- */
+/** The album re-file, run on the scan queue. A run counts as done only when songs were read and every album could be
+ * re-filed. It is request-started work: the shutdown's drain waits for it, and a shutdown ends it between albums, which
+ * is not a finished run (nothing is recorded, and the admin is told to run it again). */
 export function processRefile(job: Job<RefileJobData>): Promise<RefileResult> {
     return runAsRequestWork(async (stop) => {
         const { userId } = job.data;

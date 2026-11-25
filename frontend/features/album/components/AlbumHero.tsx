@@ -9,7 +9,7 @@ import { MetadataEditControls } from "@/components/MetadataEditControls";
 import { getAlbumDisplayData } from "@/hooks/useMetadataDisplay";
 import type { ColorPalette } from "@/hooks/useImageColor";
 import { formatDuration, plural } from "@/lib/format";
-import { MediaHero } from "@/components/ui/MediaHero";
+import { MediaHero, MetaLine } from "@/components/ui/MediaHero";
 
 interface AlbumHeroProps {
     album: Album;
@@ -40,10 +40,7 @@ export function AlbumHero({
             colors={colors}
             tint="music"
             fallback={["#3d2a1e", "#1a1a1a"]}
-            shape="square"
             fallbackIcon={<Disc3 className="w-16 h-16 text-[var(--text-muted)]" />}
-            eyebrowDotClass="bg-type-album"
-            eyebrowLabel="Album"
             title={displayData.title}
             titleExtra={
                 <MetadataEditControls
@@ -69,29 +66,21 @@ export function AlbumHero({
                 />
             }
             meta={
-                <>
-                    {album.artist && (
-                        <Link
-                            href={pathFor("/artist", album.artist.id)}
-                            className="font-medium text-white hover:underline"
-                        >
-                            {album.artist.name}
-                        </Link>
-                    )}
-                    {!!displayData.year && (
-                        <>
-                            <span className="mx-1">•</span>
-                            <span>{displayData.year}</span>
-                        </>
-                    )}
-                    {trackCount > 0 && (
-                        <>
-                            <span className="mx-1">•</span>
-                            <span>{plural(trackCount, "song")}</span>
-                        </>
-                    )}
-                    {totalDuration && <span>, {totalDuration}</span>}
-                </>
+                <MetaLine
+                    items={[
+                        album.artist && (
+                            <Link
+                                href={pathFor("/artist", album.artist.id)}
+                                className="font-medium text-white hover:underline"
+                            >
+                                {album.artist.name}
+                            </Link>
+                        ),
+                        !!displayData.year && <span>{displayData.year}</span>,
+                        trackCount > 0 && <span>{plural(trackCount, "song")}</span>,
+                        totalDuration && <span>{totalDuration}</span>,
+                    ]}
+                />
             }
             metaExtra={
                 album.genre ? (

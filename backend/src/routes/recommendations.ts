@@ -15,9 +15,8 @@ router.get("/for-you", async (req, res) => {
         // Default 10, at least 1, at most 50: a value that is not a number is the default, not NaN.
         const limitNum = parseLimit(req.query.limit, 10, 50);
 
-        // Get the artists of the user's newest listens
-        // Every listen of a library song counts, whatever the state of its file: a song whose file has gone still says what
-        // this person likes. A Discover song feeds nothing until its album is liked into the library.
+        // Every listen of a library song counts, whatever the state of its file: a song whose file has gone still says
+        // what this person likes. A Discover song feeds nothing until its album is liked into the library.
         const listenArtists = await listenedArtists(userId, { take: 50 });
 
         // Count listens per artist (one entry per listen)
@@ -44,8 +43,8 @@ router.get("/for-you", async (req, res) => {
             return res.json({ artists: [] });
         }
 
-        // Similar artists of each top artist: only ones the library does not own and never a seed itself, `limit` per seed
-        // (enough for `limit` in all).
+        // Similar artists of each top artist: only ones the library does not own and never a seed itself, `limit` per
+        // seed (enough for `limit` in all).
         const seedIds = topArtists.map(({ artist }) => artist.id);
         const perSeed = await Promise.all(
             seedIds.map((fromArtistId) =>
@@ -80,7 +79,6 @@ router.get("/for-you", async (req, res) => {
             new Map(ranked.map((row) => [row.toArtistId, row.toArtist])).values()
         ).slice(0, limitNum);
 
-        // Get album counts for recommended artists (from enriched discography)
         const recommendedArtistIds = recommended.map((a) => a.id);
         const albumCounts = await prisma.album.groupBy({
             by: ["artistId"],

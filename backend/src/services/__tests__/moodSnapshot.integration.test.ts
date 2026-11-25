@@ -10,7 +10,7 @@ jest.mock("../../utils/redis", () => require("./helpers/memoryRedis").memoryRedi
 
 import { prisma } from "../../utils/db";
 import {
-    MOODS,
+    MOOD_BUCKETS,
     classifyMoods,
     MoodDistribution,
     MoodField,
@@ -30,7 +30,7 @@ import { pickRecipeStation } from "../../__tests__/helpers/stationPicks";
 
 jest.setTimeout(60_000);
 
-const FIELDS = MOODS.map((m) => m.field);
+const FIELDS = MOOD_BUCKETS.map((m) => m.field);
 const quiet: MoodValues = { moodHappy: 0, moodSad: 0, moodRelaxed: 0, moodAggressive: 0, moodParty: 0 };
 const unit = (sd = 1) => Object.fromEntries(FIELDS.map((f) => [f, { mean: 0, sd }])) as Record<MoodField, { mean: number; sd: number }>;
 
@@ -155,7 +155,7 @@ async function expectedMoods(): Promise<Map<string, number>> {
     const state = (await loadMoodState())!;
     // The tracks the statistics cover: current scores for the vector and weights, a present readable file, analysed.
     const eligible = await prisma.$queryRawUnsafe<Array<{ id: string } & Record<Mood, number>>>(
-        `SELECT m.track_id AS id, ${MOODS.map((m) => `m."${m.learned}"::float8 AS "${m.learned}"`).join(", ")}
+        `SELECT m.track_id AS id, ${MOOD_BUCKETS.map((m) => `m."${m.learned}"::float8 AS "${m.learned}"`).join(", ")}
          FROM track_moods m
          JOIN track_embeddings te ON te.track_id = m.track_id AND te.analyzed_at = m.embedded_at
          JOIN "Track" t ON t.id = m.track_id
@@ -164,7 +164,7 @@ async function expectedMoods(): Promise<Map<string, number>> {
         MOOD_HEADS.version, MOOD_HEADS.model,
     );
     const out = new Map<string, number>();
-    for (const m of MOODS) {
+    for (const m of MOOD_BUCKETS) {
         const values = eligible.map((r) => r[m.learned]);
         const { mean, sd } = state.moods[m.learned];
         for (const r of eligible) {
@@ -184,7 +184,7 @@ async function moodsNow(snapshotOf = currentMoodSnapshot): Promise<Map<string, n
     for (const [trackId, view] of (await snapshotOf()).views) {
         if (!trackId.startsWith("trk_mood_")) continue;
         for (const field of view.moods) {
-            out.set(`${MOODS.find((m) => m.field === field)!.id}:${trackId}`, view.ranks[field] as number);
+            out.set(`${MOOD_BUCKETS.find((m) => m.field === field)!.id}:${trackId}`, view.ranks[field] as number);
         }
     }
     return out;
@@ -262,7 +262,7 @@ describe("the mood snapshot (database)", () => {
         // for the page to play, though a station would play them.
         const counts = (await moodBucketService.getMoodPresets()).map((p) => p.trackCount);
         const members = await Promise.all(
-            MOODS.map(async (m) => (await pickRecipeStation(m.recipe, { limit: 100_000 })).length),
+            MOOD_BUCKETS.map(async (m) => (await pickRecipeStation(m.recipe, { limit: 100_000 })).length),
         );
         expect(members.some((n) => n > 0 && n < MIN_MIX_TRACKS)).toBe(true);
         expect(counts).toEqual(members.map((n) => (n >= MIN_MIX_TRACKS ? n : 0)));

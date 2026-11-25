@@ -6,9 +6,8 @@ import { cn } from "@/lib/cn";
 import type { LibraryMatches } from "./librarySearch";
 
 /**
- * The vibe page's search box state, shared by the desktop toolbar and the phone sheet: the query, sent to `onSearch`
- * 150 ms after typing stops (while `enabled`), the highlighted result, and the arrow and Enter keys over the results.
- * A new `clearSignal` from the page empties it.
+ * The vibe page's search box state, shared by the desktop toolbar and the phone sheet: the query (sent to `onSearch`
+ * 150 ms after typing stops), the highlighted result and the arrow and Enter keys. A new `clearSignal` empties it.
  */
 export function useVibeSearch({
     onSearch,
@@ -86,7 +85,7 @@ export function VibeSearchResults({
     inert?: boolean;
 }) {
     return (
-        <div id="vibe-search-results" role="listbox" aria-label="Matching tracks" inert={inert} className={className}>
+        <div id="vibe-search-results" role="listbox" aria-label="matching tracks" inert={inert} className={className}>
             <p className="px-3 pb-1 pt-1.5 text-[11px] text-white/60" aria-live="polite">
                 {results.count === 0
                     ? `no tracks match "${query.trim()}"`

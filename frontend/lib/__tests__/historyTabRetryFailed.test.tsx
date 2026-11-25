@@ -1,8 +1,7 @@
 /**
  * A retry of a failed download that could not start answers a non-2xx status (404 when Soulseek has no files for the
- * song, 502 when it failed or is unavailable). The history row says "retry failed" with the server's reason, as it did
- * when the answer was a 200 with `success: false`, and nothing is thrown past the click. The row's replacement, which
- * the server made and failed, carries the same notice.
+ * song, 502 when it failed or is unavailable). The history row says "retry failed" with the server's reason, and
+ * nothing is thrown past the click. The row's replacement, which the server made and failed, carries the same notice.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";

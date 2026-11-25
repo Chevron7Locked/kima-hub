@@ -1,9 +1,7 @@
-/**
- * Regenerates src/services/pgTextRules.ts and its parity fixture from a live
+/** Regenerates src/services/pgTextRules.ts and its parity fixture from a live
  * Postgres: unaccent(), [:alnum:], lower() and \s across the BMP, none of which
  * match their JavaScript equivalents. Rerun after a Postgres image upgrade:
- * `npm run gen:pg-text-rules` (needs DATABASE_URL and unaccent).
- */
+ * `npm run gen:pg-text-rules` (needs DATABASE_URL and unaccent). */
 import { readFileSync, writeFileSync } from "fs";
 import { PrismaClient } from "@prisma/client";
 
@@ -138,9 +136,8 @@ function buildModule(data: {
     p("}");
     p();
     p("/**");
-    p(" * Postgres `unaccent()`: a per-character substitution, not Unicode");
-    p(" * normalisation (it strips a bare combining mark but keeps composed kana).");
-    p(" * Iterates by code point so astral characters pass through whole.");
+    p(" * Postgres `unaccent()`: per-character substitution, not Unicode normalisation (it strips a bare");
+    p(" * combining mark but keeps composed kana). Iterates by code point so astral characters pass through whole.");
     p(" */");
     p("export function unaccent(value: string): string {");
     p('    let out = "";');
@@ -149,9 +146,8 @@ function buildModule(data: {
     p("}");
     p();
     p("/**");
-    p(` * Codepoint ranges Postgres \`[:alnum:]\` accepts (${data.alnumRanges.length} ranges). It is not`);
-    p(` * JavaScript's \\p{L}\\p{N}: it accepts Hebrew and Arabic combining points and`);
-    p(" * rejects superscripts and fractions.");
+    p(` * Codepoint ranges Postgres \`[:alnum:]\` accepts (${data.alnumRanges.length} ranges), not JavaScript's`);
+    p(" * \\p{L}\\p{N}: it accepts Hebrew and Arabic combining points and rejects superscripts and fractions.");
     p(" */");
     p(
         'const ALNUM_RANGES = "' +
@@ -194,9 +190,8 @@ function buildModule(data: {
     p("}");
     p();
     p("/**");
-    p(` * Codepoints where Postgres \`lower()\` disagrees with \`toLowerCase()\` (${data.lowerDelta.length}):`);
-    p(" * the image's libc predates the Unicode 14/15 mappings at U+A7Cx-U+A7Dx, and");
-    p(" * folds U+0130 to plain \"i\" where JavaScript adds a combining dot.");
+    p(` * Codepoints where Postgres \`lower()\` and \`toLowerCase()\` disagree (${data.lowerDelta.length}):`);
+    p(' * the image\'s libc predates Unicode 14/15 at U+A7Cx-U+A7Dx; U+0130 folds to "i" (JS adds a combining dot).');
     p(" */");
     p("const LOWER_DELTA_DATA = `\\");
     p(forTemplate(data.lowerDelta.map(([cp, v]) => `${hex(cp)} ${v}`).join("\n")) + "`;");
@@ -216,9 +211,8 @@ function buildModule(data: {
     p("}");
     p();
     p("/**");
-    p(" * The whitespace set Postgres `\\s` matches. JavaScript also matches U+00A0,");
-    p(" * U+2007, U+202F and U+FEFF, and SQL `trim()` strips ASCII spaces only, so the");
-    p(" * migrations regex-trim on this class too.");
+    p(" * The whitespace set Postgres `\\s` matches. JavaScript also matches U+00A0, U+2007, U+202F and U+FEFF,");
+    p(" * and SQL `trim()` strips ASCII spaces only, so the migrations regex-trim on this class too.");
     p(" */");
     p(`const PG_SPACE = "\\\\t\\\\n\\\\v\\\\f\\\\r ${data.spaceClass}";`);
     p();
@@ -236,12 +230,11 @@ function buildModule(data: {
     p("}");
     p();
     p("/**");
-    p(" * Leading articles stripped from sort values; Subsonic's `ignoredArticles` is");
-    p(" * built from it and SQL `kima_sort_name` mirrors it. A change needs a migration");
-    p(" * replacing that function and re-deriving sortName, then a regenerate. The");
-    p(" * parity fixture covers only the, a, an, los and die.");
+    p(" * Sort-value leading articles: Subsonic `ignoredArticles` derives from it, SQL `kima_sort_name` mirrors it.");
+    p(" * A change needs a migration (replace that function, re-derive sortName) and a regenerate.");
     p(" */");
     p("export const LEADING_ARTICLES = [");
+    p("    // The parity fixture covers only the, a, an, los, die.");
     p('    "the", "a", "an",');
     p('    "le", "la", "les",');
     p('    "los", "las",');

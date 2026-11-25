@@ -1,8 +1,5 @@
-"""The loudness gate: an implausible measurement is stored as no measurement.
-Found in the wild on real files: +2868.2 LUFS and a 47.06 LU range from corrupt
-decodes. The gate lets every real reading through — including genuinely quiet
-audio — and nulls only what the meter or a decode got wrong; a warning names the
-file either way."""
+"""The loudness gate: an implausible measurement (such as +2868.2 LUFS or a 47.06 LU range from a corrupt decode) is
+stored as no measurement. Every real reading passes, quiet audio included; a warning names the file either way."""
 
 
 import analyzer

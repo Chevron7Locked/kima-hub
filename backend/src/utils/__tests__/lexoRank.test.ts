@@ -222,9 +222,8 @@ describe("ranksBetween - a run of keys inside a gap", () => {
 
 describe("collation assumption", () => {
     /**
-     * Ranks are compared in Postgres and in JavaScript, so the columns use
-     * COLLATE "C" (byte order). If this fails, the alphabet changed and the
-     * collation must be revisited.
+     * Ranks are compared in Postgres and in JavaScript, so the columns use COLLATE "C" (byte order).
+     * If this fails, the alphabet changed and the collation must be revisited.
      */
     it("orders by byte value, which is what COLLATE \"C\" gives Postgres", () => {
         expect(["F", "U", "j"].sort()).toEqual(["F", "U", "j"]);

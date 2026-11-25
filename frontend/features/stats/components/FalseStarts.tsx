@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The play-history audit. Plays recorded before 1.10.1 include tracks skipped
+ * The play-history audit. Plays can include tracks skipped
  * while loading. The only evidence is the gap to the next play, which proves a
  * skip when short and nothing when long, so only provable false starts are
  * raised. Remove deletes them; Ignore stops raising the track. Runs on demand.

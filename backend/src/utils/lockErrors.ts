@@ -1,6 +1,7 @@
 /**
- * What `withLock` throws when it cannot run its callback, and what a lost lease aborts with. They live apart from the lock so a caller can tell
- * the two apart without loading the Redis client, and a test that mocks the lock can keep them real.
+ * What `withLock` throws when it cannot run its callback, and what a lost lease aborts with. They live apart from the
+ * lock so a caller can tell the two apart without loading the Redis client, and a test that mocks the lock can keep
+ * them real.
  */
 
 /** Someone else holds the lock: the work is theirs to do. */

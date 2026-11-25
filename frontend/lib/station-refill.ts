@@ -1,10 +1,8 @@
 /**
- * A station keeps playing by fetching another batch whenever its queue runs out.
- * The session remembers every track id it has queued, so a refill adds only tracks
- * not already played or queued, and it ends when a fetch brings nothing new. A station
- * the server orders (`serverOrdered`, stationBatches) never repeats a song until it has
- * played them all and then starts over on purpose, so its refills are taken whole and it
- * ends only when a fetch brings nothing.
+ * A station keeps playing by fetching another batch whenever its queue runs out. The session remembers every track id
+ * it has queued, so a refill adds only tracks not already played or queued, and it ends when a fetch brings nothing
+ * new. A `serverOrdered` station (stationBatches) never repeats a song until it has played them all and then starts
+ * over on purpose, so its refills are taken whole.
  */
 export interface StationSession<T extends { id: string }> {
     fetchBatch: () => Promise<T[]>;
@@ -35,9 +33,8 @@ export function startStationSession<T extends { id: string }>(
 }
 
 /**
- * Returns the new tracks to append: none when the session is done, busy, or already tried from this position.
- * Every id in `queuedNow` counts as seen, so tracks the listener added to the queue are not added again.
- * A failed fetch lets the next call from the same position try again.
+ * Returns the new tracks to append: none when the session is done, busy, or already tried from this position. Ids in
+ * `queuedNow` count as seen. A failed fetch lets the next call from the same position try again.
  */
 export async function refillStation<T extends { id: string }>(
     session: StationSession<T>,
@@ -76,7 +73,9 @@ export interface StationHost<T> {
     startAt: (index: number) => void;
 }
 
-/** Refills the station; if the queue had already finished playing, starts the first new track. Returns whether it did. */
+/**
+ * Refills the station; if the queue had already finished playing, starts the first new track. Returns whether it did.
+ */
 export async function refillAndResume<T extends { id: string }>(
     session: StationSession<T>,
     triggerKey: string,
@@ -92,10 +91,8 @@ export async function refillAndResume<T extends { id: string }>(
 }
 
 /**
- * A station's batches from the server. The server plays a station in its own order, spreading each artist's songs, and
- * for the stations that play every matching song (moods, Wildcard, workout) one order per seed: when a batch comes back
- * with `next`, the next fetch asks from there with the same seed, so refills carry on through that order instead of
- * starting a fresh one and losing the spread to the repeats a session drops. Such a station is `serverOrdered`.
+ * A station's batches from the server. A station playing every matching song (moods, Wildcard, workout) has one order
+ * per seed, so a batch with `next` is continued with the same seed (`serverOrdered`), else a refill repeats songs.
  */
 export function stationBatches<T>(
     get: (query: string) => Promise<{ tracks: T[]; next?: number }>,

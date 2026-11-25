@@ -360,7 +360,7 @@ it("fails a download that sat unfinished past its limit at once, with a stuck-do
     expectLog("error");
     const { SlskClient } = await import("../../lib/soulseek/p2p-client");
     const real = new SlskClient();
-    real.peers.set("stuck", { username: "stuck", send: jest.fn(), destroy: jest.fn() } as any);
+    real.peers.set("stuck", { username: "stuck", conn: { destroyed: false }, send: jest.fn(), destroy: jest.fn() } as any);
     const service = soulseekService as any;
     service.client = real;
     jest.spyOn(service, "ensureConnected").mockResolvedValue(undefined);
@@ -383,7 +383,7 @@ it("keeps a denial that lands before the service listens, and fails the download
     expectLog("error");
     const { SlskClient } = await import("../../lib/soulseek/p2p-client");
     const real = new SlskClient();
-    const peer = { username: "denier", send: jest.fn(), destroy: jest.fn() };
+    const peer = { username: "denier", conn: { destroyed: false }, send: jest.fn(), destroy: jest.fn() };
     real.peers.set("denier", peer as any);
     const service = soulseekService as any;
     service.client = {
@@ -893,6 +893,47 @@ describe("an album search with groups to try", () => {
         // no fallback walk to the network
         jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [] });
     }
+
+    describe("falls back to a search per song", () => {
+        const wanted = [{ title: "one", position: 1 }, { title: "two", position: 2 }];
+        const perSong = [
+            { artist: "artist", title: "one", album: "album" },
+            { artist: "artist", title: "two", album: "album" },
+        ];
+        const fellBack = async () => {
+            const signal = new AbortController().signal;
+            const batch = jest.spyOn(service(), "searchAndDownloadBatch");
+            await service().searchAndDownloadAlbum("artist", "album", wanted, dir, signal);
+            expect(batch).toHaveBeenCalledTimes(1);
+            expect(batch).toHaveBeenCalledWith(perSong, dir, 2, signal);
+        };
+
+        it("when the search finds no audio", async () => {
+            setUp(["one", "two"]);
+            jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([]);
+            await fellBack();
+        });
+
+        it("when the search fails", async () => {
+            setUp(["one", "two"]);
+            jest.spyOn(service(), "rateLimitedSearch").mockRejectedValue(new Error("search broke"));
+            await fellBack();
+        });
+
+        it("when no folder holds enough of the files", async () => {
+            setUp(["one", "two"]);
+            jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([
+                { username: "u1", slotsFree: true, files: [file("u1", 1, "one")] },
+                { username: "u2", slotsFree: true, files: [file("u2", 2, "two")] },
+            ]);
+            await fellBack();
+        });
+
+        it("when the best folder matches too few of the songs", async () => {
+            setUp(["zzz", "yyy"]);
+            await fellBack();
+        });
+    });
 
     it("gives two songs of one title names of their own, so both land and each is listed once", async () => {
         setUp(["Intro", "Intro"]);

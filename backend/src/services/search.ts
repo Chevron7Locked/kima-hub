@@ -6,7 +6,7 @@ import { assertSqlName, playableSongSql } from "../utils/playableSong";
 import { libraryChangedAtCached } from "./libraryChanged";
 import { albumHasPlayableSongSql, artistHasPlayableSongSql } from "./libraryFilters";
 import { songGenreFilterSql } from "../utils/genreSql";
-import { searchRows, containsSql, hasNonAscii } from "./textMatch";
+import { searchRows, containsSql, hasNonAscii, inOrder } from "./textMatch";
 import { audiobookCoverAddress } from "./imageStorage";
 
 export function normalizeCacheQuery(query: string): string {
@@ -19,7 +19,10 @@ interface SearchOptions {
     offset?: number;
 }
 
-/** A song's title as shown, lower-cased, for ordering: the edited title, else the file's. `song` is the table name or alias. */
+/**
+ * A song's title as shown, lower-cased, for ordering: the edited title, else the file's. `song` is the table name or
+ * alias.
+ */
 export function shownSongTitleSql(song: string): Prisma.Sql {
     assertSqlName(song, "shownSongTitleSql");
     return Prisma.sql`LOWER(COALESCE(NULLIF("${Prisma.raw(song)}"."displayTitle", ''), "${Prisma.raw(song)}".title))`;
@@ -45,7 +48,10 @@ const AUDIOBOOK_FIELDS = {
 /** What a search row reads to name an audiobook's cover; the result shows the address, not these. */
 type AudiobookCoverColumns = { localCoverPath: string | null; coverVersion: string | null };
 
-/** An audiobook row as search shows it: the cover as its versioned address, without the columns the address is made from. */
+/**
+ * An audiobook row as search shows it: the cover as its versioned address, without the columns the address is made
+ * from.
+ */
 function audiobookResult<T extends { id: string; coverUrl: string | null } & AudiobookCoverColumns>(
     row: T,
 ): Omit<T, "localCoverPath" | "coverVersion"> {
@@ -161,22 +167,11 @@ export interface SearchResults {
     episodes: EpisodeSearchResult[];
 }
 
-/** Rows read by id come back in the order of `found`. */
-async function inOrder<T extends { id: string }>(found: { id: string }[], load: (ids: string[]) => Promise<T[]>): Promise<T[]> {
-    const ids = found.map((r) => r.id);
-    if (ids.length === 0) return [];
-    const byId = new Map((await load(ids)).map((row) => [row.id, row]));
-    return ids.flatMap((id) => byId.get(id) ?? []);
-}
-
 export class SearchService {
-    /**
-     * Full-text search first; the substring search when the query has no searchable words, holds a letter outside ASCII
-     * (full-text search would read "hunié" as "huni"), or when full-text search fails; and, when `fallbackOnEmpty` is
-     * set, when full-text search finds nothing for the query. A page past the end of the full-text hits is empty: only
-     * a query full-text search finds nothing for at all falls back, on every page of it, so one search keeps one
-     * result set across its pages. An empty query finds nothing.
-     */
+    // Full-text search first. The substring search takes over when the query has no searchable words, holds a non-ASCII
+    // letter (full-text search would read "hunié" as "huni"), or full-text search fails; and, with `fallbackOnEmpty`,
+    // when full-text search finds nothing. A page past the end of the hits is empty: only a query with no full-text
+    // hits at all falls back, on every page, so one search keeps one result set. An empty query finds nothing.
     private async ftsOrFallback<T>(
         query: string,
         label: string,
@@ -199,9 +194,8 @@ export class SearchService {
     }
 
     /**
-     * Convert user query to PostgreSQL tsquery format
-     * Splits on whitespace and adds prefix matching (:*)
-     * Example: "radio head" -> "radio:* & head:*"
+     * Converts a user query to a PostgreSQL tsquery: split on whitespace, each word prefix-matched (`:*`), so "radio
+     * head" gives "radio:* & head:*".
      */
     private queryToTsquery(query: string): string {
         const terms = query
@@ -221,7 +215,8 @@ export class SearchService {
         limit = 20,
         offset = 0,
     }: SearchOptions): Promise<ArtistSearchResult[]> {
-        // The ids are paged in the order of the name shown (Prisma cannot order by an edited name or the file's), then read.
+        // The ids are paged in the order of the name shown (Prisma cannot order by an edited name or the file's), then
+        // read.
         const found = await prisma.$queryRaw<{ id: string }[]>`
             SELECT a.id FROM "Artist" a
              WHERE ${containsSql([Prisma.sql`a.name`, Prisma.sql`a."displayName"`], query)}
@@ -264,7 +259,8 @@ export class SearchService {
         limit = 20,
         offset = 0,
     }: SearchOptions): Promise<AlbumSearchResult[]> {
-        // The ids are paged in the order of the title shown (Prisma cannot order by an edited title or the file's), then read.
+        // The ids are paged in the order of the title shown (Prisma cannot order by an edited title or the file's),
+        // then read.
         const match = containsSql(
             [Prisma.sql`al.title`, Prisma.sql`al."displayTitle"`, Prisma.sql`ar.name`, Prisma.sql`ar."displayName"`],
             query,
@@ -345,7 +341,8 @@ export class SearchService {
         offset = 0,
         genreFilter,
     }: SearchOptions & { genreFilter?: Prisma.Sql }): Promise<TrackSearchResult[]> {
-        // The ids are paged in the order of the title shown (Prisma cannot order by an edited title or the file's), then read.
+        // The ids are paged in the order of the title shown (Prisma cannot order by an edited title or the file's),
+        // then read.
         const found = await prisma.$queryRaw<{ id: string }[]>`
             SELECT t.id FROM "Track" t JOIN "Album" a ON a.id = t."albumId"
              WHERE ${containsSql([Prisma.sql`t.title`, Prisma.sql`t."displayTitle"`], query)} AND ${playableSongSql("t", "a")}
@@ -368,8 +365,7 @@ export class SearchService {
 
     /**
      * One page of song matches. Full-text search ranks them; the substring search answers only a search full-text
-     * search finds nothing for, on every page of it, so one search keeps one result set across its pages. With a
-     * `genre`, only that genre's songs are searched, before the page is cut.
+     * finds nothing for, on every page of it, so one search keeps one result set. With a `genre`, only its songs.
      */
     async searchTracks({
         query,
@@ -409,11 +405,9 @@ export class SearchService {
         );
     }
 
-    /**
-     * The songs the old Subsonic `search` call asks for: each field given must hold (a blank one is not asked). `any` holds
-     * when every word of it is found in the song's title, album or artist, as shown or as in the file; `title`,
-     * `album` and `artist` hold when their text is found in that one name. Songs come in the order of the title shown.
-     */
+    // The songs the old Subsonic `search` call asks for: each field given must hold (a blank one is not asked). `any`
+    // holds when every word of it is found in the song's title, album or artist, as shown or as in the file; `title`,
+    // `album` and `artist` hold when their text is found in that one name. Songs come in the order of the title shown.
     async searchSongsByFields({
         any,
         artist,
@@ -709,8 +703,8 @@ export class SearchService {
             };
         }
 
-        // Check Redis cache first. Per user: the answer includes the shows and episodes they follow. The library-changed
-        // marker is part of the key, so an answer ends when a song stops or starts being playable.
+        // Check Redis cache first. Per user: the answer includes the shows and episodes they follow. The
+        // library-changed marker is part of the key, so an answer ends when a song stops or starts being playable.
         const cacheKey = `search:all:${userId}:${await libraryChangedAtCached()}:${normalizeCacheQuery(query)}:${limit}:${genre || ""}`;
         try {
             const cached = await redisClient.get(cacheKey);
@@ -780,9 +774,8 @@ export class SearchService {
             return results;
         }
 
-        // Check cache
-        // Shows and episodes depend on who is asking; the library's music does not. The library-changed marker is part of
-        // the key, so an answer ends when a song stops or starts being playable.
+        // Check cache Shows and episodes depend on who is asking; the library's music does not. The library-changed
+        // marker is part of the key, so an answer ends when a song stops or starts being playable.
         const who = type === "podcasts" || type === "episodes" ? userId : "";
         const cacheKey = `search:${type}:${who}:${await libraryChangedAtCached()}:${normalizeCacheQuery(query)}:${limit}:${offset}:${genre || ""}`;
         try {

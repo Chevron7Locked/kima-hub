@@ -98,7 +98,7 @@ export default function BrowsePlaylistsPage() {
             setPlaylists(response.playlists);
         } catch (error) {
             console.error("Search failed:", error);
-            notify.error("Failed to search playlists");
+            notify.error("failed to search playlists");
         } finally {
             setIsSearching(false);
         }
@@ -126,7 +126,7 @@ export default function BrowsePlaylistsPage() {
             setShowUrlModal(false);
             setUrlInput("");
         } catch (error: unknown) {
-            notify.error("Couldn't import playlist", { message: error instanceof Error ? error.message : undefined });
+            notify.error("couldn't import playlist", { message: error instanceof Error ? error.message : undefined });
         } finally {
             setIsParsing(false);
         }
@@ -143,7 +143,7 @@ export default function BrowsePlaylistsPage() {
             setGenrePlaylists(response.playlists);
         } catch (error) {
             console.error("Failed to fetch genre playlists:", error);
-            notify.error("Failed to load genre playlists");
+            notify.error("failed to load genre playlists");
         } finally {
             setIsLoading(false);
         }
@@ -226,15 +226,15 @@ export default function BrowsePlaylistsPage() {
                                 type="text"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search playlists..."
-                                aria-label="Search playlists"
+                                placeholder="search playlists..."
+                                aria-label="search playlists"
                                 className="w-full bg-white/5 border border-white/10 rounded-lg pl-11 pr-10 py-2.5 text-sm text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:border-brand/40 transition-all tabular-nums"
                             />
                             {searchQuery && (
                                 <button
                                     type="button"
                                     onClick={clearSearch}
-                                    aria-label="Clear search"
+                                    aria-label="clear search"
                                     className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-white transition-colors"
                                 >
                                     <X className="w-4 h-4" />
@@ -400,7 +400,7 @@ export default function BrowsePlaylistsPage() {
             <Modal
                 isOpen={showUrlModal}
                 onClose={() => setShowUrlModal(false)}
-                title="Import Playlist"
+                title="import playlist"
                 footer={
                     <>
                         <Button variant="secondary" size="sm" onClick={() => setShowUrlModal(false)}>
@@ -468,7 +468,7 @@ export default function BrowsePlaylistsPage() {
                                 onChange={(e) =>
                                     setUrlInput(e.target.value)
                                 }
-                                placeholder="Paste a playlist URL (Spotify, YouTube, SoundCloud...)"
+                                placeholder="paste a playlist url (spotify, youtube, soundcloud...)"
                                 className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-sm text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:border-brand/40 transition-all tabular-nums"
                                 onKeyDown={(e) =>
                                     e.key === "Enter" && handleUrlSubmit()

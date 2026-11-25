@@ -20,6 +20,7 @@ import { useAuth } from "@/lib/auth-context";
 import { CollectionMasthead } from "@/features/library/components/CollectionMasthead";
 import { useLibraryVibe } from "@/features/library/useLibraryVibe";
 import { useShelfSummary } from "@/features/library/useShelfSummary";
+import { tellFilesNotRemoved } from "@/features/library/deleteNotice";
 import { LibraryTabs } from "@/features/library/components/LibraryTabs";
 import { LibraryToolbar } from "@/features/library/components/LibraryToolbar";
 import { LibraryGrid, albumCard, artistCard } from "@/features/library/components/LibraryGrid";
@@ -333,10 +334,10 @@ export default function LibraryPage() {
     const handleDelete = useCallback(async () => {
         setDeleting(true);
         try {
-            await api.deleteTrack(deleteConfirm.id);
+            tellFilesNotRemoved((await api.deleteTrack(deleteConfirm.id))?.filesNotRemoved, "track");
         } catch (error) {
             console.error("Failed to delete track:", error);
-            notify.error(`Could not delete track "${deleteConfirm.title}"`, {
+            notify.error(`could not delete track "${deleteConfirm.title}"`, {
                 message: error instanceof Error ? error.message : undefined,
             });
             // The dialog stays open so it can be retried.
@@ -469,10 +470,10 @@ export default function LibraryPage() {
                     onConfirm={() => void handleDelete()}
                     closeOnConfirm={false}
                     busy={deleting}
-                    title="Delete Track?"
-                    message={`Are you sure you want to delete "${deleteConfirm.title}"? This will permanently delete the file from your system.`}
-                    confirmText="Delete"
-                    cancelText="Cancel"
+                    title="delete track?"
+                    message={`are you sure you want to delete "${deleteConfirm.title}"? this will permanently delete the file from your system.`}
+                    confirmText="delete"
+                    cancelText="cancel"
                     variant="danger"
                 />
             </div>

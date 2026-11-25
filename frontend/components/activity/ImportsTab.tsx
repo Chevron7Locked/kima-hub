@@ -6,7 +6,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import {
     ListMusic,
-    Loader2,
     X,
     CheckCircle2,
     AlertCircle,
@@ -18,9 +17,11 @@ import { GradientSpinner } from "../ui/GradientSpinner";
 import { useAuth } from "@/lib/auth-context";
 import { timeAgo } from "@/lib/relative-time";
 import { ListHeader } from "./ListHeader";
-import { ActivityIcon } from "./ActivityIcon";
+import { FractionBar } from "../ui/FractionBar";
+import { ActivityRow } from "./ActivityRow";
+import { RowAction } from "./DownloadRow";
 
-export interface ImportJob {
+interface ImportJob {
     id: string;
     playlistName: string;
     status: string;
@@ -163,11 +164,11 @@ function ImportJobCard({
     ].filter(Boolean);
 
     return (
-        <li className="group flex items-start gap-2.5 px-3 py-2 transition-colors duration-150 hover:bg-white/[0.04] focus-within:bg-white/[0.04]">
-            <ActivityIcon>
-                {isActive ? (
+        <ActivityRow
+            icon={
+                isActive ? (
                     cancelling ? (
-                        <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-[var(--text-muted)]" />
+                        <GradientSpinner size="sm" className="h-3.5 w-3.5" />
                     ) : (
                         <ListMusic aria-hidden="true" className="h-3.5 w-3.5 text-brand" />
                     )
@@ -175,56 +176,43 @@ function ImportJobCard({
                     <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-success" />
                 ) : (
                     <AlertCircle aria-hidden="true" className="h-3.5 w-3.5 text-danger-light" />
-                )}
-            </ActivityIcon>
+                )
+            }
+            actions={
+                isActive && (
+                    <RowAction label={`cancel importing ${job.playlistName}`} onClick={() => onCancel(job.id)} disabled={cancelling} danger>
+                        <X aria-hidden="true" className="h-3.5 w-3.5" />
+                    </RowAction>
+                )
+            }
+        >
+            <p className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-[var(--text-primary)]">
+                    {job.playlistName}
+                </span>
+                <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{timeAgo(job.createdAt)}</span>
+            </p>
+            <p className={cn("truncate text-xs leading-4", isActive ? "text-[var(--text-secondary)]" : statusColor(job.status))}>
+                {facts.join(" · ")}
+            </p>
 
-            <div className="min-w-0 flex-1">
-                <p className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-[var(--text-primary)]">
-                        {job.playlistName}
-                    </span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{timeAgo(job.createdAt)}</span>
-                </p>
-                <p className={cn("truncate text-xs leading-4", isActive ? "text-[var(--text-secondary)]" : statusColor(job.status))}>
-                    {facts.join(" · ")}
-                </p>
-
-                {isActive && job.albumsTotal > 0 && (
-                    <div aria-hidden="true" className="mt-1.5 h-[2px] overflow-hidden rounded-full bg-white/[0.06]">
-                        <div
-                            className="h-full rounded-full bg-brand transition-[width] duration-500"
-                            style={{ width: `${Math.round((job.albumsCompleted / job.albumsTotal) * 100)}%` }}
-                        />
-                    </div>
-                )}
-
-                {job.status === "failed" && job.error && (
-                    <p className="mt-0.5 truncate text-xs text-danger-light/80">{job.error}</p>
-                )}
-
-                {job.status === "completed" && job.createdPlaylistId && (
-                    <Link
-                        href={pathFor("/playlist", job.createdPlaylistId)}
-                        className="mt-1 inline-flex items-center gap-1 rounded-sm text-[11px] text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand/60"
-                    >
-                        open the playlist
-                        <ExternalLink aria-hidden="true" className="h-2.5 w-2.5" />
-                    </Link>
-                )}
-            </div>
-
-            {isActive && (
-                <button
-                    type="button"
-                    onClick={() => onCancel(job.id)}
-                    disabled={cancelling}
-                    aria-label={`cancel importing ${job.playlistName}`}
-                    title="cancel import"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] outline-none transition-colors hover:bg-danger/10 hover:text-danger-light focus-visible:ring-2 focus-visible:ring-brand/60 disabled:opacity-40"
-                >
-                    <X aria-hidden="true" className="h-3.5 w-3.5" />
-                </button>
+            {isActive && job.albumsTotal > 0 && (
+                <FractionBar className="mt-1.5" value={job.albumsCompleted / job.albumsTotal} />
             )}
-        </li>
+
+            {job.status === "failed" && job.error && (
+                <p className="mt-0.5 truncate text-xs text-danger-light/80">{job.error}</p>
+            )}
+
+            {job.status === "completed" && job.createdPlaylistId && (
+                <Link
+                    href={pathFor("/playlist", job.createdPlaylistId)}
+                    className="mt-1 inline-flex items-center gap-1 rounded-sm text-[11px] text-brand outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand/60"
+                >
+                    open the playlist
+                    <ExternalLink aria-hidden="true" className="h-2.5 w-2.5" />
+                </Link>
+            )}
+        </ActivityRow>
     );
 }

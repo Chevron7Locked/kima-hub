@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Play, Pause, RotateCcw, CheckCircle } from "lucide-react";
+import { RotateCcw, CheckCircle } from "lucide-react";
 import type { Audiobook } from "../types";
 import { Button } from "@/components/ui/Button";
+import { MediaActionButton, PlayDisc } from "@/components/ui/MediaActionBar";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 interface AudiobookActionBarProps {
@@ -34,17 +35,11 @@ export function AudiobookActionBar({
 
     return (
         <div className="flex items-center gap-4">
-            <button
+            <PlayDisc
+                showPause={showingPause}
                 onClick={onPlayPause}
-                className="w-10 h-10 rounded-lg bg-brand hover:bg-brand-hover transition-all flex items-center justify-center hover:scale-105 active:scale-95"
-                title={showingPause ? "pause" : (hasProgress && !isFinished ? "resume" : "play")}
-            >
-                {showingPause ? (
-                    <Pause className="w-4 h-4 text-black" />
-                ) : (
-                    <Play className="w-4 h-4 text-black ml-0.5" fill="black" />
-                )}
-            </button>
+                label={showingPause ? "pause" : (hasProgress && !isFinished ? "resume" : "play")}
+            />
 
             {hasProgress && !isFinished && (
                 <div className="hidden sm:flex items-center gap-3">
@@ -71,21 +66,16 @@ export function AudiobookActionBar({
             <div className="flex items-center gap-2">
                 {hasProgress && !isFinished && (
                     <>
-                        <button
+                        <MediaActionButton
+                            icon={<RotateCcw className="w-4 h-4" />}
+                            label="reset progress"
                             onClick={() => setConfirmingReset(true)}
-                            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/5 border border-transparent hover:border-white/10 transition-all"
-                            title="reset progress"
-                            aria-label="reset progress"
-                        >
-                            <RotateCcw className="w-4 h-4" />
-                        </button>
-                        <button
+                        />
+                        <MediaActionButton
+                            icon={<CheckCircle className="w-4 h-4" />}
+                            label="mark as completed"
                             onClick={onMarkAsCompleted}
-                            className="p-2 rounded-lg text-success/60 hover:text-success hover:bg-success/10 border border-transparent hover:border-success/20 transition-all"
-                            title="mark as completed"
-                        >
-                            <CheckCircle className="w-4 h-4" />
-                        </button>
+                        />
                     </>
                 )}
 
@@ -105,9 +95,9 @@ export function AudiobookActionBar({
                 isOpen={confirmingReset}
                 onClose={() => setConfirmingReset(false)}
                 onConfirm={() => { setConfirmingReset(false); onResetProgress(); }}
-                title="Reset progress?"
-                message={`Your place in ${audiobook.title}${currentTime > 0 ? ` (${formatTime(Math.floor(currentTime))})` : ""} is forgotten and the book starts from the beginning.`}
-                confirmText="Reset"
+                title="reset progress?"
+                message={`your place in ${audiobook.title}${currentTime > 0 ? ` (${formatTime(Math.floor(currentTime))})` : ""} is forgotten and the book starts from the beginning.`}
+                confirmText="reset"
                 variant="warning"
             />
         </div>

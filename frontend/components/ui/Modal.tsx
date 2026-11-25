@@ -50,7 +50,7 @@ export function Modal({
                     <Button
                         variant="icon"
                         onClick={onClose}
-                        aria-label="Close"
+                        aria-label="close"
                     >
                         <X className="w-5 h-5" />
                     </Button>

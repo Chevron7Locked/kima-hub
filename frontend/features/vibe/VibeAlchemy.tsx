@@ -12,7 +12,8 @@ import type { LibraryIndex } from "./librarySearch";
 import { useTrackFinder } from "./useTrackFinder";
 import { TrackFinderResults, TrackSearchInput } from "./TrackFinder";
 import { useAudioControls } from "@/lib/audio-controls-context";
-import type { Track, VibeOperation } from "@/lib/audio-state-context";
+import type { VibeOperation } from "@/lib/audio-state-context";
+import { vibeTrackToTrack } from "@/lib/vibe-track";
 
 interface VibeAlchemyProps {
     library: LibraryIndex;
@@ -59,7 +60,7 @@ function AlchemyColumn({ column, tracks, active, onSelect, onRemove }: AlchemyCo
                     <button
                         onClick={() => onRemove(t.id)}
                         className="text-[var(--text-muted)] hover:text-white"
-                        aria-label={`Remove ${t.title}`}
+                        aria-label={`remove ${t.title}`}
                     >
                         <X className="w-3 h-3" />
                     </button>
@@ -118,14 +119,7 @@ export function VibeAlchemy({ library, onHighlight, onClose }: VibeAlchemyProps)
     }, [mutation, onHighlight]);
 
     const handlePlayResults = useCallback(() => {
-        const playable: Track[] = results.map((t) => ({
-            id: t.id,
-            title: t.title,
-            displayTitle: t.displayTitle,
-            duration: t.duration,
-            album: { title: t.album.title, coverArt: t.album.coverUrl ?? undefined, id: t.album.id },
-            artist: { name: t.artist.name, id: t.artist.id },
-        }));
+        const playable = results.map(vibeTrackToTrack);
         const op: VibeOperation = {
             type: "blend",
             addTrackIds: picked.add.map((t) => t.id),
@@ -156,7 +150,7 @@ export function VibeAlchemy({ library, onHighlight, onClose }: VibeAlchemyProps)
                         label="Search tracks for alchemy"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={`Search to add to "${COLUMNS[addingTo].label}"...`}
+                        placeholder={`search to add to "${COLUMNS[addingTo].label}"...`}
                     />
 
                     <TrackFinderResults finder={finder} query={searchQuery} onPick={addToColumn} />

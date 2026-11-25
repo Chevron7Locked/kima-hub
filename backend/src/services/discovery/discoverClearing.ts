@@ -52,8 +52,7 @@ const metadataNamesRecord = (job: { metadata: unknown; artistMbid: string | null
 
 /**
  * What names a Discover album: the suggestion's or download job's release-group id, artist and title, and the artist's
- * MusicBrainz id, which is null when the artist is known by name only (a `temp-` placeholder counts as none). Required, so
- * no caller falls back to name-only matching by leaving it out.
+ * MusicBrainz id (null when known by name only; a `temp-` placeholder counts as none). Required, so no name-only match.
  */
 export interface AlbumRef {
     rgMbid: string;
@@ -70,9 +69,8 @@ export interface ClearFailure {
 }
 
 /**
- * The scanned album a Discover suggestion or download job became: by release-group id, else by artist and title
- * (sameName). When a listener's own copy has the same name, `at` picks: Discover for a like or a clear, the library for
- * an unlike.
+ * The scanned album a Discover suggestion or download job became: by release-group id, else by artist and title. When a
+ * listener's own copy has the same name, `at` picks: Discover for a like or a clear, the library for an unlike.
  */
 export async function findScannedAlbum(ref: AlbumRef, at: "DISCOVER" | "LIBRARY") {
     const exact = await prisma.album.findUnique({ where: { rgMbid: ref.rgMbid }, include: { artist: true } });
@@ -133,9 +131,8 @@ function fileFailureReason(error: NodeJS.ErrnoException): string {
 }
 
 /**
- * Deletes a DISCOVER album's song files inside the music root (a path outside it is skipped, a file already gone
- * counts as deleted). If any file stays, the reason comes back and no folder is touched; otherwise empty album and
- * artist folders go.
+ * Deletes a DISCOVER album's song files inside the music root (a path outside it is skipped, a file already gone counts
+ * as deleted). If any file stays, the reason comes back and no folder is touched; else empty folders go.
  */
 async function deleteAlbumFiles(albumId: string): Promise<{ failed: string } | null> {
     const tracks = await prisma.track.findMany({ where: { albumId }, select: { filePath: true } });
@@ -170,8 +167,8 @@ async function deleteAlbumFiles(albumId: string): Promise<{ failed: string } | n
 }
 
 /**
- * The song records of the album's suggestions (one per week that suggested it), then the album when it is Discover's (never a library album) with what goes with it
- * (library/albumDelete.ts), in one transaction.
+ * The song records of the album's suggestions (one per week that suggested it), then the album when it is Discover's
+ * (never a library album) with what goes with it (library/albumDelete.ts), in one transaction.
  */
 async function deleteAlbumRows(albumId: string | null, suggestionIds: string[]): Promise<void> {
     const deleted = await prisma.$transaction(async (tx) => {
@@ -181,11 +178,9 @@ async function deleteAlbumRows(albumId: string | null, suggestionIds: string[]):
     await deleted.settle();
 }
 
-/**
- * The Lidarr album id Discover recorded for an album: by release-group id first (a suggestion, then a Discover download
- * job), else by artist and title (sameName) with the same artist (sameArtist: a namesake under another MusicBrainz id
- * never counts). A listener's own download is never Discover's record.
- */
+// The Lidarr album id Discover recorded for an album: by release-group id first (a suggestion, then a Discover download
+// job), else by artist and title (sameName) with the same artist (sameArtist: a namesake under another MusicBrainz id
+// never counts). A listener's own download is never Discover's record.
 export async function recordedLidarrAlbumId(ref: AlbumRef, rgMbids: string[]): Promise<number | null> {
     const idSuggestion = await prisma.discoveryAlbum.findFirst({
         where: { rgMbid: { in: rgMbids }, lidarrAlbumId: { not: null } },
@@ -260,8 +255,8 @@ const NOT_SCANNED =
     "the files came from Soulseek but Kima has not scanned them yet; the next library scan picks them up and the next clear deletes them";
 
 /**
- * A `where` piece for the Discover jobs that could be the album's: those `byId` picks, or any (narrowed by `named`) that
- * could be its artist's, to be told apart by name. With no real artist id any job could be, so nothing narrows.
+ * A `where` piece for the Discover jobs that could be the album's: those `byId` picks, or any (narrowed by `named`)
+ * that could be its artist's, to be told apart by name. With no real artist id any job could be, so nothing narrows.
  */
 function orArtistsJobs(ref: AlbumRef, byId: Prisma.DownloadJobWhereInput, named: Prisma.DownloadJobWhereInput = {}) {
     const artist = couldBeArtist(ref.artistMbid);
@@ -322,11 +317,10 @@ interface ClearTarget extends AlbumRef {
 
 type ClearResult = { cleared: true } | { cleared: false; reason: string };
 
-/**
- * Clears one Discover album: Lidarr's is deleted by Lidarr (lidarrRemoval), a known Soulseek one by deleting its
- * files, then the rows go. Anything else, or a file that stays, changes nothing and returns the reason. A scanned album
- * that is the library's is left; only the record's rows go. So is an album Lidarr no longer has and Kima never scanned.
- */
+// Clears one Discover album: Lidarr's is deleted by Lidarr (lidarrRemoval), a known Soulseek one by deleting its files,
+// then the rows go. Anything else, or a file that stays, changes nothing and returns the reason. A scanned album that
+// is the library's is left; only the record's rows go (so too for an album Lidarr no longer has and Kima never
+// scanned).
 export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResult> {
     const album = await findScannedAlbum(target, "DISCOVER");
     const rgMbids = [...new Set([target.rgMbid, ...(album ? [album.rgMbid] : [])])];
@@ -354,12 +348,10 @@ export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResu
     return { cleared: true };
 }
 
-/**
- * Lidarr deletes the album it holds. Returns why it was kept, or null when it is gone from Lidarr. An album Lidarr no
- * longer has under the recorded id is looked for by release-group id, as Lidarr may hold it again under a new id; one
- * Lidarr holds nowhere and Kima never scanned is gone, so its records go rather than being reported every clear. A
- * scanned copy stays reported, as its files are still on disk.
- */
+// Lidarr deletes the album it holds. Returns why it was kept, or null when it is gone from Lidarr. An album Lidarr no
+// longer has under the recorded id is looked for by release-group id (it may hold it again under a new id); one Lidarr
+// holds nowhere and Kima never scanned is gone, so its records go rather than being reported every clear. A scanned
+// copy stays reported, as its files are on disk.
 async function removeFromLidarr(held: LidarrHeld, target: ClearTarget, rgMbids: string[], scanned: boolean): Promise<ClearResult | null> {
     const names = { rgMbids, artistName: target.artistName, artistMbid: target.artistMbid, albumTitle: target.albumTitle };
     const keptBecause = (outcome: LidarrRemovalResult): ClearResult | null =>
@@ -370,7 +362,8 @@ async function removeFromLidarr(held: LidarrHeld, target: ClearTarget, rgMbids: 
     const now = await heldByReleaseGroup(rgMbids);
     if (now === null) return null;
     if ("unknown" in now) return { cleared: false, reason: now.unknown };
-    // Lidarr answers both that the id is gone and that it holds the album under it: leave the records for a later clear.
+    // Lidarr answers both that the id is gone and that it holds the album under it: leave the records for a later
+    // clear.
     if (now.lidarrAlbumId === held.lidarrAlbumId) return keptBecause(outcome);
     return keptBecause(await removeDiscoveryAlbum(now.lidarrAlbumId, now.rgMbid, names));
 }
@@ -403,21 +396,17 @@ export type SuggestionClear =
 class ClaimMoved extends Error {}
 
 /**
- * Holds, until the transaction ends, the one turn a listener's like and a clear share for an album. Postgres claims an
+ * Holds, until the transaction ends, the one turn a listener's like and a clear share for an album: Postgres claims an
  * album's rows one at a time, so without it a like and a clear could each take one week's row of the same album.
- * Statements after it see what the other committed.
  */
 export async function takeAlbumClaimTurn(tx: Prisma.TransactionClient, userId: string, rgMbid: string): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`discover-claim:${userId}:${rgMbid}`}, 0))`;
 }
 
-/**
- * Clear an ACTIVE suggestion's album. Every ACTIVE suggestion of the album this listener has (a kept album a later
- * week suggested again has one per week) is claimed first (ACTIVE to DELETED), in the album's claim turn
- * (`takeAlbumClaimTurn`), so a like either lands first and keeps the album or finds it gone. None is claimed while any
- * suggestion of the album is liked. A suggestion with no release id is claimed alone, as nothing says which album it
- * is. When the album is kept, or anything throws, the claims are put back to ACTIVE.
- */
+// Clear an ACTIVE suggestion's album. Every ACTIVE suggestion of the album this listener has is claimed first (ACTIVE
+// to DELETED), in the album's claim turn (`takeAlbumClaimTurn`), so a like either lands first and keeps the album or
+// finds it gone. None is claimed while any suggestion of the album is liked; one with no release id is claimed alone.
+// When the album is kept, or anything throws, the claims go back to ACTIVE.
 export async function clearSuggestion(suggestion: SuggestionRow): Promise<SuggestionClear> {
     const claimed = await prisma.$transaction(async (tx) => {
         const own = await tx.discoveryAlbum.findUnique({ where: { id: suggestion.id }, select: { userId: true, rgMbid: true } });
@@ -462,21 +451,17 @@ export async function clearSuggestion(suggestion: SuggestionRow): Promise<Sugges
     };
 }
 
-/**
- * Whether a download job's release-group id, or its artist and title, is one of the listener's suggestions that are not
- * DELETED. A DELETED one whose download record is still here is a clear that never finished (a finished clear forgets
- * the record, and a kept album goes back to ACTIVE), so the album is cleared here instead.
- */
+// Whether a download job's release-group id, or its artist and title, is one of the listener's suggestions not DELETED.
+// A DELETED one whose download record is still here is a clear that never finished (a finished clear forgets the
+// record, and a kept album goes back to ACTIVE), so the album is cleared here instead.
 const namesSuggestion = (mine: (NamedRow & { rgMbid: string | null })[], ref: AlbumRef) =>
     mine.some((r) => r.rgMbid === ref.rgMbid || namesRecord(r, ref));
 
 type JobMetadata = { artistName?: string; albumTitle?: string } | null;
 
-/**
- * Lidarr albums a completed Discover download fetched that no suggestion of this listener names, unless the artist has a
- * liked album or the batch is still running. Albums already scanned as DISCOVER are the orphan sweep's; here only
- * Lidarr's copy is removed, and one Lidarr does not delete is reported.
- */
+// Lidarr albums a completed Discover download fetched that no suggestion of this listener names, unless the artist has
+// a liked album or the batch is still running. Albums already scanned as DISCOVER are the orphan sweep's; here only
+// Lidarr's copy is removed, and one Lidarr does not delete is reported.
 export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFailure[]> {
     const [jobs, liked, mine] = await Promise.all([
         prisma.downloadJob.findMany({
@@ -500,7 +485,8 @@ export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFa
     const failures: ClearFailure[] = [];
     for (const job of jobs) {
         const metadata = job.metadata as JobMetadata;
-        // A record with no title is named by its subject ("artist - album"); one with no artist name is not named at all.
+        // A record with no title is named by its subject ("artist - album"); one with no artist name is not named at
+        // all.
         const unnamed = !metadata?.artistName?.trim();
         const ref: AlbumRef = {
             rgMbid: job.targetMbid as string,
@@ -529,9 +515,8 @@ export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFa
 }
 
 /**
- * Whether a DISCOVER album is covered: a suggestion that is ACTIVE, LIKED or MOVED names it (by release-group id, or by
- * artist (sameArtist) and title by `nameKey`, the way `findScannedAlbum` finds it), or a listener owns it. `suggested` is
- * the ids and names of all such suggestions, loaded once for the sweep.
+ * Whether a DISCOVER album is covered: an ACTIVE, LIKED or MOVED suggestion names it (by release-group id, or by artist
+ * and title by `nameKey`), or a listener owns it. `suggested` is all such suggestions, loaded once.
  */
 async function discoverAlbumIsCovered(
     album: { rgMbid: string; title: string; artist: { name: string; mbid: string | null } },
@@ -612,11 +597,9 @@ async function returnToLibrary(albumId: string): Promise<boolean> {
     return album !== null;
 }
 
-/**
- * DISCOVER albums no suggestion covers (failed downloads or playlist builds) are cleared like any other: Lidarr's are
- * deleted by Lidarr or kept and reported, the rest lose files and rows. One no Discover record names goes back to the
- * library undeleted; one whose batch is still downloading is left alone.
- */
+// DISCOVER albums no suggestion covers (failed downloads or playlist builds) are cleared like any other: Lidarr's are
+// deleted by Lidarr or kept and reported, the rest lose files and rows. One no Discover record names goes back to the
+// library undeleted; one whose batch is still downloading is left alone.
 export async function clearOrphanedDiscoverAlbums(): Promise<{ cleared: number; returned: number; failures: OrphanFailure[] }> {
     const albums = await prisma.album.findMany({
         where: { location: "DISCOVER" },
@@ -666,11 +649,9 @@ function notDeletedRow(failures: ClearFailure[]) {
     };
 }
 
-/**
- * Tells everyone but the caller about the orphans that were not deleted: each named listener in their own tray row,
- * and the admins, for albums no record names. The caller's own are in the caller's row; only the caller's own admin
- * row is cleared, and only when this clear left no unnamed orphan.
- */
+// Tells everyone but the caller about the orphans that were not deleted: each named listener in their own tray row, and
+// the admins, for albums no record names. The caller's own are in the caller's row; only the caller's own admin row is
+// cleared, and only when this clear left no unnamed orphan.
 export async function reportOrphanFailures(callerId: string, failures: OrphanFailure[]): Promise<void> {
     try {
         const byListener = new Map<string, ClearFailure[]>();

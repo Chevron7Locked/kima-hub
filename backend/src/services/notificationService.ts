@@ -258,7 +258,10 @@ class NotificationService {
         });
     }
 
-    /** A playlist import failed. One row per import: the import's own catch and the worker's failure handler both report it. */
+    /**
+     * A playlist import failed. One row per import: the import's own catch and the worker's failure handler both report
+     * it.
+     */
     async notifyImportFailed(userId: string, importJobId: string, playlistName: string, error: string, href = "/import/playlist") {
         return this.create({
             userId,

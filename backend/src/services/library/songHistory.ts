@@ -10,18 +10,18 @@
  *
  * When no copy takes the history, the plays of a library song stay: `Play.trackId` is set null by the database when the
  * song goes, and `keepPlays` first writes on each play what is needed to count it (title, artist, album, recording and
- * length), in the delete's own transaction. A Discover song's plays go with it: Discover is only Discover, nothing reads
- * them, and a kept play is therefore always a library play. Likes, playlist places, share links and the rest go with the
- * song. The listens module reads kept plays (see its header).
+ * length), in the delete's own transaction. A Discover song's plays go with it: Discover is only Discover, nothing
+ * reads them, and a kept play is therefore always a library play. Likes, playlist places, share links and the rest go
+ * with the song. The listens module reads kept plays (see its header).
  *
  * A kept play whose recording a library song holds again attaches to that song (`adoptKeptPlays`): the identification
- * stage calls it as it writes a song's recording id, and the scan calls it for every recording left over, so a recording
- * that returns on a re-added or re-filed album has its plays back. A listener whose history is being repaired is skipped
- * until the next run.
+ * stage calls it as it writes a song's recording id, and the scan calls it for every recording left over, so a
+ * recording that returns on a re-added or re-filed album has its plays back. A listener whose history is being repaired
+ * is skipped until the next run.
  *
- * Plays move or become kept only while no repair of their listener's history runs (`lockPlayHistory`): a delete that can
- * wait takes the listener's shared lock, which waits for a repair to finish; one that cannot (the library sweep) leaves
- * the songs of a listener under repair for a later pass, and `settleHistoryOfLeavingSongs` says which.
+ * Plays move or become kept only while no repair of their listener's history runs (`lockPlayHistory`): a delete that
+ * can wait takes the listener's shared lock, which waits for a repair to finish; one that cannot (the library sweep)
+ * leaves the songs of a listener under repair for a later pass, and `settleHistoryOfLeavingSongs` says which.
  *
  * The functions here run inside a caller's transaction (`Tx`), after the caller holds the songs' album rows.
  */
@@ -35,9 +35,8 @@ import { keptRecordings, listenersOf } from "../stats/listens";
 type Tx = Prisma.TransactionClient;
 
 /**
- * A song leaving and the copies of it that take over: `history` is the best copy on a library album (a corrupt one
- * counts: its history waits there for a fixed file), `queue` the best of those a person can play, or null when none
- * can be played. They are the same copy whenever a playable one exists.
+ * A song leaving and the copies that take over: `history` is the best copy on a library album (a corrupt one counts:
+ * its history waits there for a fixed file), `queue` the best of those a person can play, or null when none can.
  */
 export interface Replacement {
     gone: string;
@@ -45,11 +44,9 @@ export interface Replacement {
     queue: string | null;
 }
 
-/**
- * For each of `ids` that is on a library album and has a recording id (a Discover song hands its history to no one), the copies of that recording on library albums, as `Replacement`s. A copy that
- * is one of `leaving` (the songs going in the same delete) is no copy, and neither is one flagged missing. Songs with
- * no recording id, or no copy, have no entry.
- */
+// For each of `ids` on a library album with a recording id (a Discover song hands its history to no one), the copies of
+// that recording on library albums, as `Replacement`s. A copy among `leaving` (the songs going in the same delete) is
+// no copy, nor is one flagged missing. Songs with no recording id, or no copy, have no entry.
 export async function recordingCopies(tx: Tx, ids: string[], leaving: string[] = ids): Promise<Replacement[]> {
     if (ids.length === 0) return [];
     const rows = await tx.$queryRaw<Array<{ gone: string; kept: string; playable: boolean }>>`
@@ -76,12 +73,10 @@ export function pairsOf(rows: Array<{ gone: string; kept: string; playable: bool
     return pairs;
 }
 
-/**
- * Holds the copies chosen to take over, and answers the pairs whose copies are still there. A key share lock: it stops
- * a delete or key change of the copy until the transaction commits, and nothing a stage move or a scan writes to an
- * ordinary column. Taken after the leaving songs' own rows (a copy is never a leaving song, so the two never meet), in
- * id order, and never waited for in earnest: only a delete holds it up, and a deleted copy is no copy.
- */
+// Holds the copies chosen to take over, and answers the pairs whose copies are still there. A key share lock: it stops
+// a delete or key change of the copy until the transaction commits, and nothing a stage move or a scan writes to an
+// ordinary column. Taken after the leaving songs' own rows, in id order, and never waited for in earnest: only a delete
+// holds it up, and a deleted copy is no copy.
 export async function holdCopies(tx: Tx, pairs: Replacement[]): Promise<Replacement[]> {
     if (pairs.length === 0) return pairs;
     const wanted = [...new Set(pairs.flatMap((p) => (p.queue ? [p.history, p.queue] : [p.history])))].sort();
@@ -102,13 +97,10 @@ export async function holdCopies(tx: Tx, pairs: Replacement[]): Promise<Replacem
         .map((p) => ({ ...p, queue: p.queue !== null && playable.has(p.queue) ? p.queue : null }));
 }
 
-/**
- * Moves the history of each leaving song onto its copy. A user's bookmark or audit choice already on the copy stays as
- * it is, and the leaving row's duplicate goes with it; a like both had keeps the earlier `likedAt`. Every playlist entry
- * moves, a playlist holding the copy as well now holding it twice. A share link names its song with no foreign key, so it
- * follows the song to the copy. The caller holds the shared play-history lock of every listener whose plays move, when
- * it must not wait for a repair (the sweep), so a repair never sees that history change in the middle.
- */
+// Moves the history of each leaving song onto its copy. A bookmark or audit choice already on the copy stays, and the
+// leaving row's duplicate goes; a like both had keeps the earlier `likedAt`. Every playlist entry moves. A share link
+// follows the song. The caller holds the shared play-history lock of every listener whose plays move, when it must not
+// wait for a repair (the sweep).
 export async function carryHistory(tx: Tx, pairs: Replacement[]): Promise<Map<string, string>> {
     for (const { gone, history: kept } of pairs) {
         await tx.$executeRaw`UPDATE "Play" SET "trackId" = ${kept} WHERE "trackId" = ${gone}`;
@@ -159,27 +151,19 @@ async function keepPlays(tx: Tx, ids: string[]): Promise<void> {
          WHERE p."trackId" = t.id AND t.id = ANY(${ids}::text[])`;
 }
 
-/**
- * Settles the history of songs about to be deleted, in the delete's transaction and before the delete: what has a
- * copy of its recording on another library album hands its history to it, and what has not leaves its library plays
- * kept (a Discover song's plays are deleted). The caller holds the songs' album rows.
- *
- * `leaving` is every song the whole delete takes, which may be more than `ids` (a delete that goes in batches): none of
- * them is a copy, so a history never moves onto a song a later batch deletes. It defaults to `ids`.
- *
- * The songs' rows are locked here, and then every listener's shared play-history lock is taken: `canWait` (the default)
- * waits for a repair of a listener's history, `canWait: false` never waits and instead answers the songs it left
- * untouched because their listener is being repaired, which the caller must not delete yet. Locks taken are held to the
- * end of the transaction.
- */
+// Settles the history of songs about to be deleted, in the delete's transaction: a song with a copy hands its history
+// over, one without keeps its library plays (a Discover song's plays go). `leaving` is every song the whole delete
+// takes (default `ids`), so history never moves onto one. Song rows and listener locks are held to the transaction's
+// end: `canWait` (default) waits for a repair; `canWait: false` answers the songs it left untouched.
 export async function settleHistoryOfLeavingSongs(
     tx: Tx,
     ids: string[],
     options: { leaving?: string[]; canWait?: boolean } = {},
 ): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
-    // A waiting delete takes each listener's history lock before the song rows, the order a recording takes them in (the
-    // history lock, then the row its play needs): the other order could deadlock with a repair queued between them.
+    // A waiting delete takes each listener's history lock before the song rows, the order a recording takes them in
+    // (the history lock, then the row its play needs): the other order could deadlock with a repair queued between
+    // them.
     const locked = new Set<string>();
     const lockListeners = async () => {
         for (const userId of new Set((await listenersOf(tx, ids)).map((p) => p.userId))) {
@@ -189,7 +173,8 @@ export async function settleHistoryOfLeavingSongs(
         }
     };
     if (options.canWait !== false) await lockListeners();
-    // A play recorded for a song waits on its row, so the listeners read below are all the song has in this transaction.
+    // A play recorded for a song waits on its row, so the listeners read below are all the song has in this
+    // transaction.
     await tx.$queryRaw`SELECT id FROM "Track" WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
     let busy = new Set<string>();
     if (options.canWait === false) {
@@ -215,15 +200,10 @@ export async function settleHistoryOfLeavingSongs(
     return busy;
 }
 
-/**
- * Attaches kept plays to the library song that now holds their recording: the best copy, as everywhere. `mbids` narrows
- * it to those recordings (the identification stage, naming the one it just wrote); left out, every recording a kept play
- * carries. Answers how many plays attached. A song flagged missing takes none.
- *
- * A listener whose play history is being repaired is skipped for this run (it never waits, as a scan must not block
- * behind a per-user maintenance job): their plays stay kept, and the next scan or identification attaches them. The
- * others' shared history locks are held until the end. Runs in `db`'s transaction when given one, else in its own.
- */
+// Attaches kept plays to the library song that now holds their recording: the best copy, as everywhere. `mbids` narrows
+// it to those recordings; left out, every recording a kept play carries. Answers how many plays attached. A song
+// flagged missing takes none. A listener whose play history is being repaired is skipped (it never waits): their plays
+// stay kept for the next scan. Runs in `db`'s transaction when given, else its own.
 export async function adoptKeptPlays(db: Tx | typeof prisma = prisma, mbids?: string[]): Promise<number> {
     const attach = async (tx: Tx): Promise<number> => {
         const kept = await keptRecordings(tx, mbids);
@@ -255,8 +235,8 @@ export async function adoptKeptPlays(db: Tx | typeof prisma = prisma, mbids?: st
         // A whole library's kept plays can outlast Prisma's 5 s default; the sweep allows itself the same.
         return await prisma.$transaction(attach, { timeout: 120_000 });
     } catch (error) {
-        // The chosen song was deleted between the question and the write (the foreign key says so): the plays stay kept,
-        // and the next scan or identification asks again.
+        // The chosen song was deleted between the question and the write (the foreign key says so): the plays stay
+        // kept, and the next scan or identification asks again.
         if ((error as { meta?: { code?: unknown } }).meta?.code === "23503") return 0;
         throw error;
     }

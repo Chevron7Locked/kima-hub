@@ -27,11 +27,9 @@ import { coveredTrackSql } from "./scoredSongs";
 /** A song is tagged at this many library SDs above the mean of its mood's score: the recipes' own line. */
 export const TAG_LINE_Z = RECIPE_LINE;
 
-/**
- * The statistics row (version, inputs fingerprint, written at) the last complete tag pass in this process read. The
- * row is rewritten whenever its inputs fingerprint (state.ts) changes, so a pass over the same row would change
- * nothing; that holds only while no definition reads outside the fingerprint, which tags.test.ts checks.
- */
+// The statistics row (version, inputs fingerprint, written at) the last complete tag pass in this process read. The row
+// is rewritten whenever its inputs fingerprint (state.ts) changes, so a pass over the same row would change nothing;
+// that holds only while no definition reads outside the fingerprint, which tags.test.ts checks.
 let taggedFrom: string | null = null;
 
 /** The statistics row's signature, as taggedFrom holds it: none while there is no row. */
@@ -40,12 +38,10 @@ const SIGNATURE = Prisma.sql`
     FROM mood_state WHERE id = 'default'
 `;
 
-/**
- * Every track's mood tags, in the moods' order. A song missing a reading has no tag of that mood, an unscorable
- * definition tags no song, and no defined mood is tagged while the library holds fewer than MIN_MIX_TRACKS songs. Only
- * changed tracks are written, and a pass over the statistics the last one used is skipped. With no statistics tags stay.
- * Returns how many tracks' tags changed.
- */
+// Every track's mood tags, in the moods' order. A song missing a reading has no tag of that mood, an unscorable
+// definition tags no song, and no defined mood is tagged while the library holds fewer than MIN_MIX_TRACKS songs. Only
+// changed tracks are written, and a pass over the statistics the last one used is skipped. With no statistics tags
+// stay. Returns how many tracks' tags changed.
 export async function writeMoodTags(): Promise<number> {
     const [current] = await prisma.$queryRaw<Array<{ signature: string }>>(SIGNATURE);
     if (current && current.signature === taggedFrom) return 0;

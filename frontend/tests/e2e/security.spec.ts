@@ -210,7 +210,8 @@ test.describe("Security", () => {
             expect(res.ok(), "security setup failed: res.ok()").toBeTruthy();
             const playlist = await res.json() as { id: string };
 
-            // The answer carries no owner id, so ownership is read back: the real authenticated user owns it, not the injected ID
+            // The answer carries no owner id, so ownership is read back: the real authenticated user owns it, not the
+            // injected ID
             const read = await page.request.get(`/api/playlists/${playlist.id}`, {
                 headers: { Authorization: `Bearer ${token}` },
             });

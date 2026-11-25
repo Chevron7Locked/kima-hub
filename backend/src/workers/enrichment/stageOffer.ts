@@ -1,8 +1,6 @@
-/**
- * What a stage job asks of the scheduler to run its phase: the stage's own window, the work owed to it, and the
+/** What a stage job asks of the scheduler to run its phase: the stage's own window, the work owed to it, and the
  * claim-and-queue dispatch. The scheduler binds each to the stage; the job never sees how the window is measured,
- * how the offer is gated (one heavy model at a time, paused sources) or how claims are made.
- */
+ * how the offer is gated (one heavy model at a time, paused sources) or how claims are made. */
 
 import type { StageName } from "../../services/stages/stageRecords";
 

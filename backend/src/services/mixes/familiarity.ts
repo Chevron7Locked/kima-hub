@@ -1,9 +1,8 @@
-/**
- * "More like what this listener already plays", for recipes with a familiarity share: the matching engine's closest songs
- * to the listener's most-listened-to recent songs (their listens, kept plays included: stats/listens.ts) get a boost from
- * 1 down to just above 0, added after the recipe standardises, so it only lifts. The scan is cached in Redis (`mixes:` key) while the seeds are unchanged, shared by overlapping
- * callers; a failed scan gives no boost and never fails the mix.
- */
+// "More like what this listener already plays", for recipes with a familiarity share: the matching engine's closest
+// songs to the listener's most-listened recent songs (their listens, kept plays included: stats/listens.ts) get a boost
+// from 1 down to just above 0, added after the recipe standardises, so it only lifts. The scan is cached in Redis
+// (`mixes:` key) while the seeds are unchanged and shared by overlapping callers; a failed scan gives no boost and
+// never fails the mix.
 import crypto from "crypto";
 import { playableSongSql } from "../../utils/playableSong";
 import { logger } from "../../utils/logger";
@@ -14,7 +13,10 @@ import { matchingContext, topScores } from "../matching/rank";
 import { listenCounts } from "../stats/listens";
 import { FAMILIAR_KEY_PREFIX } from "./cacheKeys";
 
-/** Only listens this recent count: a taste is read from the recent past, and the bound lets the (user, play time) index serve the scan. */
+/**
+ * Only listens this recent count: a taste is read from the recent past, and the bound lets the (user, play time) index
+ * serve the scan.
+ */
 const FAMILIAR_LOOKBACK_DAYS = 365;
 /**
  * The most seeds used. The vibe scan's sound term is a weighted sum of the seeds' vectors, so seeds beyond the most
@@ -22,25 +24,26 @@ const FAMILIAR_LOOKBACK_DAYS = 365;
  */
 export const FAMILIAR_SEEDS = 200;
 /**
- * How many closest songs receive a boost, at most; every song further away gets none. A library gives it to its
- * closest FAMILIAR_SHARE (so a small library's boost stays selective), and never more than this many (so a very large
- * one still scans and ships a bounded list).
+ * How many closest songs receive a boost, at most; every song further away gets none. A library gives it to its closest
+ * FAMILIAR_SHARE (a small library stays selective), never more than this many (a large one ships a bounded list).
  */
 const FAMILIAR_MATCHES = 1000;
 const FAMILIAR_SHARE = 0.1;
 const FAMILIAR_CACHE_SECONDS = 3 * 3600;
-/** How long "no boost" is kept: a library whose similarity data is not built yet, or a scan that failed. Short, so the boost starts once it can. */
+/**
+ * How long "no boost" is kept: a library whose similarity data is not built yet, or a scan that failed. Short, so the
+ * boost starts once it can.
+ */
 const FAMILIAR_EMPTY_CACHE_SECONDS = 60;
 /**
- * The scan lock: it expires after `lockSeconds` (so a process that died holding it blocks nobody for longer), a caller
- * that finds it held looks for the holder's result every `pollMs` for up to `waitMs`, then scans itself. An object so
- * the tests can shorten the waits.
+ * The scan lock: it expires after `lockSeconds`, so a dead holder blocks nobody longer; a caller that finds it held
+ * looks for the holder's result every `pollMs` for up to `waitMs`, then scans itself. An object so tests shorten waits.
  */
 export const familiarTiming = { lockSeconds: 60, waitMs: 20_000, pollMs: 100 };
 
 /**
- * Song ids and their boosts, above 0 up to 1, as parallel arrays: `boosts[i]` is the boost of `ids[i]`. That pairing is
- * all the order means (the recipe reads them as pairs): the closest songs come first by rank, then the seeds, each at 1.
+ * Song ids and their boosts, above 0 up to 1, as parallel arrays: `boosts[i]` is the boost of `ids[i]`. The pairing is
+ * all the order means: the closest songs come first by rank, then the seeds, each at 1.
  */
 export interface FamiliarBoost {
     ids: string[];
@@ -56,8 +59,8 @@ interface SeedRow {
 }
 
 /**
- * The listener's most-listened-to playable songs of the lookback, most listened first; songs listened to equally often go
- * by the most recent listen, so a light listener's seeds are what they played lately, not whichever ids sort first.
+ * The listener's most-listened-to playable songs of the lookback, most listened first; songs listened to equally often
+ * go by the most recent listen, so a light listener's seeds are what they played lately, not whichever ids sort first.
  */
 export async function seedsOf(userId: string, now: Date): Promise<SeedRow[]> {
     const since = new Date(now.getTime() - FAMILIAR_LOOKBACK_DAYS * 86_400_000);
@@ -113,9 +116,8 @@ async function takeLock(userId: string): Promise<Lock> {
 }
 
 /**
- * The result another process writes while it holds the lock, or null when it has not by the end of the wait or the lock
- * is gone with no result. The lock is looked at before the result: the holder writes the result and then frees the
- * lock, so a lock seen gone means any result is already there to read.
+ * The result another process writes while it holds the lock, or null when it has none by the end of the wait or the
+ * lock is gone with no result. The lock is read first: the holder writes the result, then frees the lock.
  */
 async function waitForKept(userId: string, signature: string): Promise<Kept | null> {
     const until = Date.now() + familiarTiming.waitMs;
@@ -197,8 +199,8 @@ export function familiarBoost(userId: string, now = new Date()): Promise<Familia
 }
 
 /**
- * The seeds themselves take the full boost; the closest songs that are not seeds take it by rank, so the budget (a share
- * of the library) goes to songs the listener has not played.
+ * The seeds themselves take the full boost; the closest songs that are not seeds take it by rank, so the budget (a
+ * share of the library) goes to songs the listener has not played.
  */
 async function closestToSeeds(seeds: SeedRow[], signal?: AbortSignal): Promise<FamiliarBoost | null> {
     const ctx = await matchingContext(seeds.map((s) => s.id));

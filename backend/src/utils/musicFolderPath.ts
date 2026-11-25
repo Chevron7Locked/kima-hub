@@ -1,10 +1,8 @@
 import path from "path";
 
-/**
- * One folder or file name from a name someone else chose (a playlist's artist or album, a Soulseek peer's file name):
+/** One folder or file name from a name someone else chose (a playlist's artist or album, a Soulseek peer's file name):
  * path separators, characters filesystems refuse and control characters become "_", and a name that is empty or only
- * dots ("." and ".." walk the tree) becomes "_". Anything else, leading dots included, is kept.
- */
+ * dots ("." and ".." walk the tree) becomes "_". Anything else, leading dots included, is kept. */
 export function safePathPart(name: string): string {
     const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1F]/g, "_").trim();
     return /^\.*$/.test(cleaned) ? "_" : cleaned;

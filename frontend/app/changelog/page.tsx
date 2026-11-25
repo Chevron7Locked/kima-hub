@@ -27,6 +27,15 @@ import type { Release, ReleaseItem } from "@/components/whats-new/types";
 type ChangelogItem = ReleaseItem & { answer?: { enabled: boolean; decidedBy: string }; done?: boolean; open?: boolean };
 type ChangelogRelease = Omit<Release, "items"> & { dismissed: boolean; items: ChangelogItem[] };
 
+const RUN_ACTIONS = { wipeEnrichment: WipeAction, refileAlbums: RefileAction };
+
+// The control of an item that runs something on the server. An item names its run, and a run needs an admin, so it
+// never shares an item with the mood-mix choice.
+function RunAction({ item, done, onDone }: { item: Extract<ChangelogItem, { kind: "action" }>; done: boolean; onDone: () => void }) {
+    const Action = item.run ? RUN_ACTIONS[item.run] : null;
+    return Action ? <Action item={item} done={done} onDone={onDone} /> : null;
+}
+
 const niceDate = (d: string) =>
     new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
@@ -90,7 +99,7 @@ export default function ChangelogPage() {
             <PageHeader className="px-0" title="Changelog" description="Every release, newest first. Notes stay, requests stay, until the server can see they're done." />
 
             {openItemsList.length > 0 && (
-                <section aria-label="Still open" className="mt-6 flex flex-col gap-1 rounded-xl border border-brand/30 bg-brand/[0.05] p-4">
+                <section aria-label="still open" className="mt-6 flex flex-col gap-1 rounded-xl border border-brand/30 bg-brand/[0.05] p-4">
                     <h2 className="text-sm font-semibold text-brand">{openItemsList.length === 1 ? "One thing is still open" : `${openItemsList.length} things are still open`}</h2>
                     <p className="text-xs text-[var(--text-muted)]">Things a release asked of you that are not done yet. They close themselves when they truly happen.</p>
                     <ul className="mt-1 flex flex-col">
@@ -155,21 +164,12 @@ export default function ChangelogPage() {
                                             {item.kind === "choice" && !item.answer && <p className="text-xs text-[var(--text-muted)]">You haven&apos;t answered. It stays off.</p>}
                                             {item.kind === "action" && (item.open || item.run === "refileAlbums") && (
                                                 <div className="flex flex-col gap-2">
-                                                    {item.run === "wipeEnrichment" && (
-                                                        <WipeAction
-                                                            item={item}
-                                                            done={doneKeys.has(item.key) || !!item.done}
-                                                            onDone={() => setDoneKeys((d) => new Set([...d, item.key]))}
-                                                        />
-                                                    )}
+                                                    <RunAction
+                                                        item={item}
+                                                        done={doneKeys.has(item.key) || !!item.done}
+                                                        onDone={() => setDoneKeys((d) => new Set([...d, item.key]))}
+                                                    />
                                                     {(item.requires === "savedMoodMix" || item.requires === "retiredMoodMix") && <MoodMixChoice />}
-                                                    {item.run === "refileAlbums" && (
-                                                        <RefileAction
-                                                            item={item}
-                                                            done={doneKeys.has(item.key) || !!item.done}
-                                                            onDone={() => setDoneKeys((d) => new Set([...d, item.key]))}
-                                                        />
-                                                    )}
                                                     {item.ifClosed && <p className="text-xs text-[var(--text-muted)] max-w-[62ch]">{item.ifClosed}</p>}
                                                 </div>
                                             )}

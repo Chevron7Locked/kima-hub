@@ -1,5 +1,5 @@
 /**
- * #228: the Popular list on an artist page previews songs the library does not have. On a touch screen, with no hover,
+ * The Popular list on an artist page previews songs the library does not have. On a touch screen, with no hover,
  * a preview playing must still show: the row pulses as it does for a library song, its number-tap says it stops the
  * preview, and the number turns into a play icon only on screens that can hover (never stuck on a tap).
  */

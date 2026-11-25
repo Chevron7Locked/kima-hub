@@ -6,9 +6,8 @@ import type { MapTrack } from "../types";
 export const FIELD_RADIUS = 60;
 
 /**
- * Each track at the position the similarity step gave it, normalised to a unit
- * cube, so tracks the engine matches sit together. World axes: x → x, z
- * (height) → y, y → depth.
+ * Each track at the position the similarity step gave it, normalised to a unit cube, so tracks the engine matches sit
+ * together. World axes: x → x, z (height) → y, y → depth.
  */
 export function toWorld(track: Pick<MapTrack, "x" | "y" | "z">): [number, number, number] {
     const s = FIELD_RADIUS * 2;

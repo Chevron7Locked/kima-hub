@@ -22,7 +22,7 @@ export async function copyText(text: string): Promise<boolean> {
         if (!copied) throw new Error("copy refused");
         return true;
     } catch {
-        notify.error("Couldn't copy. Select the text and copy it by hand.");
+        notify.error("couldn't copy. select the text and copy it by hand.");
         return false;
     }
 }

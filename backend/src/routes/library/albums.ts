@@ -5,9 +5,8 @@ import { logger } from "../../utils/logger";
 import { deezerService } from "../../services/deezer";
 import { lidarrService } from "../../services/lidarr";
 import { safeError } from "../../utils/errors";
-import { LINKED_OUT_REFUSAL, isBehindLinkOut, resolveWithinMusicRoot } from "./trackPath";
+import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeEmptiedFolders, removeSongFiles } from "./trackPath";
 import { parseLimit, parseOffset } from "./paging";
-import fs from "fs";
 import pLimit from "p-limit";
 import { toAudioFeaturesDTO } from "../../utils/audioFeatures";
 import { collectionAlbumWhere, collectionFilter, yourDiscoverRgMbids } from "../../services/libraryFilters";
@@ -189,49 +188,8 @@ router.delete("/albums/:id", async (req, res) => {
     // will not go is logged below and never undoes the delete.
     await deleteAlbums([album.id]);
 
-    let deletedFiles = 0;
-    for (const track of album.tracks) {
-      if (track.filePath) {
-        try {
-          const absolutePath = resolveWithinMusicRoot(track.filePath);
-          if (!absolutePath) {
-            logger.warn(
-              `[DELETE] Refused out-of-root track path for ${track.id}: ${track.filePath}`,
-            );
-            continue;
-          }
-
-          if (fs.existsSync(absolutePath)) {
-            fs.unlinkSync(absolutePath);
-            deletedFiles++;
-          }
-        } catch (err) {
-          logger.warn("[DELETE] Could not delete file:", err);
-        }
-      }
-    }
-
-    try {
-      const artistName = album.artist.name;
-      // artist.name and album.title are tag values, not paths the scanner
-      // produced -- see resolveWithinMusicRoot for why they are resolved
-      // rather than joined.
-      const albumFolder = resolveWithinMusicRoot(artistName, album.title);
-
-      if (!albumFolder) {
-        logger.warn(
-          `[DELETE] Refused out-of-root album folder for ${artistName}/${album.title}`,
-        );
-      } else if (fs.existsSync(albumFolder)) {
-        const files = fs.readdirSync(albumFolder);
-        if (files.length === 0) {
-          fs.rmdirSync(albumFolder);
-          logger.debug(`[DELETE] Deleted empty album folder: ${albumFolder}`);
-        }
-      }
-    } catch (err) {
-      logger.warn("[DELETE] Could not delete album folder:", err);
-    }
+    const { deletedFiles, filesNotRemoved, removedPaths } = removeSongFiles(album.tracks.map((t) => t.filePath));
+    removeEmptiedFolders(removedPaths);
 
     logger.debug(
       `[DELETE] Deleted album: ${album.title} (${deletedFiles} files)`,
@@ -240,6 +198,7 @@ router.delete("/albums/:id", async (req, res) => {
     res.json({
       message: "Album deleted successfully",
       deletedFiles,
+      filesNotRemoved,
     });
   } catch (error) {
     logger.error("Delete album error:", error);

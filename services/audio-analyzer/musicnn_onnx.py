@@ -118,11 +118,9 @@ class MusicnnBody:
 
 
 class MusicnnServer:
-    """One GPU session for every analysis worker process: a session per worker held about 406 MB
-    of GPU memory and 1.1 GB of RAM in GPU libraries, so 16 workers would fill an 8 GB card.
-    Workers connect over a socket only this user can open and send a track's patches. One thread
-    makes every GPU call: ONNX Runtime gives each calling thread its own GPU workspace, and 16
-    calling threads held 2.4 GB."""
+    """One GPU session for all analysis workers (one each held ~406 MB GPU + 1.1 GB RAM, so 16
+    would fill an 8 GB card). Workers send patches over a socket only this user can open. One
+    thread makes every GPU call: ONNX Runtime gives each calling thread a workspace (16 held 2.4 GB)."""
 
     def __init__(self, body: MusicnnBody):
         self.body = body

@@ -1,8 +1,6 @@
-/**
- * Route a rejected async handler to `errorHandler`. Express 4 discards the
+/** Route a rejected async handler to `errorHandler`. Express 4 discards the
  * promise, so a throw becomes an unhandled rejection and the request is never
- * answered. A thrown AppError gets its category's status; anything else a 500.
- */
+ * answered. A thrown AppError gets its category's status; anything else a 500. */
 
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 

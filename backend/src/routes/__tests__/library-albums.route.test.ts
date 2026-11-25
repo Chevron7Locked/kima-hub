@@ -357,10 +357,25 @@ describe('DELETE /albums/:id', () => {
         expect(await albumExists(album.id)).toBe(false);
     });
 
+    it('removes the folder its songs were in, with the cover left in it, wherever it is filed', async () => {
+        const art = await newArtist('delete-leftover', 'LeftoverArtist');
+        const album = await newAlbum('delete-leftover', { artistId: art.id, songs: 0, title: 'Tagged Title' });
+        put('Incoming/rip/CD1/01.flac');
+        put('Incoming/rip/cover.jpg');
+        put('Other/keep.flac');
+        await prisma.track.create({
+            data: { title: `${MARK} delete-leftover`, albumId: album.id, trackNo: 1, duration: 1, filePath: 'Incoming/rip/CD1/01.flac', fileModified: new Date(), fileSize: 1 },
+        });
+
+        expect((await remove(album.id)).status).toBe(200);
+
+        expect(fs.existsSync(path.join(root, 'Incoming'))).toBe(false);
+        expect(fs.existsSync(path.join(root, 'Other', 'keep.flac'))).toBe(true);
+    });
+
     it('refuses a track path and an album title that escape the music root', async () => {
         expectLog('warn');
-        // Artist.name and Album.title are ID3 tag values, so a file added to the watched folder chooses them.
-        // Neither the album folder nor the track path may reach the folder delete or the file delete.
+        // Artist.name, Album.title and the track path come from the watched folder. None may reach a delete outside it.
         const keep = path.join(base, 'outside', 'keep.txt');
         fs.writeFileSync(keep, 'x');
         const emptyOutside = path.join(base, 'outside-empty');

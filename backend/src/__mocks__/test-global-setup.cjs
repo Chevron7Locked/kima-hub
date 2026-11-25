@@ -1,8 +1,8 @@
 /**
  * Runs once before any worker. Creates the base test database as SQL_ASCII / C (the encoding real installs use),
  * migrates it, and clones a fresh database per Jest worker (`<base>_w<id>`, 1..maxWorkers) every run, wiped to zero
- * rows. Files on different workers cannot touch each other's rows. One run at a time holds the base (a Postgres advisory lock, released in the global
- * teardown or by Postgres itself when the run's process dies).
+ * rows. Files on different workers cannot touch each other's rows. One run at a time holds the base (a Postgres
+ * advisory lock, released in the global teardown or by Postgres itself when the run's process dies).
  */
 const crypto = require('crypto');
 const fs = require('fs');
@@ -20,11 +20,9 @@ const STATEMENT_TIMEOUT = '60s';
 
 const MIGRATIONS_DIR = path.resolve(__dirname, '../../prisma/migrations');
 
-/**
- * The migrations a database has applied, as one string of sorted `name:checksum` pairs, and whether one started and
+/** The migrations a database has applied, as one string of sorted `name:checksum` pairs, and whether one started and
  * never finished (a run killed mid-migration; Prisma then refuses to apply anything more). A database with no
- * `_prisma_migrations` table yet has applied nothing.
- */
+ * `_prisma_migrations` table yet has applied nothing. */
 async function appliedMigrations(client) {
     let rows;
     try {
@@ -73,11 +71,9 @@ function migrateBase(baseUrl) {
     }
 }
 
-/**
- * Truncates every table in the public schema, found from `pg_tables` so new
+/** Truncates every table in the public schema, found from `pg_tables` so new
  * models are covered. `_prisma_migrations` is kept so the database still
- * reads as migrated.
- */
+ * reads as migrated. */
 async function wipeAllRows(client) {
     await client.$executeRawUnsafe(`
         DO $$
@@ -252,11 +248,9 @@ module.exports = async function globalSetup(globalConfig) {
         throw err;
     }
 
-    // The lock must last the whole run, not only the setup: a connection that drops while the tests run would free it
-    // for a second run to wipe these databases. It is checked (and so kept from idling out) every 15 s until the
-    // teardown, and the run stops at once if another run holds it.
-    // A query that fails (a dropped connection Prisma is still replacing) is tried again on the next tick; only another
-    // run holding the lock, or three failed checks in a row, stops the run. The teardown waits for a check in flight.
+    // The lock must last the whole run: a dropped connection would free it for a second run to wipe these databases.
+    // It is checked every 15 s until the teardown. A failed query is tried again on the next tick; only another run
+    // holding the lock, or three failed checks in a row, stops the run. The teardown waits for a check in flight.
     delete globalThis.__kimaTestLockStopping;
     let failedChecks = 0;
     globalThis.__kimaTestLockCheck = setInterval(() => {

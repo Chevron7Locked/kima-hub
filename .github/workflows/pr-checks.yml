@@ -95,7 +95,7 @@ jobs:
                     --health-retries 5
             # Queues, locks and the analyzers' report secret run on a real Redis in the tests too.
             redis:
-                image: redis:7-alpine
+                image: redis:8.0-alpine
                 ports:
                     - 6379:6379
                 options: >-
@@ -128,7 +128,7 @@ jobs:
         runs-on: ubuntu-latest
         services:
             redis:
-                image: redis:7-alpine
+                image: redis:8.0-alpine
                 ports:
                     - 6379:6379
                 options: >-

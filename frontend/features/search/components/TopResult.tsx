@@ -46,7 +46,7 @@ export function TopResult({ libraryArtist, discoveryArtist }: TopResultProps) {
 
             <div className="relative p-5 md:p-8 flex items-end md:min-h-[280px]">
                 <div className="flex items-center gap-4 md:gap-6 w-full">
-                    <div className="relative w-20 h-20 md:w-32 md:h-32 rounded-2xl bg-[#181818] flex items-center justify-center overflow-hidden shrink-0 ring-2 ring-white/10 group-hover:ring-brand/50 transition-all duration-200">
+                    <div className="art w-20 h-20 md:w-32 md:h-32 flex items-center justify-center shrink-0">
                         {imageUrl ? (
                             <CachedImage
                                 src={api.getCoverArtUrl(imageUrl, 200)}

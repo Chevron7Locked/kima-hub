@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * Builds a hook that fetches one value per track when the track changes and
- * keeps it for the session, so a queue you move around in asks once per track.
- * A value `keep` rejects is asked for again next time.
+ * Builds a hook that fetches one value per track when the track changes and keeps it for the session, so a queue you
+ * move around in asks once per track. A value `keep` rejects is asked for again next time.
  */
 export function createTrackLookup<T>(fetchValue: (trackId: string) => Promise<T>, keep: (value: T) => boolean = () => true) {
     const known = new Map<string, T>();

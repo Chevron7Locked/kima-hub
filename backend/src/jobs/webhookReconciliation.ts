@@ -1,8 +1,6 @@
-/**
- * Every 2 minutes: recovers Lidarr events whose webhook never arrived, then
+/** Every 2 minutes: recovers Lidarr events whose webhook never arrived, then
  * retries stored events that are still unprocessed. Each cycle reschedules
- * after it finishes, so cycles never overlap.
- */
+ * after it finishes, so cycles never overlap. */
 
 import { logger } from "../utils/logger";
 import { webhookEventStore } from "../services/webhookEventStore";

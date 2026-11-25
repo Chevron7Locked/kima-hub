@@ -18,9 +18,8 @@ async function claimDownload(downloadId: string, reason: string): Promise<boolea
 }
 
 /**
- * Tells Lidarr a download it grabbed for one album and already imported failed, once per download, as
- * its own "mark as failed" does: the release is blocklisted and Lidarr searches again. False for a bundle
- * or a download Lidarr has no grab for. Lidarr's error is passed on so the caller's event is retried.
+ * Tells Lidarr a download it grabbed for one album and already imported failed, once per download, as its own "mark as
+ * failed" does. False for a bundle or a download Lidarr has no grab for. Lidarr's error is passed on so it is retried.
  */
 export async function failImportedDownload(downloadId: string, reason: string): Promise<boolean> {
     if (!(await claimDownload(downloadId, reason))) return false;
@@ -35,9 +34,8 @@ export async function failImportedDownload(downloadId: string, reason: string): 
 }
 
 /**
- * Remove a download from Lidarr, blocklisting its release unless told not to;
- * with searchAgain Lidarr looks for another. False when another caller already
- * removed it, it is not in the queue, or Lidarr refused.
+ * Removes a download from Lidarr, blocklisting its release unless told not to; with searchAgain Lidarr looks for
+ * another. False when another caller already removed it, it is not in the queue, or Lidarr refused.
  */
 export async function removeFailedDownload(
     downloadId: string,

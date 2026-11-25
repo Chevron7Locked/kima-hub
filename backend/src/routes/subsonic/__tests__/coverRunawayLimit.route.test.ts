@@ -1,7 +1,7 @@
 /**
- * Subsonic's cover route carries a runaway limit of its own, per address: an app loads a page of covers at once, and each
- * may be a fetch from another site, so a signed-in cover request is counted apart from the rest of Subsonic (1500 a
- * minute) and bounded higher (3000), as the web cover route is. Sign-in queries the database on every request, so the
+ * Subsonic's cover route carries a runaway limit of its own, per address: an app loads a page of covers at once, and
+ * each may be a fetch from another site, so a signed-in cover request is counted apart from the rest of Subsonic (1500
+ * a minute) and bounded higher (3000), as the web cover route is. Sign-in queries the database on every request, so the
  * general limit still counts every cover request before sign-in: a stranger's cover requests cost no more sign-in
  * queries than any other request, and are bounded by the same 1500. A signed-in cover request gives its count back to
  * the general limit when it finishes. A path that only starts like the cover route's is counted by the general limit.

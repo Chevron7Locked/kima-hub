@@ -10,8 +10,7 @@ type RefileItem = Extract<ReleaseItem, { kind: "action" }>;
 
 /**
  * The re-file item's control, wherever a release is read: a button that is always there, since a re-file can be run
- * again any time. It asks first, queues the re-file (the server runs one at a time, after any scan), then says where
- * the result shows. The same as the re-file row in Settings, under Library.
+ * again any time. It asks first, queues the re-file (the server runs one at a time), then says where the result shows.
  */
 export function RefileAction({ item, done, onDone }: { item: RefileItem; done: boolean; onDone: () => void }) {
     const [confirming, setConfirming] = useState(false);
@@ -54,7 +53,7 @@ export function RefileAction({ item, done, onDone }: { item: RefileItem; done: b
                     title={item.confirmTitle ?? item.title}
                     message={item.confirmMessage ?? ""}
                     confirmText={item.confirmLabel ?? item.cta}
-                    cancelText="Not now"
+                    cancelText="not now"
                     variant="warning"
                 />
             )}

@@ -153,8 +153,8 @@ export function useEventSource() {
                             if (data.playlistId) {
                                 queryClient.invalidateQueries({ queryKey: ["playlists"] });
                                 if (data.deleted) {
-                                    // Gone: drop it where no page is using it, never ask the server for it again, and tell
-                                    // a page still showing it (the same signal a delete on this device sends).
+                                    // Gone: drop it where no page is using it, never ask the server for it again, and
+                                    // tell a page still showing it (the same signal a delete on this device sends).
                                     queryClient.removeQueries({ queryKey: ["playlist", data.playlistId], type: "inactive" });
                                     announcePlaylistEvent("playlist-deleted", { playlistId: data.playlistId });
                                 } else if (playlistEditsInFlight(queryClient, data.playlistId) === 0) {
@@ -169,7 +169,8 @@ export function useEventSource() {
                                 for (const queryKey of STREAM_FED_QUERIES) {
                                     queryClient.invalidateQueries({
                                         queryKey,
-                                        // A playlist with this device's own edits on their way: the last of them fetches it.
+                                        // A playlist with this device's own edits on their way: the last of them
+                                        // fetches it.
                                         predicate: (query) =>
                                             !(query.queryKey[0] === "playlist" &&
                                                 playlistEditsInFlight(queryClient, String(query.queryKey[1])) > 0),

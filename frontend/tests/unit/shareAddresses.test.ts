@@ -1,4 +1,6 @@
-/** A share's addresses encode its token wherever it sits, so a token with a reserved character stays one path segment. */
+/**
+ * A share's addresses encode its token wherever it sits, so a token with a reserved character stays one path segment.
+ */
 
 import { describe, expect, it } from "vitest";
 import { shareCoverPath, shareUncountedPath, shareResolvePath, shareStreamPath } from "@/lib/shareAddresses";

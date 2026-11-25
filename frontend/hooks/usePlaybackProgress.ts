@@ -3,9 +3,8 @@ import { useAudioPlayback } from "@/lib/audio-playback-context";
 import { clampTime, playbackLength } from "@/lib/format";
 
 /**
- * Duration, display time and progress for every player. Prefers the engine's
- * duration over metadata (RSS durations are unreliable), shows saved progress
- * for audiobooks and podcasts before playback starts, and clamps everything.
+ * Duration, display time and progress for every player. Prefers the engine's duration over metadata (RSS durations
+ * are unreliable), shows saved progress before playback starts, and clamps everything.
  */
 export function usePlaybackProgress() {
     const {

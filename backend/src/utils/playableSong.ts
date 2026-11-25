@@ -41,12 +41,9 @@
  * - PLAYABLE_DISCOVER_SONG: the rule's file test on a Discover album, for Discover's own song lookups (above).
  * - ownedSongSql: the enrichment offer rule (exception 4), a sibling of the rule. It needs no album join: it looks
  *   the album up itself.
- * - services/libraryFilters.ts builds on the rule for lists of albums and artists, which show only those with a
- *   playable song, so an album or artist whose every file is missing or corrupt is left out until a file returns:
- *   PLAYABLE_ALBUM_WHERE (a library album with a playable song, as a Prisma `where` piece), albumHasPlayableSongSql
- *   and artistHasPlayableSongSql (the album and artist versions as SQL fragments), collectionAlbumWhere with
- *   collectionFilter and yourDiscoverRgMbids (the collection's "show" choice: library albums, this listener's own
- *   current Discover albums, or both).
+ * - services/libraryFilters.ts builds on the rule for album and artist lists, which show only those with a playable
+ *   song: PLAYABLE_ALBUM_WHERE, albumHasPlayableSongSql, artistHasPlayableSongSql, and collectionAlbumWhere with
+ *   collectionFilter and yourDiscoverRgMbids (the "show" choice: library albums, own current Discover albums, or both).
  * - LIBRARY_LOCATION: the `Album.location` value of an owned album, for the rule and for location checks that are
  *   not the rule. Defined here, where libraryFilters (which builds on the rule) re-exports it.
  * - bestCopyFirst: the order that chooses among copies of one recording, playable first, so the library sweep, the
@@ -86,14 +83,9 @@ export function playableSongSql(song: string, album: string): Prisma.Sql {
 
 const OWNED_ALBUM_ALIAS = "owned_album";
 
-/**
- * The enrichment offer's song rule (exception 4 above): the playable-song rule without the corruption test, so a
- * corrupt song stays owed. A Discover song is never owed anything (a like moves its album to the library and it is due
- * from then), and a song whose file is gone is not owed until a scan finds the file.
- *
- * Raw SQL, given the name the query uses for the song's table (`"Track"` or an alias). The album needs no join: the
- * condition looks it up itself.
- */
+/** The enrichment offer's song rule (exception 4): the playable-song rule without the corruption test, so a corrupt
+ * song stays owed. A Discover song is never owed; a song whose file is gone is not owed until a scan finds it.
+ * Raw SQL, given the song table's name; the album needs no join. */
 export function ownedSongSql(song: string): Prisma.Sql {
     assertSqlName(song, "ownedSongSql");
     // The lookup names its subquery `owned_album`; a song of that name would be shadowed by it.
@@ -104,9 +96,8 @@ export function ownedSongSql(song: string): Prisma.Sql {
 }
 
 /**
- * The order that chooses among copies of one recording, for a query that names the copy `k` and its album `ka`: a playable
- * one, then lossless, then the higher bitrate, then the id. The library sweep and the song-history module choose a
- * successor by it, and the listens module attributes a kept play by it, so all three pick the same copy.
+ * The order that chooses among copies of one recording, for a query that names the copy `k` and its album `ka`: a
+ * playable one, then lossless, then the higher bitrate, then the id. The sweep, song history and listens all use it.
  */
 export function bestCopyFirst(): Prisma.Sql {
     return Prisma.sql`(${playableSongSql("k", "ka")}) DESC,

@@ -8,13 +8,13 @@ import { rejectSingleTrackPost } from "./lidarrFailures";
 import { requestScan } from "../workers/scanRequest";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
+import { whenDrained } from "../utils/async";
 import { webhookEventStore } from "./webhookEventStore";
 import { webhookEventsTotal, webhookProcessingDuration } from "../utils/metrics";
 
 /**
- * Run the side effects for one webhook event and return the correlation
- * id (download job id) when one was matched. Event names are Lidarr's
- * WebhookEventType; Health and Test events are no-ops.
+ * Run the side effects for one webhook event and return the correlation id (download job id) when one was matched.
+ * Event names are Lidarr's WebhookEventType; Health and Test events are no-ops.
  */
 export async function dispatchWebhookEvent(
     eventType: string,
@@ -58,28 +58,18 @@ export async function dispatchWebhookEvent(
 /** The events being processed. The route answers before its event is, so it does not await them. */
 const processing = new Set<Promise<void>>();
 
-/**
- * Resolves when every event being processed has ended and recorded its outcome, or after `timeoutMs` when one is
- * given. For tests, and for shutdown, which must not be held by an event that never finishes: that event is left
- * unprocessed in the store, and the reconciliation job replays it on the next start.
- */
+// Resolves when every event being processed has ended and recorded its outcome, or after `timeoutMs` when given. For
+// tests, and for shutdown, which must not be held by an event that never finishes: that event is left unprocessed in
+// the store, and the reconciliation job replays it on the next start.
 export async function whenWebhooksIdle(timeoutMs?: number): Promise<void> {
-    const idle = (async () => {
-        while (processing.size > 0) await Promise.allSettled([...processing]);
-    })();
-    if (timeoutMs === undefined) return idle;
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([idle, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))]);
-    clearTimeout(timer);
+    await whenDrained(processing, timeoutMs);
 }
 
 let stopped = false;
 
-/**
- * Shutdown's first step: from now on no event starts, wherever it comes from (the route, the reconciliation cycle, the
- * history recovery). One that arrives stays unprocessed in the store and is replayed by the next start. Events already
- * being processed run on, and `whenWebhooksIdle` waits for them.
- */
+// Shutdown's first step: from now on no event starts, wherever it comes from (the route, the reconciliation cycle, the
+// history recovery). One that arrives stays unprocessed in the store and is replayed by the next start. Events already
+// being processed run on, and `whenWebhooksIdle` waits for them.
 export function stopWebhookProcessing(): void {
     stopped = true;
 }
@@ -130,11 +120,9 @@ async function processEvent(
     }
 }
 
-/**
- * Records that an event's handlers ran. They have run by now, so a mark that will not stick is not a failed event:
- * it is tried once more, and then left unmarked. The reconciliation job replays an unmarked event like any not yet
- * processed (the handlers are safe to run again), instead of an error and a retry count being recorded against it.
- */
+// Records that an event's handlers ran. They have run, so a mark that will not stick is not a failed event: it is tried
+// once more, then left unmarked. The reconciliation job replays an unmarked event like any not yet processed (the
+// handlers are safe to run again), with no error or retry count recorded against it.
 async function markProcessedOrLeaveForReplay(id: string, eventType: string, correlationId: string | undefined): Promise<void> {
     for (let attempt = 1; ; attempt++) {
         try {
@@ -192,9 +180,8 @@ async function handleGrab(payload: any): Promise<string | undefined> {
 }
 
 /**
- * Handle Download event (download complete + imported).
- * A matched job scans under that job's id; an unmatched one still gets a
- * full scan — the files exist whether or not we tracked the download.
+ * Handle Download event (download complete + imported). A matched job scans under that job's id; an unmatched one still
+ * gets a full scan: the files exist whether or not we tracked the download.
  */
 async function handleDownload(payload: any): Promise<string | undefined> {
     const downloadId = payload.downloadId;

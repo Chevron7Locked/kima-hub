@@ -22,6 +22,7 @@ const MixesGrid = memo(function MixesGrid({ mixes }: MixesGridProps) {
                     <MediaCard
                         href={pathFor("/mix", mix.id)}
                         title={mix.name}
+                        description={mix.description}
                         subtitle={plural(mix.trackCount, "track")}
                         imageUrl={mix.coverUrls.slice(0, 4).map((url) => api.getCoverArtUrl(url, 300))}
                         fallbackIcon={Music}

@@ -14,15 +14,7 @@ import { createPlaylist, KeyParamsMismatch, MAX_KEY_LENGTH } from "../services/p
 import { namedFields, playlistFields, playlistItemFields } from "../services/playlistFields";
 import { announceImportCounts } from "../services/playlistImport";
 import { proxyPreviewStream } from "../utils/previewProxy";
-import {
-    downloadSources,
-    failRetryJob,
-    findSources,
-    NO_SOURCES,
-    NO_SOURCES_CODE,
-    openRetryJob,
-    soulseekTarget,
-} from "../services/pendingTrackRetry";
+import { downloadSources, findSources, openRetryJob, soulseekTarget, startPendingRetry } from "../services/pendingTrackRetry";
 import { notificationService } from "../services/notificationService";
 import { parseLimit } from "./library/paging";
 
@@ -30,8 +22,8 @@ const router = Router();
 
 
 /**
- * The caller's pending song `:trackId` on playlist `:id`, or null once the refusal is sent: 404 when it is missing or on
- * another playlist (one answer, so other people's pending ids do not show), 403 when the playlist is someone else's.
+ * The caller's pending song `:trackId` on playlist `:id`, or null once the refusal is sent: 404 when it is missing or
+ * on another playlist (one answer, so other people's pending ids do not show), 403 when the playlist is someone else's.
  */
 async function ownedPendingTrack(req: Request, res: Response) {
     const pendingTrack = await prisma.playlistPendingTrack.findUnique({
@@ -573,11 +565,9 @@ async function tellRetryAllMisses(userId: string, playlistId: string, nothingFou
     });
 }
 
-/**
- * POST /playlists/:id/pending/retry-all
+/** POST /playlists/:id/pending/retry-all
  * Retries every pending song through Soulseek. Answers once the jobs exist; the songs are then fetched one at a time,
- * so Soulseek is not flooded.
- */
+ * so Soulseek is not flooded. */
 router.post("/:id/pending/retry-all", requireAcquirePermission, requirePlaylistOwner, async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -633,17 +623,14 @@ router.post("/:id/pending/retry-all", requireAcquirePermission, requirePlaylistO
     }
 });
 
-/**
- * POST /playlists/:id/pending/:trackId/retry
+/** POST /playlists/:id/pending/:trackId/retry
  * Retries one pending song through Soulseek. Answers after the search, so a song Soulseek does not have is said at
- * once; a found song downloads in the background.
- */
+ * once; a found song downloads in the background. */
 router.post("/:id/pending/:trackId/retry", requireAcquirePermission, async (req, res) => {
     try {
         const pendingTrack = await ownedPendingTrack(req, res);
         if (!pendingTrack) return;
 
-        const target = await soulseekTarget();
         const opened = await openRetryJob(req.user!.id, pendingTrack);
         if ("running" in opened) {
             return res.json({
@@ -654,36 +641,21 @@ router.post("/:id/pending/:trackId/retry", requireAcquirePermission, async (req,
             });
         }
         const job = opened.created;
-        if ("problem" in target) {
-            await failRetryJob(job.id, target.problem);
-            return res.status(502).json({ success: false, error: target.problem, downloadJobId: job.id });
+        const retry = await startPendingRetry(job, pendingTrack, "retry-pending-track");
+        if ("refused" in retry) {
+            const { status, error, code } = retry.refused;
+            return res.status(status).json(
+                status === 404
+                    ? { success: false, message: "Track not found on Soulseek", error, code, downloadJobId: job.id }
+                    : { success: false, error, downloadJobId: job.id }
+            );
         }
-
-        let matches: Awaited<ReturnType<typeof findSources>>;
-        try {
-            matches = await findSources(job, pendingTrack);
-        } catch (error: any) {
-            // findSources has already failed the job; Soulseek, the source, did not answer.
-            logger.error(`[Retry] Soulseek search for job ${job.id} failed:`, error);
-            return res.status(502).json({ success: false, error: error?.message || "Soulseek search failed", downloadJobId: job.id });
-        }
-        if (matches.length === 0) {
-            return res.status(404).json({
-                success: false,
-                message: "Track not found on Soulseek",
-                error: NO_SOURCES,
-                code: NO_SOURCES_CODE,
-                downloadJobId: job.id,
-            });
-        }
-
         res.json({
             success: true,
             message: "Download started",
-            note: `Found ${matches.length} sources. Downloading... Track will appear after scan.`,
+            note: `Found ${retry.started.sourceCount} sources. Downloading... Track will appear after scan.`,
             downloadJobId: job.id,
         });
-        void downloadSources(job, pendingTrack, matches, target.musicPath, "retry-pending-track");
     } catch (error) {
         safeError(res, "Retry pending track download", error);
     }

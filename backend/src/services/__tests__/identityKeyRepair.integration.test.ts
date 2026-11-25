@@ -1,10 +1,10 @@
 /**
- * The July 2026 identity-key upgrade computed artist and album keys and sort names in SQL. This suite's database is
- * SQL_ASCII, like production's, so rows built with those same SQL functions come out as the upgrade left them: a name
- * outside English letters keyed by its own id, a mixed name keyed by its English letters only, sort names with their
- * capitals. The one-time repair recomputes them the way the scanner does; where two rows want one key the older keeps
- * it and the other is named as a duplicate; a punctuation-only album is keyed the way the scanner looks it up; a row
- * the SQL got right is left alone. Real database.
+ * Rows keyed by the SQL key functions of the identity-key upgrade (artist and album keys, sort names). This suite's
+ * database is SQL_ASCII, like production's, so rows built with those functions come out as the upgrade left them: a
+ * name outside English letters keyed by its own id, a mixed name keyed by its English letters only, sort names with
+ * their capitals. The one-time repair recomputes them the way the scanner does; where two rows want one key the older
+ * keeps it and the other is named as a duplicate; a punctuation-only album is keyed the way the scanner looks it up; a
+ * row the SQL got right is left alone. Real database.
  */
 
 import { prisma } from "../../utils/db";

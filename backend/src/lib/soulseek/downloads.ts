@@ -44,11 +44,11 @@ export type ConnectedDownload = Omit<QueuedDownload, 'status'> & {
   totalBytes: bigint
 }
 
-export type DownloadingDownload = Omit<ConnectedDownload, 'status'> & {
+type DownloadingDownload = Omit<ConnectedDownload, 'status'> & {
   status: 'downloading'
 }
 
-export type CompleteDownload = Omit<DownloadingDownload, 'status'> & {
+type CompleteDownload = Omit<DownloadingDownload, 'status'> & {
   status: 'complete'
 }
 

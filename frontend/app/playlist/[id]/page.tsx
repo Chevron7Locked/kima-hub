@@ -10,7 +10,7 @@ import { playablePlaylist, playingItemId, playlistTrackToAudio, type PlaylistEnt
 import { queueSource, useQueueFrom } from "@/lib/queue-source";
 import { cn } from "@/lib/cn";
 import { shuffleArray } from "@/lib/shuffle";
-import { formatHoursMinutes, formatTime, plural } from "@/lib/format";
+import { formatHoursMinutes, plural } from "@/lib/format";
 import { anchorForScreenMove, queryKeys, usePlaylistQuery, useRemoveFromPlaylistMutation, useDeletePlaylistMutation, useUpdatePlaylistMutation, useSetPlaylistReverseMutation, useMoveTrackInPlaylistMutation, usePublicConfig } from "@/hooks/useQueries";
 import { usePreview } from "@/hooks/usePreview";
 import { useLeaveDeletedPlaylist } from "@/hooks/useLeaveDeletedPlaylist";
@@ -23,14 +23,12 @@ import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import {
     Play,
-    Pause,
     Trash2,
     Shuffle,
     Eye,
     EyeOff,
     ListPlus,
     ListMusic,
-    Music,
     Volume2,
     RefreshCw,
     AlertCircle,
@@ -55,8 +53,12 @@ import { usePlayRow } from "@/hooks/usePlayRow";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Button } from "@/components/ui/Button";
 import { CachedImage } from "@/components/ui/CachedImage";
+import { TrackRow } from "@/components/ui/TrackRow";
 import { CoverArt } from "@/components/cards/MediaCard";
 import { PageMessage } from "@/components/ui/PageMessage";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { heroTitle, MetaLine } from "@/components/ui/MediaHero";
+import { MediaActionButton, PlayDisc } from "@/components/ui/MediaActionBar";
 import { copyText } from "@/lib/clipboard";
 import { openActivityPanel } from "@/hooks/useActivityPanel";
 import { shownTitle } from "@/lib/track-title";
@@ -135,12 +137,11 @@ interface PendingTrack {
 }
 
 /**
- * Columns shared by header and rows: number/play (with the owner's drag handle),
- * title, album (hidden below md), actions, duration. Both strings are literal so
- * Tailwind compiles them.
+ * Columns shared by the heading and every row: number or play button, title, album (hidden below md), then the actions
+ * and the length. Each class is written out in full so Tailwind compiles it; the heading uses the md part alone.
  */
-const TRACK_GRID = "grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px]";
-const TRACK_GRID_MD = "md:grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px]";
+const TRACK_GRID_MD = "md:grid-cols-[40px_minmax(0,2fr)_minmax(0,1fr)_260px]";
+const TRACK_COLUMNS = `grid-cols-[40px_minmax(0,1fr)_152px] ${TRACK_GRID_MD}`;
 
 export default function PlaylistDetailPage() {
     const params = useParams();
@@ -151,7 +152,7 @@ export default function PlaylistDetailPage() {
     const { format: trackFormat } = useTrackFormat();
     const { isPlaying } = useAudioPlayback();
     const { playTracks, addToQueue } = useAudioControls();
-    const { playRow } = usePlayRow();
+    const { playRow, playLabel } = usePlayRow();
     const playlistId = params.id as string;
 
     const { mutateAsync: removeItem } = useRemoveFromPlaylistMutation();
@@ -222,7 +223,7 @@ export default function PlaylistDetailPage() {
             await api.retryPendingTrack(playlistId, pendingId);
             showRetryProgress(10000);
         } catch (error) {
-            const { title, message, expected } = retryNotice(error, "Failed to retry download");
+            const { title, message, expected } = retryNotice(error, "failed to retry download");
             if (!expected) console.error("Failed to retry download:", error);
             notify.error(title, { message });
         } finally {
@@ -237,11 +238,11 @@ export default function PlaylistDetailPage() {
             if (result.success && result.queued > 0) {
                 showRetryProgress(15000);
             } else {
-                notify.info("No tracks to retry", { message: result.message });
+                notify.info("no tracks to retry", { message: result.message });
             }
         } catch (error) {
             console.error("Failed to retry all downloads:", error);
-            const { title, message } = retryNotice(error, "Failed to retry downloads");
+            const { title, message } = retryNotice(error, "failed to retry downloads");
             notify.error(title, { message });
         } finally {
             setRetryingAll(false);
@@ -258,7 +259,7 @@ export default function PlaylistDetailPage() {
             queryClient.invalidateQueries({ queryKey: queryKeys.playlists() });
         } catch (error) {
             console.error("Failed to remove pending track:", error);
-            notify.error("Failed to remove pending track");
+            notify.error("failed to remove pending track");
         } finally {
             setRemovingTrackId(null);
         }
@@ -291,7 +292,7 @@ export default function PlaylistDetailPage() {
             }
         } catch (error) {
             console.error("Failed to toggle playlist visibility:", error);
-            notify.error("Failed to update playlist visibility");
+            notify.error("failed to update playlist visibility");
         } finally {
             setIsHiding(false);
         }
@@ -305,8 +306,22 @@ export default function PlaylistDetailPage() {
                 data: { isPublic: !playlist.isPublic },
             });
         } catch {
-            notify.error("Failed to update playlist visibility");
+            notify.error("failed to update playlist visibility");
         }
+    };
+
+    // Saves the edited name and closes the editor, which both Enter and leaving the field go through. A failed save
+    // tells the person once and leaves the old name.
+    const commitName = async () => {
+        const trimmed = editName.trim();
+        if (trimmed && trimmed !== playlist?.name) {
+            try {
+                await updatePlaylist({ playlistId, data: { name: trimmed } });
+            } catch {
+                notify.error("failed to rename playlist");
+            }
+        }
+        setIsEditingName(false);
     };
 
     const reverseOrder = Boolean(playlist?.reverseOrder);
@@ -320,7 +335,7 @@ export default function PlaylistDetailPage() {
                 reverseOrder: !reverseOrder,
             });
         } catch {
-            notify.error("Failed to update playlist order");
+            notify.error("failed to update playlist order");
         }
     };
 
@@ -334,7 +349,7 @@ export default function PlaylistDetailPage() {
             await removeItem({ playlistId, itemId });
         } catch (error) {
             console.error("Failed to remove track:", error);
-            notify.error("Failed to remove track");
+            notify.error("failed to remove track");
         }
     };
 
@@ -346,7 +361,7 @@ export default function PlaylistDetailPage() {
             announcePlaylistEvent("playlist-deleted", { playlistId });
         } catch (error) {
             console.error("Failed to delete playlist:", error);
-            notify.error("Failed to delete playlist");
+            notify.error("failed to delete playlist");
         }
     };
 
@@ -364,7 +379,7 @@ export default function PlaylistDetailPage() {
             setShowSharePopover(true);
         } catch (err) {
             console.error("Failed to create share link:", err);
-            notify.error("Failed to create share link");
+            notify.error("failed to create share link");
         } finally {
             setShareLoading(false);
         }
@@ -455,7 +470,7 @@ export default function PlaylistDetailPage() {
                 afterItemId,
             });
         } catch {
-            notify.error("Failed to reorder track");
+            notify.error("failed to reorder track");
         }
         handleDragEnd();
     };
@@ -475,7 +490,7 @@ export default function PlaylistDetailPage() {
                 afterItemId,
             });
         } catch {
-            notify.error("Failed to move track");
+            notify.error("failed to move track");
         }
     };
 
@@ -492,13 +507,18 @@ export default function PlaylistDetailPage() {
                 afterItemId,
             });
         } catch {
-            notify.error("Failed to move track");
+            notify.error("failed to move track");
         }
     };
 
     const rows: (PlaylistItem | PendingTrack)[] = useMemo(
         () => (playlist?.mergedItems || playlist?.items || []) as (PlaylistItem | PendingTrack)[],
         [playlist?.mergedItems, playlist?.items]
+    );
+    // Each song's place among the playlist's own items (pending tracks do not count), built once per list.
+    const placeOf = useMemo(
+        () => new Map<string, number>((playlist?.items ?? []).map((item: PlaylistItem, place: number) => [item.id, place])),
+        [playlist?.items]
     );
 
     // The list's offset inside #main-content, re-measured whenever content above it reflows.
@@ -537,7 +557,7 @@ export default function PlaylistDetailPage() {
             return (
                 <div
                     key={`pending-${pending.id}`}
-                    className={cn("grid grid-cols-[40px_minmax(0,1fr)_96px]", TRACK_GRID_MD, "gap-2 md:gap-4 px-4 py-2 rounded-lg opacity-60 hover:opacity-80 group transition-opacity")}
+                    className={cn("grid", TRACK_COLUMNS, "gap-4 px-4 py-2 rounded-lg opacity-60 hover:opacity-80 group transition-opacity")}
                 >
                     <div className="flex items-center justify-center">
                         {isMissing ? (
@@ -552,7 +572,7 @@ export default function PlaylistDetailPage() {
                             <button
                                 onClick={() => handlePlayPreview(pending.id)}
                                 className="w-full h-full flex items-center justify-center hover:bg-white/5 transition-colors"
-                                aria-label="Play a 30-second preview"
+                                aria-label="play a 30-second preview"
                                 title="play a 30-second preview"
                             >
                                 {isPreviewPlaying ? (
@@ -576,8 +596,6 @@ export default function PlaylistDetailPage() {
                         {pending.album}
                     </p>
 
-                    <span aria-hidden="true" className="hidden md:block" />
-
                     <div className="flex items-center justify-end gap-1">
                         <span className={cn(
                             "text-xs tabular-nums mr-2 hidden sm:inline",
@@ -598,7 +616,7 @@ export default function PlaylistDetailPage() {
                                         ? "text-brand"
                                         : "text-[var(--text-muted)] hover:text-white/60"
                                 )}
-                                aria-label="Retry download"
+                                aria-label="retry download"
                                 title="retry download"
                             >
                                 {isRetrying ? (
@@ -609,7 +627,7 @@ export default function PlaylistDetailPage() {
                             </button>
                         )}
                         {playlist?.isOwner && (
-                            <RowIconButton label="Remove from playlist" danger disabled={isRemoving} onClick={() => handleRemovePendingTrack(pending.id)}>
+                            <RowIconButton label="remove from playlist" danger disabled={isRemoving} onClick={() => handleRemovePendingTrack(pending.id)}>
                                 {isRemoving ? (
                                     <GradientSpinner size="sm" />
                                 ) : (
@@ -625,164 +643,96 @@ export default function PlaylistDetailPage() {
         const playlistItem = item as PlaylistItem;
         const isUnavailable = !!playlistItem.unavailable;
         const isCurrentlyPlaying = !isUnavailable && playingItem === playlistItem.id;
-        const trackIndex = playlist?.items?.findIndex(
-            (i: PlaylistItem) => i.id === playlistItem.id
-        ) ?? index;
+        const trackIndex = placeOf.get(playlistItem.id) ?? index;
 
         return (
-            <div
+            <TrackRow
                 key={playlistItem.id}
-                data-track-index={trackIndex}
-                aria-current={isCurrentlyPlaying ? "true" : undefined}
-                draggable={!!playlist?.isOwner}
-                onDragStart={(e) => {
-                    e.dataTransfer.setData("text/plain", playlistItem.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    handleDragStart(playlistItem.id);
-                }}
-                onDragOver={(e) => handleDragOver(e, playlistItem.id)}
-                onDragEnd={handleDragEnd}
-                onDrop={(e) => {
-                    e.preventDefault();
-                    handleDrop(playlistItem.id);
+                rowProps={{
+                    "data-track-index": trackIndex,
+                    "aria-current": isCurrentlyPlaying ? "true" : undefined,
+                    draggable: !!playlist?.isOwner,
+                    onDragStart: (e) => {
+                        e.dataTransfer.setData("text/plain", playlistItem.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        handleDragStart(playlistItem.id);
+                    },
+                    onDragOver: (e) => handleDragOver(e, playlistItem.id),
+                    onDragEnd: handleDragEnd,
+                    onDrop: (e) => {
+                        e.preventDefault();
+                        handleDrop(playlistItem.id);
+                    },
                 }}
                 onDoubleClick={() => handlePlayTrack(trackIndex, "double")}
                 onTouchEnd={handleRowTouchEnd}
+                columns={TRACK_COLUMNS}
                 className={cn(
-                    "grid grid-cols-[40px_minmax(0,1fr)_96px]",
-                    TRACK_GRID_MD,
-                    "gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-white/[0.03] transition-all group cursor-pointer border border-transparent hover:border-white/5 touch-manipulation",
-                    isUnavailable && "opacity-50 cursor-default",
+                    "px-4 border border-transparent",
                     draggedItemId === playlistItem.id && "opacity-50",
                     dragOverItemId === playlistItem.id && "border-brand/40 bg-brand/5",
-                    isCurrentlyPlaying && "bg-white/5 border-brand/30"
                 )}
-            >
-                <div className="flex items-center justify-center gap-1">
-                    <button
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayTrack(trackIndex);
-                        }}
-                        disabled={isUnavailable}
-                        className="w-8 h-8 flex items-center justify-center disabled:cursor-default"
-                        aria-label={isUnavailable ? "unavailable" : isCurrentlyPlaying && isPlaying ? "pause" : "play"}
-                    >
-                        <span
-                            className={cn(
-                                "text-xs",
-                                !isUnavailable && "group-hover:hidden",
-                                isCurrentlyPlaying
-                                    ? "text-brand font-bold"
-                                    : "text-[var(--text-muted)]"
-                            )}
-                        >
-                            {isCurrentlyPlaying && isPlaying ? (
-                                <Music className="w-4 h-4 text-brand animate-pulse" />
-                            ) : (
-                                trackIndex + 1
-                            )}
-                        </span>
-                        {!isUnavailable &&
-                            (isCurrentlyPlaying && isPlaying ? (
-                                <Pause className="w-4 h-4 text-white hidden group-hover:block" />
-                            ) : (
-                                <Play className="w-4 h-4 text-white hidden group-hover:block" />
-                            ))}
-                    </button>
-                    {playlist?.isOwner && (
-                        <button
-                            draggable={false}
-                            onDragStart={(e) => {
-                                e.stopPropagation();
-                                e.dataTransfer.setData("text/plain", playlistItem.id);
-                                e.dataTransfer.effectAllowed = "move";
-                                handleDragStart(playlistItem.id);
-                            }}
-                            onDragEnd={handleDragEnd}
-                            aria-label="Drag to reorder"
-                            className="touch-reveal w-6 h-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-60 hover:opacity-100 focus-visible:opacity-100 transition-all cursor-grab active:cursor-grabbing text-[var(--text-muted)] hover:text-white"
-                        >
-                            <GripVertical className="w-4 h-4" />
-                        </button>
-                    )}
-                </div>
-
-                <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative w-10 h-10 bg-[var(--bg-primary)] rounded-lg shrink-0 overflow-hidden border border-white/10">
-                        {playlistItem.track.album?.coverArt ? (
-                            <CachedImage
-                                src={api.getCoverArtUrl(
-                                    playlistItem.track.album.coverArt,
-                                    100
-                                )}
-                                alt={shownTitle(playlistItem.track)}
-                                fill
-                                sizes="40px"
-                                className="object-cover"
-                            />
-                        ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                                <Music className="w-5 h-5 text-white/10" />
-                            </div>
+                index={trackIndex}
+                current={isCurrentlyPlaying}
+                playing={isPlaying}
+                onPlay={() => handlePlayTrack(trackIndex)}
+                unplayable={isUnavailable ? "unavailable" : undefined}
+                title={formatTrackDisplay(
+                    {
+                        title: shownTitle(playlistItem.track),
+                        artist: playlistItem.track.album.artist.name,
+                        album: playlistItem.track.album.title,
+                    },
+                    trackFormat,
+                )}
+                subtitle={
+                    <>
+                        {isUnavailable && <span className="text-[var(--text-muted)]">unavailable · </span>}
+                        {playlistItem.track.album.artist.name}
+                    </>
+                }
+                coverUrl={
+                    playlistItem.track.album?.coverArt ? api.getCoverArtUrl(playlistItem.track.album.coverArt, 100) : null
+                }
+                extras={[playlistItem.track.album.title]}
+                duration={playlistItem.track.duration}
+                actions={
+                    <>
+                        {playlist?.isOwner && (
+                            <button
+                                draggable={false}
+                                onDragStart={(e) => {
+                                    e.stopPropagation();
+                                    e.dataTransfer.setData("text/plain", playlistItem.id);
+                                    e.dataTransfer.effectAllowed = "move";
+                                    handleDragStart(playlistItem.id);
+                                }}
+                                onDragEnd={handleDragEnd}
+                                aria-label="drag to reorder"
+                                className="touch-reveal w-6 h-6 hidden md:flex items-center justify-center rounded opacity-0 group-hover:opacity-60 hover:opacity-100 focus-visible:opacity-100 transition-all cursor-grab active:cursor-grabbing text-[var(--text-muted)] hover:text-white"
+                            >
+                                <GripVertical className="w-4 h-4" />
+                            </button>
                         )}
-                    </div>
-                    <div className="min-w-0">
-                        <p
-                            className={cn(
-                                "text-sm font-bold truncate tracking-tight",
-                                isCurrentlyPlaying
-                                    ? "text-brand"
-                                    : "text-white"
-                            )}
-                        >
-                            {formatTrackDisplay(
-                                {
-                                    title: shownTitle(playlistItem.track),
-                                    artist: playlistItem.track.album.artist.name,
-                                    album: playlistItem.track.album.title,
-                                },
-                                trackFormat,
-                            )}
-                        </p>
-                        <p className="text-xs tabular-nums text-[var(--text-muted)] truncate">
-                            {isUnavailable && <span className="text-[var(--text-muted)]">unavailable · </span>}
-                            {playlistItem.track.album.artist.name}
-                            <span className="md:hidden">
-                                {" · "}
-                                {formatTime(playlistItem.track.duration)}
-                            </span>
-                        </p>
-                    </div>
-                </div>
-
-                <p className="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] truncate">
-                    {playlistItem.track.album.title}
-                </p>
-
-                <span className="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] text-right">
-                    {formatTime(playlistItem.track.duration)}
-                </span>
-
-                <div className="flex items-center justify-end gap-1">
-                    <RowIconButton label="Add to queue" disabled={isUnavailable} onClick={() => handleAddToQueue(playlistItem.track)}>
-                        <ListPlus className="w-4 h-4" />
-                    </RowIconButton>
-                    {playlist?.isOwner && (
-                        <>
-                            <RowIconButton label="Move up" desktopOnly onClick={() => handleMoveTrackUp(playlistItem.id)}>
-                                <ChevronUp className="w-4 h-4" />
-                            </RowIconButton>
-                            <RowIconButton label="Move down" desktopOnly onClick={() => handleMoveTrackDown(playlistItem.id)}>
-                                <ChevronDown className="w-4 h-4" />
-                            </RowIconButton>
-                            <RowIconButton label="Remove from playlist" danger onClick={() => handleRemoveItem(playlistItem.id)}>
-                                <X className="w-4 h-4" />
-                            </RowIconButton>
-                        </>
-                    )}
-                </div>
-            </div>
+                        <RowIconButton label="add to queue" disabled={isUnavailable} onClick={() => handleAddToQueue(playlistItem.track)}>
+                            <ListPlus className="w-4 h-4" />
+                        </RowIconButton>
+                        {playlist?.isOwner && (
+                            <>
+                                <RowIconButton label="move up" desktopOnly onClick={() => handleMoveTrackUp(playlistItem.id)}>
+                                    <ChevronUp className="w-4 h-4" />
+                                </RowIconButton>
+                                <RowIconButton label="move down" desktopOnly onClick={() => handleMoveTrackDown(playlistItem.id)}>
+                                    <ChevronDown className="w-4 h-4" />
+                                </RowIconButton>
+                                <RowIconButton label="remove from playlist" danger onClick={() => handleRemoveItem(playlistItem.id)}>
+                                    <X className="w-4 h-4" />
+                                </RowIconButton>
+                            </>
+                        )}
+                    </>
+                }
+            />
         );
     };
 
@@ -830,15 +780,8 @@ export default function PlaylistDetailPage() {
                             Playlists
                         </button>
 
-                        <div className="flex items-center gap-2 mb-4">
-                            <div className="w-1.5 h-1.5 bg-type-track rounded-full" />
-                            <span className="t-eyebrow">
-                                {isShared ? "Public Playlist" : "Playlist"}
-                            </span>
-                        </div>
-
                         <div className="flex items-end gap-6">
-                            <div className="relative flex items-center justify-center w-[140px] h-[140px] md:w-[192px] md:h-[192px] bg-[var(--bg-primary)] rounded-lg shrink-0 overflow-hidden border-2 border-white/10">
+                            <div className="art flex items-center justify-center w-[140px] h-[140px] md:w-[192px] md:h-[192px] shrink-0">
                                 <CoverArt
                                     key={playlistId}
                                     imageUrl={coverUrls.map((url) => api.getCoverArtUrl(url, 300))}
@@ -856,22 +799,14 @@ export default function PlaylistDetailPage() {
                                         onChange={(e) => setEditName(e.target.value)}
                                         onKeyDown={async (e) => {
                                             if (e.key === "Enter") {
+                                                // The Enter that confirms a text composition is not a save.
+                                                if (e.nativeEvent.isComposing) return;
                                                 e.preventDefault();
                                                 editSaveRef.current = true;
-                                                const trimmed = editName.trim();
-                                                if (trimmed && trimmed !== playlist.name) {
-                                                    try {
-                                                        await updatePlaylist({ playlistId, data: { name: trimmed } });
-                                                        setIsEditingName(false);
-                                                    } catch {
-                                                        editSaveRef.current = false;
-                                                        notify.error("Failed to rename playlist");
-                                                    }
-                                                } else {
-                                                    setIsEditingName(false);
-                                                }
+                                                await commitName();
                                             } else if (e.key === "Escape") {
-                                                // Used here: page-wide Escape handlers (TV Back) leave a handled key alone.
+                                                // Used here: page-wide Escape handlers (TV Back) leave a handled key
+                                                // alone.
                                                 e.preventDefault();
                                                 editSaveRef.current = true;
                                                 setIsEditingName(false);
@@ -882,26 +817,17 @@ export default function PlaylistDetailPage() {
                                                 editSaveRef.current = false;
                                                 return;
                                             }
-                                            const trimmed = editName.trim();
-                                            if (trimmed && trimmed !== playlist.name) {
-                                                try {
-                                                    await updatePlaylist({ playlistId, data: { name: trimmed } });
-                                                    setIsEditingName(false);
-                                                } catch {
-                                                    notify.error("Failed to rename playlist");
-                                                }
-                                            } else {
-                                                setIsEditingName(false);
-                                            }
+                                            await commitName();
                                         }}
                                         autoFocus
-                                        className="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight tracking-tight bg-transparent border-b border-white/30 outline-none w-full"
+                                        className="w-full border-b border-white/30 bg-transparent text-[clamp(1.75rem,1rem+2.5vw,3rem)] font-bold leading-[1.1] tracking-tight text-white outline-none"
                                     />
                                 ) : (
                                     <h1
-                                        className={`text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2 tracking-tight ${playlist.isOwner ? "cursor-text hover:underline hover:decoration-white/20 decoration-2 underline-offset-4" : ""}`}
+                                        className={cn(heroTitle, "mb-2", playlist.isOwner && "cursor-text decoration-white/20 decoration-2 underline-offset-4 hover:underline")}
                                         onClick={() => {
                                             if (playlist.isOwner) {
+                                                editSaveRef.current = false;
                                                 setEditName(playlist.name);
                                                 setIsEditingName(true);
                                             }
@@ -911,212 +837,150 @@ export default function PlaylistDetailPage() {
                                     </h1>
                                 )}
 
-                                <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-[var(--text-secondary)]">
-                                    {isShared && playlist.user?.username && (
-                                        <>
-                                            <span className="font-bold text-white tracking-tight text-sm">
-                                                {playlist.user.username}
-                                            </span>
-                                            <span className="text-[var(--text-muted)]">|</span>
-                                        </>
-                                    )}
-                                    <span>{plural(playlist.items?.length || 0, "song")}</span>
-                                    {totalDuration > 0 && (
-                                        <>
-                                            <span className="text-[var(--text-muted)]">|</span>
-                                            <span>{formatHoursMinutes(totalDuration)}</span>
-                                        </>
-                                    )}
+                                <div className="flex flex-wrap items-center gap-1 text-sm tabular-nums text-[var(--text-secondary)]">
+                                    <MetaLine
+                                        items={[
+                                            isShared && playlist.user?.username && (
+                                                <span className="font-medium text-white">{playlist.user.username}</span>
+                                            ),
+                                            <span key="songs">{plural(playlist.items?.length || 0, "song")}</span>,
+                                            totalDuration > 0 && <span>{formatHoursMinutes(totalDuration)}</span>,
+                                        ]}
+                                    />
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <div className="relative page-shell py-4">
-                <div className="flex items-center gap-4">
-                    {playlist.items?.some((item: PlaylistItem) => !item.unavailable) && (
-                        <button
-                            onClick={handlePlayPlaylist}
-                            // Named by what pressing does: pause what sounds, resume what is paused, else start the playlist.
-                            aria-label={!isThisPlaylistCurrent ? "play all" : isPlaying ? "pause" : "resume"}
-                            className="h-12 w-12 rounded-lg bg-brand hover:bg-brand-hover hover:scale-105 flex items-center justify-center transition-all"
-                        >
-                            {isThisPlaylistCurrent && isPlaying ? (
-                                <Pause className="w-5 h-5 fill-current text-black" />
-                            ) : (
-                                <Play className="w-5 h-5 fill-current text-black ml-0.5" />
-                            )}
-                        </button>
-                    )}
-
-                    {playlist.items?.filter((item: PlaylistItem) => !item.unavailable).length > 1 && (
-                        <button
-                            onClick={() => {
-                                const queue = playablePlaylist(playlist.items);
-                                if (queue) playTracks(shuffleArray(queue.tracks), 0, { source });
-                            }}
-                            className="h-8 w-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-[var(--text-muted)] hover:text-white transition-all"
-                            title="shuffle play"
-                        >
-                            <Shuffle className="w-5 h-5" />
-                        </button>
-                    )}
-
-                    {playlist.isOwner && playlist.items && playlist.items.length > 1 && (
-                        <button
-                            onClick={handleToggleReverse}
-                            disabled={isReordering}
-                            aria-label="reverse order"
-                            aria-pressed={reverseOrder}
-                            className={cn(
-                                "h-8 w-8 rounded-lg flex items-center justify-center transition-all",
-                                reverseOrder
-                                    ? "text-brand"
-                                    : "text-[var(--text-muted)] hover:text-white/60",
-                                isReordering && "opacity-50 cursor-not-allowed"
-                            )}
-                            title={reverseOrder ? "restore order" : "reverse order"}
-                        >
-                            <ArrowDownUp
-                                className={cn(
-                                    "w-5 h-5 transition-transform duration-200",
-                                    reverseOrder && "rotate-180"
-                                )}
+                <div className="relative page-shell pb-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                        {playlist.items?.some((item: PlaylistItem) => !item.unavailable) && (
+                            <PlayDisc
+                                showPause={isThisPlaylistCurrent && isPlaying}
+                                onClick={handlePlayPlaylist}
+                                label={playLabel(isThisPlaylistCurrent, "play all")}
                             />
-                        </button>
-                    )}
+                        )}
 
-                    <div className="flex-1" />
+                        {playlist.items?.filter((item: PlaylistItem) => !item.unavailable).length > 1 && (
+                            <MediaActionButton
+                                icon={<Shuffle className="w-5 h-5" />}
+                                label="shuffle play"
+                                onClick={() => {
+                                    const queue = playablePlaylist(playlist.items);
+                                    if (queue) playTracks(shuffleArray(queue.tracks), 0, { source });
+                                }}
+                            />
+                        )}
 
-                    {playlist.isOwner && (
-                        <div className="relative" data-share-popover>
-                            <button
-                                onClick={handleShare}
-                                disabled={shareLoading}
-                                className={cn(
-                                    "h-8 w-8 rounded-lg flex items-center justify-center transition-all",
-                                    showSharePopover
-                                        ? "text-brand"
-                                        : "text-[var(--text-muted)] hover:text-white/60",
-                                    shareLoading && "opacity-50 cursor-not-allowed"
-                                )}
-                                title="share playlist"
-                            >
-                                {shareLoading ? (
-                                    <GradientSpinner size="sm" />
-                                ) : (
-                                    <Share2 className="w-5 h-5" />
-                                )}
-                            </button>
+                        {playlist.isOwner && playlist.items && playlist.items.length > 1 && (
+                            <MediaActionButton
+                                icon={
+                                    <ArrowDownUp
+                                        className={cn("w-5 h-5 transition-transform duration-200", reverseOrder && "rotate-180")}
+                                    />
+                                }
+                                label="reverse order"
+                                onClick={handleToggleReverse}
+                                disabled={isReordering}
+                                active={reverseOrder}
+                                pressed={reverseOrder}
+                            />
+                        )}
 
-                            {showSharePopover && shareUrl && (
-                                <div className="absolute right-0 top-full mt-2 z-(--z-dropdown) w-80 bg-[var(--bg-hover)] border border-white/10 rounded-lg p-3">
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <LinkIcon className="w-3.5 h-3.5 text-brand" />
-                                        <span className="text-xs text-[var(--text-secondary)]">
-                                            Share Link
-                                        </span>
+                        {playlist.isOwner && (
+                            <div className="relative" data-share-popover>
+                                <MediaActionButton
+                                    icon={shareLoading ? <GradientSpinner size="sm" /> : <Share2 className="w-5 h-5" />}
+                                    label="share playlist"
+                                    onClick={handleShare}
+                                    disabled={shareLoading}
+                                    active={showSharePopover}
+                                />
+
+                                {showSharePopover && shareUrl && (
+                                    <div className="absolute left-0 top-full mt-2 z-(--z-dropdown) w-80 bg-[var(--bg-hover)] border border-white/10 rounded-lg p-3">
+                                        <div className="flex items-center gap-2 mb-2">
+                                            <LinkIcon className="w-3.5 h-3.5 text-brand" />
+                                            <span className="text-xs text-[var(--text-secondary)]">
+                                                Share Link
+                                            </span>
+                                            <button
+                                                onClick={() => setShowSharePopover(false)}
+                                                className="ml-auto text-[var(--text-muted)] hover:text-white/60"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <input
+                                                type="text"
+                                                readOnly
+                                                value={shareUrl}
+                                                className="flex-1 bg-black/40 border border-white/10 rounded px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-secondary)] outline-none select-all"
+                                                onClick={(e) => (e.target as HTMLInputElement).select()}
+                                            />
+                                            <Button
+                                                variant="primary"
+                                                size="sm"
+                                                onClick={handleCopyShareUrl}
+                                                className="flex-shrink-0"
+                                            >
+                                                {shareCopied ? (
+                                                    <Check className="w-3.5 h-3.5" />
+                                                ) : (
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                )}
+                                                {shareCopied ? "Copied" : "Copy"}
+                                            </Button>
+                                        </div>
                                         <button
-                                            onClick={() => setShowSharePopover(false)}
-                                            className="ml-auto text-[var(--text-muted)] hover:text-white/60"
+                                            onClick={async () => {
+                                                if (!shareToken) return;
+                                                try {
+                                                    await api.revokeShareLink(shareToken);
+                                                    setShareUrl(null);
+                                                    setShareToken(null);
+                                                    setShowSharePopover(false);
+                                                } catch {
+                                                    notify.error("failed to revoke share link");
+                                                }
+                                            }}
+                                            className="text-micro text-[var(--text-muted)] hover:text-danger-light/70 transition-colors mt-1"
                                         >
-                                            <X className="w-3.5 h-3.5" />
+                                            Revoke link
                                         </button>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="text"
-                                            readOnly
-                                            value={shareUrl}
-                                            className="flex-1 bg-black/40 border border-white/10 rounded px-2.5 py-1.5 text-xs tabular-nums text-[var(--text-secondary)] outline-none select-all"
-                                            onClick={(e) => (e.target as HTMLInputElement).select()}
-                                        />
-                                        <Button
-                                            variant="primary"
-                                            size="sm"
-                                            onClick={handleCopyShareUrl}
-                                            className="flex-shrink-0"
-                                        >
-                                            {shareCopied ? (
-                                                <Check className="w-3.5 h-3.5" />
-                                            ) : (
-                                                <Copy className="w-3.5 h-3.5" />
-                                            )}
-                                            {shareCopied ? "Copied" : "Copy"}
-                                        </Button>
-                                    </div>
-                                    <button
-                                        onClick={async () => {
-                                            if (!shareToken) return;
-                                            try {
-                                                await api.revokeShareLink(shareToken);
-                                                setShareUrl(null);
-                                                setShareToken(null);
-                                                setShowSharePopover(false);
-                                            } catch {
-                                                notify.error("Failed to revoke share link");
-                                            }
-                                        }}
-                                        className="text-micro text-[var(--text-muted)] hover:text-danger-light/70 transition-colors mt-1"
-                                    >
-                                        Revoke link
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {playlist.isOwner && (
-                        <button
-                            onClick={handleTogglePublic}
-                            disabled={isUpdatingPlaylist}
-                            className={cn(
-                                "h-8 w-8 rounded-lg flex items-center justify-center transition-all",
-                                playlist.isPublic
-                                    ? "text-brand"
-                                    : "text-[var(--text-muted)] hover:text-white/60",
-                                isUpdatingPlaylist && "opacity-50 cursor-not-allowed"
-                            )}
-                            title={playlist.isPublic ? "make private" : "make public"}
-                        >
-                            {playlist.isPublic ? (
-                                <Globe className="w-5 h-5" />
-                            ) : (
-                                <Lock className="w-5 h-5" />
-                            )}
-                        </button>
-                    )}
-
-                    <button
-                        onClick={handleToggleHide}
-                        disabled={isHiding}
-                        className={cn(
-                            "h-8 w-8 rounded-lg flex items-center justify-center transition-all",
-                            playlist.isHidden
-                                ? "text-brand hover:text-brand-hover"
-                                : "text-[var(--text-muted)] hover:text-white/60",
-                            isHiding && "opacity-50 cursor-not-allowed"
+                                )}
+                            </div>
                         )}
-                        title={playlist.isHidden ? "show playlist" : "hide playlist"}
-                    >
-                        {playlist.isHidden ? (
-                            <Eye className="w-5 h-5" />
-                        ) : (
-                            <EyeOff className="w-5 h-5" />
-                        )}
-                    </button>
 
-                    {playlist.isOwner && (
-                        <button
-                            onClick={() => setShowDeleteConfirm(true)}
-                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-danger-light transition-all"
-                            title="delete playlist"
-                        >
-                            <Trash2 className="w-5 h-5" />
-                        </button>
-                    )}
+                        {playlist.isOwner && (
+                            <MediaActionButton
+                                icon={playlist.isPublic ? <Globe className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+                                label={playlist.isPublic ? "make private" : "make public"}
+                                onClick={handleTogglePublic}
+                                disabled={isUpdatingPlaylist}
+                                active={playlist.isPublic}
+                            />
+                        )}
+
+                        <MediaActionButton
+                            icon={playlist.isHidden ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+                            label={playlist.isHidden ? "show playlist" : "hide playlist"}
+                            onClick={handleToggleHide}
+                            disabled={isHiding}
+                            active={playlist.isHidden}
+                        />
+
+                        {playlist.isOwner && (
+                            <MediaActionButton
+                                icon={<Trash2 className="w-5 h-5" />}
+                                label="delete playlist"
+                                onClick={() => setShowDeleteConfirm(true)}
+                            />
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -1138,7 +1002,7 @@ export default function PlaylistDetailPage() {
                                     disabled={retryingAll}
                                     className="flex items-center gap-1.5 px-3 py-1 text-xs tabular-nums text-danger-light hover:brightness-125 hover:bg-danger/20 rounded transition-colors disabled:opacity-50"
                                 >
-                                    <RefreshCw className={cn("w-3 h-3", retryingAll && "animate-spin")} />
+                                    {retryingAll ? <GradientSpinner size="sm" /> : <RefreshCw className="w-3 h-3" />}
                                     Retry All
                                 </button>
                             )}
@@ -1149,14 +1013,11 @@ export default function PlaylistDetailPage() {
                         <div className="w-full">
                             <SectionHeader type="track" title="Tracks" count={playlist.items?.length || 0} />
 
-                            {/* The number and the drag handle share a row's first cell,
-                                so they share one heading. See TRACK_GRID. */}
-                            <div className={cn("hidden md:grid", TRACK_GRID, "gap-4 px-4 py-2 text-xs text-[var(--text-muted)] border-b border-white/10 mb-2")}>
+                            <div className={cn("hidden md:grid", TRACK_GRID_MD, "gap-4 px-4 py-2 text-xs text-[var(--text-muted)] border-b border-white/10 mb-2")}>
                                 <span className="text-center">#</span>
                                 <span>Title</span>
                                 <span>Album</span>
                                 <span className="text-right">Duration</span>
-                                <span className="sr-only">Actions</span>
                             </div>
 
                             <div
@@ -1185,28 +1046,11 @@ export default function PlaylistDetailPage() {
                             </div>
                         </div>
                     ) : (
-                        <div>
-                            <div className="relative overflow-hidden rounded-lg border-2 border-white/10 bg-gradient-to-br from-[#0f0f0f] to-[#0a0a0a] p-12">
-                                <div className="flex items-center gap-3 mb-8 pb-4 border-b border-white/10">
-                                    <div className="w-2 h-2 bg-white/30" />
-                                    <span className="text-xs text-[var(--text-secondary)]">
-                                        Empty Playlist
-                                    </span>
-                                </div>
-
-                                <div className="flex flex-col items-center text-center">
-                                    <div className="w-16 h-16 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center mb-6">
-                                        <ListMusic className="w-8 h-8 text-white/10" />
-                                    </div>
-                                    <h3 className="text-2xl font-bold tracking-tight text-white mb-2">
-                                        No tracks yet
-                                    </h3>
-                                    <p className="text-xs text-[var(--text-muted)]">
-                                        Add some tracks to get started
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
+                        <EmptyState
+                            icon={<ListMusic className="w-10 h-10" />}
+                            title="no songs yet"
+                            description="add songs with the + on any song row."
+                        />
                     )}
                 </div>
             </div>
@@ -1215,10 +1059,10 @@ export default function PlaylistDetailPage() {
                 isOpen={showDeleteConfirm}
                 onClose={() => setShowDeleteConfirm(false)}
                 onConfirm={handleDeletePlaylist}
-                title="Delete Playlist?"
-                message={`Are you sure you want to delete "${playlist.name}"? This action cannot be undone.`}
-                confirmText="Delete"
-                cancelText="Cancel"
+                title="delete playlist?"
+                message={`are you sure you want to delete "${playlist.name}"? this action cannot be undone.`}
+                confirmText="delete"
+                cancelText="cancel"
                 variant="danger"
             />
         </div>

@@ -130,9 +130,8 @@ class DeezerService {
     private inFlight = new Map<string, Promise<unknown>>();
 
     /**
-     * Redis first; on a miss run `requestFn` (which must call `deezerGet`) and
-     * cache the result, including a null answer. Callers asking for the same key
-     * while it runs share the one request.
+     * Redis first; on a miss run `requestFn` (which must call `deezerGet`) and cache the result, including a null
+     * answer. Callers asking for the same key while it runs share the one request.
      */
     private cachedRequest<T>(cacheKey: string, requestFn: () => Promise<T>): Promise<T> {
         const running = this.inFlight.get(cacheKey);
@@ -181,12 +180,9 @@ class DeezerService {
         }
     }
 
-    /**
-     * Rate-limited Deezer GET through the global limiter (service key "deezer"). Deezer answers its errors as a
-     * 200 with an `error` object: "no data" is an answer; a quota hit is a rate limit the limiter backs off from and
-     * retries; any other error is a failed request, so it throws instead of being read (and cached) as an empty
-     * result.
-     */
+    // Rate-limited Deezer GET through the global limiter (service key "deezer"). Deezer answers its errors as a 200
+    // with an `error` object: "no data" is an answer; a quota hit is a rate limit the limiter backs off from and
+    // retries; any other error is a failed request, so it throws instead of being read (and cached) as an empty result.
     private async deezerGet<T = any>(path: string, config?: AxiosRequestConfig): Promise<T> {
         return rateLimitedGet<any>("deezer", `${DEEZER_API}${path}`, config, (body) => {
             const error = body?.error;
@@ -231,9 +227,8 @@ class DeezerService {
     }
 
     /**
-     * Deezer's related artists for a name, resolved to an id by search. Deezer
-     * publishes no similarity score, so `match` falls linearly by position from
-     * 0.9 to 0.5. [] when unresolved; a failed request throws.
+     * Deezer's related artists for a name, resolved to an id by search. Deezer publishes no similarity score, so
+     * `match` falls linearly by position from 0.9 to 0.5. [] when unresolved; a failed request throws.
      */
     async getRelatedArtists(artistName: string, limit = 30): Promise<SimilarArtist[]> {
         const cacheKey = `related:${artistName.toLowerCase()}:${limit}`;
@@ -352,12 +347,10 @@ class DeezerService {
         );
     }
 
-    /**
-     * A preview of this artist's song, or null. Deezer no longer honours its structured search (artist:"…" track:"…"
-     * finds nothing), so ask plainly. Covers and remixes of a well-known song can push the original out of a plain
-     * search, so then look among the artist's own popular songs. A full title in either list beats a short one, so a
-     * live or acoustic take in the search never wins over the song itself.
-     */
+    // A preview of this artist's song, or null. Deezer does not honour its structured search (artist:"…" track:"…"
+    // finds nothing), so ask plainly. Covers and remixes of a well-known song can push the original out of a plain
+    // search, so then look among the artist's own popular songs. A full title in either list beats a short one, so a
+    // live or acoustic take in the search never wins over the song itself.
     private async searchTrackPreview(artistName: string, trackName: string): Promise<string | null> {
         const body = await this.deezerGet<any>("/search/track", {
             params: { q: `${artistName} ${trackName}`, limit: 10 },
@@ -620,7 +613,8 @@ class DeezerService {
             logger.error("Deezer chart playlists error:", error.message);
         }
 
-        // Chart playlists are capped at 99; top up from popular genre searches. One genre failing does not stop the others.
+        // Chart playlists are capped at 99; top up from popular genre searches. One genre failing does not stop the
+        // others.
         const genres = ["pop", "rock", "hip hop", "electronic", "r&b", "indie", "jazz", "classical", "metal", "country"];
         for (const genre of genres) {
             if (allPlaylists.length >= limit) break;

@@ -24,9 +24,8 @@ export interface ArtistCorrection {
 const CORRECTION_TTL = 2592000;
 
 /**
- * Strip collaboration/edition noise from an artist name before searching.
- * "Gun N' Roses (feat. Codex)" → "Gun N' Roses"
- * "The Beatles [2009 Remaster]" → "The Beatles"
+ * Strips collaboration and edition noise from an artist name before searching: "Gun N' Roses (feat. Codex)" gives "Gun
+ * N' Roses", "The Beatles [2009 Remaster]" gives "The Beatles".
  */
 export function stripArtistSuffixes(name: string): string {
     let cleaned = name
@@ -144,12 +143,9 @@ export async function resolveArtistMbidFromDiscography(
     return resolveArtistMbid(artistName, albums.map((album) => album.title));
 }
 
-/**
- * The one way an artist name becomes a MusicBrainz id. A candidate must carry
- * the name, or an alias, exactly once folded. Callers that store the id pass
- * the artist's album titles: the catalogue must hold one, and a shared name
- * with no usable title is refused. Without titles the top name match is used.
- */
+// The one way an artist name becomes a MusicBrainz id. A candidate must carry the name, or an alias, exactly once
+// folded. Callers that store the id pass the artist's album titles: the catalogue must hold one, and a shared name with
+// no usable title is refused. Without titles the top name match is used.
 export async function resolveArtistMbid(
     artistName: string,
     albumTitles?: string[],

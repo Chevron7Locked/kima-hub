@@ -7,8 +7,7 @@ const HOVER_DELAY_MS = 350;
 
 /**
  * A name shown to the right of an icon-only control, on hover (after a short pause) and on keyboard focus. It is drawn
- * in a portal, so a parent that clips its overflow (the sidebar) cannot cut it off. It measures from a flex box around
- * the control. The control keeps its own accessible name; the tooltip is for the eye only.
+ * in a portal, so a parent that clips its overflow (the sidebar) cannot cut it off. The control keeps its own name.
  */
 export function SideTooltip({ label, children }: { label: string; children: ReactNode }) {
     const anchor = useRef<HTMLElement | null>(null);

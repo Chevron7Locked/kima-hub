@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
-import { subsonicError, subsonicOk, SubsonicError } from "../../utils/subsonicResponse";
+import { subsonicError, subsonicOk, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { DIRECT_PARAMS, knownSuffix, mapSong, songFormat, transcodeParamsFor, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
 import { shownGenresOfSongs } from "../../utils/genreSql";
@@ -96,9 +96,7 @@ compatRouter.all(
 // Express 4 answers nothing at all.
 compatRouter.all("/getAvatar.view", wrap(async (req: Request, res: Response) => {
     const given = one(req, "username") ?? "";
-    if (!normalizeUsername(given)) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: username");
-    }
+    if (!normalizeUsername(given)) return missingParam(req, res, "username");
 
     const user = await findUserByUsername(given, { id: true });
 
@@ -144,9 +142,7 @@ compatRouter.all("/getShares.view", wrap(async (req: Request, res: Response) => 
 // response for a rejected handler promise.
 compatRouter.all("/createShare.view", wrap(async (req: Request, res: Response) => {
     const ids = many(req, "id");
-    if (ids.length === 0) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (ids.length === 0) return missingParam(req, res, "id");
     // A share holds one item: sharing the first and dropping the rest would hand the app a link it did not ask for.
     if (ids.length > 1) {
         return subsonicError(req, res, SubsonicError.GENERIC, "a share holds one item");
@@ -175,7 +171,8 @@ compatRouter.all("/createShare.view", wrap(async (req: Request, res: Response) =
         const share = await createShareLink(req.user!.id, entityType, id, { expiresAt: expires.expiresAt });
         const base = `${req.protocol}://${req.get("host")}`;
         const entries = await shareEntries(entityType, id);
-        // The reply is the link as stored (a reused link shows its own dates and visits). No description: Kima stores none.
+        // The reply is the link as stored (a reused link shows its own dates and visits). No description: Kima stores
+        // none.
         return subsonicOk(req, res, {
             shares: {
                 share: [
@@ -208,9 +205,7 @@ compatRouter.all("/createShare.view", wrap(async (req: Request, res: Response) =
 
 compatRouter.all("/updateShare.view", wrap(async (req: Request, res: Response) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const expires = parseExpires(one(req, "expires"));
     if (!expires.ok) {
@@ -227,9 +222,7 @@ compatRouter.all("/updateShare.view", wrap(async (req: Request, res: Response) =
 
 compatRouter.all("/deleteShare.view", wrap(async (req: Request, res: Response) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
     try {
         await deleteShareLink(req.user!.id, id);
         return subsonicOk(req, res);
@@ -253,17 +246,13 @@ compatRouter.all("/getVideos.view", (req: Request, res: Response) => {
 
 compatRouter.all("/getVideoInfo.view", (req: Request, res: Response) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
     subsonicOk(req, res, { videoInfo: {} });
 });
 
 compatRouter.all("/getCaptions.view", (req: Request, res: Response) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     // There is no caption store. An empty body under a captions content-type
     // reads to the client as "this video has no subtitles", which is a
@@ -274,9 +263,7 @@ compatRouter.all("/getCaptions.view", (req: Request, res: Response) => {
 // Jukebox mode plays on the server's own audio output, which Kima has none of.
 compatRouter.all("/jukeboxControl.view", (req: Request, res: Response) => {
     const action = one(req, "action")?.toLowerCase();
-    if (!action) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: action");
-    }
+    if (!action) return missingParam(req, res, "action");
     return notSupported(req, res, "Jukebox mode");
 });
 
@@ -285,12 +272,8 @@ compatRouter.all("/jukeboxControl.view", (req: Request, res: Response) => {
 compatRouter.all("/getTranscodeDecision.view", wrap(async (req: Request, res: Response) => {
     const mediaId = one(req, "mediaId");
     const mediaType = one(req, "mediaType");
-    if (!mediaId) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: mediaId");
-    }
-    if (!mediaType) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: mediaType");
-    }
+    if (!mediaId) return missingParam(req, res, "mediaId");
+    if (!mediaType) return missingParam(req, res, "mediaType");
 
     const format = one(req, "format");
     const wanted = format?.toLowerCase();

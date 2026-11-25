@@ -37,7 +37,6 @@ router.get("/", async (req, res) => {
             where: { userId },
         });
 
-        // Create default settings if they don't exist
         if (!settings) {
             settings = await prisma.userSettings.create({
                 data: defaultUserSettingsFor(userId),

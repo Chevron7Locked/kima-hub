@@ -32,9 +32,8 @@ function fakeRes() {
 }
 
 /**
- * A real AxiosError carrying a real secret header. Port 1 refuses immediately,
- * so this needs no network and no server -- but the error is the genuine
- * article, with the genuine `config` attached.
+ * A real AxiosError, with its real `config`, carrying a real secret header.
+ * Port 1 refuses immediately, so no network or server is needed.
  */
 async function axiosErrorCarryingASecret(): Promise<unknown> {
     try {

@@ -1,7 +1,7 @@
 /**
  * The machine code a failed sign-in carries: the server answers `code` beside its text, `api.request` keeps the body on
- * the error as `data`, and the page reads the code through one helper. A sign-in that needs a second factor answers 200,
- * so the auth context makes its own error with the same code.
+ * the error as `data`, and the page reads the code through one helper. A sign-in that needs a second factor answers
+ * 200, so the auth context makes its own error with the same code.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";

@@ -19,13 +19,10 @@ export function noOneKeys(): string[] {
     return [artistIdentityKey(VARIOUS_ARTISTS_CANONICAL), artistIdentityKey(UNKNOWN_ARTIST)];
 }
 
-/**
- * The artist a song counts toward for the per-artist cap and the one-title-per-artist rule: its album's artist, except
- * on the album artist rows that name no one, Various Artists (every spelling of it is filed under one row) and the
- * Unknown Artist the scanner falls back to, where each song counts as its own artist. So a compilation can fill a mix
- * past the cap, and two songs with one title by different performers both stay. An artist actually named "Unknown
- * Artist" shares that row and is treated the same. A stopgap until each song carries its own artist.
- */
+// The artist a song counts toward for the per-artist cap and the one-title-per-artist rule: its album's artist, except
+// on the album artist rows that name no one (Various Artists, the scanner's Unknown Artist), where each song counts as
+// its own artist. So a compilation can fill a mix past the cap, and two songs with one title by different performers
+// stay. An artist actually named "Unknown Artist" shares that row and is treated the same.
 export function artistSql(): Prisma.Sql {
     return Prisma.sql`CASE WHEN ar."identityKey" IN (${Prisma.join(noOneKeys())}) THEN 'song:' || t.id ELSE a."artistId" END`;
 }

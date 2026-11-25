@@ -35,7 +35,9 @@ async function cleanup() {
     await prisma.artist.deleteMany({ where: { name: { startsWith: MARK } } });
 }
 
-/** A playlist whose entries sit at consecutive ranks, in the order given: a song letter, or "W<n>" for a waiting entry. */
+/**
+ * A playlist whose entries sit at consecutive ranks, in the order given: a song letter, or "W<n>" for a waiting entry.
+ */
 async function playlistOf(entries: string[]) {
     const playlist = await prisma.playlist.create({ data: { userId: USER, name: `${MARK} ${Math.random()}` } });
     for (const [i, entry] of entries.entries()) {
@@ -116,7 +118,8 @@ describe("replacing a playlist's songs", () => {
     it("keeps entries at the start and the end, and several in a row in their order", async () => {
         const playlistId = await playlistOf(["W1", "a", "W2", "W3", "b", "W4"]);
         await replace(playlistId, [songs.b, songs.a, songs.c]);
-        // Waiting entries keep their order among themselves, so W4 (which followed "b") cannot pass W2 and W3 (which followed "a").
+        // Waiting entries keep their order among themselves, so W4 (which followed "b") cannot pass W2 and W3 (which
+        // followed "a").
         expect(await pageOrder(playlistId)).toEqual(["W1", "b", "a", "W2", "W3", "W4", "c"]);
     });
 

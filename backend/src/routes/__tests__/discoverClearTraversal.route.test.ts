@@ -220,8 +220,8 @@ async function buildFixture() {
             fileSize: 1000,
         })),
     });
-    // Discover's own completed Soulseek download records (jobs in a Discover batch, as createDiscoveryDownloadJob writes
-    // them), which are what show those albums' files are Kima's to delete.
+    // Discover's own completed Soulseek download records (jobs in a Discover batch, as createDiscoveryDownloadJob
+    // writes them), which are what show those albums' files are Kima's to delete.
     const batch = await prisma.discoveryBatch.create({ data: { userId: USER, weekStart: WEEK, targetSongCount: 10, status: "completed" } });
     for (const album of ALBUMS.filter((a) => a.location === "DISCOVER" && a.lidarrAlbumId === null && a.status !== "LIKED")) {
         await prisma.downloadJob.create({

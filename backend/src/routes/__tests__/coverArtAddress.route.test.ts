@@ -1,9 +1,9 @@
 /**
  * The cover-art route takes a picture's address exactly as the client sent it: Express decodes the query and the path
- * once, and a second decode turned a "%25" in an address into "%" (another file) and a lone "%" into a 500. A stored
- * cover is served from the covers folder in either form with the same headers, a path outside the folder is refused,
- * and a stored cover whose file is gone is looked up again. Real files in a temporary covers folder; the network fetch
- * and the artwork sources are stood in for.
+ * once, and a second decode would turn a "%25" in an address into "%" (another file) and a lone "%" into a 500. A
+ * stored cover is served from the covers folder in either form with the same headers, a path outside the folder is
+ * refused, and a stored cover whose file is gone is looked up again. Real files in a temporary covers folder; the
+ * network fetch and the artwork sources are stood in for.
  */
 const COVERS_PARENT = require("path").join(require("os").tmpdir(), `kima-cover-addr-${process.pid}`);
 jest.mock("../../config", () => ({
@@ -282,8 +282,8 @@ describe("a stored cover", () => {
         expect((await prisma.album.findUniqueOrThrow({ where: { id: `${P}_gone` } })).coverUrl).toBe("https://covers.example.org/found.jpg");
     });
 
-    // The copy found instead is somebody else's picture and the album now points at it: it must not be kept for a year under
-    // the stored cover's address (a versioned address means "this picture for good").
+    // The copy found instead is somebody else's picture and the album now points at it: it must not be kept for a year
+    // under the stored cover's address (a versioned address means "this picture for good").
     it.each([
         ["with a version", `native:${P}_gone.jpg?v=abc123def0`],
         ["without one", `native:${P}_gone.jpg`],

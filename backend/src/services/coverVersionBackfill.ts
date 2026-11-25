@@ -1,20 +1,20 @@
 /**
- * The one-time pass that gives every stored cover value a version, so that afterwards no stored value is
- * unversioned and every address clients are sent can be kept for good. A value names its file (`native:albums/<id>.jpg`);
- * the pass reads the file once per value and stores `native:albums/<id>.jpg?v=<version>` in every column that held it:
- * album covers, a person's album cover, artist pictures. Audiobooks get the version of their cached cover on their own
- * `coverVersion` column. An album cover that sits in the covers folder itself (`native:<id>.jpg`) is
- * filed under `albums/` with the rest (the file moved, the value rewritten to match), unless a cover of that name already
- * stands there, and then the value keeps its place and is only versioned.
+ * The one-time pass that gives every stored cover value a version, so that afterwards no stored value is unversioned
+ * and every address clients are sent can be kept for good. A value names its file (`native:albums/<id>.jpg`); the pass
+ * reads the file once per value and stores `native:albums/<id>.jpg?v=<version>` in every column that held it: album
+ * covers, a person's album cover, artist pictures. Audiobooks get the version of their cached cover on their own
+ * `coverVersion` column. An album cover that sits in the covers folder itself (`native:<id>.jpg`) is filed under
+ * `albums/` with the rest (the file moved, the value rewritten to match), unless a cover of that name already stands
+ * there, and then the value keeps its place and is only versioned.
  *
  * A value whose file is missing, or leads out of the covers folder, is left as it is (an unversioned address keeps
  * working); it does not keep the marker from being set. A trouble with a value, or a stop (shutdown), keeps the marker
- * unset so the next start finishes. Values already versioned are never read again. A new install has no settings row yet
- * and no old values, so it skips the pass.
+ * unset so the next start finishes. Values already versioned are never read again. A new install has no settings row
+ * yet and no old values, so it skips the pass.
  *
- * `rewriteCoverValues` is the other writer of versions on stored values: the format repair uses it for a file it converts,
- * and for a JPEG whose stored version is not the file's (a conversion whose database write failed). `storedVersions` lists
- * the versions the stored values carry, so that repair reads only the files a version names.
+ * `rewriteCoverValues` is the other writer of versions on stored values: the format repair uses it for a file it
+ * converts, and for a JPEG whose stored version is not the file's (a conversion whose database write failed).
+ * `storedVersions` lists the versions the stored values carry, so that repair reads only the files a version names.
  */
 
 import fs from "fs";
@@ -67,11 +67,9 @@ async function valuesOf(model: "album" | "artist", column: string, where: object
     return rows.map((row) => row[column]).filter((value): value is string => value !== null);
 }
 
-/**
- * Stores `version` on every value, in any column, that points at the file at `relativePath` (under the covers folder),
- * whether it carried a version or not. The value may also move to `newRelativePath` when the file did. Answers how many
- * values it wrote. With `onlyOtherVersions`, a value that has no version, or already has `version`, is left as it is.
- */
+// Stores `version` on every value, in any column, that points at the file at `relativePath` (under the covers folder),
+// versioned or not; the value may also move to `newRelativePath` when the file did. Answers how many values it wrote.
+// With `onlyOtherVersions`, a value with no version, or already `version`, is left as it is.
 export async function rewriteCoverValues(
     relativePath: string,
     version: string,
@@ -109,7 +107,9 @@ export async function rewriteCoverValues(
     return written;
 }
 
-/** The versions stored values carry, by the path under the covers folder they name (a value with no version adds none). */
+/**
+ * The versions stored values carry, by the path under the covers folder they name (a value with no version adds none).
+ */
 export async function storedVersions(): Promise<Map<string, Set<string>>> {
     const found = new Map<string, Set<string>>();
     for (const { model, column } of ADDRESS_COLUMNS) {
@@ -128,7 +128,8 @@ export async function storedVersions(): Promise<Map<string, Set<string>>> {
 async function unversionedValues(): Promise<string[]> {
     const found = new Set<string>();
     for (const { model, column } of ADDRESS_COLUMNS) {
-        // Unversioned, or a root-folder cover (no folder in its name) that is to be filed under albums/ whether versioned or not.
+        // Unversioned, or a root-folder cover (no folder in its name) that is to be filed under albums/ whether
+        // versioned or not.
         const where = {
             [column]: { startsWith: "native:" },
             OR: [{ NOT: { [column]: { contains: "?v=" } } }, { NOT: { [column]: { contains: "/" } } }],
@@ -138,7 +139,10 @@ async function unversionedValues(): Promise<string[]> {
     return [...found];
 }
 
-/** Writes `to` wherever `from` stands exactly, in every column. Exact matches only: `from` has no version to match loosely. */
+/**
+ * Writes `to` wherever `from` stands exactly, in every column. Exact matches only: `from` has no version to match
+ * loosely.
+ */
 async function replaceValue(from: string, to: string): Promise<void> {
     for (const { model, column } of ADDRESS_COLUMNS) await rewritePictureColumn(model, column, from, to);
 }
@@ -158,14 +162,15 @@ async function fileUnderAlbums(relativePath: string, file: string): Promise<{ re
 }
 
 /**
- * Runs the pass unless it has run. Answers null when it did not run (already done, or no settings row yet), else what it
- * did. One value's trouble is counted, not thrown; a failure of the marker save throws, and the caller logs it.
+ * Runs the pass unless it has run. Answers null when it did not run (already done, or no settings row yet), else what
+ * it did. One value's trouble is counted, not thrown; a failure of the marker save throws, and the caller logs it.
  */
 export async function backfillCoverVersionsOnce(stop: StopCheck): Promise<CoverVersionResult | null> {
     try {
         return await versionCovers(stop);
     } finally {
-        // The versions the pass stored change the cover ids clients are handed: one change of the library, however many values.
+        // The versions the pass stored change the cover ids clients are handed: one change of the library, however many
+        // values.
         await flushShownChanges();
     }
 }

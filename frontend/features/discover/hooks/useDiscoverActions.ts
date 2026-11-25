@@ -37,15 +37,16 @@ export function useDiscoverActions(
             setPendingGeneration?.(false);
             const err = error as Error & { status?: number };
             if (err.status === 409) {
-                notify.info("A Discover playlist is already being generated");
+                notify.info("a discover playlist is already being generated");
                 // Refresh status in case UI is out of sync
                 if (refreshBatchStatus) {
                     await refreshBatchStatus();
                 }
             } else {
-                // A 503 means the server could not take, or lost, its lock before queuing: nothing was queued, so asking again is safe.
+                // A 503 means the server could not take, or lost, its lock before queuing: nothing was queued, so
+                // asking again is safe.
                 const message = err.status === 503 ? "try again in a moment" : err.message || undefined;
-                notify.error("Failed to generate Discover playlist", { message });
+                notify.error("failed to generate discover playlist", { message });
             }
         }
     }, [isGenerating, refreshBatchStatus, setPendingGeneration, markGenerationStart]);
@@ -70,7 +71,7 @@ export function useDiscoverActions(
                 console.error("Like failed:", error);
                 // Revert optimistic update on error
                 updateTrackLiked?.(track.albumId, track.isLiked);
-                notify.error("Failed to update Discover album", { message: error instanceof Error ? error.message : undefined });
+                notify.error("failed to update discover album", { message: error instanceof Error ? error.message : undefined });
             }
         },
         [onGenerationComplete, updateTrackLiked]

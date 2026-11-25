@@ -1,8 +1,4 @@
-/**
- * Discovery Batch Logger
- *
- * Handles logging for discovery batch operations with database persistence.
- */
+/** Logging for discovery batch operations, persisted to the database. */
 
 import { prisma } from '../../utils/db';
 import { logger } from '../../utils/logger';

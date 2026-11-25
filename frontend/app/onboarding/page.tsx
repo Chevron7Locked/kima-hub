@@ -8,8 +8,8 @@ import { api } from "@/lib/api";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/Button";
-import { KimaMark } from "@/components/ui/KimaMark";
-import { AuthShell } from "@/components/layout/AuthShell";
+import { AuthShell, AuthBrandHeading } from "@/components/layout/AuthShell";
+import { AuthError, AuthField, AuthInput } from "@/components/layout/AuthFields";
 
 type IntegrationKey = "lidarr" | "audiobookshelf" | "soulseek";
 type IntegrationResult = { ok: boolean; message: string };
@@ -220,15 +220,7 @@ export default function OnboardingPage() {
                 </div>
             :   <div className="w-full max-w-4xl">
                     <div className="text-center mb-8">
-                        <div className="inline-flex items-center gap-4 mb-4">
-                            <div className="relative">
-                                <div className="absolute inset-0 bg-white/10 blur-xl rounded-full" />
-                                <KimaMark size={48} className="relative z-(--z-raised)" />
-                            </div>
-                            <h1 className="text-4xl font-bold text-white">
-                                Kima Hub
-                            </h1>
-                        </div>
+                        <AuthBrandHeading />
                         <p className="text-[var(--text-secondary)] text-lg">
                             Welcome to your personal music streaming
                             platform
@@ -293,87 +285,39 @@ export default function OnboardingPage() {
                                         onSubmit={handleRegister}
                                         className="space-y-4 mt-8"
                                     >
-                                        <div>
-                                            <label
-                                                htmlFor="username"
-                                                className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                            >
-                                                Username
-                                            </label>
-                                            <input
-                                                id="username"
-                                                type="text"
-                                                value={username}
-                                                onChange={(e) =>
-                                                    setUsername(
-                                                        e.target.value,
-                                                    )
-                                                }
-                                                className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all"
-                                                placeholder="Choose a username"
-                                                required
-                                                minLength={3}
-                                            />
-                                        </div>
+                                        <AuthField
+                                            id="username"
+                                            label="username"
+                                            type="text"
+                                            value={username}
+                                            onChange={(e) => setUsername(e.target.value)}
+                                            placeholder="choose a username"
+                                            required
+                                            minLength={3}
+                                        />
+                                        <AuthField
+                                            id="password"
+                                            label="password"
+                                            type="password"
+                                            value={password}
+                                            onChange={(e) => setPassword(e.target.value)}
+                                            invalid={passwordRefused}
+                                            placeholder="at least 6 characters"
+                                            required
+                                            minLength={6}
+                                        />
+                                        <AuthField
+                                            id="confirmPassword"
+                                            label="confirm password"
+                                            type="password"
+                                            value={confirmPassword}
+                                            onChange={(e) => setConfirmPassword(e.target.value)}
+                                            invalid={passwordMismatch}
+                                            placeholder="confirm your password"
+                                            required
+                                        />
 
-                                        <div>
-                                            <label
-                                                htmlFor="password"
-                                                className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                            >
-                                                Password
-                                            </label>
-                                            <input
-                                                id="password"
-                                                type="password"
-                                                value={password}
-                                                onChange={(e) =>
-                                                    setPassword(
-                                                        e.target.value,
-                                                    )
-                                                }
-                                                className={`w-full px-4 py-3 bg-white/5 border rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all ${
-                                                    passwordRefused ?
-                                                    "border-danger/50"
-                                                    : "border-white/10"
-                                                }`}
-                                                placeholder="At least 6 characters"
-                                                required
-                                                minLength={6}
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label
-                                                htmlFor="confirmPassword"
-                                                className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
-                                            >
-                                                Confirm Password
-                                            </label>
-                                            <input
-                                                id="confirmPassword"
-                                                type="password"
-                                                value={confirmPassword}
-                                                onChange={(e) =>
-                                                    setConfirmPassword(
-                                                        e.target.value,
-                                                    )
-                                                }
-                                                className={`w-full px-4 py-3 bg-white/5 border rounded-lg text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all ${
-                                                    passwordMismatch ?
-                                                    "border-danger/50"
-                                                    : "border-white/10"
-                                                }`}
-                                                placeholder="Confirm your password"
-                                                required
-                                            />
-                                        </div>
-
-                                        {error && (
-                                            <div className="bg-danger/10 border border-danger/30 rounded-lg p-4 text-sm text-danger-light">
-                                                {error}
-                                            </div>
-                                        )}
+                                        {error && <AuthError>{error}</AuthError>}
 
                                         <Button
                                             variant="primary"
@@ -501,13 +445,7 @@ export default function OnboardingPage() {
                                         />
                                     </div>
 
-                                    {error && (
-                                        <div className="flex items-center gap-2 p-4 rounded-lg bg-danger/10 border border-danger/20">
-                                            <p className="text-sm text-danger">
-                                                {error}
-                                            </p>
-                                        </div>
-                                    )}
+                                    {error && <AuthError>{error}</AuthError>}
 
                                     <p className="text-sm text-[var(--text-muted)] border-t border-white/10 pt-4">
                                         After finishing, Kima will scan your music library and start enrichment in the background. This may take a few minutes for large collections.
@@ -555,9 +493,6 @@ export default function OnboardingPage() {
         </AuthShell>
     );
 }
-
-const INPUT_CLASS =
-    "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-brand/30 focus:border-transparent transition-all";
 
 interface IntegrationShellProps {
     title: string;
@@ -613,7 +548,7 @@ function IntegrationShell({
                     </div>
                     <button
                         onClick={onToggle}
-                        aria-label={`${enabled ? "Disable" : "Enable"} ${title}`}
+                        aria-label={`${enabled ? "disable" : "enable"} ${title}`}
                         aria-pressed={enabled}
                         className={`relative w-11 h-6 rounded-lg transition-all ${
                             enabled ? "bg-brand" : "bg-white/20"
@@ -683,19 +618,17 @@ function IntegrationCard({
 }: IntegrationCardProps) {
     return (
         <IntegrationShell {...shell} canTest={!shell.testing && !!url && !!apiKey}>
-            <input
+            <AuthInput
                 type="url"
                 value={url}
                 onChange={(e) => onUrlChange(e.target.value)}
-                placeholder={`Server URL (e.g., http://${localPort || "localhost:PORT"})`}
-                className={INPUT_CLASS}
+                placeholder={`server url (e.g., http://${localPort || "localhost:PORT"})`}
             />
-            <input
+            <AuthInput
                 type="password"
                 value={apiKey}
                 onChange={(e) => onApiKeyChange(e.target.value)}
-                placeholder="API Key"
-                className={INPUT_CLASS}
+                placeholder="api key"
             />
         </IntegrationShell>
     );
@@ -728,19 +661,17 @@ function SoulseekCard({
             icon={<Search className="w-6 h-6" />}
             canTest={!shell.testing && !!username && !!password}
         >
-            <input
+            <AuthInput
                 type="text"
                 value={username}
                 onChange={(e) => onUsernameChange(e.target.value)}
-                placeholder="Soulseek Username"
-                className={INPUT_CLASS}
+                placeholder="soulseek username"
             />
-            <input
+            <AuthInput
                 type="password"
                 value={password}
                 onChange={(e) => onPasswordChange(e.target.value)}
-                placeholder="Soulseek Password"
-                className={INPUT_CLASS}
+                placeholder="soulseek password"
             />
             <p className="text-xs text-[var(--text-secondary)]">
                 Create an account at{" "}

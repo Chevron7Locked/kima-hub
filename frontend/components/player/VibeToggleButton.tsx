@@ -1,6 +1,7 @@
 "use client";
 
-import { AudioWaveform, Loader2 } from "lucide-react";
+import { AudioWaveform } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useActiveOperation } from "@/lib/audio-state-context";
 import { useFeatures } from "@/lib/features-context";
 import { useVibeToggle } from "@/hooks/useVibeToggle";
@@ -33,7 +34,6 @@ export function VibeToggleButton({
     if (loading || !vibeEmbeddings || (unavailable && hideWhenUnavailable)) return null;
 
     const active = activeOperation.type !== "idle";
-    const Icon = isVibeLoading ? Loader2 : AudioWaveform;
 
     return (
         <button
@@ -47,11 +47,15 @@ export function VibeToggleButton({
                       ? activeClassName
                       : idleClassName,
             )}
-            aria-label={active ? "Turn off vibe mode" : "Match this vibe"}
+            aria-label={active ? "turn off vibe mode" : "match this vibe"}
             aria-pressed={active}
             title={active ? "turn off vibe mode" : "match this vibe - find similar sounding tracks"}
         >
-            <Icon className={cn(iconClassName, isVibeLoading && "animate-spin")} />
+            {isVibeLoading ? (
+                <GradientSpinner size="sm" className={iconClassName} />
+            ) : (
+                <AudioWaveform className={iconClassName} />
+            )}
         </button>
     );
 }

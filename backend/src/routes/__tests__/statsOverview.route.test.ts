@@ -60,7 +60,10 @@ afterAll(async () => {
     await cleanup();
 });
 
-/** Counted at the database client, so it holds however the sections are built: the fold is the one statement with a recursive walk. */
+/**
+ * Counted at the database client, so it holds however the sections are built: the fold is the one statement with a
+ * recursive walk.
+ */
 let folds = 0;
 beforeEach(() => {
     folds = 0;

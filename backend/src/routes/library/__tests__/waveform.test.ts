@@ -283,7 +283,8 @@ describe("GET /tracks/:id/waveform", () => {
 
     beforeAll(async () => {
         await cleanup();
-        // Whole seconds, so the column's millisecond precision cannot change the cache key built from what it hands back.
+        // Whole seconds, so the column's millisecond precision cannot change the cache key built from what it hands
+        // back.
         modified = new Date(Math.floor(Date.now() / 1000) * 1000);
         await prisma.artist.create({ data: { id: `${P}_art`, name: `${P} artist`, identityKey: `${P}_ik` } });
         await prisma.album.create({

@@ -3,7 +3,8 @@ import tseslint from "typescript-eslint";
 
 /**
  * The backend's lint: the typescript-eslint recommended rules over every file in `src/` (the scheduler and every
- * enrichment job under `src/workers/` included), and one ruling of ours: Subsonic parameters are read in one place.
+ * enrichment job under `src/workers/` included), and two rulings of ours: comment lines are 120 characters at most, and
+ * Subsonic parameters are read in one place.
  *
  * Subsonic: a client may repeat any parameter, so `req.query.id` is a string or an array, and a cast hides which.
  * `one` and `many` in `src/utils/subsonicParams.ts` are the only readers; this refuses any `.query` read in the
@@ -37,6 +38,8 @@ export default defineConfig([
                     destructuredArrayIgnorePattern: "^_",
                 },
             ],
+            // Comments only: code width is the formatter's.
+            "max-len": ["error", { code: 100000, comments: 120, ignoreUrls: true }],
             // Not yet enforced outside the workers folder: about 540 `any` in the rest of src (see the workers block below).
             "@typescript-eslint/no-explicit-any": "off",
         },

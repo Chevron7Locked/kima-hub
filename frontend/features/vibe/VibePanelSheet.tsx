@@ -13,7 +13,8 @@ import { PanelOptions, panelTabId } from "@/components/layout/panelChrome";
 import { usePlayerControls } from "@/hooks/usePlayerControls";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { CachedImage } from "@/components/ui/CachedImage";
-import { Waypoints, Sparkles, AudioWaveform, Play, Pause, Search, X, Music, type LucideIcon } from "lucide-react";
+import { PlayPauseButton } from "@/components/player/PlayPauseButton";
+import { Waypoints, Sparkles, AudioWaveform, Play, Search, X, Music, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 type SnapPoint = "peek" | "half" | "full";
@@ -81,9 +82,8 @@ interface VibePanelSheetProps {
 }
 
 /**
- * The phone's one bottom surface: now-playing, search, actions and tabs, with
- * no floating mini player under it. Three stops from the page content: peek,
- * half, and full, which fills the page.
+ * The phone's one bottom surface: now-playing, search, actions and tabs, with no floating mini player under it. Three
+ * stops from the page content: peek, half, and full, which fills the page.
  */
 export function VibePanelSheet({
     selectedTrackId,
@@ -100,7 +100,7 @@ export function VibePanelSheet({
     clearSignal,
     intro,
 }: VibePanelSheetProps) {
-    const { playbackType, isPlaying, pause, resumeWithGesture, openOverlay } = usePlayerControls();
+    const { playbackType, isPlaying, isBuffering, audioError, pause, resumeWithGesture, openOverlay } = usePlayerControls();
     const { title: playingTitle, subtitle: playingSubtitle, coverUrl } = useMediaInfo(100);
     const hasPlayback = !!playbackType;
 
@@ -352,9 +352,9 @@ export function VibePanelSheet({
                             type="button"
                             onClick={openOverlay}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                            aria-label="Open the full player"
+                            aria-label="open the full player"
                         >
-                            <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-black/40">
+                            <span className="art h-9 w-9 shrink-0 rounded-md">
                                 {coverUrl ? (
                                     <CachedImage src={coverUrl} alt={playingTitle} fill sizes="36px" className="object-cover" />
                                 ) : (
@@ -368,14 +368,13 @@ export function VibePanelSheet({
                                 <span className="block truncate text-xs text-[var(--text-secondary)]">{playingSubtitle}</span>
                             </span>
                         </button>
-                        <button
-                            type="button"
-                            onClick={() => (isPlaying ? pause() : resumeWithGesture())}
-                            aria-label={isPlaying ? "pause" : "play"}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-brand)] text-black transition hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                        >
-                            {isPlaying ? <Pause className="h-5 w-5" /> : <Play className="ml-0.5 h-5 w-5" />}
-                        </button>
+                        <PlayPauseButton
+                            isPlaying={isPlaying}
+                            isBuffering={isBuffering}
+                            audioError={audioError}
+                            onPlay={resumeWithGesture}
+                            onPause={pause}
+                        />
                     </div>
                 )}
 
@@ -404,14 +403,14 @@ export function VibePanelSheet({
                             onResultKey(event);
                         }}
                         placeholder="find a track or artist"
-                        aria-label="Search tracks or artists"
+                        aria-label="search tracks or artists"
                         className="h-11 w-full rounded-full bg-white/[0.06] pl-10 pr-10 text-[15px] text-white placeholder-white/55 caret-[var(--color-brand)] outline-none focus:bg-white/[0.09]"
                     />
                     {query && (
                         <button
                             type="button"
                             onClick={() => setQuery("")}
-                            aria-label="Clear search"
+                            aria-label="clear search"
                             className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/60 hover:text-white"
                         >
                             <X className="h-3.5 w-3.5" />
@@ -450,24 +449,24 @@ export function VibePanelSheet({
                                     </p>
                                 )}
                                 <div className="flex gap-2">
-                                    {onPlay && <SheetAction primary icon={Play} label="Play" onClick={onPlay} aria-label="Play this track" />}
+                                    {onPlay && <SheetAction primary icon={Play} label="Play" onClick={onPlay} aria-label="play this track" />}
                                     <SheetAction
                                         icon={Sparkles}
                                         label="Match Vibe"
                                         onClick={() => onTrackOperation("vibe")}
-                                        aria-label="Match Vibe -- build a queue of similar-sounding tracks"
+                                        aria-label="match vibe -- build a queue of similar-sounding tracks"
                                     />
                                     <SheetAction
                                         icon={AudioWaveform}
                                         label="Similar"
                                         onClick={() => onTrackOperation("similar")}
-                                        aria-label="Similar -- highlight similar tracks on the map"
+                                        aria-label="similar -- highlight similar tracks on the map"
                                     />
                                     <SheetAction
                                         icon={Waypoints}
                                         label="Song Path"
                                         onClick={onStartSongPath}
-                                        aria-label="Song Path -- set this track as the start of a song path, then tap the destination"
+                                        aria-label="song path -- set this track as the start of a song path, then tap the destination"
                                     />
                                 </div>
                                 {songPathActive && (

@@ -15,7 +15,10 @@ const playingElement = (page: Page) =>
         timeout: 60_000,
     });
 
-/** Waits until audio plays past the saved minute. The player resumes there once the audio can play; jumping before that is undone by it. */
+/**
+ * Waits until audio plays past the saved minute. The player resumes there once the audio can play; jumping before that
+ * is undone by it.
+ */
 const playingPastResume = (page: Page, timeout: number) =>
     page.waitForFunction(
         () => Array.from(document.querySelectorAll("audio")).some((a) => !a.paused && !a.seeking && a.currentTime >= 60),

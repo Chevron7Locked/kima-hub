@@ -88,7 +88,7 @@ export function PodcastSearch() {
                                 onClick={() => go(pathFor("/podcasts", s.id))}
                                 className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-white/5 focus-visible:bg-white/5 focus-visible:outline-none"
                             >
-                                <span className="relative size-10 shrink-0 overflow-hidden rounded-md bg-[var(--bg-primary)]">
+                                <span className="art size-10 shrink-0 rounded-md">
                                     {cover ? (
                                         <CachedImage src={cover} alt="" fill sizes="40px" className="object-cover" />
                                     ) : (

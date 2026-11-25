@@ -1,7 +1,7 @@
 /**
- * Whether an album came from Discover, decided from Discover's own records and nothing looser, so the scanner, the daily
- * integrity check and the one-time sort cannot disagree. A shared title or a once-suggested artist is no evidence. An
- * album matches a record by release-group id, or by exactly its (primary) artist and title.
+ * Whether an album came from Discover, decided from Discover's own records and nothing looser, so the scanner, the
+ * daily integrity check and the one-time sort cannot disagree. A shared title or a once-suggested artist is no
+ * evidence. An album matches a record by release-group id, or by exactly its (primary) artist and title.
  */
 import { prisma } from "../../utils/db";
 import { parseCredit } from "../artistIdentity";
@@ -23,14 +23,10 @@ interface NamedMark extends Mark {
     artistMbid: string | null;
 }
 
-/**
- * Discover's records and the listeners' own download requests, keyed by release-group id and by artist and title
- * (nameKey): suggestions of every status; download jobs waiting, running or finished, from each listener's newest batch,
- * a batch still running, or no batch (an earlier week's albums were cleared, so a later copy is theirs; the one-time sort
- * reads every kept week); and their own requests, which make an album theirs whatever Discover suggested. By artist and
- * title, a key holds one mark per artist (a namesake under another MusicBrainz id is another artist; ids that are missing
- * or `temp-` share one mark, known by name).
- */
+// Discover's records and the listeners' own download requests, keyed by release-group id and by artist and title
+// (nameKey): suggestions of every status; download jobs from each listener's newest batch, a batch still running, or no
+// batch; and their own requests, which make an album theirs. By artist and title a key holds one mark per artist (a
+// namesake under another MusicBrainz id is another artist; missing or `temp-` ids share one mark).
 export interface DiscoverRecords {
     byId: Map<string, Mark>;
     byName: Map<string, NamedMark[]>;
@@ -45,15 +41,16 @@ export function sameName(a: string | null | undefined, b: string | null | undefi
     return key !== "" ? key === nameKey(b) : (a ?? "") === (b ?? "");
 }
 
-/** Whether an artist id is a MusicBrainz id: a missing id or a `temp-` placeholder is not one, and the artist's name stands in for it. */
+/**
+ * Whether an artist id is a MusicBrainz id: a missing id or a `temp-` placeholder is not one, and the artist's name
+ * stands in for it.
+ */
 export const hasRealArtistId = (artistMbid: string | null | undefined): artistMbid is string =>
     !!artistMbid && !artistMbid.startsWith("temp-");
 
-/**
- * Whether two Discover records name the same artist: by MusicBrainz id when both have a real one (two artists with one
- * name and different ids are namesakes), by name only when either's id is missing or a `temp-` placeholder. The name
- * test is `sameName` unless the caller has a looser or stricter one of its own (`sameNames`); the id half is always this.
- */
+// Whether two Discover records name the same artist: by MusicBrainz id when both have a real one (one name with
+// different ids are namesakes), by name only when either id is missing or a `temp-` placeholder. The name test is
+// `sameName` unless the caller has a looser or stricter one (`sameNames`); the id half is always this.
 export function sameArtist(
     a: { artistMbid?: string | null; artistName?: string | null },
     b: { artistMbid?: string | null; artistName?: string | null },
@@ -152,15 +149,16 @@ export async function loadDiscoverRecords(options: { everyWeek?: boolean } = {})
     return records;
 }
 
-/**
- * What the records say about an album: "liked" (a listener kept it: the library's), "requested" (a listener asked
- * for it themselves: the library's), "downloaded" (a Discover download asked for it), or null (nothing says it came
- * from Discover). A suggestion alone is no evidence: listeners' own albums carry suggestion records from the old
- * playlist, which mixed in library songs.
- */
+// What the records say about an album: "liked" (a listener kept it: the library's), "requested" (a listener asked for
+// it themselves: the library's), "downloaded" (a Discover download asked for it), or null (nothing says it came from
+// Discover). A suggestion alone is no evidence: listeners' own albums carry suggestion records (the old playlist mixed
+// in library songs).
 export type DiscoverEvidence = "liked" | "requested" | "downloaded" | null;
 
-/** An album as the records see it: its artist's name and MusicBrainz id (null when it has none), so a namesake is not mistaken for it. */
+/**
+ * An album as the records see it: its artist's name and MusicBrainz id (null when it has none), so a namesake is not
+ * mistaken for it.
+ */
 type RecordedAlbum = { artistName: string; artistMbid: string | null; title: string; rgMbid: string | null };
 
 function marksOf(album: RecordedAlbum, records: DiscoverRecords): Mark[] {
@@ -198,12 +196,9 @@ export async function albumHasPlaylistTrack(albumId: string): Promise<boolean> {
     return item !== null;
 }
 
-/**
- * Library albums a Discover download asked for (discoverEvidence) that nothing marks as a listener's (no ownership
- * record of any source, the scanner's included) and no playlist holds, moved to DISCOVER: filed as LIBRARY by an
- * older scanner or by hand. With `dryRun`, only listed. Run daily by the integrity check and on demand by an
- * admin (POST /discover/fix-tagging).
- */
+// Library albums a Discover download asked for (discoverEvidence) that nothing marks as a listener's (no ownership
+// record of any source, the scanner's included) and no playlist holds, moved to DISCOVER. With `dryRun`, only listed.
+// Run daily by the integrity check and on demand by an admin (POST /discover/fix-tagging).
 export async function relocateDiscoverAlbums(options: { dryRun: boolean }): Promise<{ artist: string; title: string }[]> {
     const records = await loadDiscoverRecords();
     const albums = await prisma.album.findMany({

@@ -8,16 +8,7 @@ import { z } from "zod";
 import type { DownloadJob } from "@prisma/client";
 import { config } from "../config";
 import * as downloadJobs from "../services/downloads/jobs";
-import {
-    createRetryJob,
-    downloadSources,
-    failRetryJob,
-    findSources,
-    NO_SOURCES,
-    NO_SOURCES_CODE,
-    retryJobTarget,
-    soulseekTarget,
-} from "../services/pendingTrackRetry";
+import { createRetryJob, retryJobTarget, startPendingRetry } from "../services/pendingTrackRetry";
 
 const router = Router();
 
@@ -81,11 +72,9 @@ const clientNotificationSchema = z.object({
 
 const CLIENT_ROWS_PER_USER = 50;
 
-/**
- * POST /notifications
+/** POST /notifications
  * Record an outcome the browser saw. One row per group key (the title when none is given), so a repeat replaces it,
- * and only the newest 50 keys are kept.
- */
+ * and only the newest 50 keys are kept. */
 router.post("/", async (req: Request, res: Response) => {
     const parsed = clientNotificationSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -185,11 +174,9 @@ router.post(
     }
 );
 
-/**
- * GET /notifications/downloads/history
+/** GET /notifications/downloads/history
  * Get completed/failed downloads that haven't been cleared
- * Deduplicated by album subject (shows only most recent entry per album)
- */
+ * Deduplicated by album subject (shows only most recent entry per album) */
 router.get(
     "/downloads/history",
     async (req: Request, res: Response) => {
@@ -245,8 +232,8 @@ router.get(
 );
 
 /**
- * POST /notifications/downloads/:id/clear
- * Clear a download from history. A download still running answers 409; one that is not there, or is another person's, 404.
+ * POST /notifications/downloads/:id/clear Clear a download from history. A download still running answers 409; one that
+ * is not there, or is another person's, 404.
  */
 router.post(
     "/downloads/:id/clear",
@@ -313,32 +300,18 @@ router.post(
                     return res.status(404).json({ error: "Pending track not found" });
                 }
 
-                const target = await soulseekTarget();
                 const outcome = await downloadJobs.retryOnce(failedJob, { type: "track", targetMbid: retryJobTarget(pendingTrack) }, (tx) =>
                     createRetryJob(req.user!.id, pendingTrack, { db: tx, discoveryBatchId: failedJob.discoveryBatchId })
                 );
                 if ("running" in outcome) return res.json(deduplicated(outcome.running));
                 if ("alreadyRetried" in outcome) return res.status(409).json({ error: ALREADY_RETRIED });
                 const job = outcome.replacement;
-                if ("problem" in target) {
-                    await failRetryJob(job.id, target.problem);
-                    // The replacement exists and is failed; the retry did not start. Soulseek, the source, is unavailable.
-                    return res.status(502).json({ success: false, newJobId: job.id, error: target.problem });
+                const retry = await startPendingRetry(job, pendingTrack, "retry-pending-track");
+                if ("refused" in retry) {
+                    const { status, error, code } = retry.refused;
+                    // The replacement exists and is failed, so the user sees it and can retry again.
+                    return res.status(status).json({ success: false, newJobId: job.id, error, ...(code && { code }) });
                 }
-
-                let matches: Awaited<ReturnType<typeof findSources>>;
-                try {
-                    matches = await findSources(job, pendingTrack);
-                } catch (error: any) {
-                    // findSources has already failed the job: the user sees it and can retry again.
-                    logger.error(`[Retry] Soulseek search for job ${job.id} failed:`, error);
-                    return res.status(502).json({ success: false, newJobId: job.id, error: error?.message || "Soulseek search failed" });
-                }
-                if (matches.length === 0) {
-                    return res.status(404).json({ success: false, newJobId: job.id, error: NO_SOURCES, code: NO_SOURCES_CODE });
-                }
-
-                void downloadSources(job, pendingTrack, matches, target.musicPath, "retry-pending-track");
                 return res.json({ success: true, newJobId: job.id });
             }
 

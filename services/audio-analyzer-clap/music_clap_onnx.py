@@ -22,6 +22,10 @@ def _session(path: str, threads: Optional[int]):
     return ort.InferenceSession(path, sess_options=opts, providers=['CPUExecutionProvider'])
 
 
+def _l2_normalise(out: np.ndarray) -> np.ndarray:
+    return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)).astype(np.float32)
+
+
 class MusicClapAudio:
     """512-d L2-normalised vectors for 48 kHz mono windows."""
 
@@ -36,8 +40,7 @@ class MusicClapAudio:
         starts = crop_starts if crop_starts is not None else [None] * len(windows)
         mels = np.stack([self.mel(w, s) for w, s in zip(windows, starts)])[:, None]
         out = self.sess.run(['embedding'], {'mel': mels})[0]
-        return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)).astype(
-            np.float32)
+        return _l2_normalise(out)
 
 
 class MusicClapText:
@@ -58,5 +61,4 @@ class MusicClapText:
 
     def embed_text(self, texts: Sequence[str]) -> np.ndarray:
         out = self.sess.run(['embedding'], self.tokens(texts))[0]
-        return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)).astype(
-            np.float32)
+        return _l2_normalise(out)

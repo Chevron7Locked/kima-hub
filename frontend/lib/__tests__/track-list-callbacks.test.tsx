@@ -18,7 +18,13 @@ vi.mock("@/lib/audio-controls-context", () => ({
 }));
 vi.mock("@/lib/api", () => ({ api: { getCoverArtUrl: (id: string) => `/cover/${id}` } }));
 vi.mock("@/components/ui/CachedImage", () => ({ CachedImage: () => null }));
-vi.mock("@/components/ui/PlaylistSelector", () => ({ PlaylistSelector: () => null }));
+const playlistSelector = vi.hoisted(() => ({ props: null as { isOpen: boolean; trackIds: string[] } | null }));
+vi.mock("@/components/ui/PlaylistSelector", () => ({
+    PlaylistSelector: (props: { isOpen: boolean; trackIds: string[] }) => {
+        playlistSelector.props = props;
+        return null;
+    },
+}));
 vi.mock("@/features/library/components/LibraryGrid", () => ({ LibraryListStatus: () => null }));
 vi.mock("@/hooks/useDoubleTap", () => ({
     useDoubleTap: (callback: () => void) => ({ onTouchEnd: () => {}, onDoubleClick: callback }),
@@ -56,7 +62,6 @@ describe("the album's song list", () => {
                     album={{ id: "al", title: "Album", artist: { name: "Artist" } } as never}
                     source="library"
                     currentTrackId={undefined}
-                    colors={null}
                     onPlayTrack={onPlayTrack as never}
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
@@ -93,6 +98,19 @@ describe("the album's song list", () => {
         expect(second.mock.calls[0][0]).toMatchObject({ id: "c" });
         expect(second.mock.calls[0][1]).toBe(0);
     });
+
+    it("is one tab stop a song: the play button, not the row; the remote's Enter on the row still plays", async () => {
+        const onPlayTrack = vi.fn();
+        render(["a", "b"], onPlayTrack);
+        const row = dom.host.querySelectorAll<HTMLElement>("[data-track-index]")[1];
+
+        expect(row.tabIndex).toBeLessThan(0);
+        expect(playButton(1).tabIndex).toBeGreaterThanOrEqual(0);
+
+        await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+        expect(onPlayTrack).toHaveBeenCalledTimes(1);
+        expect(onPlayTrack.mock.calls[0][0]).toMatchObject({ id: "b" });
+    });
 });
 
 describe("the library's song list", () => {
@@ -102,6 +120,14 @@ describe("the library's song list", () => {
                 <LibraryTracksList tracks={tracks.map(libraryTrack) as never} onPlay={onPlay} onAddToQueue={() => {}} />,
             ),
         );
+
+    it("is one tab stop a song: the play button, not the row", () => {
+        render(["a", "b"], vi.fn());
+        const row = dom.host.querySelectorAll<HTMLElement>("[data-tv-card]")[1];
+
+        expect(row.tabIndex).toBeLessThan(0);
+        expect(playButton(1).tabIndex).toBeGreaterThanOrEqual(0);
+    });
 
     it("plays the list as it is now, through the latest callback, when the list is replaced with the same songs", async () => {
         const first = vi.fn();
@@ -131,6 +157,101 @@ describe("the library's song list", () => {
     });
 });
 
+describe("the library's song list, a phone row's ⋯ menu", () => {
+    type Props = Partial<React.ComponentProps<typeof LibraryTracksList>>;
+    const render = (props: Props = {}) =>
+        act(() =>
+            dom.root.render(
+                <LibraryTracksList tracks={["a", "b"].map(libraryTrack) as never} onPlay={() => {}} onAddToQueue={() => {}} {...props} />,
+            ),
+        );
+    const moreButton = (title: string) => dom.host.querySelector<HTMLButtonElement>(`button[aria-label="more for ${title}"]`)!;
+    const menu = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Song b"]');
+    const menuItem = (name: string) =>
+        Array.from(menu()?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === name);
+
+    it("opens a menu for that song from its ⋯ button, and the button says the menu is open", async () => {
+        render();
+        expect(menu()).toBeNull();
+
+        await act(async () => moreButton("Song b").click());
+
+        expect(menu()).not.toBeNull();
+        expect(moreButton("Song b").getAttribute("aria-expanded")).toBe("true");
+        expect(menuItem("add to queue")).toBeDefined();
+        expect(menuItem("add to playlist")).toBeDefined();
+    });
+
+    it("adds that song to the queue, closes, and does not play the row", async () => {
+        const onAddToQueue = vi.fn();
+        const onPlay = vi.fn();
+        render({ onAddToQueue, onPlay });
+
+        await act(async () => moreButton("Song b").click());
+        await act(async () => menuItem("add to queue")!.click());
+
+        expect(onAddToQueue).toHaveBeenCalledTimes(1);
+        expect(onAddToQueue.mock.calls[0][0]).toMatchObject({ id: "b" });
+        expect(onPlay).not.toHaveBeenCalled();
+        expect(menu()).toBeNull();
+    });
+
+    it("opens the playlist picker for that song", async () => {
+        render();
+        await act(async () => moreButton("Song b").click());
+        await act(async () => menuItem("add to playlist")!.click());
+
+        expect(playlistSelector.props).toMatchObject({ isOpen: true, trackIds: ["b"] });
+        expect(menu()).toBeNull();
+    });
+
+    it("does not play the row from the ⋯ button, and a tap on the dimmed page closes the menu without reopening it", async () => {
+        const onPlay = vi.fn();
+        render({ onPlay });
+        await act(async () => moreButton("Song b").click());
+
+        const scrim = document.querySelector<HTMLElement>('[data-testid="song-menu-scrim"]')!;
+        await act(async () => {
+            scrim.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        });
+        expect(menu()).not.toBeNull();
+        await act(async () => scrim.click());
+
+        expect(menu()).toBeNull();
+        expect(onPlay).not.toHaveBeenCalled();
+    });
+
+    it("offers delete only where the list can delete, and deletes that song", async () => {
+        render();
+        await act(async () => moreButton("Song b").click());
+        expect(menuItem("delete")).toBeUndefined();
+
+        const onDelete = vi.fn();
+        render({ onDelete });
+        await act(async () => menuItem("delete")!.click());
+
+        expect(onDelete).toHaveBeenCalledWith("b", "Song b");
+        expect(menu()).toBeNull();
+    });
+
+    it("closes on Escape and on a press outside, with focus back on the ⋯ button", async () => {
+        render();
+        await act(async () => moreButton("Song b").click());
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        expect(menu()).toBeNull();
+        expect(document.activeElement).toBe(moreButton("Song b"));
+
+        await act(async () => moreButton("Song b").click());
+        await act(async () => {
+            document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        });
+        expect(menu()).toBeNull();
+        expect(document.activeElement).toBe(moreButton("Song b"));
+    });
+});
+
 describe("the album's song list, the other buttons of a row", () => {
     type Props = Partial<React.ComponentProps<typeof AlbumTrackList>>;
     const render = (props: Props, titles: Record<string, string> = {}) =>
@@ -141,7 +262,6 @@ describe("the album's song list, the other buttons of a row", () => {
                     album={{ id: "al", title: "Album", artist: { name: "Artist" } } as never}
                     source="library"
                     currentTrackId={undefined}
-                    colors={null}
                     onPlayTrack={() => {}}
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
@@ -184,13 +304,6 @@ describe("the album's song list, the other buttons of a row", () => {
         await act(async () => button("play preview").click());
         expect(first).not.toHaveBeenCalled();
         expect(second.mock.calls[0][0]).toMatchObject({ id: "b" });
-    });
-
-    it("the playing row's edge takes the latest colours", async () => {
-        render({ currentTrackId: "a", colors: { vibrant: "#111111" } as never });
-        render({ currentTrackId: "a", colors: { vibrant: "#222222" } as never });
-        const row = dom.host.querySelectorAll<HTMLElement>("[data-track-index]")[0];
-        expect(row.style.borderLeftColor).toBe("#222222");
     });
 
     it("a song edited in place shows its new title and hands the new song to a callback", async () => {
@@ -250,5 +363,47 @@ describe("the library's song list, the other buttons of a row", () => {
         expect(dom.host.textContent).toContain("Song b, remastered");
         await act(async () => button("add to queue").click());
         expect(add.mock.calls[0][0]).toMatchObject({ title: "Song b, remastered" });
+    });
+});
+
+describe("the library's song list, on the shared row", () => {
+    const render = (songs: Array<Record<string, unknown>>, onPlay: (tracks: unknown[], startIndex?: number) => void) =>
+        act(() =>
+            dom.root.render(
+                <LibraryTracksList
+                    tracks={songs.map((s) => ({ ...libraryTrack(String(s.id)), ...s })) as never}
+                    onPlay={onPlay}
+                    onAddToQueue={() => {}}
+                />,
+            ),
+        );
+    const numbers = () =>
+        [...dom.host.querySelectorAll<HTMLElement>("[data-tv-card]")].map((r) => r.querySelector("button")!.textContent);
+
+    it("numbers a song by its own track number, with the disc ahead of it from the second disc", () => {
+        render(
+            [
+                { id: "a", trackNumber: 3, discNumber: 1 },
+                { id: "b", trackNumber: 3, discNumber: 2 },
+                { id: "c" },
+            ],
+            vi.fn(),
+        );
+        expect(numbers()).toEqual(["3", "2-03", "3"]);
+    });
+
+    it("words the play button with the song, and marks the row for the page's row scripts", () => {
+        render([{ id: "a" }, { id: "b" }], vi.fn());
+        expect(playButton(1).getAttribute("aria-label")).toBe("play Song b");
+        expect(dom.host.querySelectorAll("[data-track-index]")).toHaveLength(2);
+    });
+
+    it("plays the song when Enter is pressed on its focused row", async () => {
+        const onPlay = vi.fn();
+        render([{ id: "a" }, { id: "b" }], onPlay);
+        const row = dom.host.querySelectorAll<HTMLElement>("[data-tv-card]")[1];
+        await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        expect(onPlay).toHaveBeenCalledTimes(1);
+        expect(onPlay.mock.calls[0][1]).toBe(1);
     });
 });

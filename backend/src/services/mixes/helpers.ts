@@ -95,7 +95,7 @@ const MIX_COLORS: Record<string, string> = {
     discovery:
         "linear-gradient(to bottom, rgba(2, 132, 199, 0.5), rgba(30, 58, 138, 0.4), rgba(15, 23, 42, 0.4))",
 
-    // The mood pages' mixes (moodBucketService MOODS ids); happy and chill share the colours above.
+    // The mood pages' mixes (moodBucketService MOOD_BUCKETS ids); happy and chill share the colours above.
     sad: "linear-gradient(to bottom, rgba(30, 58, 138, 0.6), rgba(88, 28, 135, 0.5), rgba(15, 23, 42, 0.4))",
     party: "linear-gradient(to bottom, rgba(162, 28, 175, 0.6), rgba(131, 24, 67, 0.5), rgba(59, 7, 100, 0.4))",
     aggressive: "linear-gradient(to bottom, rgba(69, 10, 10, 0.7), rgba(17, 24, 39, 0.6), rgba(0, 0, 0, 0.5))",
@@ -129,12 +129,10 @@ export function getSeededRandom(seed: string): number {
     return Math.abs(hash);
 }
 
-/**
- * The key a seeded draw ranks an id by: the MD5 of the seed and the id, as hex. Uniform is all a draw needs, and MD5 is
- * the cheapest hash Postgres and Node both have, so seededKeySql ranks rows in the database exactly as this ranks them
- * here. One seed gives one order whatever order the ids come in, and an id joining or leaving moves no other, so a draw
- * that takes the first n changes by at most one song when one song joins or leaves the candidates.
- */
+// The key a seeded draw ranks an id by: the MD5 of the seed and the id, as hex. MD5 is the cheapest hash Postgres and
+// Node both have, so seededKeySql ranks rows in the database exactly as this ranks them here. One seed gives one order
+// whatever order the ids come in, and an id joining or leaving moves no other, so a draw of the first n changes by at
+// most one song.
 export function seededKey(seed: number | string, id: string): string {
     return crypto.createHash("md5").update(`${seed}:${id}`).digest("hex");
 }
@@ -156,8 +154,7 @@ export function seededOrder<T>(items: T[], seed: number | string, idOf: (item: T
 
 /**
  * The first `take` of seededOrder(items, seed, idOf), kept in a heap of `take` instead of sorting the whole list. It
- * still hashes every item on the event loop, so a list as long as the library is drawn in the database instead
- * (seededTrackIds).
+ * hashes every item on the event loop, so a library-long list is drawn in the database (seededTrackIds).
  */
 export function seededTake<T>(items: T[], seed: number | string, idOf: (item: T) => string, take: number): T[] {
     // A max-heap on the key: the root is the largest of the smallest `take` seen so far.
@@ -220,21 +217,18 @@ function assertTake(take: number): void {
 }
 
 /**
- * Up to `take` of `ids`, drawn uniformly at random. With a `seed` the draw is
- * repeatable whatever order `ids` come in, and an id joining or leaving changes
- * at most one pick (seededTake).
+ * Up to `take` of `ids`, drawn uniformly at random. With a `seed` the draw is repeatable whatever order `ids` come in,
+ * and an id joining or leaving changes at most one pick (seededTake).
  */
 export function drawIds(ids: string[], take: number, seed?: number): string[] {
     assertTake(take);
     return seed === undefined ? shuffleArray(ids).slice(0, take) : seededTake(ids, seed, (id) => id, take);
 }
 
-/**
- * Every item with a positive, finite weight, in a random order where an item's chance of coming early grows with its
- * weight: each gets the key ln(u) / weight, u in (0, 1), and the highest keys come first (Efraimidis and Spirakis 2006,
- * "Weighted random sampling with a reservoir"); an item with twice the weight comes first about twice as often. With
- * `seeded`, u is a hash of the seed and the item's id, so the order is fixed for the seed; without, u is drawn afresh.
- */
+// Every item with a positive, finite weight, in a random order where a heavier item tends to come early: each gets the
+// key ln(u) / weight, u in (0, 1), highest first (Efraimidis and Spirakis 2006); twice the weight comes first about
+// twice as often. With `seeded`, u is a hash of the seed and the item's id, so the order is fixed for the seed;
+// without, u is drawn afresh.
 export function weightedOrder<T>(
     items: T[],
     weightOf: (item: T) => number,
@@ -260,9 +254,8 @@ export function drawWeighted<T>(items: T[], weightOf: (item: T) => number, take:
 }
 
 /**
- * The playable library songs with these ids, in the order of `ids`: a song whose file is missing, that a scan marked
- * corrupt or whose album is a Discover suggestion is left out (Discover songs play only in Discover, whose own
- * playlist reads its albums directly, not through here).
+ * The playable songs with these ids, in the order of `ids`; anything else is left out. (Discover songs play only in
+ * Discover, whose own playlist reads its albums directly, not through here.)
  */
 export async function tracksByIds<I extends Prisma.TrackInclude>(
     ids: string[],
@@ -282,17 +275,10 @@ const SAMPLE_PASS_MAX = 20_000;
 /** How many times `take` the first pass asks for, and how much bigger each next pass is. */
 const SAMPLE_GROWTH = 4;
 
-/**
- * Ids of up to `take` playable songs drawn uniformly at random from every one
- * matching `where`, not from the first rows the database returns. A draw that
- * must repeat for a day is seededTrackIds.
- *
- * The database draws a few times `take` playable songs at random (ORDER BY random() LIMIT) and `where` keeps those
- * that match, so the matching ids are not all read, however large the library. A uniform draw of the library, kept
- * to the matches, is a uniform draw of the matches: when it holds `take` of them, `take` are drawn from it. When it
- * holds fewer, the matches are counted: if no more than the next pass would ask for, they are read (none, when none
- * match); otherwise the draw grows fourfold, up to SAMPLE_PASS_MAX, and a draw too big for that reads every match.
- */
+// Ids of up to `take` playable songs drawn uniformly from every one matching `where` (a draw that must repeat for a day
+// is seededTrackIds). The database draws a few times `take` at random and `where` keeps the matches, a uniform draw of
+// them. If it holds fewer than `take`, the matches are counted: few enough are read, else the draw grows fourfold up to
+// SAMPLE_PASS_MAX, and one too big reads every match.
 export async function sampleTrackIds(args: {
     where: Prisma.TrackWhereInput;
     take: number;
@@ -324,9 +310,8 @@ export async function sampleTrackIds(args: {
 }
 
 /**
- * Ids of up to `take` playable songs that match `where`, a condition on "Track" t and its "Album" a,
- * ranked by seededKeySql: the draw drawIds(every matching id, take, seed) makes, picked in the database, so neither the
- * matching ids nor their hashing reach the server's event loop however large the library.
+ * Ids of up to `take` playable songs matching `where` (a condition on "Track" t and "Album" a), ranked by seededKeySql:
+ * the draw drawIds(every matching id, take, seed) makes, picked in the database, not the event loop.
  */
 export async function seededTrackIds(where: Prisma.Sql, take: number, seed: number): Promise<string[]> {
     assertTake(take);
@@ -343,8 +328,7 @@ export async function seededTrackIds(where: Prisma.Sql, take: number, seed: numb
 
 /**
  * seededTrackIds over every match, at most 2 per artist (capByArtist's ladder: 3 when 2 leaves fewer than
- * MIN_MIX_TRACKS, or than `limit` if smaller, then no cap). Each artist's songs are numbered in the database in the
- * day's order, so only the first three of each artist reach the server, however large the match.
+ * MIN_MIX_TRACKS or than `limit`, then no cap). Songs are numbered per artist in the database; three per artist leave.
  */
 async function seededCappedTrackIds(where: Prisma.Sql, limit: number, seed: number): Promise<string[]> {
     assertTake(limit);
@@ -379,8 +363,8 @@ export async function seededTracks<I extends Prisma.TrackInclude>(args: {
 }
 
 /**
- * Ids of every playable song this listener has never listened to, in id order, as an anti-join: Prisma's `plays: { none: {} }` becomes
- * `NOT IN (SELECT ...)`, which Postgres rescans per track once Play is too large to hash (1.5 minutes at 105,000 plays).
+ * Ids of every playable song this listener has never listened to, in id order, as an anti-join: Prisma's `plays: {
+ * none: {} }` becomes `NOT IN (SELECT ...)`, which Postgres rescans per track once Play is too large to hash.
  */
 export async function unplayedTrackIds(args: { userId: string }): Promise<string[]> {
     const rows = await prisma.$queryRaw<{ id: string }[]>`
@@ -395,8 +379,8 @@ export async function unplayedTrackIds(args: { userId: string }): Promise<string
 }
 
 /**
- * A mix drawn for the day from the tracks that match a filter, at most 2 per artist (seededCappedTrackIds), or null when
- * fewer than `minTracks` match.
+ * A mix drawn for the day from the tracks that match a filter, at most 2 per artist (seededCappedTrackIds), or null
+ * when fewer than `minTracks` match.
  */
 export async function sampledMix(
     spec: MixSpec & {

@@ -33,11 +33,9 @@ const SEAM_WINDOW = 100;
 const seamWindow = (songs: number) => Math.min(SEAM_WINDOW, Math.floor(songs / 3));
 /** Ids per Redis list entry, as a JSON array; a page (at most 100 songs) reads one or two entries. */
 const CHUNK = 1000;
-/**
- * How deep replayPasses goes to rebuild a later pass: at most REPLAY_PASSES passes after the first and REPLAY_SONGS
- * songs in all. Any request can name an offset and an unknown seed looks like a lost session, so these bound one
- * request's work; past either, the pass is rebuilt alone, without the seam rules, and can differ from the one it had.
- */
+// How deep replayPasses goes to rebuild a later pass: at most REPLAY_PASSES passes after the first and REPLAY_SONGS
+// songs in all. Any request can name an offset and an unknown seed looks like a lost session, so these bound one
+// request's work; past either, the pass is rebuilt alone, without the seam rules, and can differ from the one it had.
 export const REPLAY_PASSES = 1000;
 export const REPLAY_SONGS = 200_000;
 /** What a seed may be: it names a session, so only plain characters. */
@@ -51,8 +49,7 @@ export interface StationSong {
 
 /**
  * What a station's refill asks for: `limit` songs. With a `seed`, from position `offset` of that session's order, kept
- * for `listener`; without one, the start of a fresh order. `playable` keeps the ids that can still play; a page left
- * with none is passed over.
+ * for `listener`; without one, the start of a fresh order. `playable` keeps the ids that can still play.
  */
 export interface StationRequest {
     limit: number;
@@ -100,11 +97,9 @@ interface Session {
 /** Redis did not answer; nothing is known about the session, and nothing is written for it. */
 const FAILED = Symbol("redis failed");
 
-/**
- * A refill of `station` (a name unique to the station) from `pool`, which reads its songs (null when it has none
- * yet). The pool is read only when a session starts, starts over, or is not held. A page stops at the end of a pass;
- * the next starts the pool over, so a station ends only when its pool is empty.
- */
+// A refill of `station` (a name unique to the station) from `pool`, which reads its songs (null when it has none yet).
+// The pool is read only when a session starts, starts over, or is not held. A page stops at the end of a pass; the next
+// starts the pool over, so a station ends only when its pool is empty.
 export async function stationPage(
     station: string,
     pool: () => Promise<StationSong[] | null>,
@@ -245,16 +240,10 @@ async function readIds({ key }: Session, seed: string, start: number, from: numb
     }
 }
 
-/**
- * Writes a pass for a session and marks it the listener's most recent station by Redis's clock, dropping the sessions
- * of all but their STATIONS_KEPT most recent. Mode "replace" writes whatever is there (a start); "absent" only if the
- * listener holds no session for the station (another tab may have started one meanwhile); "continue" only if the
- * session still holds the pass it follows, named by seed and start. Returns 1 when written.
- * KEYS: the session, its ids, the listener's stations. ARGV: mode, after seed, after start, seed, start, pass,
- * length, last artist, ttl, stations kept, then the id chunks.
- * The dropped sessions' keys are named inside the script, which Redis Cluster refuses; Kima runs one Redis (the
- * compose files and the all-in-one image), where it is allowed.
- */
+// Writes a pass for a session and marks it the listener's latest station, dropping all but their STATIONS_KEPT latest.
+// Mode "replace" writes whatever is there (a start); "absent" only if the listener holds no session for the station;
+// "continue" only if the session still holds the pass it follows. Returns 1 when written. KEYS: session, its ids,
+// listener's stations. Keys are named inside the script, which Redis Cluster refuses; Kima runs one Redis.
 const SAVE = `
 if ARGV[1] == "absent" and redis.call("EXISTS", KEYS[1]) == 1 then return 0 end
 if ARGV[1] == "continue" then
@@ -336,11 +325,9 @@ async function rebuild(
     return pass;
 }
 
-/**
- * Pass `target` of a seed's session over `songs`, rebuilt as it was built: each pass from its own seed, after the pass
- * before it (its last artist and last songs), so with the pool unchanged it comes back song for song. Deeper than
- * REPLAY_PASSES or REPLAY_SONGS, pass `target` is built alone.
- */
+// Pass `target` of a seed's session over `songs`, rebuilt as it was built: each pass from its own seed, after the pass
+// before it (its last artist and last songs), so with the pool unchanged it comes back song for song. Deeper than
+// REPLAY_PASSES or REPLAY_SONGS, pass `target` is built alone.
 export function replayPasses(seed: string, songs: StationSong[], target: number): Pass {
     const deep = target > REPLAY_PASSES || (target + 1) * songs.length > REPLAY_SONGS;
     let pass = orderPass(seed, songs, deep ? target : 0, null);

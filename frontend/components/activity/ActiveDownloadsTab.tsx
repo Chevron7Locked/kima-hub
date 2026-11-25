@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useActiveDownloads } from "@/hooks/useNotifications";
 import { GradientSpinner } from "../ui/GradientSpinner";
@@ -75,7 +75,7 @@ export function ActiveDownloadsTab() {
                                 danger
                             >
                                 {cancelling.has(download.id) ? (
-                                    <Loader2 className="size-4 animate-spin" />
+                                    <GradientSpinner size="sm" />
                                 ) : (
                                     <X className="size-4" />
                                 )}

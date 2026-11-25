@@ -134,11 +134,9 @@ async function ownImportJob(req: Request, res: Response, action: string) {
     return job;
 }
 
-/**
- * POST /api/spotify/preview/start
+/** POST /api/spotify/preview/start
  * Start a background preview job and return a job ID immediately.
- * Progress is streamed via SSE (preview:progress / preview:complete).
- */
+ * Progress is streamed via SSE (preview:progress / preview:complete). */
 router.post("/preview/start", async (req, res) => {
     try {
         const { url } = parseUrlSchema.parse(req.body);
@@ -156,11 +154,9 @@ router.post("/preview/start", async (req, res) => {
     }
 });
 
-/**
- * GET /api/spotify/preview/:jobId
+/** GET /api/spotify/preview/:jobId
  * Poll for a completed preview result stored in Redis.
- * Returns { status: "pending" } while the background job is still running.
- */
+ * Returns { status: "pending" } while the background job is still running. */
 router.get("/preview/:jobId", async (req, res) => {
     try {
         const { jobId } = req.params;

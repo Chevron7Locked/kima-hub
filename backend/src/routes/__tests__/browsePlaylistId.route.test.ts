@@ -1,4 +1,4 @@
-// Deezer playlist ids are numbers. Anything else (such as the old /playlists/featured path, which now lands on the
+// Deezer playlist ids are numbers. Anything else (such as /playlists/featured, which lands on the
 // by-id route) is answered 404 here, without spending a Deezer request on it. Only the Deezer client is replaced.
 
 const mockGetPlaylist = jest.fn();

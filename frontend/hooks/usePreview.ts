@@ -4,9 +4,8 @@ import { useAudioController } from "@/lib/audio-controller-context";
 import { useVolumeState } from "@/lib/audio-state-context";
 
 /**
- * The page's one preview: a song, or the start of a podcast episode. Starting one stops any other and pauses the
- * main player, which resumes when the preview stops, ends or fails (not when another takes its place); the main
- * player starting ends it. Held in a ref so a quick second click acts on the first; a failed one is not retried.
+ * The page's one preview: a song, or the start of a podcast episode. Starting one stops any other and pauses the main
+ * player, which resumes when the preview stops, ends or fails; the main player starting ends it. No retry on failure.
  */
 export function usePreview() {
     const controller = useAudioController();
@@ -68,7 +67,7 @@ export function usePreview() {
                 return;
             }
             if (failed.current.has(id)) {
-                notify.info(`No preview for this ${what}`);
+                notify.info(`no preview for this ${what}`);
                 return;
             }
             end(false);
@@ -90,7 +89,7 @@ export function usePreview() {
                 if (isCurrent()) end(true);
             };
             audio.onerror = () => {
-                if (isCurrent()) fail(`No preview for this ${what}`);
+                if (isCurrent()) fail(`no preview for this ${what}`);
             };
             // A preview stopped before it started rejects too; only the current one is a failure.
             audio.play().then(
@@ -98,7 +97,7 @@ export function usePreview() {
                     if (isCurrent()) setPlaying(true);
                 },
                 () => {
-                    if (isCurrent()) fail("Couldn't play this preview");
+                    if (isCurrent()) fail("couldn't play this preview");
                 },
             );
         },

@@ -38,7 +38,10 @@ export interface Track {
     queueKey?: string;
 }
 
-/** A queue started from a page: its source, and the keys of its entries (those the start put in, and those added to it since). */
+/**
+ * A queue started from a page: its source, and the keys of its entries (those the start put in, and those added to it
+ * since).
+ */
 export interface QueueOrigin {
     source: string;
     keys: ReadonlySet<string>;
@@ -114,9 +117,8 @@ interface QueueState {
     /** The key of the queue entry that is playing, or null when no queue entry is. */
     currentQueueKey: string | null;
     /**
-     * Where the queue that is playing came from (see `queue-source.ts`), or null when the entry that is playing is not
-     * from a queue a page's play button started: a song added to that queue stays with it, a queue another play
-     * replaced does not. Saved with the queue, so a reload keeps it.
+     * Where the playing queue came from (`queue-source.ts`); null when a page's play button did not start it. A song
+     * added to that queue stays with it; one another play replaced does not. Saved with the queue.
      */
     currentQueueSource: string | null;
 }
@@ -147,7 +149,9 @@ export interface AudioSetters {
     setCurrentPodcast: (podcast: SetStateAction<Podcast | null>) => void;
     setPlaybackType: (type: SetStateAction<PlaybackType>) => void;
     setQueue: (queue: SetStateAction<Track[]>) => void;
-    /** Records which entries a page's play button put in the queue. Entries a play replaced it with are not among them. */
+    /**
+     * Records which entries a page's play button put in the queue. Entries a play replaced it with are not among them.
+     */
     setQueueOrigin: (origin: QueueOrigin | null) => void;
     /** Songs joining the queue (add to queue, play next) belong to the page it came from. */
     extendQueueOrigin: (keys: string[]) => void;
@@ -223,9 +227,8 @@ function isGone(err: unknown): boolean {
 }
 
 /**
- * How a save ended. `conflict`: the server refused it because it named the time it saw and its state has been saved
- * since, so the other state is the newer word and nothing is owed. `failed`: it did not go through (or was dropped for a
- * newer run's before its turn); a change made here stays owed.
+ * How a save ended. `conflict`: the server refused it because its state was saved since, so the other state is newer
+ * and nothing is owed. `failed`: it did not go through (or a newer run's replaced it); a change made here stays owed.
  */
 type SaveOutcome = "saved" | "conflict" | "failed";
 
@@ -245,17 +248,15 @@ function cancelWait(s: { timer: ReturnType<typeof setTimeout> | null }): boolean
 
 /**
  * The save to send again, if a change made here is still owed: it failed (`failures`), or the tab was just shown
- * (`now`) and its wait has not run out. Never while a save is on its way: the poll waits for it. (A page going away
- * does not wait: see the flush.)
+ * (`now`) and its wait has not run out. Never while a save is on its way. A page going away does not wait (the flush).
  */
 function owedSave(s: { latest: PlaybackSave | null; draining: boolean; failures: number }, pending: boolean, now: boolean): PlaybackSave | null {
     return pending && s.latest && !s.draining && (s.failures > 0 || now) ? s.latest : null;
 }
 
 /**
- * What a saved playback state says, as a string to compare: the item, the queue (cut to the server's limit, as a save
- * cuts it, and compared whole so an edited title still saves), the position in it and shuffle. Equal keys mean saving
- * would change nothing.
+ * What a saved playback state says, as a string to compare: item, queue (cut to the server's limit, compared whole so
+ * an edited title still saves), position and shuffle. Equal keys mean saving would change nothing.
  */
 function playbackKey(
     state: {
@@ -424,13 +425,10 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
     const savePendingRef = useRef(false);
     // Numbers each run of the save effect, so a save that settles late does not clear the flag of a newer change.
     const saveRunRef = useRef(0);
-    // Saves go out one at a time, so an older one can never land after a newer one and leave the server (or
-    // `serverKnownRef`) with the older state. `latest` is the newest run's save, kept until the next run replaces it;
-    // `queued` is the newest one waiting for the one on its way (older waiting ones are replaced, not sent), and its
-    // dedupe check runs when it is taken up, not when it was queued. A save that failed is sent again by the poll,
-    // counted in checks, not time: after the nth failed try in a row the poll lets `checksToSkip` =
-    // min(2^(n-1)-1, MAX_CHECKS_TO_SKIP) checks pass first, so a server that is down is not hit every check; a save
-    // that goes through starts the count over. Only the newest run's outcome counts, an older one's does not.
+    // Saves go out one at a time, so an older one never lands after a newer one: `latest` is the newest run's
+    // save, `queued` the newest waiting (older ones are replaced; its dedupe check runs when taken up). The poll
+    // counts retries of a failed save in checks, not time: after the nth failure in a row it skips
+    // min(2^(n-1)-1, MAX_CHECKS_TO_SKIP) checks; a success resets the count. Only the newest run's outcome counts.
     const saveRef = useRef<{
         latest: PlaybackSave | null;
         queued: QueuedSave | null;
@@ -513,7 +511,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
             return "failed";
         }
     }, [markSynced, endGuard]);
-    // A save that is replaced by a newer one before its turn is not sent; whoever asked for it hears how the newer ended.
+    // A save that is replaced by a newer one before its turn is not sent; whoever asked for it hears how the newer
+    // ended.
     const submitSave = useCallback((job: PlaybackSave): Promise<SaveOutcome> => {
         const s = saveRef.current;
         return new Promise<SaveOutcome>((resolve) => {
@@ -548,6 +547,31 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
 
     // Vibe operation state
     const [activeOperation, setActiveOperation] = useState<VibeOperation>({ type: 'idle' });
+
+    // Putting one kind of media on screen takes the other two off it.
+    const showMedia = useMemo(
+        () => ({
+            track: (track: Track) => {
+                setCurrentTrack(track);
+                setPlaybackType("track");
+                setCurrentAudiobook(null);
+                setCurrentPodcast(null);
+            },
+            audiobook: (audiobook: Audiobook) => {
+                setCurrentAudiobook(audiobook);
+                setPlaybackType("audiobook");
+                setCurrentTrack(null);
+                setCurrentPodcast(null);
+            },
+            podcast: (podcast: Podcast) => {
+                setCurrentPodcast(podcast);
+                setPlaybackType("podcast");
+                setCurrentTrack(null);
+                setCurrentAudiobook(null);
+            },
+        }),
+        [],
+    );
 
     // Refresh audiobook/podcast progress from API on mount, then sync with server
     useEffect(() => {
@@ -640,7 +664,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
         const dropIfGone = (err: unknown, readAt?: string) => {
             if (!isGone(err)) {
                 restoreFailedRef.current = true;
-                // What the server holds was not applied here, so the next check applies it instead of finding it already seen.
+                // What the server holds was not applied here, so the next check applies it instead of finding it
+                // already seen.
                 setLastServerSync(null);
                 return;
             }
@@ -662,24 +687,14 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                     serverState.trackId
                 ) {
                     restoringMedia = api.getTrack(serverState.trackId)
-                        .then((track) => {
-                            setCurrentTrack(track);
-                            setPlaybackType("track");
-                            setCurrentAudiobook(null);
-                            setCurrentPodcast(null);
-                        })
+                        .then(showMedia.track)
                         .catch((err) => dropIfGone(err, serverState.updatedAt ? String(serverState.updatedAt) : undefined));
                 } else if (
                     serverState.playbackType === "audiobook" &&
                     serverState.audiobookId
                 ) {
                     restoringMedia = api.getAudiobook(serverState.audiobookId)
-                        .then((audiobook) => {
-                            setCurrentAudiobook(audiobook);
-                            setPlaybackType("audiobook");
-                            setCurrentTrack(null);
-                            setCurrentPodcast(null);
-                        })
+                        .then(showMedia.audiobook)
                         .catch((err) => dropIfGone(err, serverState.updatedAt ? String(serverState.updatedAt) : undefined));
                 } else if (
                     serverState.playbackType === "podcast" &&
@@ -690,12 +705,7 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                     restoringMedia = api.getPodcast(podcastId)
                         .then((podcast: ShowWithEpisodes) => {
                             const episode = podcast.episodes?.find((ep) => ep.id === episodeId);
-                            if (episode) {
-                                setCurrentPodcast(episodeForPlayer(podcastId, podcast, episode));
-                                setPlaybackType("podcast");
-                                setCurrentTrack(null);
-                                setCurrentAudiobook(null);
-                            }
+                            if (episode) showMedia.podcast(episodeForPlayer(podcastId, podcast, episode));
                         })
                         .catch((err) => dropIfGone(err, serverState.updatedAt ? String(serverState.updatedAt) : undefined));
                 }
@@ -706,7 +716,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                 if (serverState.queue) {
                     const arrived = withQueueKeys(serverState.queue as Track[]);
                     setQueue((prev) => (prev.length > 0 ? prev : arrived));
-                    // If the listener's own queue won, its entries are not these keys and the source never applies to it.
+                    // If the listener's own queue won, its entries are not these keys and the source never applies to
+                    // it.
                     if (serverState.queueSource) setQueueOrigin((prev) => prev ?? originOf(arrived, serverState.queueSource));
                 }
                 if (serverState.currentIndex !== undefined) {
@@ -725,7 +736,7 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                 restoreFailedRef.current = true;
             })
             .finally(() => setRestoreSettled(true));
-    }, [setQueue]);
+    }, [setQueue, showMedia]);
 
     // Save state to localStorage whenever it changes (debounced)
     useEffect(() => {
@@ -846,7 +857,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
 
     // A page that is closing, or going to the background (where the browser may end it without notice), sends a change
     // whose wait has not run out, at once. Saves are sent kept alive (see the client contract module, `api.ts`), so the
-    // browser finishes one that is on its way as the page goes. One that failed is sent again too, the poll being unlikely to get another turn.
+    // browser finishes one that is on its way as the page goes. One that failed is sent again too, the poll being
+    // unlikely to get another turn.
     useEffect(() => {
         const flush = () => {
             const s = saveRef.current;
@@ -856,12 +868,10 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                     void submitSave({ ...job, keepalive: true });
                     return;
                 }
-                // A save is on its way, and the page may not outlive it: the queue sends only after it answers, so what
-                // waits behind it would be lost. The newest state goes out now beside it, kept alive. It cannot take
-                // its turn after the older one at the server any more than the older one's own retry could, so the worst
-                // case is the state the server would have held without this send. Forced, since the server is not yet
-                // known to hold what the one on its way says (a change that undoes it looks like a repeat). The queued
-                // copy follows in the ordinary way: skipped if this one landed, sent if the older one answered after it.
+                // A save is on its way and the page may not outlive it: the queue sends only after it answers. The
+                // newest state goes out now beside it, kept alive, and forced, since the server is not yet known to
+                // hold what the one on its way says. It cannot land after the older one any more than that one's retry
+                // could. The queued copy follows: skipped if this one landed, sent if the older one answered after it.
                 void sendSave({ ...job, keepalive: true, force: true });
                 void submitSave(job);
             };
@@ -869,8 +879,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                 sendAsPageGoes(s.latest);
                 return;
             }
-            // Still owed with no wait running: a save already on its way (the browser may cancel it with the page, so the
-            // newest state is sent again, kept alive; if it did finish, the send is a repeat), or one that failed.
+            // Still owed with no wait running: a save already on its way (the browser may cancel it with the page, so
+            // the newest state is sent again, kept alive; if it did finish, the send is a repeat), or one that failed.
             // A save on its way counts too, though nothing is flagged as owed: a change back to what the server was
             // known to hold waits behind it, and is the newest word.
             if (savePendingRef.current || s.draining) sendAsPageGoes(s.latest);
@@ -996,8 +1006,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                     // change does); a newer state is taken up by the check made at once.
                     const landedBeforeLook = landedSavesRef.current;
                     const now = await api.getPlaybackState().catch(() => undefined);
-                    // A look that began before a save of this device landed is the older word: it is not acted on, and the
-                    // check made at once looks again.
+                    // A look that began before a save of this device landed is the older word: it is not acted on, and
+                    // the check made at once looks again.
                     const olderThanASave = landedSavesRef.current !== landedBeforeLook;
                     if (now === null && mounted && !olderThanASave && !changedHere() && !savePendingRef.current) adoptCleared(null);
                     else {
@@ -1007,8 +1017,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                     }
                 } else {
                     serverKnownRef.current = null;
-                    // Cleared only while the server still holds the state just read: a device that saved since keeps its
-                    // state, and the check made at once takes it up.
+                    // Cleared only while the server still holds the state just read: a device that saved since keeps
+                    // its state, and the check made at once takes it up.
                     await api.clearPlaybackState({ expectedUpdatedAt: String(held.updatedAt) }).catch((err: unknown) => {
                         if (hasStatus(err, 409)) nowOwed = true;
                     });
@@ -1077,16 +1087,14 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                             );
                             // A change made here while the song was fetched (the queue edited, say) is still unsaved.
                             if (staleAfterFetch()) return;
-                            setCurrentTrack(track);
-                            setPlaybackType("track");
-                            setCurrentAudiobook(null);
-                            setCurrentPodcast(null);
+                            showMedia.track(track);
                             applied = true;
                             if (
                                 serverState.queue &&
                                 serverState.queue.length > 0
                             ) {
-                                // The place and shuffle always follow the song; the queue is replaced only when it differs.
+                                // The place and shuffle always follow the song; the queue is replaced only when it
+                                // differs.
                                 if (queueDiffers()) adoptQueue(serverState.queue, serverState.queueSource);
                                 adopted = true;
                                 setCurrentIndex(serverState.currentIndex || 0);
@@ -1109,10 +1117,7 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                         }
                         if (staleAfterFetch()) return;
                         if (audiobook) {
-                            setCurrentAudiobook(audiobook);
-                            setPlaybackType("audiobook");
-                            setCurrentTrack(null);
-                            setCurrentPodcast(null);
+                            showMedia.audiobook(audiobook);
                             applied = true;
                         }
                     } else if (
@@ -1131,10 +1136,7 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
                         if (staleAfterFetch()) return;
                         const episode = podcast.episodes?.find((ep) => ep.id === episodeId);
                         if (episode) {
-                            setCurrentPodcast(episodeForPlayer(podcastId, podcast, episode));
-                            setPlaybackType("podcast");
-                            setCurrentTrack(null);
-                            setCurrentAudiobook(null);
+                            showMedia.podcast(episodeForPlayer(podcastId, podcast, episode));
                             applied = true;
                         }
                     } else if (!serverMediaId) {
@@ -1146,8 +1148,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
 
                 if (!mounted) return;
                 // Another device changed the queue, or the page it came from, while the same song plays here too.
-                // Audiobooks and podcasts keep no queue, so only a song's queue is compared; a page with nothing playing
-                // holds none of its own, so it takes a queue that names no song.
+                // Audiobooks and podcasts keep no queue, so only a song's queue is compared; a page with nothing
+                // playing holds none of its own, so it takes a queue that names no song.
                 if (!adopted && noSaveOwed && serverState.playbackType === "track" && (playbackType === "track" || playbackType === null) && queueDiffers()) {
                     adoptQueue(serverState.queue || [], serverState.queueSource);
                     setCurrentIndex(serverState.currentIndex || 0);
@@ -1184,6 +1186,7 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
         adoptQueue,
         submitSave,
         markSynced,
+        showMedia,
     ]);
 
     // The playing entry is the queue's entry at the playing place, while it holds the song that is playing.
@@ -1192,8 +1195,8 @@ export function AudioStateProvider({ children }: { children: ReactNode }) {
         return playbackType === "track" && entry && entry.id === currentTrack?.id ? (entry.queueKey ?? null) : null;
     }, [queue, currentIndex, currentTrack?.id, playbackType]);
 
-    // The playing entry came from the source if it is one of the queue's own entries; a queue another play, a station or
-    // an edit put in its place has other keys.
+    // The playing entry came from the source if it is one of the queue's own entries; a queue another play, a station
+    // or an edit put in its place has other keys.
     const currentQueueSource = useMemo(
         () => (queueOrigin && currentQueueKey && queueOrigin.keys.has(currentQueueKey) ? queueOrigin.source : null),
         [queueOrigin, currentQueueKey],

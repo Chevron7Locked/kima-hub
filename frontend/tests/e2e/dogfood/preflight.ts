@@ -111,9 +111,8 @@ export function assertReady(facts: LibraryFacts, baseUrl: string): void {
 }
 
 /**
- * What this instance cannot exercise. These are recorded, not asserted: a test
- * stack with no audiobooks is a normal state, and the report names it so an
- * unexercised journey is never mistaken for a passing one.
+ * What this instance cannot exercise. Recorded, not asserted: a test stack with no audiobooks is a normal state, and
+ * the report names it so an unexercised journey is never mistaken for a passing one.
  */
 export function coverageGaps(facts: LibraryFacts): string[] {
     const gaps: string[] = [];

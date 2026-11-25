@@ -49,7 +49,7 @@ export function UniversalPlayer() {
 
     return (
         <>
-            {/* The desktop bar shows even with nothing playing; the <audio> element lives in ConditionalAudioProvider. */}
+            {/* The desktop bar shows even with nothing playing; the <audio> element is in ConditionalAudioProvider. */}
             {overlayOpen && hasMedia ? (
                 <OverlayPlayer />
             ) : isMobileOrTablet ? (

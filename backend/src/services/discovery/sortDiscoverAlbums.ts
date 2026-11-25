@@ -1,9 +1,7 @@
-/**
- * The one-time sort of albums the old scanner filed by guesswork. An album stays Discover only on a Discover download
- * record (discoverEvidence); a library album a download asked for goes back unless the listener made it theirs: a liked or
- * playlisted song, edits, KEEP_PLAYS listens across KEEP_SONGS songs, another own album by the artist, or a second copy.
- * Lidarr's Discover tag marks an artist and is no evidence.
- */
+// The one-time sort of albums by Discover's own evidence. An album stays Discover only on a Discover download record
+// (discoverEvidence); a library album a download asked for goes back unless the listener made it theirs: a liked or
+// playlisted song, edits, KEEP_PLAYS listens across KEEP_SONGS songs, another own album by the artist, or a second
+// copy. Lidarr's Discover tag marks an artist and is no evidence.
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { getSystemSettings, saveSystemSettings } from "../../utils/systemSettings";
@@ -20,7 +18,10 @@ import { markLibraryChangedQuietly } from "../libraryChanged";
 import { albumsListenedAtLeast } from "../stats/listens";
 import { forgetOwnedIndex } from "./ownedIndexVersion";
 
-/** A Discover download listened to this much is a listener's: KEEP_PLAYS listens by one person across KEEP_SONGS different songs. */
+/**
+ * A Discover download listened to this much is a listener's: KEEP_PLAYS listens by one person across KEEP_SONGS
+ * different songs.
+ */
 const KEEP_PLAYS = 3;
 const KEEP_SONGS = 3;
 
@@ -91,7 +92,8 @@ export async function sortDiscoverAlbums(): Promise<DiscoverSortResult | null> {
         return discoverDownloaded(named(album), records);
     });
     const fromDiscoverIds = new Set(fromDiscover.map((a) => a.id));
-    // Artists with an album a listener got themselves: a library album not from Discover, or one this sort returns there.
+    // Artists with an album a listener got themselves: a library album not from Discover, or one this sort returns
+    // there.
     const ownArtists = new Set([...library.filter((a) => !fromDiscoverIds.has(a.id)), ...toLibrary].map((a) => a.artistId));
     const likedIntoLibrary = new Set(
         (

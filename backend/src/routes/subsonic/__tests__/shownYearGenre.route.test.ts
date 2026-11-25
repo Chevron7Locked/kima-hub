@@ -1,8 +1,8 @@
 /**
- * Subsonic shows the year and genre a person sees on the web. An album's year is `displayYear ?? originalYear ?? year`, and
- * its genre is the first of its own merged genres (the person's list when set, else the enriched one), else its artist's.
- * Every endpoint that lists an album or a song reads them, and the year lists, filters and sorts judge by the same year.
- * Real routers and the suite database; one seed with three albums that tell the three year columns apart:
+ * Subsonic shows the year and genre a person sees on the web. An album's year is `displayYear ?? originalYear ?? year`,
+ * and its genre is the first of its own merged genres (the person's list when set, else the enriched one), else its
+ * artist's. Every endpoint that lists an album or a song reads them, and the year lists, filters and sorts judge by the
+ * same year. Real routers and the suite database; one seed with three albums that tell the three year columns apart:
  * - A: year 2005, originalYear 1990 (shown 1990); enriched genre "albumpunk".
  * - B: year 2005, originalYear 1990, displayYear 1975 (shown 1975); enriched "rawgenre" under the person's "usergenre".
  * - C: year 2001 only (shown 2001); no album genre, so the artist's "artistgenre".

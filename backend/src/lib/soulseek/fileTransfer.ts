@@ -34,11 +34,9 @@ function awaitsOffer(download: Download): boolean {
   );
 }
 
-/**
- * The peer's transfer offer for a download. Only a download still waiting for one takes it: requested,
+/** The peer's transfer offer for a download. Only a download still waiting for one takes it: requested,
  * queued, or connected with nothing received (a re-offer replaces the token). A repeat once bytes
- * are arriving must not reset it.
- */
+ * are arriving must not reset it. */
 export function acceptTransferRequest(
   download: Download,
   offer: { token: string; size: bigint },
@@ -53,31 +51,36 @@ export function acceptTransferRequest(
   return true;
 }
 
+/** The downloads of one file from one peer. */
+function ofPeerFile(
+  downloads: Download[],
+  username: string,
+  filename: string,
+): Download[] {
+  return downloads.filter(
+    (d) => d.username === username && d.filename === filename,
+  );
+}
+
 /** The download a peer's offer is for: one that can take it before a stale one for the same file. */
 export function findDownloadForOffer(
   downloads: Download[],
   username: string,
   filename: string,
 ): Download | undefined {
-  const named = downloads.filter(
-    (d) => d.username === username && d.filename === filename,
-  );
+  const named = ofPeerFile(downloads, username, filename);
   return named.find(awaitsOffer) ?? named[0];
 }
 
-/**
- * The download a peer's queue place or denial is for, for the same user and file: a requested or
+/** The download a peer's queue place or denial is for, for the same user and file: a requested or
  * queued one first, then one still waiting for an offer, then the first match. The last is returned
- * unchecked, so a caller must test the status before acting on it.
- */
+ * unchecked, so a caller must test the status before acting on it. */
 export function findPendingDownload(
   downloads: Download[],
   username: string,
   filename: string,
 ): Download | undefined {
-  const named = downloads.filter(
-    (d) => d.username === username && d.filename === filename,
-  );
+  const named = ofPeerFile(downloads, username, filename);
   return (
     named.find((d) => d.status === "requested" || d.status === "queued") ??
     named.find(awaitsOffer) ??
@@ -107,11 +110,9 @@ export function findAwaitingDownload(
   );
 }
 
-/**
- * Reads one inbound file-transfer connection: the peer sends a 4-byte transfer token, we answer
+/** Reads one inbound file-transfer connection: the peer sends a 4-byte transfer token, we answer
  * with the offset to resume from, then the peer sends the file bytes. TCP may cut the stream
- * anywhere, so bytes are held until the token is whole.
- */
+ * anywhere, so bytes are held until the token is whole. */
 export class FileTransferReader {
   download: DownloadWithToken | undefined;
   private heldToken: Buffer = Buffer.alloc(0);
@@ -162,14 +163,10 @@ export class FileTransferReader {
     else this.finishIfWhole(download);
   }
 
-  /**
-   * The connection failed with `error`, the real cause. The stream carries it when something
-   * listens there (`services/soulseek.ts` sorts failures on the stream's error, and a download's own
-   * 'error' handler would reach it first and skip the sorting); the client's download streams always
-   * have a holding listener, so there the service gets the error even if it attaches later. A stream
-   * with no listener at all leaves the download's own listeners to be told. Either way the close
-   * that follows adds no generic error over it. A whole transfer is not failed by a late error.
-   */
+  /** The connection failed with `error`, the real cause. The stream carries it when something listens there
+   * (`services/soulseek.ts` sorts failures on it; the download's own 'error' handler would reach it first and skip the
+   * sorting); with no listener the download's own listeners are told. The close that follows adds no generic error, and
+   * a whole transfer is not failed by a late error. */
   fail(error: Error): void {
     const download = this.download;
     // No download is tied to the error before the token is read: the consumer's timeout ends the

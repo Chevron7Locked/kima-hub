@@ -39,7 +39,7 @@ export function ArtworkSection({ settings, onUpdate, onTest, isTesting }: Artwor
                             type="password"
                             value={settings.fanartApiKey}
                             onChange={(v) => onUpdate({ fanartApiKey: v })}
-                            placeholder="Enter Fanart.tv API key"
+                            placeholder="enter fanart.tv api key"
                             className="w-64"
                         />
                     </SettingsRow>
@@ -62,7 +62,7 @@ export function ArtworkSection({ settings, onUpdate, onTest, isTesting }: Artwor
                         type="password"
                         value={settings.acoustidApiKey || ""}
                         onChange={(v) => onUpdate({ acoustidApiKey: v })}
-                        placeholder="Your AcoustID key (optional)"
+                        placeholder="your acoustid key (optional)"
                         className="w-64"
                     />
                 </SettingsRow>

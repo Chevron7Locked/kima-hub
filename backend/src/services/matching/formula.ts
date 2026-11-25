@@ -1,8 +1,7 @@
 /**
- * The 1.11 matching formula as pure arithmetic:
- * sound, feel at 0.25, and artist genre at 0.25 counted only between different artists,
- * then at most 2 tracks per album and 4 per artist. The SQL pass, the export's
- * neighbour lists and the tests all score with these functions.
+ * The matching formula as pure arithmetic: sound, feel at 0.25, and artist genre at 0.25 counted only between different
+ * artists, then at most 2 tracks per album and 4 per artist. The SQL pass, the export's neighbour lists and the tests
+ * all score with these functions.
  */
 import { log } from "./exactMath";
 
@@ -36,9 +35,8 @@ export interface WeightedTrack {
 }
 
 /**
- * Artist genres as TF-IDF over the library, centred and made unit length. Each artist
- * with genres stores its TF-IDF entries and `norm = |tfidf − mean|`, so its genre
- * vector is `(tfidf − mean) / norm`.
+ * Artist genres as TF-IDF over the library, centred and made unit length. Each artist with genres stores its TF-IDF
+ * entries and `norm = |tfidf − mean|`, so its genre vector is `(tfidf − mean) / norm`.
  */
 export interface GenreModel {
     vocabulary: string[];
@@ -77,9 +75,8 @@ export function feelVector(raw: Feel, stats: FeelStats): Feel {
 }
 
 /**
- * Track-weighted TF-IDF over the artists' genres, centred on the mean of the tracks
- * that have genres. `spread` is the mean squared distance of every track's genre
- * vector from the library's mean genre vector, tracks without genres counting as zero.
+ * Track-weighted TF-IDF over the artists' genres, centred on the mean of the tracks that have genres. `spread` is the
+ * mean squared distance of every track's genre vector from the library's mean, tracks without genres counting as zero.
  */
 export function buildGenreModel(artists: LibraryArtist[]): { model: GenreModel; spread: number } {
     const totalTracks = artists.reduce((n, a) => n + a.tracks, 0);
@@ -138,10 +135,8 @@ export function genreVector(model: GenreModel, artistId: string): Float64Array |
 }
 
 /**
- * The genre term of `Σ_i w_i · s(t, i)` for a track by each artist B with genres:
- * `w_g² · (g_B · Σ_i w_i g_A(i) − W_B)`, W_B the summed weight of the inputs by B,
- * which removes the term between an artist and itself. Artists absent from the map
- * have no genres, so their term is zero.
+ * The genre term of `Σ_i w_i · s(t, i)` for a track by each artist B with genres: `w_g² · (g_B · Σ_i w_i g_A(i) −
+ * W_B)`, W_B the summed weight of the inputs by B (removing an artist's term with itself). Absent artists: term zero.
  */
 export function artistBonuses(
     inputs: WeightedTrack[],
@@ -207,9 +202,8 @@ export interface ArtistProfile {
 }
 
 /**
- * The formula averaged over every track pair of two artists, normalised like a
- * cosine. For sound alone it is the cosine between the artists' centroids. Null when
- * an artist has no spread to normalise by.
+ * The formula averaged over every track pair of two artists, normalised like a cosine (for sound alone, the cosine
+ * between the artists' centroids). Null when an artist has no spread to normalise by.
  */
 export function artistMatch(
     a: ArtistProfile,
@@ -230,9 +224,8 @@ export function artistMatch(
 }
 
 /**
- * Walk a ranked list keeping at most MAX_PER_ALBUM per album and MAX_PER_ARTIST per
- * artist, each counted track (a seed, an added track) using one place in its own
- * album and artist, up to `limit`.
+ * Walk a ranked list keeping at most MAX_PER_ALBUM per album and MAX_PER_ARTIST per artist, up to `limit`; each counted
+ * track (a seed, an added track) uses one place in its own album and artist.
  */
 export function capList<T extends { albumId: string; artistId: string }>(
     ranked: Iterable<T>,
@@ -260,9 +253,8 @@ export function capList<T extends { albumId: string; artistId: string }>(
 }
 
 /**
- * Weights (w0, w1) for the point a fraction `t` of the way along the arc between two
- * tracks whose normalised similarity is `cosTheta`; straight-line weights when they
- * point the same way.
+ * Weights (w0, w1) for the point a fraction `t` of the way along the arc between two tracks whose normalised similarity
+ * is `cosTheta`; straight-line weights when they point the same way.
  */
 export function slerpWeights(cosTheta: number, t: number): [number, number] {
     const theta = Math.acos(Math.max(-1, Math.min(1, cosTheta)));

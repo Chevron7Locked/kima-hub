@@ -1,8 +1,6 @@
-/**
- * Soulseek client selection: the slskd REST adapter or the built-in P2P client.
+/** Soulseek client selection: the slskd REST adapter or the built-in P2P client.
  * The `_p2p`/`_slskd` assignments make the build fail if either drifts from
- * ISlskClient.
- */
+ * ISlskClient. */
 
 import type { EventEmitter } from 'events'
 import { SlskClient as P2PClient } from './p2p-client'

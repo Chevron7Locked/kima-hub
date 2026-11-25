@@ -43,7 +43,9 @@ async function wipe() {
     await prisma.artist.deleteMany({ where: { id: { startsWith: P } } });
 }
 
-/** An artist the library holds, under the id and (when it has one) the MusicBrainz id the similar-artist replies use. */
+/**
+ * An artist the library holds, under the id and (when it has one) the MusicBrainz id the similar-artist replies use.
+ */
 const seedOwned = (id: string, fields: { mbid?: string; name?: string } = {}) =>
     prisma.artist.create({ data: { id: `${P}${id}`, name: fields.name ?? `Zz Simtiers ${id}`, identityKey: `${P}${id}`, mbid: fields.mbid } });
 

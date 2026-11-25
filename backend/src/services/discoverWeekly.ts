@@ -108,11 +108,9 @@ const jobArtistMbid = (job: { artistMbid: string | null; metadata: unknown }): s
     job.artistMbid ?? (job.metadata as { artistMbid?: string | null } | null)?.artistMbid ?? null;
 
 class DiscoverWeeklyService {
-    /**
-     * The songs whose files are there and were read, on the DISCOVER album an artist and title name by `nameKey`
-     * (case, accents and punctuation do not matter). The artist is the one named, or the one with the same real
-     * MusicBrainz id however it is spelt; a namesake under another id is not (sameArtist).
-     */
+    // The songs whose files are there and were read, on the DISCOVER album an artist and title name by `nameKey` (case,
+    // accents and punctuation do not matter). The artist is the one named, or the one with the same real MusicBrainz id
+    // however it is spelt; a namesake under another id is not (sameArtist).
     private async findDiscoverTracksByName(artistName: string, albumTitle: string, artistMbid?: string | null) {
         const albums = await prisma.album.findMany({
             where: {
@@ -136,12 +134,10 @@ class DiscoverWeeklyService {
         });
     }
 
-    /**
-     * A Discover album's playable songs (only albums filed as Discover: a library album of the same name is the
-     * listener's own): by release-group id, then by artist and title ignoring case and accents, then by the artist's
-     * normalised name for Unicode and special characters. A namesake (another real MusicBrainz id than `artistMbid`)
-     * is never the artist (sameArtist).
-     */
+    // A Discover album's playable songs (only albums filed as Discover: a library album of the same name is the
+    // listener's own): by release-group id, then by artist and title ignoring case and accents, then by the artist's
+    // normalised name for Unicode and special characters. A namesake (another real MusicBrainz id than `artistMbid`) is
+    // never the artist (sameArtist).
     private async discoverAlbumTracks(c: { albumMbid?: string | null; artistName?: string; artistMbid?: string | null; albumTitle?: string }): Promise<any[]> {
         if (c.albumMbid) {
             const byId = await prisma.track.findMany({
@@ -799,13 +795,7 @@ class DiscoverWeeklyService {
             if (allCancelled) await discoveryBatchLogger.info(batchId, ending);
             else await discoveryBatchLogger.error(batchId, ending);
 
-            eventBus.emit({
-                type: "discover:complete",
-                userId: batch.userId,
-                payload: { batchId, status: "failed" },
-            });
-
-            await this.cleanupFailedArtists(batchId);
+            await this.endFailedBatch(batch.userId, batchId);
             return;
         }
 
@@ -921,13 +911,7 @@ class DiscoverWeeklyService {
                 batchId,
                 "No tracks found after scan"
             );
-            eventBus.emit({
-                type: "discover:complete",
-                userId: batch.userId,
-                payload: { batchId, status: "failed" },
-            });
-            // Like the other ends of a batch, so a week that played nothing still removes the artists nothing keeps.
-            await this.cleanupFailedArtists(batchId);
+            await this.endFailedBatch(batch.userId, batchId);
             return;
         }
 
@@ -992,8 +976,8 @@ class DiscoverWeeklyService {
                     let discoveryAlbumId = createdAlbums.get(albumKey);
 
                     if (!discoveryAlbumId) {
-                        // By sameArtist and sameName: Lidarr's names keep accents and typographic marks the scanned names may
-                        // not, and a namesake's job (another real MusicBrainz id) is not this artist's.
+                        // By sameArtist and sameName: Lidarr's names keep accents and typographic marks the scanned
+                        // names may not, and a namesake's job (another real MusicBrainz id) is not this artist's.
                         const job = completedJobs.find((j) => {
                             const metadata = j.metadata as any;
                             return (
@@ -1165,9 +1149,8 @@ class DiscoverWeeklyService {
     }
 
     /**
-     * Backfill the last 7 days' completed batches with albums that finished
-     * downloading after the playlist was built: creates the missing DiscoveryAlbum
-     * and DiscoveryTrack rows for albums now in the library.
+     * Backfill the last 7 days' completed batches with albums that finished downloading after the playlist was built:
+     * creates the missing DiscoveryAlbum and DiscoveryTrack rows for albums now in the library.
      */
     async reconcileDiscoveryTracks(): Promise<{
         batchesChecked: number;
@@ -1404,11 +1387,15 @@ class DiscoverWeeklyService {
         }
     }
 
-    /**
-     * Remove from Lidarr the Discover-tagged artists nothing keeps, sparing the ones this batch downloaded. It is the
-     * queued artist job's pass (removeDiscoverArtists), so a Lidarr that cannot be read or an artist Lidarr refuses
-     * goes to the admins' tray; lidarrRemoval decides each artist, and keeps one any listener's current week holds.
-     */
+    /** The end of a failed batch: tells its owner, then removes the artists nothing keeps. */
+    private async endFailedBatch(userId: string, batchId: string): Promise<void> {
+        eventBus.emit({ type: "discover:complete", userId, payload: { batchId, status: "failed" } });
+        await this.cleanupFailedArtists(batchId);
+    }
+
+    // Remove from Lidarr the Discover-tagged artists nothing keeps, sparing the ones this batch downloaded. It is the
+    // queued artist job's pass (removeDiscoverArtists), so a Lidarr that cannot be read or an artist Lidarr refuses
+    // goes to the admins' tray; lidarrRemoval decides each artist, and keeps one any listener's current week holds.
     private async cleanupFailedArtists(batchId: string): Promise<void> {
         const batch = await prisma.discoveryBatch.findUnique({
             where: { id: batchId },
@@ -1427,7 +1414,8 @@ class DiscoverWeeklyService {
             }
         }
 
-        // Another listener's generation may be picking albums; its artists are not marked in use until its batch exists.
+        // Another listener's generation may be picking albums; its artists are not marked in use until its batch
+        // exists.
         const turn = await takeDiscoverArtistsTurn();
         const result = await removeDiscoverArtists(turn, (artist) => successfulArtistMbids.has(artist.foreignArtistId)).finally(
             () => turn.release(),
@@ -1677,7 +1665,10 @@ class DiscoverWeeklyService {
         return null;
     }
 
-    /** False when the recent picks and this candidate are all closely similar, so playlists do not run five shoegaze bands in a row. */
+    /**
+     * False when the recent picks and this candidate are all closely similar, so playlists do not run five shoegaze
+     * bands in a row.
+     */
     private checkVariety(
         candidate: any,
         recentPicks: RecommendedAlbum[],

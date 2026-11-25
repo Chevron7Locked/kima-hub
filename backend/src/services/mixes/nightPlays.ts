@@ -48,23 +48,27 @@ const NIGHT_LOOKBACK_DAYS = 365;
 /** A song the listener played at night, with how often. */
 export interface NightSong extends StationSong {
     listens: number;
-    /** 1 if the song's tempo (double or half counts) is inside the pace band on a steady beat, 0 if outside, else 0.5. */
+    /**
+     * 1 if the song's tempo (double or half counts) is inside the pace band on a steady beat, 0 if outside, else 0.5.
+     */
     pace: number;
     /** 1 if its energy is in the middle half of the library, 0 outside, 0.5 when it has no energy reading. */
     energy: number;
 }
 
 /**
- * The time zone night is read in: the one the app sent when it is a real zone; otherwise the server's own, because
- * Kima keeps no time zone per user (mixDay.ts does the same for the day of a mix). A request that names no zone is
- * judged on the server's clock, which is right for a server in its owner's zone and wrong for a listener elsewhere.
+ * The time zone night is read in: the one the app sent when it is a real zone; otherwise the server's own, since Kima
+ * keeps no time zone per user (as mixDay.ts). A listener elsewhere than the server is judged on its clock.
  */
 export async function nightZone(requested?: string): Promise<string> {
     if (requested && (await safeZone(requested)) === requested) return requested;
     return safeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
-/** Where the library's energy band is kept; under `mixes:` so the enrichment re-run that clears the mixes cache clears it. */
+/**
+ * Where the library's energy band is kept; under `mixes:` so the enrichment re-run that clears the mixes cache clears
+ * it.
+ */
 export { ENERGY_BAND_KEY };
 const ENERGY_BAND_CACHE_SECONDS = 3 * 3600;
 /** A library with no readings yet is asked again soon, since the readings arrive with analysis. */
@@ -99,11 +103,9 @@ async function energyBand(): Promise<[number, number] | null> {
     return band;
 }
 
-/**
- * This listener's night songs from the last NIGHT_LOOKBACK_DAYS, one copy per title and artist (listens summed, the
- * most-listened copy kept), most listened first. Only owned, playable songs. `energy` is read (the library's middle half)
- * only when asked for, since only Midnight Drive ranks by it; otherwise every song carries 0.5.
- */
+// This listener's night songs from the last NIGHT_LOOKBACK_DAYS, one copy per title and artist (listens summed, the
+// most-listened copy kept), most listened first; owned, playable songs only. `energy` is read (the library's middle
+// half) only when asked for, since only Midnight Drive ranks by it; otherwise every song carries 0.5.
 export async function nightSongs(
     userId: string,
     zone: string,
@@ -192,11 +194,9 @@ function without(songs: StationSong[], have: Iterable<{ id: string }>): StationS
     return songs.filter((s) => !seen.has(s.id));
 }
 
-/**
- * The songs not yet in `have`, and not another copy of one in it or of an earlier song in the list: the same title (any
- * case) by the same artist, the one-song rule nightSongs and the recipe members use. The artist is read the same way for
- * every source (artistSql), so a compilation's songs by no one are never copies of each other.
- */
+// The songs not yet in `have`, and not another copy of one in it or of an earlier song in the list: the same title (any
+// case) by the same artist, the one-song rule nightSongs and the recipe members use. The artist is read the same way
+// for every source (artistSql), so a compilation's songs by no one are never copies of each other.
 async function withoutCopies(songs: StationSong[], have: StationSong[]): Promise<StationSong[]> {
     const fresh = without(songs, have);
     if (fresh.length === 0) return fresh;
@@ -222,12 +222,10 @@ async function withoutCopies(songs: StationSong[], have: StationSong[]): Promise
     });
 }
 
-/**
- * The Late Night station's songs for this listener. With COLD_START_SONGS or more distinct night songs, those songs
- * (only the ones played at night twice or more when at least COLD_START_SONGS of them were, so a single late-night
- * song does not outweigh the habit). With fewer, their night songs plus similar songs up to STATION_FILL, and with no
- * night plays the recipe's songs. The order the station plays them in is the station's usual seeded one (stationOrder).
- */
+// The Late Night station's songs for this listener. With COLD_START_SONGS or more distinct night songs, those (only the
+// ones played at night twice or more when at least COLD_START_SONGS were, so a single late-night song does not outweigh
+// the habit). With fewer, their night songs plus similar ones up to STATION_FILL, and with no night plays the recipe's
+// songs. Order is the station's usual seeded one (stationOrder).
 export async function nightStationPool(
     userId: string | undefined,
     requestedZone: string | undefined,
@@ -247,11 +245,9 @@ export async function nightStationPool(
 /** How a night mix ranks the listener's night songs. */
 type NightRanking = "plays" | "drive";
 
-/**
- * The songs a night mix plays. From COLD_START_SONGS night songs up, a seeded daily draw weighted by night plays (times
- * 1 + fit for "drive"), under the artist cap. Below that, the listener's songs come first ("drive" by fit, then plays).
- * A list still short is topped up with songs like the most-played night songs, then the fallback recipe's draw.
- */
+// The songs a night mix plays. From COLD_START_SONGS night songs up, a seeded daily draw weighted by night plays (times
+// 1 + fit for "drive"), under the artist cap. Below that, the listener's songs come first ("drive" by fit, then plays);
+// a list still short is topped up with songs like the most-played night songs, then the fallback recipe's draw.
 export async function nightMixTracks(
     spec: { fallbackRecipe: string; ranking: NightRanking },
     userId: string,
@@ -275,8 +271,8 @@ export async function nightMixTracks(
     }
     const known = new Map<string, StationSong>(ordered.map((s) => [s.id, s]));
     let picked = capByArtist(ordered, limit);
-    // Short of the limit (a cold start, or a few artists whose songs the cap leaves out): fill with songs that sound like
-    // the listener's most-played night songs.
+    // Short of the limit (a cold start, or a few artists whose songs the cap leaves out): fill with songs that sound
+    // like the listener's most-played night songs.
     if (picked.length < limit) {
         const have = ordered.filter((s) => picked.includes(s.id));
         let similar: StationSong[] = [];

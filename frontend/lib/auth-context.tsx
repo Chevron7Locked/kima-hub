@@ -91,7 +91,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                             return;
                         }
                     } catch {
-                        // Intentionally ignored: if onboarding status check fails, assume users exist and proceed to login
+                        // Intentionally ignored: if onboarding status check fails, assume users exist and proceed to
+                        // login
                     }
                     // Users exist but not logged in - redirect to login
                     router.push("/login");

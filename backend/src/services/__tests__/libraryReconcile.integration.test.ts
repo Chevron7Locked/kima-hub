@@ -92,7 +92,8 @@ describe("reconcileDeletedTracks", () => {
             data: { id: `${P}flac`, albumId: `${P}alb`, title: "SCHEMA", trackNo: 1, duration: 200, filePath: `/tmp/${P}flac.flac`,
                 fileModified: new Date(), fileSize: 1 },
         });
-        // A different song on the same album, also gone, with no copy: retired; its like and playlist place go, its play stays.
+        // A different song on the same album, also gone, with no copy: retired; its like and playlist place go, its
+        // play stays.
         await prisma.track.create({
             data: { id: `${P}solo`, albumId: `${P}alb`, title: "Other", trackNo: 2, duration: 200, filePath: `/tmp/${P}solo.mp3`,
                 fileModified: new Date(), fileSize: 1, missingSince: new Date(Date.now() - 5 * MIN) },
@@ -617,8 +618,9 @@ describe("reconcileDeletedTracks", () => {
     });
 
     describe("a drive's worth of songs", () => {
-        // A statement takes at most 32767 bind parameters: a sweep that retires more songs than that passes its id lists
-        // as arrays. The library is built inside a transaction that is rolled back, so no other test ever sees it.
+        // A statement takes at most 32767 bind parameters: a sweep that retires more songs than that passes its id
+        // lists as arrays. The library is built inside a transaction that is rolled back, so no other test ever sees
+        // it.
         const RETIRING = 32_800;
         const LIVE = 300_000;
         class Rollback extends Error {}
@@ -639,8 +641,8 @@ describe("reconcileDeletedTracks", () => {
                                '/tmp/reconbigt' || i || '.flac', now(), 1,
                                CASE WHEN i < ${RETIRING} THEN now() - interval '5 minutes' END, '{}'::text[], '{}'::text[], now()
                           FROM generate_series(0, ${RETIRING + LIVE - 1}) i`;
-                    // The planner knows the size of the library, as it does of a real one (without this it plans for the
-                    // handful of rows other tests left, and a join over 300 thousand rows runs for minutes).
+                    // The planner knows the size of the library, as it does of a real one (without this it plans for
+                    // the handful of rows other tests left, and a join over 300 thousand rows runs for minutes).
                     await tx.$executeRaw`ANALYZE "Track"`;
                     outcome = await reconcileDeletedTracks(tx, scanStartedAt());
                     left = await tx.track.count({ where: { id: { startsWith: `${P}bigt` } } });
@@ -668,8 +670,8 @@ describe("reconcileDeletedTracks", () => {
         });
         await prisma.play.create({ data: { userId: `${P}user`, trackId: `${P}mp3`, playedAt: new Date(Date.now() - 3 * MIN) } });
 
-        // A listener with no history on the song reports a play (the app was offline, say) after the sweep has moved the
-        // existing plays and just before it deletes the song.
+        // A listener with no history on the song reports a play (the app was offline, say) after the sweep has moved
+        // the existing plays and just before it deletes the song.
         let report: ReturnType<typeof recordPlay> | undefined;
         const midSweep = (tx: Prisma.TransactionClient) => new Proxy(tx, {
             get(target, key) {
@@ -899,8 +901,8 @@ describe("reconcileDeletedTracks", () => {
             });
 
             it("never makes a Discover copy the track a state names, though it was a library copy when chosen", async () => {
-                // One person's queue holds the retiring song (its rewrite is where the album goes to Discover), another's
-                // state names it with no queue at all.
+                // One person's queue holds the retiring song (its rewrite is where the album goes to Discover),
+                // another's state names it with no queue at all.
                 await prisma.user.create({ data: { id: OTHER_Q, username: OTHER_Q, passwordHash: "x", role: "user", tokenVersion: 0 } });
                 await seedQueue(`${P}user`, q("a", "b", "c"), 1);
                 await prisma.playbackState.create({ data: { userId: OTHER_Q, playbackType: "track", trackId: `${P}qb` } });
@@ -950,7 +952,8 @@ describe("reconcileDeletedTracks", () => {
     });
 
     it("a playlist that held a retired song: its owner is told once, after the sweep commits", async () => {
-        // A living song keeps the album: the sweep now takes an album it leaves empty, and the second seed below needs it.
+        // A living song keeps the album: the sweep now takes an album it leaves empty, and the second seed below needs
+        // it.
         await seedTrack(`${P}stays`);
         await seedTrack(`${P}held`, { missingMinutesAgo: 5 });
         const list = await prisma.playlist.create({
@@ -983,12 +986,10 @@ describe("reconcileDeletedTracks", () => {
     });
 });
 
-/**
- * A retiring song's history goes to a copy of the same song on a LIBRARY album, whether or not that copy can be played
- * (a corrupt file is repaired, or replaced, and the history is there when it is); its saved queues are pointed only at a
- * copy a person can play. Among copies the better file is chosen: the playable one, then lossless, then the higher
- * bitrate, then the lower id. A Discover copy gets nothing.
- */
+// A retiring song's history goes to a copy of the same song on a LIBRARY album, playable or not (a corrupt file may be
+// repaired or replaced, and the history is there when it is); its saved queues point only at a copy a person can play.
+// Among copies the better file wins: the playable one, then lossless, then the higher bitrate, then the lower id.
+// A Discover copy gets nothing.
 describe("which copy takes over", () => {
     interface CopyOpts { corrupt?: boolean; missing?: boolean; album?: string; mime?: string; fileSize?: number; duration?: number; bitrate?: number }
     const SLOT = { trackNo: 1, title: "Schema" };

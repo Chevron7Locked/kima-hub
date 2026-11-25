@@ -120,9 +120,8 @@ class WebhookEventStore {
     }
 
     /**
-     * The event's id: for Lidarr its type and download id, plus the album for an
-     * import event, since Lidarr sends one per album a download carries (a bundle
-     * carries several); anything else by a hash of its payload.
+     * The event's id: for Lidarr its type and download id, plus the album for an import event (Lidarr sends one per
+     * album a download carries); anything else by a hash of its payload.
      */
     private generateEventId(source: string, payload: WebhookEventPayload): string {
         if (source === 'lidarr' && payload.downloadId) {

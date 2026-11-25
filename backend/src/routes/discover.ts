@@ -227,7 +227,8 @@ router.post("/generate", requireAcquirePermission, async (req, res) => {
 
                 logger.debug(`[Discover] Queuing generation for user ${userId}`);
 
-                // The batch check above is only good while the lock is: past a lost one, another request may have queued.
+                // The batch check above is only good while the lock is: past a lost one, another request may have
+                // queued.
                 signal.throwIfAborted();
                 return { conflict: false as const, jobId: await queueWeeklyJob(userId, signal) };
             },
@@ -280,12 +281,9 @@ router.post("/generate", requireAcquirePermission, async (req, res) => {
 
 type UnavailableRow = Awaited<ReturnType<typeof prisma.unavailableAlbum.findMany>>[number];
 
-/**
- * Splits unavailable albums into those still missing and those that turned up since: a suggestion of any week still
- * showing (ACTIVE or LIKED) holds the release, an album with its release id exists, or an album of the same artist
- * (sameArtist: a namesake under another MusicBrainz id is not) and title by the name fold exists. Another edition is
- * not the album asked for.
- */
+/** Splits unavailable albums into those still missing and those that turned up since: a showing (ACTIVE or LIKED)
+ * suggestion holds the release, or an album exists with its release id or with the same title (name fold) and
+ * sameArtist (a namesake under another MusicBrainz id is not). Another edition is not the album asked for. */
 async function unavailableStillMissing(
     userId: string,
     albums: UnavailableRow[],
@@ -350,11 +348,9 @@ type SuggestionWithSongs = Prisma.DiscoveryAlbumGetPayload<{ include: { tracks: 
 type RecordedSong = Awaited<ReturnType<typeof recordedSongs>>[number];
 type StandIn = { song: { id: string; title: string; duration: number }; coverUrl: string | null };
 
-/**
- * One row per album: a kept album a later week suggested again shows once, as its liked suggestion when one is liked
+/** One row per album: a kept album a later week suggested again shows once, as its liked suggestion when one is liked
  * (a like claims every row of the album, so this is only a row the like has not reached), else the later suggestion.
- * A row with no release id is never merged, as nothing says which album it is.
- */
+ * A row with no release id is never merged, as nothing says which album it is. */
 function latestSuggestionOfEachAlbum<T extends { rgMbid: string; weekStartDate: Date; status: string }>(rows: T[]): T[] {
     // A liked row wins over any other; between two of the same kind, the later week wins.
     const before = (a: T, b: T) => {
@@ -370,13 +366,10 @@ function latestSuggestionOfEachAlbum<T extends { rgMbid: string; weekStartDate: 
     return rows.filter((row) => !row.rgMbid || latest.get(row.rgMbid) === row);
 }
 
-/**
- * The songs GET /current lists for the suggestions, in suggestion order, in a fixed number of queries. A suggestion
- * lists its recorded songs that are playable; with none, one stand-in: the first playable song in track order of its
- * album, found by release id (title and the same artist (sameArtist) only when it has no release id). With no album or
- * no playable song yet, a suggestion of the shown week shows as pending (still downloading, or nothing plays); a kept
- * album from an earlier week has nothing left to show, so it is left out.
- */
+/** The songs GET /current lists for the suggestions, in suggestion order, in a fixed number of queries. A suggestion
+ * lists its recorded playable songs, else the first playable song, in track order, of its album (found by release id,
+ * else by title and sameArtist). With neither, a suggestion of the shown week shows as pending (still downloading, or
+ * nothing plays); a kept album from an earlier week is left out. */
 async function suggestionSongs(suggestions: SuggestionWithSongs[], weekStart: Date) {
     // A liked suggestion's album is in the library now; any other's is a Discover album, never a library album of the
     // same name, so each kind is looked up under its own rule.
@@ -406,7 +399,10 @@ async function suggestionSongs(suggestions: SuggestionWithSongs[], weekStart: Da
     });
 }
 
-/** The playable songs of suggestions that are all liked, or all not, by suggestion id: recorded songs, else the stand-in. */
+/**
+ * The playable songs of suggestions that are all liked, or all not, by suggestion id: recorded songs, else the
+ * stand-in.
+ */
 async function songsOfGroup(group: SuggestionWithSongs[], liked: boolean) {
     const rule = suggestionSongRule(liked);
     const ids = group.flatMap((s) => s.tracks.map((dt) => dt.trackId).filter((id): id is string => id !== null));
@@ -421,8 +417,8 @@ async function songsOfGroup(group: SuggestionWithSongs[], liked: boolean) {
         const mbids = noId.map((s) => s.artistMbid).filter(hasRealArtistId);
         const matches = [
             { rgMbid: { in: needy.filter((s) => s.rgMbid).map((s) => s.rgMbid) } },
-            // By artist: the one the suggestion names (by the identity key), or one with its real MusicBrainz id however
-            // spelt. The title is compared below, by nameKey, which the database cannot do.
+            // By artist: the one the suggestion names (by the identity key), or one with its real MusicBrainz id
+            // however spelt. The title is compared below, by nameKey, which the database cannot do.
             ...(noId.length > 0
                 ? [{ artist: { OR: [...noId.map((s) => artistNamed(s.artistName)), ...(mbids.length > 0 ? [{ mbid: { in: mbids } }] : [])] } }]
                 : []),
@@ -549,12 +545,9 @@ router.get("/current", async (req, res) => {
     }
 });
 
-/**
- * Takes Discover's tag off the Lidarr artist that owns the suggestion's Lidarr album record, and off no one else: the
- * album's Lidarr id is the stored one, else the one Discover's records name (a suggestion or Discover download job, by
- * release-group id or name; `rgMbids` are the ids the album is known by). The tag stays while another current suggestion
- * still needs it.
- */
+/** Takes Discover's tag off the Lidarr artist that owns the suggestion's Lidarr album record, and off no one else: the
+ * album's stored Lidarr id, else the one Discover's suggestion or download job names (`rgMbids` are the ids the album
+ * is known by). The tag stays while another current suggestion still needs it. */
 async function untagAlbumOwner(
     suggestion: { id: string; artistName: string; artistMbid: string | null; albumTitle: string; rgMbid: string; lidarrAlbumId: number | null },
     rgMbids: string[],
@@ -1035,11 +1028,9 @@ router.delete("/clear", async (req, res) => {
     }
 });
 
-// Removes artists discovery added to Lidarr that nothing references any more. DESTRUCTIVE: removes
-// their files too. Dry run unless ?dryRun=false. Protection is global, because Lidarr is shared:
-// an artist survives if any user owns or liked their work. A real run is the queued artist job a
-// clear asks for (Lidarr can take many seconds per artist), so it answers once queued and reports
-// in the admins' tray; a dry run answers with what that job would do now.
+// Removes artists discovery added to Lidarr that nothing references any more, files included. Dry run unless
+// ?dryRun=false. An artist survives if any user owns or liked their work, since Lidarr is shared. A real run is
+// queued (Lidarr is slow per artist), answers once queued and reports in the admins' tray; a dry run answers now.
 router.post("/cleanup-lidarr", async (req, res) => {
     try {
         const dryRun = req.query.dryRun !== "false";

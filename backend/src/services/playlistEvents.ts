@@ -1,11 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { eventBus } from "./eventBus";
 
-/**
- * Tells a playlist owner's open devices that one of their playlists changed, so their playlist list and that
- * playlist refetch; a deleted one is marked so no device asks for it again. Every writer of playlists calls this;
- * a song deleted from the library reaches it through `playlistsHoldingTracks`.
- */
+// Tells a playlist owner's open devices that one of their playlists changed, so their playlist list and that playlist
+// refetch; a deleted one is marked so no device asks for it again. Every writer of playlists calls this; a song deleted
+// from the library reaches it through `playlistsHoldingTracks`.
 export function announcePlaylistChange(userId: string, playlistId: string, deleted = false): void {
     eventBus.emit({ type: "playlist:updated", userId, payload: { playlistId, deleted } });
 }
@@ -17,9 +15,8 @@ export interface HeldPlaylist {
 }
 
 /**
- * Before songs are deleted: their playlist entries go with them (the database removes those), so read which playlists
- * hold them and who owns each. Hand the answer to `announcePlaylistsChanged` once the delete is done (after the
- * transaction, when there is one).
+ * Before songs are deleted: their playlist entries go with them (the database does that), so read which playlists hold
+ * them and who owns each. Hand the answer to `announcePlaylistsChanged` once the delete is done.
  */
 export async function playlistsHoldingTracks(
     client: Pick<Prisma.TransactionClient, "playlistItem">,

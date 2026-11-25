@@ -33,11 +33,9 @@ class QueueCleanerService {
         return this.playlistImportService;
     }
 
-    /**
-     * Moves on Discover batches and Spotify imports that stopped making progress: past their
+    /** Moves on Discover batches and Spotify imports that stopped making progress: past their
      * deadline a batch is completed or failed and an import re-scanned or failed. Runs on a
-     * schedule whatever the download source.
-     */
+     * schedule whatever the download source. */
     async recoverStuckWork(): Promise<void> {
         const [batches, imports] = await Promise.all([
             prisma.discoveryBatch.count({ where: { status: { in: ["downloading", "scanning"] } } }),
@@ -53,12 +51,9 @@ class QueueCleanerService {
         }
     }
 
-    /**
-     * Check for Spotify import jobs stuck in "pending", "scanning" or "downloading" status, or left "cancelled".
-     * Fails an import that never started, re-triggers scan for jobs stuck scanning, or forces completion check
-     * for jobs stuck downloading. A cancelled import is deleted by its own cancel, so one still there after a while
-     * had its clean-up stop part-way: the clean-up is finished.
-     */
+    /** Fails a Spotify import that never started, re-triggers the scan of one stuck scanning, and forces the
+     * completion check of one stuck downloading. A cancelled import is deleted by its own cancel, so one still there
+     * after a while had its clean-up stop part-way: the clean-up is finished. */
     async checkStuckSpotifyImports(): Promise<number> {
         const SCANNING_RETRY_TIMEOUT = 10 * 60 * 1000; // 10 minutes - retry scan
         const SCANNING_FAIL_TIMEOUT = 30 * 60 * 1000; // 30 minutes - force fail
@@ -103,8 +98,8 @@ class QueueCleanerService {
                 const { failImportJob } = await import("../services/playlistImport");
                 if (await failImportJob(job.id, "Import never started")) recoveredCount++;
             } else if (job.status === "scanning") {
-                // The scan is timed from when it began: re-asking for it touches the row, and must not restart the clock.
-                // A row that began scanning before that was stamped is timed from its last touch.
+                // The scan is timed from when it began: re-asking for it touches the row, and must not restart the
+                // clock. A row that began scanning before that was stamped is timed from its last touch.
                 const scanAge = Date.now() - (job.scanStartedAt ?? job.updatedAt).getTime();
                 if (scanAge > SCANNING_FAIL_TIMEOUT) {
                     logger.debug(
@@ -128,8 +123,8 @@ class QueueCleanerService {
                         logger.debug(`    Scan skipped: ${result.reason}`);
                     }
 
-                    // Touch updatedAt so the next check does not queue it again. The counts only go up, and an import that
-                    // closed while the scan was asked for is left as it is.
+                    // Touch updatedAt so the next check does not queue it again. The counts only go up, and an import
+                    // that closed while the scan was asked for is left as it is.
                     const { recordAlbumProgress } = await import("../services/playlistImport");
                     await recordAlbumProgress(job.id, job.albumsCompleted, job.progress);
                     // Only a scan that was queued is counted as a recovery, not one that was skipped.
@@ -149,11 +144,9 @@ class QueueCleanerService {
         return recoveredCount;
     }
 
-    /**
-     * Closes complete jobs Lidarr is not fetching whose album the library already holds:
+    /** Closes complete jobs Lidarr is not fetching whose album the library already holds:
      * the same album id, or the same artist and title with edition words set aside.
-     * Covers albums that arrived some other way and requests for an album already owned.
-     */
+     * Covers albums that arrived some other way and requests for an album already owned. */
     async reconcileWithLocalLibrary(): Promise<{ reconciled: number }> {
         // A job Lidarr is fetching is settled by what Lidarr says about its album.
         const wanted = (

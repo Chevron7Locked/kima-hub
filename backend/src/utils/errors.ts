@@ -13,11 +13,9 @@ function describeForLog(error: unknown): string {
     return String(error);
 }
 
-/**
- * Log the failure server-side and send the client a generic message. The error
+/** Log the failure server-side and send the client a generic message. The error
  * is logged as a string: the logger's util.inspect would print an AxiosError's
- * config.headers, which on the connection-test routes carry unsaved API keys.
- */
+ * config.headers, which on the connection-test routes carry unsaved API keys. */
 export function safeError(res: Response, context: string, error: unknown, statusCode = 500): void {
     logger.error(`${context}: ${describeForLog(error)}`);
     res.status(statusCode).json({ error: "Internal server error" });
@@ -42,11 +40,9 @@ export function invalidRequest(req: Request, res: Response, error: ZodError): Re
     return res.status(400).json({ error: "Invalid request" });
 }
 
-/**
- * The same answer for a route that checks what it was sent by hand: the plain 400, and the reason in the log. The
+/** The same answer for a route that checks what it was sent by hand: the plain 400, and the reason in the log. The
  * reason is written by the route and names the field and the rule; it never carries a value the client sent. A form
- * that shows the answer to a person passes its own `answer`; the reason still goes only to the log.
- */
+ * that shows the answer to a person passes its own `answer`; the reason still goes only to the log. */
 export function refuseRequest(req: Request, res: Response, reason: string, answer = "Invalid request"): Response {
     logInvalid(req, reason);
     return res.status(400).json({ error: answer });

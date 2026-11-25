@@ -38,7 +38,10 @@ export function discoverBuildFixtures(prefix: string) {
         await prisma.artist.deleteMany({ where: { id: { startsWith: prefix } } });
     }
 
-    /** A batch (its id starts with the file's prefix) that is scanning, with one completed download job per entry of `jobs`. */
+    /**
+     * A batch (its id starts with the file's prefix) that is scanning, with one completed download job per entry of
+     * `jobs`.
+     */
     async function seedScanningBatch(batchId: string, jobs: JobSeed[]) {
         await prisma.user.upsert({
             where: { id: userId },

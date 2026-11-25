@@ -1,6 +1,4 @@
 import { Router } from "express";
-import fs from "fs";
-import path from "path";
 import { artistNamed, isMbid, normalizeArtistName } from "../../services/artistIdentity";
 import { deleteArtists } from "../../services/library/albumDelete";
 import { AlbumLocation } from "@prisma/client";
@@ -25,8 +23,7 @@ import { safeError } from "../../utils/errors";
 import { failureCause } from "../../utils/outcome";
 import pLimit from "p-limit";
 import { toAudioFeaturesDTO } from "../../utils/audioFeatures";
-import { LINKED_OUT_REFUSAL, isBehindLinkOut, resolveWithinMusicRoot } from "./trackPath";
-import { config } from "../../config";
+import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeEmptiedFolders, removeSongFiles } from "./trackPath";
 import { parseLimit, parseOffset } from "./paging";
 import { runAsRequestWork } from "../../utils/stopCheck";
 import { findArtistArtwork, withAlbumArtwork } from "../../services/artwork";
@@ -679,61 +676,6 @@ router.get("/artists/:id", async (req, res) => {
   }
 });
 
-/** Files a deleted album leaves behind that nobody needs once its songs are gone: art, tags, rips' side files, system files. */
-const LEFTOVER_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".nfo", ".cue", ".lrc", ".log"]);
-const LEFTOVER_NAMES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
-
-/**
- * Whether everything under `dir` is leftovers. Any other file, any link, an empty folder inside it (one another program
- * made, such as Lidarr for an artist it watches) or anything unreadable says no.
- */
-function onlyLeftovers(dir: string, inner = false): boolean {
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    if (inner && entries.length === 0) return false;
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) return false;
-      if (entry.isDirectory()) {
-        if (!onlyLeftovers(path.join(dir, entry.name), true)) return false;
-      } else if (!LEFTOVER_NAMES.has(entry.name.toLowerCase()) && !LEFTOVER_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-        return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * After an artist's song files are deleted: each folder that held them goes, with what is left in it, when that is
- * only leftovers, and so does each parent the same holds for, up to the music root. A folder is never removed for its
- * name, so music filed by genre or in shared folders keeps everyone else's files.
- */
-function removeEmptiedFolders(songPaths: string[]): void {
-  const root = path.resolve(config.music.musicPath);
-  let realRoot: string;
-  try {
-    realRoot = fs.realpathSync(root);
-  } catch {
-    return;
-  }
-  const folders = [...new Set(songPaths.map((p) => path.dirname(p)))].sort((a, b) => b.length - a.length);
-  for (const folder of folders) {
-    for (let dir = folder; dir.startsWith(root + path.sep); dir = path.dirname(dir)) {
-      if (!fs.existsSync(dir)) continue;
-      try {
-        const real = fs.realpathSync(dir);
-        if (!real.startsWith(realRoot + path.sep) || !onlyLeftovers(real)) break;
-        fs.rmSync(real, { recursive: true, force: true });
-      } catch (err: any) {
-        logger.warn(`[DELETE] Could not tidy folder ${dir}: ${err?.message ?? err}`);
-        break;
-      }
-    }
-  }
-}
-
 router.delete("/artists/:id", async (req, res) => {
   try {
     const artist = await prisma.artist.findUnique({
@@ -759,29 +701,10 @@ router.delete("/artists/:id", async (req, res) => {
     // will not go is logged below and never undoes the delete.
     await deleteArtists([artist.id]);
 
-    let deletedFiles = 0;
-    const deletedPaths: string[] = [];
-
-    for (const album of artist.albums) {
-      for (const track of album.tracks) {
-        if (!track.filePath) continue;
-        try {
-          const absolutePath = resolveWithinMusicRoot(track.filePath);
-          if (!absolutePath) {
-            logger.warn(`[DELETE] Refused out-of-root track path: ${track.filePath}`);
-            continue;
-          }
-          if (fs.existsSync(absolutePath)) {
-            fs.unlinkSync(absolutePath);
-            deletedFiles++;
-          }
-          deletedPaths.push(absolutePath);
-        } catch (err) {
-          logger.warn("[DELETE] Could not delete file:", err);
-        }
-      }
-    }
-    removeEmptiedFolders(deletedPaths);
+    const { deletedFiles, filesNotRemoved, removedPaths } = removeSongFiles(
+      artist.albums.flatMap((album) => album.tracks.map((t) => t.filePath)),
+    );
+    removeEmptiedFolders(removedPaths);
 
     let lidarrDeleted = false;
     let lidarrError: string | null = null;
@@ -809,6 +732,7 @@ router.delete("/artists/:id", async (req, res) => {
     res.json({
       message: "Artist deleted successfully",
       deletedFiles,
+      filesNotRemoved,
       lidarrDeleted,
       lidarrError,
     });

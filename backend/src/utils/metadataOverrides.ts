@@ -15,16 +15,9 @@ function stringArrayOrEmpty(value: unknown): string[] {
     }
 }
 
-/**
- * Get the genres of an entity (artist, album, ...) for functional use in mixes, discovery and
- * genre filtering: the genres a person set, or the enriched ones when the person set none.
- *
- * A person's list REPLACES the enriched one — it is not added to it. The artist editor saves the
- * whole edited list, so a genre the person removed must disappear from every surface, not come
- * back from the enriched column. Both columns are read with stringArrayOrEmpty, so anything that is
- * not a list of strings (null, an object, JSON null) counts as an empty list and falls back to the
- * enriched genres. The returned list is deduplicated, keeping the person's order.
- */
+/** The genres of an entity: the ones a person set, or the enriched ones when the person set none. A person's list
+ * replaces the enriched one, so a genre the person removed disappears everywhere. A value that is not a list of
+ * strings counts as empty. The result is deduplicated, in the person's order. */
 export function getMergedGenres(entity: {
     genres?: unknown;
     userGenres?: unknown;

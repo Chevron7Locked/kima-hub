@@ -155,7 +155,7 @@ export function useSoulseekSearch({
             }, 5000);
         } catch (error) {
             console.error("Download error:", error);
-            notify.error("Failed to start download", { message: error instanceof Error ? error.message : undefined });
+            notify.error("failed to start download", { message: error instanceof Error ? error.message : undefined });
             setDownloadingFiles((prev) => {
                 const newSet = new Set(prev);
                 newSet.delete(downloadKey);

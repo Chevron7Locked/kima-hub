@@ -1,11 +1,11 @@
 /**
- * getCoverArt.view scales a stored cover to the `size` an app asks for, as the Subsonic spec says, with the width limits
- * the web cover route uses and the same stored-copy rules (a copy older than its cover is made again). Asked without a
- * `size` it answers the stored file, whole. The id may carry the cover's version (`<id>_<version>`): it is stripped to find
- * the cover, and a version that is still the stored one earns the long immutable cache lifetime, while a plain or older id
- * gets a short one. A cover held at another site is fetched capped (images only), scaled to `size` and served, never
- * redirected to. A stored cover that vanished between the check and the send is the standard not-found. Real files in a
- * temporary covers folder, real router and database; the outside fetch is faked.
+ * getCoverArt.view scales a stored cover to the `size` an app asks for, as the Subsonic spec says, with the width
+ * limits the web cover route uses and the same stored-copy rules (a copy older than its cover is made again). Asked
+ * without a `size` it answers the stored file, whole. The id may carry the cover's version (`<id>_<version>`): it is
+ * stripped to find the cover, and a version that is still the stored one earns the long immutable cache lifetime, while
+ * a plain or older id gets a short one. A cover held at another site is fetched capped (images only), scaled to `size`
+ * and served, never redirected to. A stored cover that vanished between the check and the send is the standard
+ * not-found. Real files in a temporary covers folder, real router and database; the outside fetch is faked.
  */
 
 const COVERS_PARENT = require("path").join(require("os").tmpdir(), `kima-subsonic-cover-${process.pid}`);

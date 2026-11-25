@@ -25,12 +25,10 @@ import { useLidarr } from "../../__tests__/helpers/lidarrSettings";
 
 jest.setTimeout(60_000);
 
-/**
- * A listener's own copy of an album Discover once downloaded is theirs. Last week's Discover downloads were cleared when
- * this week began, but their finished download records stay for 30 days; the listener then puts their own copy of each
- * album in the music folder (not through a Kima request). And a Discover album cleared this week takes its download
- * record with it, so a copy added afterwards is theirs too.
- */
+// A listener's own copy of an album Discover once downloaded is theirs. Last week's Discover downloads are cleared when
+// this week begins, but their finished download records stay for 30 days; the listener then puts their own copy of each
+// album in the music folder (not through a Kima request). A Discover album cleared this week takes its download record
+// with it, so a copy added afterwards is theirs too.
 const P = "own";
 const USER = `${P}_user`;
 const NAMES = ["One", "Two", "Three"].map((n) => ({ artist: `Own Artist ${n}`, album: `Own Album ${n}` }));

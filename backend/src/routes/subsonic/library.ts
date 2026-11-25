@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma, Prisma } from "../../utils/db";
-import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
-import { mapArtist, mapAlbum, mapAlbumChild, mapSong, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
+import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
+import { type AlbumColumns, ARTIST_SELECT, ALBUM_WITH_PLAYABLE_SONGS, mapArtist, mapAlbum, mapAlbumChild, mapSong, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
 import { effectiveYearSql, getEffectiveYear } from "../../utils/dateFilters";
 import { LEADING_ARTICLES, unaccent } from "../../services/pgTextRules";
 import { LIBRARY_LOCATION, PLAYABLE_ALBUM_WHERE, albumHasPlayableSongSql } from "../../services/libraryFilters";
@@ -32,8 +32,8 @@ function indexLetter(sortName: string): string {
     return /^\p{L}$/u.test(folded) ? folded : "#";
 }
 
-// getIndexes is the legacy alias for getArtists used by DSub and some older clients. Which one answers is decided by the
-// route it is mounted on, not by the request's path text (a router matches any letter case).
+// getIndexes is the legacy alias for getArtists used by DSub and some older clients. Which one answers is decided by
+// the route it is mounted on, not by the request's path text (a router matches any letter case).
 const artistIndexRoute = (key: "artists" | "indexes") => wrap(async (req, res) => {
     // Artists with a playable album, each counting those albums as search3 does (the cached count ignores playability).
     // Ordered by the same sortName the buckets are keyed on.
@@ -76,7 +76,10 @@ libraryRouter.all("/getIndexes.view", artistIndexRoute("indexes"));
 
 // ===================== FOLDER BROWSING =====================
 
-/** An artist's albums by the year a client sees, newest first, an album with no year ahead of them all (as the database ordered a missing year when it sorted descending); a tie keeps the order the database gave. */
+/**
+ * An artist's albums by the year a client sees, newest first, an album with no year ahead of them all (as the database
+ * ordered a missing year when it sorted descending); a tie keeps the order the database gave.
+ */
 function newestShownYearFirst<T extends { year: number | null; originalYear: number | null; displayYear: number | null }>(albums: T[]): T[] {
     return albums
         .map((album, order) => ({ album, order, year: getEffectiveYear(album) || Infinity }))
@@ -86,9 +89,7 @@ function newestShownYearFirst<T extends { year: number | null; originalYear: num
 
 libraryRouter.all("/getArtist.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const artist = await prisma.artist.findUnique({
         where: { id },
@@ -121,9 +122,7 @@ libraryRouter.all("/getArtist.view", wrap(async (req, res) => {
 
 libraryRouter.all("/getMusicDirectory.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     if (id === "1") {
         const artists = await prisma.artist.findMany({
@@ -193,16 +192,7 @@ libraryRouter.all("/getMusicDirectory.view", wrap(async (req, res) => {
         : id;
     const album = await prisma.album.findUnique({
         where: { id: albumId },
-        include: {
-            artist: { select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true } },
-            tracks: {
-                where: PLAYABLE_SONG,
-                orderBy: [
-                    { discNumber: { sort: "asc", nulls: "first" } },
-                    { trackNo: "asc" },
-                ],
-            },
-        },
+        include: ALBUM_WITH_PLAYABLE_SONGS,
     });
 
     if (!album || album.location !== LIBRARY_LOCATION) {
@@ -230,22 +220,11 @@ libraryRouter.all("/getMusicDirectory.view", wrap(async (req, res) => {
 
 libraryRouter.all("/getAlbum.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const album = await prisma.album.findUnique({
         where: { id },
-        include: {
-            artist: { select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true } },
-            tracks: {
-                where: PLAYABLE_SONG,
-                orderBy: [
-                    { discNumber: { sort: "asc", nulls: "first" } },
-                    { trackNo: "asc" },
-                ],
-            },
-        },
+        include: ALBUM_WITH_PLAYABLE_SONGS,
     });
     if (!album || album.location !== LIBRARY_LOCATION) {
         return subsonicError(req, res, SubsonicError.NOT_FOUND, "Album not found");
@@ -270,16 +249,14 @@ libraryRouter.all("/getAlbum.view", wrap(async (req, res) => {
 
 libraryRouter.all("/getSong.view", wrap(async (req, res) => {
     const id = one(req, "id");
-    if (!id) {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "Required parameter is missing: id");
-    }
+    if (!id) return missingParam(req, res, "id");
 
     const track = await prisma.track.findFirst({
         where: { id, ...PLAYABLE_SONG },
         include: {
             album: {
                 include: {
-                    artist: { select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true } },
+                    artist: ARTIST_SELECT,
                 },
             },
         },
@@ -297,19 +274,7 @@ libraryRouter.all("/getSong.view", wrap(async (req, res) => {
 
 // ===================== ALBUM LIST =====================
 
-type AlbumWithArtist = {
-    id: string;
-    title: string;
-    displayTitle: string | null;
-    year: number | null;
-    originalYear: number | null;
-    displayYear: number | null;
-    genres: unknown;
-    userGenres: unknown;
-    coverUrl: string | null;
-    userCoverUrl: string | null;
-    artistId: string;
-    createdAt: Date;
+type AlbumWithArtist = AlbumColumns & {
     artist: {
         id: string;
         name: string;
@@ -345,43 +310,47 @@ const albumListRoute = (id3: boolean) => wrap(async (req, res) => {
     const userId = req.user!.id;
 
     const albumInclude = {
-        artist: { select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true } },
+        artist: ARTIST_SELECT,
         tracks: { where: PLAYABLE_SONG, select: { duration: true } },
     } as const;
+
+    // One page of the albums with a playable song (narrowed to songs matching `song`), in `orderBy`.
+    const playableAlbums = (orderBy: Prisma.AlbumOrderByWithRelationInput[], song: Prisma.TrackWhereInput = {}) =>
+        prisma.album.findMany({
+            where: { tracks: { some: { ...PLAYABLE_SONG, ...song } } },
+            orderBy,
+            take: size,
+            skip: offset,
+            include: albumInclude,
+        });
+
+    // The albums the person has listened to, grouped for counting; `order` ranks them.
+    const listenedAlbums = (order: Prisma.Sql) => prisma.$queryRaw<AlbumWithArtist[]>(Prisma.sql`
+        ${listenRows(userId)}
+        ${ALBUM_LIST_SELECT}
+        JOIN "Track" t ON t."albumId" = a.id
+        JOIN p ON p."trackId" = t.id
+        WHERE EXISTS (SELECT 1 FROM "Track" t3 WHERE t3."albumId" = a.id AND ${playableSongSql("t3", "a")})
+        GROUP BY a.id, a.title, a."displayTitle", a.year, a."originalYear", a."displayYear", a.genres, a."userGenres", a."coverUrl", a."userCoverUrl", a."artistId", a."createdAt",
+                 ar.id, ar.name, ar."displayName", ar.genres, ar."userGenres"
+        ORDER BY ${order}
+        LIMIT ${size} OFFSET ${offset}
+    `);
 
     let albums: AlbumWithArtist[] = [];
 
     switch (type) {
         case "newest":
-            albums = await prisma.album.findMany({
-                where: { tracks: { some: PLAYABLE_SONG } },
-                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-                take: size,
-                skip: offset,
-                include: albumInclude,
-            });
+            albums = await playableAlbums([{ createdAt: "desc" }, { id: "asc" }]);
             break;
 
         case "alphabeticalByName":
-            albums = await prisma.album.findMany({
-                where: { tracks: { some: PLAYABLE_SONG } },
-                orderBy: [{ sortName: "asc" }, { id: "asc" }],
-                take: size,
-                skip: offset,
-                include: albumInclude,
-            });
+            albums = await playableAlbums([{ sortName: "asc" }, { id: "asc" }]);
             break;
 
         case "alphabeticalByArtist":
-            albums = await prisma.album.findMany({
-                where: { tracks: { some: PLAYABLE_SONG } },
-                // "alphabeticalByArtist" means alphabetical to the user, and a
-                // user does not file The Beatles under T.
-                orderBy: [{ artist: { sortName: "asc" } }, { id: "asc" }],
-                take: size,
-                skip: offset,
-                include: albumInclude,
-            });
+            // "alphabeticalByArtist" means alphabetical to the user, and a user does not file The Beatles under T.
+            albums = await playableAlbums([{ artist: { sortName: "asc" } }, { id: "asc" }]);
             break;
 
         case "byYear": {
@@ -422,20 +391,7 @@ const albumListRoute = (id3: boolean) => wrap(async (req, res) => {
         }
 
         case "starred":
-            albums = await prisma.album.findMany({
-                where: {
-                    tracks: {
-                        some: {
-                            ...PLAYABLE_SONG,
-                            likedBy: { some: { userId } },
-                        },
-                    },
-                },
-                orderBy: [{ sortName: "asc" }, { id: "asc" }],
-                take: size,
-                skip: offset,
-                include: albumInclude,
-            });
+            albums = await playableAlbums([{ sortName: "asc" }, { id: "asc" }], { likedBy: { some: { userId } } });
             break;
 
         case "random": {
@@ -451,45 +407,17 @@ const albumListRoute = (id3: boolean) => wrap(async (req, res) => {
 
         case "recent": {
             // Listens, not plays: a song replayed in a burst is one listen, as on the stats pages.
-            const rows = await prisma.$queryRaw<AlbumWithArtist[]>(Prisma.sql`
-                ${listenRows(userId)}
-                ${ALBUM_LIST_SELECT}
-                JOIN "Track" t ON t."albumId" = a.id
-                JOIN p ON p."trackId" = t.id
-                WHERE EXISTS (SELECT 1 FROM "Track" t3 WHERE t3."albumId" = a.id AND ${playableSongSql("t3", "a")})
-                GROUP BY a.id, a.title, a."displayTitle", a.year, a."originalYear", a."displayYear", a.genres, a."userGenres", a."coverUrl", a."userCoverUrl", a."artistId", a."createdAt",
-                         ar.id, ar.name, ar."displayName", ar.genres, ar."userGenres"
-                ORDER BY MAX(p."playedAt") DESC, a.id
-                LIMIT ${size} OFFSET ${offset}
-            `);
-            albums = rows;
+            albums = await listenedAlbums(Prisma.sql`MAX(p."playedAt") DESC, a.id`);
             break;
         }
 
         case "frequent": {
-            const rows = await prisma.$queryRaw<AlbumWithArtist[]>(Prisma.sql`
-                ${listenRows(userId)}
-                ${ALBUM_LIST_SELECT}
-                JOIN "Track" t ON t."albumId" = a.id
-                JOIN p ON p."trackId" = t.id
-                WHERE EXISTS (SELECT 1 FROM "Track" t3 WHERE t3."albumId" = a.id AND ${playableSongSql("t3", "a")})
-                GROUP BY a.id, a.title, a."displayTitle", a.year, a."originalYear", a."displayYear", a.genres, a."userGenres", a."coverUrl", a."userCoverUrl", a."artistId", a."createdAt",
-                         ar.id, ar.name, ar."displayName", ar.genres, ar."userGenres"
-                ORDER BY COUNT(p.id) DESC, a.id
-                LIMIT ${size} OFFSET ${offset}
-            `);
-            albums = rows;
+            albums = await listenedAlbums(Prisma.sql`COUNT(p.id) DESC, a.id`);
             break;
         }
 
         default:
-            albums = await prisma.album.findMany({
-                where: { tracks: { some: PLAYABLE_SONG } },
-                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-                take: size,
-                skip: offset,
-                include: albumInclude,
-            });
+            albums = await playableAlbums([{ createdAt: "desc" }, { id: "asc" }]);
     }
 
     // The legacy list gives Child folders, as getMusicDirectory does.
@@ -514,7 +442,8 @@ libraryRouter.all("/getAlbumList.view", albumListRoute(false));
 libraryRouter.all("/getGenres.view", wrap(async (req, res) => {
     // librarySongGenreTotals counts the playable songs under the genres they show: their own tags, else their album's.
     const sorted = (await librarySongGenreTotals())
-        .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)) // code units, not localeCompare: the same order on every host
+        // code units, not localeCompare: the same order on every host
+        .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
         .map(({ name, albums, songs }) => ({
             "@_songCount": songs,
             "@_albumCount": albums,

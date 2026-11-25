@@ -1,6 +1,6 @@
 import { test, expect, Page, Response } from "@playwright/test";
 import { loginAsTestUser as login, skipIfEmptyLibrary } from "./fixtures/test-helpers";
-import { readPlayer, settle, softwareWebGL } from "./fixtures/shared";
+import { pagePlay, readPlayer, settle, softwareWebGL } from "./fixtures/shared";
 import { requireBaseUrl } from "./fixtures/target";
 
 /** The app shell scrolls inside #main-content, so the document alone never overflows. */
@@ -197,7 +197,7 @@ test.describe("Collection & Library", () => {
         // Track rows are divs; the tab pills above them are buttons with the same marker.
         const rows = page.locator("div[data-tv-card]");
         await expect(rows.first()).toBeVisible({ timeout: 10000 });
-        await expect(rows.first().getByRole("button", { name: /^(play|pause)$/i })).toBeAttached();
+        await expect(rows.first().getByRole("button", { name: /^(play|pause) /i })).toBeAttached();
     });
 
     test("album detail page has play button and track list", async ({ page }) => {
@@ -263,7 +263,7 @@ test.describe("Playback", () => {
         await skipIfEmptyLibrary(page);
         await openFirstAlbum(page);
 
-        await page.getByLabel("Play all").click();
+        await pagePlay(page).click();
 
         await expect(page.getByTitle("pause", { exact: true })).toBeVisible({ timeout: 10_000 });
     });
@@ -611,8 +611,8 @@ test.describe("Full Audit", () => {
         let route = "";
         page.on("console", (msg) => {
             const text = msg.text();
-            // The browser logs each cover-art 404 or 502 (no picture, or its host down) as a failed resource; that is not
-            // an error.
+            // The browser logs each cover-art 404 or 502 (no picture, or its host down) as a failed resource; that is
+            // not an error.
             const noArt = /\b(404|502)\b/.test(text) && msg.location().url.includes("/cover-art");
             if (msg.type() === "error" && !isBrowserNoise(text) && !text.includes("net::ERR") && !noArt) {
                 allErrors.push(`${route}: ${text.slice(0, 200)}`);

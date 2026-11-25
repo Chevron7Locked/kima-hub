@@ -21,9 +21,8 @@ export interface PlaylistEntry {
 }
 
 /**
- * The queue to play from a listed playlist: its playable songs in order, skipping the unavailable ones. `index` is a
- * place in the whole list; `start` is that song's place in the queue. Null when there is nothing to play: no
- * playable song, or the song asked for is unavailable.
+ * The queue to play from a listed playlist: its playable songs in order. `index` is a place in the whole list, `start`
+ * that song's place in the queue. Null when nothing can play: no playable song, or the song asked for is unavailable.
  */
 export function playablePlaylist(
     items: PlaylistEntry[],
@@ -40,9 +39,8 @@ export function playablePlaylist(
 }
 
 /**
- * The item of this playlist that is playing: the one whose id is the playing queue entry's key. A queue that did not
- * come from this playlist (restored from the server, or started elsewhere) has a generated key or none; the song then
- * marks its first row in the list, as the one row that can stand for it. Null when nothing from the list is playing.
+ * The item of this playlist that is playing: the one whose id is the playing queue entry's key. A queue not from this
+ * playlist has a generated key or none; the song then marks its first row. Null when nothing from the list is playing.
  */
 export function playingItemId(
     items: PlaylistEntry[] | undefined,

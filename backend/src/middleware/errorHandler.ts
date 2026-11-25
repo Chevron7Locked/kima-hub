@@ -18,7 +18,6 @@ export function errorHandler(
         return next(err);
     }
 
-    // Handle AppError with proper categorization
     if (err instanceof AppError) {
         // Map error category to HTTP status code
         let statusCode = 500;

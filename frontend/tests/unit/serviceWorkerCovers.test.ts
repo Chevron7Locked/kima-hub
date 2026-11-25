@@ -1,8 +1,8 @@
 /**
  * The web service worker serves a cover from its cache whenever it has one and never asks the server again: a cover's
  * address carries its version, so a changed cover is a new address and is fetched fresh. This holds for a stored cover,
- * an audiobook's and a cover from another site alike. The worker file is run as it ships, against a small in-memory cache
- * and fetch.
+ * an audiobook's and a cover from another site alike. The worker file is run as it ships, against a small in-memory
+ * cache and fetch.
  */
 
 import { readFileSync } from "node:fs";

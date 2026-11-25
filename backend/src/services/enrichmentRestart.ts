@@ -24,11 +24,9 @@ export interface EnrichmentWipe {
     vectors: number;
 }
 
-/**
- * What each step's re-run clears, in the order the resets share a transaction. Moods read sound vectors and the
- * analysis' arousal, so every step that clears either clears them too. Every step but the moods clears the similarity
- * state and the map, because the formula reads artist genres, analysis and sound vectors, never the moods.
- */
+// What each step's re-run clears, in the order the resets share a transaction. Every step that clears sound vectors or
+// the analysis' arousal clears the moods too, since moods read both. Every step but the moods clears the similarity
+// state and the map, because the formula reads artist genres, analysis and sound vectors, never the moods.
 const STEP_CLEARS: Record<RerunStep, {
     similarity: boolean;
     moods: boolean;
@@ -49,7 +47,10 @@ export const RERUN_STEPS = Object.keys(STEP_CLEARS) as RerunStep[];
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-/** Whether a client lists an artist whose shown genres the reset is about to wipe (the enriched ones, under no list of the person's): they show on the artist, its albums and its songs. */
+/**
+ * Whether a client lists an artist whose shown genres the reset is about to wipe (the enriched ones, under no list of
+ * the person's): they show on the artist, its albums and its songs.
+ */
 async function resetLosesShownGenres(tx: Tx): Promise<boolean> {
     const rows = await tx.$queryRaw<{ found: number }[]>(Prisma.sql`
         SELECT 1 AS found FROM "Artist" ar
@@ -124,12 +125,10 @@ async function resetVectors(tx: Tx): Promise<number> {
     return vectors;
 }
 
-/**
- * The first statement of every re-run that clears the similarity step. A map write locks the state row before it
- * touches the stored map (matching/map.ts), so the re-run takes that row before anything that reaches the map:
- * deleting sound vectors removes their map rows with them. Both sides then lock state first and map second, and never
- * deadlock; a layout in flight either finishes before the re-run clears it or finds no state and writes nothing.
- */
+// The first statement of every re-run that clears the similarity step. A map write locks the state row before it
+// touches the stored map (matching/map.ts), and deleting sound vectors removes their map rows, so the re-run takes the
+// state row first. Both sides lock state first and map second, so they never deadlock; a layout in flight finishes
+// before the re-run clears it or finds no state and writes nothing.
 function releaseMatchingState(tx: Tx): Promise<unknown> {
     return tx.$executeRaw`DELETE FROM matching_state`;
 }
@@ -142,13 +141,10 @@ function releaseMoodState(tx: Tx): Promise<unknown> {
     return tx.$executeRaw`DELETE FROM mood_state`;
 }
 
-/**
- * The stage records a re-run resets, and every open record of a song whose file is gone (the closure at the end of the
- * re-run reaches those too), held right after the state and before any track or vector row, in the stage module's
- * order. Both analyzers and every stage move take a song's records before they write its track or vector, so taking
- * the records first keeps one order and no deadlock: a move holding one finishes first, and a claim it held is then
- * refused when it next reports.
- */
+// The stage records a re-run resets, and every open record of a song whose file is gone (the closure at the end reaches
+// those too), held right after the state and before any track or vector row, in the stage module's order. Analyzers and
+// every stage move take a song's records before its track or vector, so one order means no deadlock: a move holding one
+// finishes first, and a claim it held is refused when it next reports.
 function lockStages(tx: Tx, stages: string[]): Promise<unknown> {
     return stageRecords.holdRecords(tx, { undecidedStages: stages, flagged: true });
 }

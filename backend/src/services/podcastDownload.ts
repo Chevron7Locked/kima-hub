@@ -2,7 +2,7 @@
 
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
-import { config, USER_AGENT } from "../config";
+import { config, PODCAST_AUDIO_USER_AGENT } from "../config";
 import fs from "fs/promises";
 import { createWriteStream } from "fs";
 import path from "path";
@@ -58,7 +58,10 @@ async function validateCachedFile(episodeId: string): Promise<string | null> {
     }
 }
 
-/** Forgets an episode's cached copy, its file and every person's record of it, because the audio it held is no longer the episode's. */
+/**
+ * Forgets an episode's cached copy, its file and every person's record of it, because the audio it held is no longer
+ * the episode's.
+ */
 export async function dropCachedEpisode(episodeId: string): Promise<void> {
     const records = await prisma.podcastDownload.findMany({ where: { episodeId }, select: { localPath: true } });
     const paths = new Set([path.join(getPodcastCacheDir(), `${episodeId}.mp3`), ...records.map((r) => r.localPath)]);
@@ -143,7 +146,7 @@ async function performDownload(
             responseType: 'stream',
             timeout: 600000, // 10 minute timeout for large files (3+ hour podcasts)
             headers: {
-                'User-Agent': USER_AGENT
+                'User-Agent': PODCAST_AUDIO_USER_AGENT
             },
             // Don't let axios decompress - we want raw bytes
             decompress: false
@@ -265,9 +268,8 @@ async function performDownload(
 }
 
 /**
- * Store the audio's own length as the episode's. Ad networks stitch ads into the file when it is
- * fetched, so the feed's itunes:duration is the ad-free length and runs minutes short of the audio.
- * A file whose length cannot be read leaves the stored length as it was.
+ * Stores the audio's own length as the episode's: ad networks stitch ads into the file, so the feed's itunes:duration
+ * is the ad-free length and runs short. A file whose length cannot be read leaves the stored length as it was.
  */
 export async function recordMeasuredLength(
     episodeId: string,
@@ -288,9 +290,8 @@ export async function recordMeasuredLength(
 }
 
 /**
- * Measure every episode already in the cache: files cached before lengths were measured. Only files cached before
- * downloads measured themselves need this, so it runs once; the marker it leaves lists the files that could not be
- * read then, and later starts try only those.
+ * Measures every episode already in the cache that was cached before downloads measured themselves, so it runs once;
+ * the marker it leaves lists the files that could not be read then, and later starts try only those.
  */
 export async function measureCachedEpisodeLengths(): Promise<number> {
     const cacheDir = getPodcastCacheDir();

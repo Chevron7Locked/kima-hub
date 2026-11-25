@@ -18,7 +18,7 @@ jobs:
     e2e:
         name: E2E Tests
         if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-e2e'
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04 # Playwright 1.58 cannot install Chromium on 26.04
         timeout-minutes: 60
 
         steps:

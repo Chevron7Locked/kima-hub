@@ -1,7 +1,8 @@
 /**
  * Discover's seed artists and album-ownership checks, on the real test database: plays, artists, albums, suggestions,
- * download jobs and failures are rows. Lidarr is a replay of replies a real Lidarr recorded (fixtures album-lookup-none,
- * discover-clear-delete, discover-sort); with no Lidarr set up, the service answers "not there" without asking.
+ * download jobs and failures are rows. Lidarr is a replay of replies a real Lidarr recorded (fixtures
+ * album-lookup-none, discover-clear-delete, discover-sort); with no Lidarr set up, the service answers "not there"
+ * without asking.
  */
 import { prisma } from '../../../utils/db';
 import { DiscoverySeeding } from '../discoverySeeding';
@@ -22,7 +23,7 @@ async function clearRows() {
     await prisma.discoveryAlbum.deleteMany({ where: { userId: { in: [USER, OTHER_USER] } } });
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER_USER] } } });
     await prisma.unavailableAlbum.deleteMany({ where: { userId: { in: [USER, OTHER_USER] } } });
-    await prisma.play.deleteMany({ where: { id: { startsWith: P } } }); // a song's plays now stay when it goes
+    await prisma.play.deleteMany({ where: { id: { startsWith: P } } }); // a song's plays stay when it goes
     await prisma.track.deleteMany({ where: { id: { startsWith: P } } });
     await prisma.album.deleteMany({ where: { id: { startsWith: P } } });
     await prisma.artist.deleteMany({ where: { id: { startsWith: P } } });
@@ -56,7 +57,10 @@ async function playsOf(trackId: string, key: string, plays: number, userId = USE
     });
 }
 
-/** The seeds that are this file's artists: with no plays, the library fallback lists every library artist the worker's database holds. */
+/**
+ * The seeds that are this file's artists: with no plays, the library fallback lists every library artist the worker's
+ * database holds.
+ */
 const mine = (seeds: Array<{ name: string; mbid?: string | null }>) => seeds.filter((s) => s.mbid?.startsWith(P) ?? false);
 
 beforeAll(async () => {
@@ -290,7 +294,10 @@ describe('DiscoverySeeding', () => {
         });
 
         describe('by name', () => {
-            /** An album kept in OwnedAlbum whose Album row is gone; the suggestion that brought it in still names its title. */
+            /**
+             * An album kept in OwnedAlbum whose Album row is gone; the suggestion that brought it in still names its
+             * title.
+             */
             async function keptWithoutAlbumRow(title: string) {
                 await artist('kept', 'Kept Artist', null);
                 await prisma.ownedAlbum.create({ data: { artistId: `${P}ar_kept`, rgMbid: `${P}rg_kept`, source: 'discovery_liked' } });
@@ -326,7 +333,8 @@ describe('DiscoverySeeding', () => {
         describe('against Lidarr', () => {
             let lidarr: LidarrReplay;
             const MOON_RG = '3988c875-b35f-4c3e-b143-ccb484d45347'; // Lidarr holds all of its tracks
-            const NO_FILES_RG = '10e85e9b-0f07-33d4-a927-18a273f86eca'; // known to Lidarr, none of its tracks downloaded
+            // known to Lidarr, none of its tracks downloaded
+            const NO_FILES_RG = '10e85e9b-0f07-33d4-a927-18a273f86eca';
             const UNKNOWN_RG = '00000000-0000-4000-8000-000000000000'; // unknown to Lidarr
 
             /**

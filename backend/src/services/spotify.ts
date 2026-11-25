@@ -22,6 +22,12 @@ export interface SpotifyTrack {
     coverUrl: string | null;
 }
 
+/** Album names found for tracks, keyed by the track's Spotify id. */
+type AlbumsBySpotifyId = Map<string, { album: string; albumId: string }>;
+
+/** A track whose album is not known yet. */
+type TrackNeedingAlbum = Pick<SpotifyTrack, "spotifyId" | "title" | "artist">;
+
 interface SpotifyPlaylist {
     id: string;
     name: string;
@@ -207,8 +213,8 @@ class SpotifyService {
      * Album data scraped from the playlist page, for when the API says "Unknown
      * Album". Tries __NEXT_DATA__ JSON, then the Apollo cache, then HTML regexes.
      */
-    private async scrapePlaylistPageForAlbums(playlistId: string): Promise<Map<string, { album: string; albumId: string }>> {
-        const albumMap = new Map<string, { album: string; albumId: string }>();
+    private async scrapePlaylistPageForAlbums(playlistId: string): Promise<AlbumsBySpotifyId> {
+        const albumMap: AlbumsBySpotifyId = new Map();
 
         try {
             logger.debug(`Spotify Scraper: Starting album scrape for playlist ${playlistId}`);
@@ -367,9 +373,9 @@ class SpotifyService {
      * This is a last resort fallback - expensive but reliable
      */
     private async scrapeTrackPagesForAlbums(
-        tracks: Array<{ spotifyId: string; title: string; artist: string }>
-    ): Promise<Map<string, { album: string; albumId: string }>> {
-        const albumMap = new Map<string, { album: string; albumId: string }>();
+        tracks: TrackNeedingAlbum[]
+    ): Promise<AlbumsBySpotifyId> {
+        const albumMap: AlbumsBySpotifyId = new Map();
 
         // Limit to first 30 tracks to avoid rate limiting
         const tracksToScrape = tracks.slice(0, 30);
@@ -463,9 +469,9 @@ class SpotifyService {
      * This is used when Spotify scraping fails
      */
     private async resolveAlbumsViaDeezer(
-        tracks: Array<{ spotifyId: string; title: string; artist: string }>
-    ): Promise<Map<string, { album: string; albumId: string }>> {
-        const albumMap = new Map<string, { album: string; albumId: string }>();
+        tracks: TrackNeedingAlbum[]
+    ): Promise<AlbumsBySpotifyId> {
+        const albumMap: AlbumsBySpotifyId = new Map();
 
         // Limit to first 50 tracks to avoid overwhelming Deezer
         const tracksToResolve = tracks.slice(0, 50);
@@ -679,7 +685,7 @@ class SpotifyService {
     private async fillUnknownAlbums(playlistId: string, tracks: SpotifyTrack[]): Promise<void> {
         const lookup = (pending: SpotifyTrack[]) =>
             pending.map(t => ({ spotifyId: t.spotifyId, title: t.title, artist: t.artist }));
-        const tiers: Array<[string, (pending: SpotifyTrack[]) => Promise<Map<string, { album: string; albumId: string }>>]> = [
+        const tiers: Array<[string, (pending: SpotifyTrack[]) => Promise<AlbumsBySpotifyId>]> = [
             ["playlist page scraping", () => this.scrapePlaylistPageForAlbums(playlistId)],
             ["track page scraping", pending => this.scrapeTrackPagesForAlbums(lookup(pending))],
             ["Deezer", pending => this.resolveAlbumsViaDeezer(lookup(pending))],

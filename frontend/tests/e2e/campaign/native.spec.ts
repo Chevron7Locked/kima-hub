@@ -8,7 +8,7 @@
  *      KIMA_CAMPAIGN_ARCH=arm|linux  (selects the GPU paths)
  */
 import { test, expect, request, type Browser, type Page } from "@playwright/test";
-import { softwareWebGL } from "../fixtures/shared";
+import { pagePlay, softwareWebGL } from "../fixtures/shared";
 import { destructiveVerdict, ownedPlaylistNames, requireBaseUrl } from "../fixtures/target";
 
 const ARCH = process.env.KIMA_CAMPAIGN_ARCH ?? "arm";
@@ -94,7 +94,7 @@ test.describe(`native campaign (${ARCH})`, () => {
             await page.waitForURL(/\/album\//, { timeout: 10_000 });
             const rows = page.locator("[data-track-row]");
             await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-            await page.getByLabel("Play all").click();
+            await pagePlay(page).click();
             await page.getByTitle("pause", { exact: true }).waitFor({ timeout: 15_000 });
             const src = await page.evaluate(() => document.querySelector("audio")?.src ?? "");
             expect(src, "no audio source was set").toBeTruthy();

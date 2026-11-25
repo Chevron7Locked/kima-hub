@@ -46,7 +46,8 @@ function startRead(): Promise<Settings> {
     const read = (async () => {
         try {
             const resolved = await buildSettings();
-            // An invalidation while the row was being read means the answer may predate a save: it is returned, not kept.
+            // An invalidation while the row was being read means the answer may predate a save: it is returned, not
+            // kept.
             if (started === generation) {
                 cachedSettings = resolved;
                 cacheExpiry = resolved ? Date.now() + CACHE_TTL_MS : 0;
@@ -79,12 +80,10 @@ export async function getSystemSettings() {
     return resolved && structuredClone(resolved);
 }
 
-/**
- * Reads plain (not credential) fields straight from the row, past the cache. For a value that another process may have
- * just changed and that the caller acts on at once: the sign-up gate (an admin closing registration must take effect
- * now, not when the cache next expires) and the library change marker a client compares (a stale one makes it miss a change; search keys its own cached answers by the cached marker instead, libraryChangedAtCached). Null before
- * the row exists.
- */
+// Reads plain (not credential) fields straight from the row, past the cache, for a value another process may have
+// just changed and the caller acts on at once: the sign-up gate (closing registration must take effect now, not when
+// the cache expires) and the library change marker (a stale one makes a client miss a change). Null before the row
+// exists.
 export async function readSystemSettingsFresh<F extends Exclude<keyof SystemSettings, EncryptedField>>(
     ...fields: F[]
 ): Promise<Pick<SystemSettings, F> | null> {
@@ -105,20 +104,18 @@ function meaning(field: string, stored: unknown): unknown {
 /** Time fields that only move forward: a save with an earlier time than the stored one leaves the stored one. */
 const NEVER_EARLIER_FIELDS = ["libraryChangedAt"] as const satisfies readonly SystemSettingsField[];
 
-/**
- * The one way system settings are saved: writes the supplied fields (a credential given blank is cleared, except one
- * the server cannot read, which stays; a time that only moves forward, such as the library change marker, is kept if
- * the stored one is later), drops the settings cache, then calls each listener with its own fields that
- * changed, without waiting for any of them to finish. Answers the fields whose value changed. The row is read and
- * written under its lock, so two saves at the same time each see the other's result and a change is reported once.
- */
+/** The one way system settings are saved: writes the supplied fields (a blank credential is cleared, except an
+ * unreadable one; a time that only moves forward keeps the stored one if later), drops the cache, then calls each
+ * listener with its changed fields without waiting. Answers the changed fields. The row is read and written under
+ * its lock, so concurrent saves each see the other's result. */
 export async function saveSystemSettings(changes: SystemSettingsChanges): Promise<SystemSettingsField[]> {
     savesOpen++;
     let changed: SystemSettingsField[];
     try {
         changed = await commitSettings(changes);
     } finally {
-        // Dropped even when the save failed: a commit that went through but answered with an error leaves the cache stale.
+        // Dropped even when the save failed: a commit that went through but answered with an error leaves the cache
+        // stale.
         invalidateSystemSettingsCache();
         savesOpen--;
     }
@@ -135,7 +132,8 @@ async function commitSettings(changes: SystemSettingsChanges): Promise<SystemSet
         const stored = await tx.systemSettings.findUnique({ where: { id: "default" } });
         const before = created ? null : stored;
         const data = encryptSettings(changes as Record<string, unknown>, before) as SystemSettingsChanges;
-        // The later of the stored and the given time, decided under the row lock, so writers at the same moment cannot step it back.
+        // The later of the stored and the given time, decided under the row lock, so writers at the same moment cannot
+        // step it back.
         for (const field of NEVER_EARLIER_FIELDS) {
             const given = data[field];
             const held = before?.[field]; // a row this save created holds its default time, not an earlier marker

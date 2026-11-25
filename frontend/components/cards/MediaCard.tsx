@@ -2,7 +2,8 @@
 
 import { memo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { Loader2, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { cn } from "@/lib/cn";
 import { MOOD_COLORS, moodLabel } from "@/features/vibe/mapUtils";
@@ -27,6 +28,8 @@ interface MediaCardAction {
 interface MediaCardProps {
     href?: string;
     title: string;
+    /** Shown on hover in place of the title, such as what a mix is. */
+    description?: string | null;
     subtitle?: ReactNode;
     imageUrl?: string | string[] | null;
     fallbackIcon: LucideIcon;
@@ -40,6 +43,12 @@ interface MediaCardProps {
     action?: MediaCardAction;
     /** One of the five mood keys; marks the card's meta with a dot in its map colour. */
     moodKey?: string | null;
+    /**
+     * The card is the page that is open (the sidebar's mixes): marked as the current page, its title in brand amber.
+     */
+    current?: boolean;
+    /** A link that is always on screen (the sidebar) turns off Next's prefetch. */
+    prefetch?: boolean;
     className?: string;
 }
 
@@ -52,9 +61,8 @@ function stop(handler: () => void) {
 }
 
 /**
- * A card's artwork: one cover, or for a list of covers (a mix, a playlist) each different cover once, the tile fitted
- * to how many there are: two side by side, three as one tall and two small, four in a 2x2 grid. The sidebar's mix
- * tiles and the mix and playlist pages draw the same one, so a mix looks the same wherever it is.
+ * A card's artwork: one cover, or for a list of covers (a mix, a playlist) each different cover once, fitted to how
+ * many: two side by side, three as one tall and two small, four in a 2x2 grid. Mix and playlist pages draw the same.
  */
 export function CoverArt({
     imageUrl,
@@ -123,6 +131,7 @@ export function CoverArt({
 export const MediaCard = memo(function MediaCard({
     href,
     title,
+    description,
     subtitle,
     imageUrl,
     fallbackIcon,
@@ -136,19 +145,20 @@ export const MediaCard = memo(function MediaCard({
     progress,
     action,
     moodKey,
+    current,
+    prefetch,
     className,
 }: MediaCardProps) {
     const styles = TYPE_STYLES[type];
-    const ActionIcon = action?.busy ? Loader2 : action?.icon;
+    const ActionIcon = action?.icon;
     const moodColour = moodKey && moodKey !== "unanalyzed" ? MOOD_COLORS[moodKey] ?? null : null;
 
     const body = (
         <div className="relative">
-            {/* Bare artwork: a rounded square with a hairline edge and soft elevation, no panel. */}
+            {/* Bare artwork in the shared frame, no panel. */}
             <div
                 className={cn(
-                    "relative w-full h-full bg-[#181818] flex items-center justify-center overflow-hidden",
-                    "rounded-lg ring-1 ring-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.35)]",
+                    "art w-full h-full flex items-center justify-center",
                     aspect === "portrait" ? "aspect-[2/3]" : "aspect-square",
                 )}
             >
@@ -170,17 +180,22 @@ export const MediaCard = memo(function MediaCard({
                             type="button"
                             onClick={stop(action.onClick)}
                             disabled={action.busy}
-                            aria-label={`${action.label} ${title}`}
+                            aria-busy={action.busy || undefined}
+                            aria-label={`${action.label.toLowerCase()} ${title}`}
                             title={action.label.toLowerCase()}
                             className={cn(
                                 "absolute bottom-3 right-3 w-11 h-11 rounded-full border border-white/15 bg-black/55 backdrop-blur-[2px]",
-                                "flex items-center justify-center transition-[transform,background-color] duration-150",
+                                "flex items-center justify-center transition-[transform,background-color,opacity] duration-150",
                                 "hover:bg-black/75 hover:scale-105 active:scale-95",
+                                // Out of the art's way until the card is pointed at or focused; always there on touch.
+                                !action.busy && "can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:group-focus-visible:opacity-100 focus-visible:opacity-100",
                             )}
                         >
-                            <ActionIcon
-                                className={cn("w-5 h-5 text-white", action.busy ? "animate-spin" : "fill-current ml-0.5")}
-                            />
+                            {action.busy ? (
+                                <GradientSpinner size="sm" className="w-5 h-5" />
+                            ) : (
+                                <ActionIcon className="w-5 h-5 text-white fill-current ml-0.5" />
+                            )}
                         </button>
                     </>
                 )}
@@ -189,7 +204,10 @@ export const MediaCard = memo(function MediaCard({
             <div className={cn("h-0.5 mt-1 scale-x-0 group-hover:scale-x-100 transition-transform duration-150", styles.bar)} />
 
             <div className="pt-1.5 px-0.5">
-                <h3 className="text-sm font-bold text-white truncate tracking-tight" title={title.toLowerCase()}>
+                <h3
+                    className={cn("text-sm font-bold truncate tracking-tight", current ? "text-brand" : "text-white")}
+                    title={(description || title).toLowerCase()}
+                >
                     {title}
                 </h3>
                 {subtitle && (
@@ -213,16 +231,19 @@ export const MediaCard = memo(function MediaCard({
     const rootProps = {
         "data-tv-card": true,
         "data-tv-card-index": index,
+        "aria-current": current ? ("page" as const) : undefined,
         style: { "--i": index } as CSSProperties,
         className: cn("group block animate-rise [animation-delay:calc(var(--i)*var(--stagger))]", className),
     };
 
     return href ? (
-        <Link href={href} {...rootProps}>
+        <Link href={href} prefetch={prefetch} {...rootProps}>
             {body}
         </Link>
     ) : (
-        <div tabIndex={0} {...rootProps}>
+        // A card that links nowhere is a tab stop only when it has an action to reach; TV navigation can still focus
+        // it.
+        <div tabIndex={action ? 0 : -1} {...rootProps}>
             {body}
         </div>
     );

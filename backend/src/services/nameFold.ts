@@ -15,9 +15,8 @@ export function nameKey(name: string | null | undefined): string {
 }
 
 /**
- * The same fold with the words kept apart, for word search and fuzzy matching: "Sigur Rós" -> "sigur ros",
- * "Don't Stop" -> "dont stop", "Jay-Z" -> "jayz". Punctuation inside a word joins it rather than splitting it; any
- * kind of space splits words.
+ * The same fold with the words kept apart, for word search and fuzzy matching: "Sigur Rós" gives "sigur ros", "Jay-Z"
+ * gives "jayz". Punctuation inside a word joins it; any kind of space splits words.
  */
 export function nameWords(name: string | null | undefined): string {
     return pgLower(unaccent((name ?? "").normalize("NFC")))

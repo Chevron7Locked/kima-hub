@@ -125,8 +125,8 @@ describe("SharePageClient", () => {
         await act(async () => root.unmount());
 
         expect(pause).toHaveBeenCalled();
-        // Releasing the media is removing the attribute and loading: an empty `src` is itself an address the browser tries
-        // (and fails on, with an error event).
+        // Releasing the media is removing the attribute and loading: an empty `src` is itself an address the browser
+        // tries (and fails on, with an error event).
         expect(audio.hasAttribute("src")).toBe(false);
         expect(load).toHaveBeenCalled();
         pause.mockRestore();

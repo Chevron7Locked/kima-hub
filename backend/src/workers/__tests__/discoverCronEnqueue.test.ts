@@ -109,7 +109,10 @@ async function tickWithStaleJob(state: string) {
     return stale;
 }
 
-/** A finished job is put back to waiting: a re-add on its hash is a silent no-op, and removing it first could leave the week with none. */
+/**
+ * A finished job is put back to waiting: a re-add on its hash is a silent no-op, and removing it first could leave the
+ * week with none.
+ */
 function expectPutBack(stale: { remove: jest.Mock; retry: jest.Mock }, state: string) {
     expect(stale.retry).toHaveBeenCalledTimes(1);
     expect(stale.retry).toHaveBeenCalledWith(state, { resetAttemptsMade: true, resetAttemptsStarted: true });
@@ -198,8 +201,8 @@ describe('discoverCron enqueue -- lock + stale-hash guard', () => {
         expect(addedUserIds).toContain(USER_B);
     });
 
-    // With Redis unreachable the lock cannot say who holds it, and the job id is the same for a user and week, so a second
-    // enqueue is ignored by the queue: the user is queued, not skipped.
+    // With Redis unreachable the lock cannot say who holds it, and the job id is the same for a user and week, so a
+    // second enqueue is ignored by the queue: the user is queued, not skipped.
     it('enqueues without the lock when Redis cannot be asked, under the same job id', async () => {
         await seedUsers([{ id: USER_A, playlistSize: 25 }]);
         withLock.mockImplementation(async (key: string) => {
@@ -238,7 +241,8 @@ describe('discoverCron enqueue -- lock + stale-hash guard', () => {
         await tickCron()();
 
         const queued = (logger.debug as jest.Mock).mock.calls.map((c) => String(c[0])).filter((m) => m.includes('Queued'));
-        // Other files' users are in the database too, so the count is at least the one this file's user B made, and below the users found.
+        // Other files' users are in the database too, so the count is at least the one this file's user B made, and
+        // below the users found.
         expect(queued).toHaveLength(1);
         const [, queuedCount, foundCount] = queued[0].match(/Queued (\d+) of (\d+)/) ?? [];
         expect(Number(queuedCount)).toBeGreaterThanOrEqual(1);

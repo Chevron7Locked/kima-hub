@@ -1,7 +1,8 @@
 /**
  * The More Like mix and Your Top 20 and Rediscover count through the listens module: listens, not rows, of this
  * listener's playable songs. More Like names the artist with the most listens in the last 7 days; Top 20 ranks songs by
- * listens; Rediscover keeps songs listened to two times or fewer. Real test database; the similar-artist lookup is faked.
+ * listens; Rediscover keeps songs listened to two times or fewer. Real test database; the similar-artist lookup is
+ * faked.
  */
 const similarOf = jest.fn();
 jest.mock("../../artistSimilarity", () => ({ getSimilarArtists: (...args: unknown[]) => similarOf(...args) }));

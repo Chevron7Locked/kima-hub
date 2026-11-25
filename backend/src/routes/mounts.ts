@@ -1,8 +1,7 @@
 /**
  * Every router the server mounts, in the order they answer. Who may reach each is declared in ./mountAccess, by path
- * (the families are described in ./access).
- *
- * Adding a router means adding a line here and its access there; a path without access refuses everything.
+ * (the families are described in ./access). Adding a router means adding a line here and its access there; a path
+ * without access refuses everything.
  */
 
 import { Router, type Express, type RequestHandler } from "express";
@@ -62,13 +61,10 @@ function mount(path: string, router: RequestHandler): Mount {
 /** Where the queue dashboard (Bull Board) answers. */
 export const QUEUE_BOARD_PATH = "/api/admin/queues";
 
-/**
- * The queue dashboard's place, at its path with the access `mountAccess` declares for it. Bull Board is built once the
- * workers have started, which is after the server is listening, but its errors must still reach the error handler,
- * which has to be mounted last. So the place is taken now, before the handler, and the dashboard's router is put in
- * it later: the returned function sets it. Until then the place answers like a path with no route (after the access
- * check). The dashboard is not in `apiMounts`: its router belongs to Bull Board and its routes cannot be listed.
- */
+/** The queue dashboard's place, mounted with the access `mountAccess` declares for it. Bull Board is built after the
+ * server is listening, but the error handler must be mounted last, so the place is taken now and the returned function
+ * puts the router in later; until then it answers like a path with no route. It is not in `apiMounts`: its routes
+ * belong to Bull Board and cannot be listed. */
 export function mountQueueBoardSlot(app: Express): (router: RequestHandler) => void {
     let board: RequestHandler | undefined;
     mountRoute(
