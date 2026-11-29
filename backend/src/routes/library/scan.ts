@@ -6,7 +6,9 @@ import { config } from "../../config";
 import { scanQueue } from "../../workers/queues";
 import { requestRefile, requestScan } from "../../workers/scanRequest";
 import { organizeSingles } from "../../workers/organizeSingles";
-import { parseLimit, parseOffset } from "./paging";
+import { z } from "zod";
+import { invalidRequest } from "../../utils/errors";
+import { limitField, offsetField } from "./paging";
 import { updateArtistCounts } from "../../services/artistCountsService";
 import { markLibraryChangedQuietly } from "../../services/libraryChanged";
 
@@ -129,12 +131,15 @@ router.get("/missing-tracks", async (_req, res) => {
   }
 });
 
+const removalsQuery = z.object({ limit: limitField(100), offset: offsetField });
+
 router.get("/removals", async (req, res) => {
   try {
     // What the reconcile sweep retired, newest first. Rows outlive the tracks they
     // describe; this is the memory of the library that left.
-    const limit = parseLimit(req.query.limit, 100);
-    const offset = parseOffset(req.query.offset);
+    const query = removalsQuery.safeParse(req.query);
+    if (!query.success) return invalidRequest(req, res, query.error);
+    const { limit, offset } = query.data;
     const [count, removals] = await Promise.all([
       prisma.removalLog.count(),
       prisma.removalLog.findMany({ orderBy: { removedAt: "desc" }, skip: offset, take: limit }),

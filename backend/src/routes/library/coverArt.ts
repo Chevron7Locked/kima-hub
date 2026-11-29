@@ -24,7 +24,8 @@ import { sendStoredFile } from "../../utils/sendStoredFile";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { refuseRequest } from "../../utils/errors";
+import { z } from "zod";
+import { invalidRequest, refuseRequest } from "../../utils/errors";
 
 /** A picture at another address never changes there, so it is kept for good. */
 const FIXED_PICTURE_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -222,11 +223,14 @@ function answerImageFetchFailure(
   return false;
 }
 
+const coverArtQuery = z.object({ size: z.string().optional(), url: z.string().optional() });
+
 router.get("/cover-art/:id?", imageLimiter, async (req, res) => {
   try {
+    const parsed = coverArtQuery.safeParse(req.query);
+    if (!parsed.success) return invalidRequest(req, res, parsed.error);
     // Express has already decoded the query and the path once; the address is used exactly as sent.
-    const size = typeof req.query.size === "string" ? req.query.size : undefined;
-    const queryUrl = typeof req.query.url === "string" ? req.query.url : undefined;
+    const { size, url: queryUrl } = parsed.data;
     const address = queryUrl || req.params.id;
     if (!address) {
       return refuseRequest(req, res, "cover id or url required");

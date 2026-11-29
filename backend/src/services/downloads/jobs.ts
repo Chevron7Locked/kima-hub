@@ -1,5 +1,6 @@
 /**
- * A download job's status, through ten moves: create, start, grab, hold, resume, complete, fail, cancel, retry, park.
+ * A download job's status, through twelve moves: create, start, start in process, grab, hold, resume, fall back,
+ * complete, fail, cancel, retry, park.
  * No other code writes a job's status.
  *
  * Each move runs in one statement and only from a state it can leave, so a job two paths reach is settled once and told
@@ -10,7 +11,8 @@
  * holds its download for a person, and tells the user once. A job's attempt count is kept through a retry: start sets
  * it to 1 only for a job that has none. Create opens a job (pending, or processing for a download already under way),
  * in the caller's transaction when it has one. Grab gives the jobs waiting for an album the Lidarr download that took
- * it, hold puts a job back to pending while Lidarr is away, and resume claims a held job for its next start. Three
+ * it, hold puts a job back to pending while Lidarr is away, and resume claims a held job for its next start. Fall back
+ * takes a job Lidarr gave up on away from Lidarr, once, for Soulseek to carry on in this process. Three
  * writes leave the status alone and still belong here, because they change what the job holds: `countFailedRelease` and
  * `releaseDownload` (a job's download and the releases it has used) and `noteArtist`.
  *
@@ -20,21 +22,30 @@
  * owner registers its check through `onOwnerSettled` at start (`owners.ts`). `whenIdle` waits for them, and for any
  * move that tells (park, complete, fail, cancel) still writing or telling, for tests and shutdown.
  * `withoutFailureMarks` is the metadata of a job with what a failure left on it removed, for a retry or a re-queue.
+ * `onStopped` and `onCompleted` tell work running in this process (a Soulseek download) which jobs a cancel, a stall or
+ * a completion settled.
  *
  * Around the moves: `findActive` is the one dedupe lookup, asking what the active-job unique indexes enforce (person,
- * kind, album or song id and Discover batch, a dismissed job included; albums and pending-song retries have one each);
+ * kind, album, song or peer-file key and Discover batch, a dismissed job included; albums, pending-song retries and
+ * manual Soulseek files have one each);
  * `createOnce` opens a job unless that lookup finds one running; `retryOnce` clears a failed job and makes its
  * replacement in one transaction, or answers the job already running, or that another retry was here first; `dismiss`
  * and `dismissAllSettled` take settled jobs off the list and leave running ones; `remove` cancels running ones and
  * deletes the rows once the checks that read them have.
+ * `failInterrupted` runs once at start and fails the active jobs whose work ran in the process that stopped;
+ * `failStalled` fails those still processing after `STALLED_AFTER_MS`, and `findStale` is the admin cleanup's wider
+ * stale rule on the same clock. `stillActive` reads whether one job is running;
+ * `findHeld` and `isHeldForLidarr` are the one test of a job held for Lidarr.
  *
  * Whether a job is tried again is answered here, apart from the replacement of a retried pending song, which the retry
  * route makes through `retryOnce` because its pending-track rows live outside this module. A person's retry of a failed
  * job: `findRetryable` finds it, `planRetry` says what the retry is (or why it cannot be), and `retryAlbum` makes the
- * replacement through `retryOnce`. A release Lidarr gave up on: `countFailedRelease` uses one attempt, and says when
- * the person's limit is reached and the job must fail. A request to download an album that has just failed waits:
- * `recentlyFailed`. The status groups and their predicates (`isActive`, `isFailed`, `isSettled`, `isCompleted`) are the
- * one way to ask of a job's status; a group's `includes` is not.
+ * replacement through `retryOnce`. A manual download's is made by `retryManualDownload` in `manualSoulseek.ts`,
+ * from the peer file it kept (`manualFileOf`). A job that ends interrupted or stalled is told to try again, or, for
+ * a manual download that kept no peer file, to search again. A release Lidarr gave up on: `countFailedRelease` uses
+ * one attempt, and says when the person's limit is reached and the job must fail. A request to download an album that
+ * has just failed waits: `recentlyFailed`. The status groups and their predicates (`isActive`, `isFailed`, `isSettled`,
+ * `isCompleted`) are the one way to ask of a job's status; a group's `includes` is not.
  *
  * Lidarr and slskd are not talked to here: that stays with the download manager.
  */
@@ -48,14 +59,22 @@ import { eventBus } from "../eventBus";
 import { notificationService } from "../notificationService";
 import { notificationPolicyService } from "../notificationPolicyService";
 import { ACTIVE_STATUSES, FAILED_STATUSES, SETTLED_STATUSES, isActive } from "./jobStatuses";
+import type { SourceLabel } from "./failureReason";
+
+/** Where a job's download comes from. */
+export type DownloadSource = "soulseek" | "lidarr";
+
+export const SOURCE_LABEL: Record<DownloadSource, SourceLabel> = { soulseek: "Soulseek", lidarr: "Lidarr" };
 
 /** What a caller holds of a job it wants to move: only the id is read. */
 export type JobRef = { id: string };
+type JobRow = JobRef & { type: string; metadata: Prisma.JsonValue };
 
 /** A job a move settled (or parked), as the move left it. */
 export type SettledJob = {
     id: string;
     userId: string;
+    type: string;
     subject: string;
     discoveryBatchId: string | null;
     status: string;
@@ -77,10 +96,46 @@ export {
     isActive, isFailed, isSettled, isCompleted, isJobStatus,
 } from "./jobStatuses";
 
+/**
+ * The kind of a person's manual download of one peer's file. It waits its turn in this process's queue as pending, with
+ * no time limit until its download starts; a restart fails it (`failInterrupted`).
+ */
+export const MANUAL_SOULSEEK_TYPE = "soulseek-search";
+
+/** What a manual download keeps in its metadata (`manualFile`) to run again: the peer's file and where it lands. */
+export type ManualFile = {
+    username: string;
+    fullPath: string;
+    filename: string;
+    size: number;
+    /** The folders it lands in, inside the music folder: artist, then album. */
+    artist: string;
+    album: string;
+};
+
+/** The manual download a job holds, or null for a job made before it was kept (or a job of another kind). */
+export function manualFileOf(job: { type: string; metadata: Prisma.JsonValue }): ManualFile | null {
+    if (job.type !== MANUAL_SOULSEEK_TYPE) return null;
+    const file = metadataOf(job).manualFile;
+    if (!file || typeof file !== "object" || Array.isArray(file)) return null;
+    const { username, fullPath, filename, size, artist, album } = file;
+    const texts = [username, fullPath, filename, artist, album];
+    if (!texts.every((t) => typeof t === "string" && t) || typeof size !== "number") return null;
+    return { username, fullPath, filename, size, artist, album } as ManualFile;
+}
+
+/** Why a manual download made before its file was kept cannot be retried, and what to do instead. */
+const SEARCH_AGAIN = "search Soulseek for the file again";
+
+/** A job's metadata as a record; empty when it holds none. */
+function metadataOf(job: { metadata: Prisma.JsonValue }): Prisma.JsonObject {
+    const metadata = job.metadata;
+    return metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+}
+
 /** Whether a settled job ended because the user stopped it, not because the download failed. */
 export function isCancelled(job: { metadata: Prisma.JsonValue }): boolean {
-    const metadata = job.metadata;
-    return !!metadata && typeof metadata === "object" && !Array.isArray(metadata) && metadata.cancelled === true;
+    return metadataOf(job).cancelled === true;
 }
 
 export type CreateInput = {
@@ -132,14 +187,14 @@ export function findActive(key: ActiveKey, db: JobDb = prisma) {
     });
 }
 
-/** What `createOnce` did: opened the job, or found the one already running for its album or song. */
+/** What `createOnce` did: opened the job, or found the one already running for its album, song or peer file. */
 export type CreateOnceOutcome =
     | { created: Awaited<ReturnType<typeof create>> }
     | { running: NonNullable<Awaited<ReturnType<typeof findActive>>> };
 
-// Opens a job for an album or song unless one is already pending or running for it (what `findActive` asks), and
-// answers that one instead. Two calls at once make one job: the loser's insert meets the active-job unique index and it
-// answers the winner. Needs a `targetMbid`.
+// Opens a job for an album, song or peer file unless one is already pending or running for it (what `findActive`
+// asks), and answers that one instead. Two calls at once make one job: the loser's insert meets the active-job unique
+// index and it answers the winner. Needs a `targetMbid`.
 export async function createOnce(input: CreateInput & { targetMbid: string }): Promise<CreateOnceOutcome> {
     const key = { userId: input.userId, type: input.type, targetMbid: input.targetMbid, discoveryBatchId: input.discoveryBatchId };
     const running = await findActive(key);
@@ -244,12 +299,24 @@ export type RetryPlan =
      */
     | { kind: "import"; artistName: string; albumTitle: string; targetMbid: string | null }
     | { kind: "album"; targetMbid: string; artistName: string; albumTitle: string }
+    /** A manual download of one peer's file, run again from what it kept. */
+    | { kind: "manual"; file: ManualFile }
     | { refused: string };
 
 // Reads a failed job and says what a retry of it is. A pending song needs the song; a Spotify import album needs its
 // names; a library album needs its album id, and takes its artist and title from its own record, else from its "Artist
-// - Album" subject split at the first " - " (a job from before the record was kept).
-export function planRetry(job: { subject: string; targetMbid: string | null; metadata: Prisma.JsonValue }): RetryPlan {
+// - Album" subject split at the first " - " (a job from before the record was kept). A manual Soulseek file needs the
+// peer file it kept; one made before it was kept is refused.
+export function planRetry(job: {
+    type: string;
+    subject: string;
+    targetMbid: string | null;
+    metadata: Prisma.JsonValue;
+}): RetryPlan {
+    if (job.type === MANUAL_SOULSEEK_TYPE) {
+        const file = manualFileOf(job);
+        return file ? { kind: "manual", file } : { refused: `Cannot retry: ${SEARCH_AGAIN}` };
+    }
     const metadata = job.metadata && typeof job.metadata === "object" && !Array.isArray(job.metadata) ? job.metadata : {};
     const text = (key: string) => (typeof metadata[key] === "string" && metadata[key] ? (metadata[key] as string) : undefined);
 
@@ -281,7 +348,7 @@ export function planRetry(job: { subject: string; targetMbid: string | null; met
 
 // Retries a failed album job once (`retryOnce`), making its replacement from the plan. A library copy waits pending for
 // the download manager to start it; a Spotify import copy is already running, because the caller searches Soulseek at
-// once. Either keeps the failed job's metadata less the marks of its failure.
+// once, so Soulseek holds it. Either keeps the failed job's metadata less the marks of its failure.
 export function retryAlbum(
     failed: {
         id: string;
@@ -306,7 +373,7 @@ export function retryAlbum(
                     targetMbid: failed.targetMbid || `${NO_ALBUM_ID}${randomUUID()}`,
                     subject: `${plan.artistName} - ${plan.albumTitle}`,
                     status: "processing",
-                    metadata: { ...metadata, retryAttempt: true },
+                    metadata: { ...metadata, retryAttempt: true, currentSource: "soulseek" },
                 },
                 tx
             )
@@ -373,7 +440,7 @@ async function settle(
         UPDATE "DownloadJob"
         SET ${columns}, metadata = ${mergedMetadata(patch)}
         WHERE id = ANY(${ids}::text[]) AND status = ANY(${from}::text[]) ${also}
-        RETURNING id, "userId", subject, "discoveryBatchId", status, error, metadata
+        RETURNING id, "userId", type, subject, "discoveryBatchId", status, error, metadata
     `;
 }
 
@@ -402,6 +469,22 @@ export async function start(id: string, started: StartInput):Promise<boolean> {
     return count > 0;
 }
 
+/**
+ * The job's download starts in this process (Soulseek): it was pending or already running, and now runs, its
+ * `STALLED_AFTER_MS` clock (`failStalled`) starting again. `patch`, when given, joins its metadata. False when it
+ * could not start.
+ */
+export async function startInProcess(id: string, patch: Record<string, unknown> = {}): Promise<boolean> {
+    const now = new Date();
+    const started = await settle(
+        [{ id }],
+        ACTIVE_STATUSES,
+        Prisma.sql`status = 'processing', "startedAt" = ${now}, attempts = greatest(attempts, 1)`,
+        { ...patch, startedAt: now.toISOString() }
+    );
+    return started.length > 0;
+}
+
 // Lidarr parked the jobs' download for a person (tracks missing, or an import it only half did): the jobs stay running
 // and wait. A job parks once however many paths reach it, and tells the user once, through the notification policy,
 // when it first waits. Returns the jobs it parked.
@@ -420,6 +503,9 @@ export function park(jobs: JobRef[], reason: string): Promise<SettledJob[]> {
         return parked;
     });
 }
+
+// Held for Lidarr: `hold` set it and no `resume` has claimed it. The SQL and the predicate are one rule.
+const HELD_FOR_LIDARR = Prisma.sql`coalesce(metadata @> '{"waitingForLidarr": true}'::jsonb, false)`;
 
 /**
  * Lidarr is down or unhealthy: the jobs wait as pending until the health monitor resumes them. `patch` joins their
@@ -443,8 +529,74 @@ export async function resume(jobs: JobRef[]): Promise<SettledJob[]> {
         ["pending"],
         Prisma.sql`status = status`,
         { waitingForLidarr: null, pendingSince: new Date().toISOString() },
-        Prisma.sql`AND metadata->>'waitingForLidarr' = 'true'`
+        Prisma.sql`AND ${HELD_FOR_LIDARR}`
     );
+}
+
+/**
+ * Lidarr gave up on the jobs' album: each leaves Lidarr, once, and runs in this process for Soulseek to carry on.
+ * `lidarr` is why Lidarr gave up, kept for the failure when Soulseek fails too. Nobody is told: the download goes on.
+ */
+export async function fallBack(jobs: JobRef[], lidarr: { reason: string; statusText?: string }): Promise<SettledJob[]> {
+    return settle(
+        jobs,
+        ACTIVE_STATUSES,
+        Prisma.sql`status = 'processing', "startedAt" = ${new Date()}, "lidarrRef" = NULL, "lidarrAlbumId" = NULL`,
+        {
+            currentSource: "soulseek",
+            lidarrGaveUp: lidarr,
+            waitingForLidarr: null,
+            parked: null,
+            searchCommandId: null,
+            statusText: "Trying Soulseek",
+        },
+        Prisma.sql`AND NOT (coalesce(metadata, '{}'::jsonb) ? 'lidarrGaveUp')`
+    );
+}
+
+/** Whether the job waits as pending for Lidarr to come back (`hold`). */
+export function isHeldForLidarr(job: { metadata: Prisma.JsonValue }): boolean {
+    return metadataOf(job).waitingForLidarr === true;
+}
+
+/** Whether Soulseek is downloading the job (`fallBack`, or Soulseek first), so Lidarr's events are not its own. */
+export function isCarriedBySoulseek(job: { metadata: Prisma.JsonValue }): boolean {
+    const source: DownloadSource = "soulseek";
+    return metadataOf(job).currentSource === source;
+}
+
+/** The fields of a job its album request is read from. */
+export type AlbumJobFields = { targetMbid: string | null; metadata: Prisma.JsonValue };
+
+/** The album a job asks for, as its row and metadata hold it; a name it lacks is absent. */
+export function albumRequestOf(job: AlbumJobFields): {
+    artistName?: string;
+    albumTitle?: string;
+    mbid?: string;
+    requestedTracks?: Array<{ title: string; position?: number }>;
+} {
+    const metadata = metadataOf(job);
+    const text = (key: string) => (typeof metadata[key] === "string" && metadata[key] ? (metadata[key] as string) : undefined);
+    const tracks = Array.isArray(metadata.requestedTracks) ? metadata.requestedTracks : undefined;
+    return {
+        artistName: text("artistName"),
+        albumTitle: text("albumTitle"),
+        mbid: job.targetMbid ?? undefined,
+        ...(tracks && { requestedTracks: tracks as Array<{ title: string; position?: number }> }),
+    };
+}
+
+/** The jobs held for Lidarr, oldest first. */
+export function findHeld(): Promise<Prisma.DownloadJobGetPayload<object>[]> {
+    return prisma.$queryRaw`
+        SELECT * FROM "DownloadJob" WHERE status = 'pending' AND ${HELD_FOR_LIDARR} ORDER BY "createdAt" ASC
+    `;
+}
+
+/** Whether the job is still pending or processing; false for one deleted. */
+export async function stillActive(id: string): Promise<boolean> {
+    const job = await prisma.downloadJob.findUnique({ where: { id }, select: { status: true } });
+    return !!job && isActive(job.status);
 }
 
 // Lidarr grabbed a release: the jobs still waiting for its album take the download. A settled job, or one that already
@@ -507,7 +659,7 @@ export async function countFailedRelease(
                 { parked: null, lastError: reason },
                 Prisma.sql` || jsonb_build_object(
                     'previousDownloadIds', coalesce(j.metadata->'previousDownloadIds', '[]'::jsonb) || to_jsonb(${downloadId}::text),
-                    'statusText', 'Lidarr #' || (${attempts})
+                    'statusText', ${SOURCE_LABEL.lidarr}::text || ' #' || (${attempts})
                 ) || (CASE WHEN ${spent} THEN '{}'::jsonb ELSE jsonb_build_object('startedAt', ${new Date().toISOString()}::text) END)`
             )}
         FROM cur
@@ -560,6 +712,7 @@ export function complete(jobs: JobRef[], extra: Record<string, unknown> = {}): P
             Prisma.sql`status = 'completed', error = NULL, "completedAt" = ${completedAt}`,
             { ...extra, parked: null, completedAt: completedAt.toISOString() }
         );
+        tellListeners(completeListeners, settled, "complete");
         await tell(settled, "complete");
         return settled;
     });
@@ -582,9 +735,43 @@ export function fail(jobs: JobRef[], error: string, patch: Record<string, unknow
     });
 }
 
+type SettledListener = (jobs: SettledJob[]) => void;
+const stopListeners = new Set<SettledListener>();
+const completeListeners = new Set<SettledListener>();
+
+function addListener(listeners: Set<SettledListener>, listener: SettledListener): () => void {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+}
+
+/** Tells each listener of the jobs a move settled; a listener that throws is logged and never stops the move. */
+function tellListeners(listeners: Set<SettledListener>, settled: SettledJob[], move: string): void {
+    for (const listener of listeners) {
+        try {
+            listener(settled);
+        } catch (error) {
+            logger.error(`A ${move} listener threw:`, error);
+        }
+    }
+}
+
+/**
+ * Registers work in this process to be told, at once, of the jobs each `cancel` (and so each `remove`) or
+ * `failStalled` settled, so it can stop their downloads. Returns a remover.
+ */
+export function onStopped(listener: SettledListener): () => void {
+    return addListener(stopListeners, listener);
+}
+
+/** Registers work in this process to be told, at once, of the jobs each `complete` settled. Returns a remover. */
+export function onCompleted(listener: SettledListener): () => void {
+    return addListener(completeListeners, listener);
+}
+
 // The user (or a cleanup on their behalf) stops the jobs. They end as failed with the reason, marked cancelled in their
-// metadata. The user is not told: the notification policy keeps quiet for a cancel. The caller does the Lidarr side
-// (the download manager's cancelJobs).
+// metadata. The user is not told: the notification policy keeps quiet for a cancel. Work in this process that
+// registered through `onStopped` is told of the jobs it settled. The caller does the Lidarr side (the download
+// manager's cancelJobs).
 export function cancel(jobs: JobRef[], reason = "Cancelled by user"): Promise<SettledJob[]> {
     return moving(async () => {
         const settled = await settle(
@@ -593,9 +780,70 @@ export function cancel(jobs: JobRef[], reason = "Cancelled by user"): Promise<Se
             Prisma.sql`status = 'failed', error = ${reason}, "completedAt" = now()`,
             { statusText: "Cancelled", cancelled: true, failedAt: new Date().toISOString() }
         );
+        tellListeners(stopListeners, settled, "cancel");
         await tell(settled, "cancel", reason);
         return settled;
     });
+}
+
+/** Why `failInterrupted` failed a job, worded for the person who started it. */
+const INTERRUPTED_REASON = "Download stopped when Kima restarted";
+/** How long a download may run before it counts as stuck, here and in the admin's stale cleanup. */
+const STALLED_AFTER_MS = 2 * 60 * 60 * 1000;
+/** Why `failStalled` failed a job. */
+const STALLED_REASON = `Download took over ${STALLED_AFTER_MS / 3_600_000} hours`;
+
+// Fails the jobs with the reason, ending it with what the person can do next: try again, or search again for a manual
+// download that kept no peer file to retry.
+async function failWithNextStep(jobs: JobRow[], reason: string) {
+    const keptNoPeerFile = (job: (typeof jobs)[number]) => job.type === MANUAL_SOULSEEK_TYPE && !manualFileOf(job);
+    return [
+        ...(await fail(jobs.filter((job) => !keptNoPeerFile(job)), `${reason} - try again`)),
+        ...(await fail(jobs.filter(keptNoPeerFile), `${reason} - ${SEARCH_AGAIN}`)),
+    ];
+}
+
+// A job whose work runs in this process (a Soulseek download or a song retry): Lidarr neither holds it (no Lidarr
+// album or download) nor is waited on for it (held for Lidarr).
+const IN_PROCESS = Prisma.sql`"lidarrAlbumId" IS NULL AND "lidarrRef" IS NULL AND NOT ${HELD_FOR_LIDARR}`;
+
+// Run once at start, before anything can open a job: fails every active in-process job, whose work ran in the process
+// that stopped, so the person is told and the album or song can be tried again. Returns the jobs it failed.
+export async function failInterrupted(): Promise<SettledJob[]> {
+    const orphans = await prisma.$queryRaw<JobRow[]>`
+        SELECT id, type, metadata FROM "DownloadJob" WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${IN_PROCESS}
+    `;
+    return failWithNextStep(orphans, INTERRUPTED_REASON);
+}
+
+// A job running for over `STALLED_AFTER_MS` since it started (or opened, with no start recorded).
+const startedBeforeStallCutoff = () => Prisma.sql`coalesce("startedAt", "createdAt") < ${new Date(Date.now() - STALLED_AFTER_MS)}`;
+
+// Fails every in-process job processing past the stall cutoff (`startedBeforeStallCutoff`): its download is stuck,
+// and work registered through `onStopped` stops it. Run by reconciliation. Returns the jobs it failed.
+export async function failStalled(): Promise<SettledJob[]> {
+    const stalled = await prisma.$queryRaw<JobRow[]>`
+        SELECT id, type, metadata FROM "DownloadJob"
+        WHERE status = 'processing' AND ${IN_PROCESS} AND ${startedBeforeStallCutoff()}
+    `;
+    const settled = await failWithNextStep(stalled, STALLED_REASON);
+    tellListeners(stopListeners, settled, "stall");
+    return settled;
+}
+
+/** What a cancel needs to know of a job to let Lidarr go of its download and album. */
+export type CancellableJob = JobRef & {
+    status: string; lidarrRef: string | null; lidarrAlbumId: number | null; targetMbid: string | null;
+};
+
+// The active jobs the admin's stale cleanup stops: on `failStalled`'s clock, but pending or processing, Lidarr's jobs
+// included. A manual Soulseek download waiting its turn is never stale.
+export function findStale(): Promise<CancellableJob[]> {
+    return prisma.$queryRaw<CancellableJob[]>`
+        SELECT id, status, "lidarrRef", "lidarrAlbumId", "targetMbid" FROM "DownloadJob"
+        WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${startedBeforeStallCutoff()}
+          AND NOT (status = 'pending' AND type = ${MANUAL_SOULSEEK_TYPE})
+    `;
 }
 
 // Removes jobs for good: running ones are cancelled first (`cancel`, which tells their batch or import), then the rows
@@ -659,8 +907,14 @@ export async function retry(jobs: JobRef[], patch: Record<string, unknown> = {})
     );
 }
 
-/** The metadata fields a failure leaves on a job. A retry clears them, so the next outcome tells the user afresh. */
-export const FAILURE_MARKS = ["notificationSent", "failedAt", "cancelled", "parked", "statusText"] as const;
+/**
+ * What a failure, Lidarr giving up, each source's tries and the source last holding a job leave on it. A retry
+ * clears it, so the retry starts afresh: its next outcome is new, and every source can be tried again.
+ */
+export const FAILURE_MARKS = [
+    "notificationSent", "failedAt", "cancelled", "parked", "lidarrGaveUp", "soulseekAttempts", "lidarrAttempts", "currentSource",
+    "statusText",
+] as const;
 
 /** A failed job's metadata without the marks of its failure: what a retry or a copy of the job starts from. */
 export function withoutFailureMarks(metadata: unknown): Record<string, unknown> {

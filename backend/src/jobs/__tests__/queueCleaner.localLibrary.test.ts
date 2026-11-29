@@ -87,6 +87,18 @@ it("leaves a job Lidarr is fetching to Lidarr, even when a same-titled album is 
     expect(await status("qc_d")).toBe("processing");
 });
 
+it("leaves a job Soulseek is downloading to Soulseek, even once some of its songs are in the library", async () => {
+    await prisma.downloadJob.create({
+        data: {
+            id: "qc_s", userId: USER, subject: "Interpol - Antics", type: "album", status: "processing",
+            targetMbid: "rg-qc-alive", metadata: { artistName: "Interpol", albumTitle: "Antics", currentSource: "soulseek" },
+        },
+    });
+
+    expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 0 });
+    expect(await status("qc_s")).toBe("processing");
+});
+
 it("does not count a live recording as another edition of the album", async () => {
     await job("qc_e", "Interpol", "Antics (Live)");
     expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 0 });

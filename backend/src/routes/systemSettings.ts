@@ -205,24 +205,34 @@ router.post("/", async (req, res) => {
   }
 });
 
-/** The `url` and `apiKey` a connection test is given. Replies 400, and gives null, when either is missing. */
+const connectionTestBody = z.object({ url: z.string().min(1), apiKey: z.string().min(1) });
+const fanartTestBody = z.object({ fanartApiKey: z.string().min(1) });
+const optionalText = z.string().nullish();
+const soulseekTestBody = z.object({
+  username: optionalText,
+  password: optionalText,
+  mode: optionalText,
+  slskdUrl: optionalText,
+  slskdApiKey: optionalText,
+});
+
+/** The `url` and `apiKey` a connection test is given. Replies 400 and gives null when either is missing or not text. */
 function connectionTestInput(req: Request, res: Response): { url: string; apiKey: string } | null {
-  const { url, apiKey } = req.body;
-  if (!url || !apiKey) {
-    refuseRequest(req, res, "url and apiKey required", "URL and API key are required");
-    return null;
-  }
-  return { url, apiKey };
+  const body = connectionTestBody.safeParse(req.body);
+  if (body.success) return body.data;
+  invalidRequest(req, res, body.error, "URL and API key are required");
+  return null;
 }
 
 // POST /system-settings/test-lidarr
 router.post("/test-lidarr", async (req, res) => {
   try {
-    logger.debug("[Lidarr Test] Testing connection to:", req.body.url);
-
     const input = connectionTestInput(req, res);
     if (!input) return;
     const { url, apiKey } = input;
+    // The host and port only: a typed address can carry `user:pass@` or a key in its query.
+    const host = URL.canParse(url) ? new URL(url).host : null;
+    if (host) logger.debug("[Lidarr Test] Testing connection to:", host);
 
     const response = await createLidarrClient(url, apiKey, 10_000).get("/api/v1/system/status");
 
@@ -266,11 +276,9 @@ router.post("/lidarr-profiles", async (req, res) => {
 // Test Fanart.tv connection
 router.post("/test-fanart", async (req, res) => {
   try {
-    const { fanartApiKey } = req.body;
-
-    if (!fanartApiKey) {
-      return refuseRequest(req, res, "fanartApiKey required", "API key is required");
-    }
+    const body = fanartTestBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error, "API key is required");
+    const { fanartApiKey } = body.data;
 
     // Test with a known artist (The Beatles MBID)
     const testMbid = "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d";
@@ -320,7 +328,9 @@ router.post("/test-audiobookshelf", async (req, res) => {
 // Test Soulseek connection (direct via vendored soulseek-ts)
 router.post("/test-soulseek", async (req, res) => {
   try {
-    const { username, password, mode, slskdUrl, slskdApiKey } = req.body;
+    const body = soulseekTestBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { username, password, mode, slskdUrl, slskdApiKey } = body.data;
 
     // Test the backend the user is actually configuring, not the env default.
     const { resolveSlskClient } = await import("../lib/soulseek/client");

@@ -25,6 +25,16 @@ import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import PQueue from "p-queue";
 import { soulseekDownloadsTotal } from "../../utils/metrics";
 import { logger } from "../../utils/logger";
+import { config, useMusicFolder } from "../../config";
+import { simpleDownloadManager } from "../simpleDownloadManager";
+import { lidarrService } from "../lidarr";
+import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
+import { musicBrainzService } from "../musicbrainz";
+const DISK_REASON: Record<string, string> = {
+    ENOSPC: "The disk is full",
+    EDQUOT: "The disk is full",
+    EROFS: "The disk is read-only",
+};
 
 // The Soulseek client under test is built with no sockets: the server and listen connections are stubbed.
 jest.mock("../../lib/soulseek/server");
@@ -59,6 +69,7 @@ afterEach(() => {
 });
 
 const TOKEN_HEX = "deadbeef";
+const AGAIN_MBID = "d0484284-1ee7-4157-951a-50f003cbcfb4";
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function makeDownload(): DownloadWithToken {
@@ -109,7 +120,7 @@ it("sorts a reset connection as a connection failure and cools the peer down", a
     t.reader.close();
 
     const result = await t.result;
-    expect(result).toEqual({ success: false, error: "read ECONNRESET" });
+    expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
     expect(t.categorize).toHaveBeenCalledTimes(1);
     expect(t.categorize.mock.results[0].value).toEqual({ type: "connection", skipUser: true });
     expect(t.markUserFailed).toHaveBeenCalledWith("peer");
@@ -126,7 +137,10 @@ const partsBeside = (dest: string) => fs.readdirSync(path.dirname(dest)).filter(
 async function runEarly(
     name: string,
     onPipe: (download: DownloadWithToken) => void,
-    options: { timeout?: number; folderAtDest?: boolean; recordingFails?: boolean; existing?: string } = {},
+    options: {
+        timeout?: number; folderAtDest?: boolean; recordingFails?: boolean; existing?: string; signal?: AbortSignal;
+        keep?: () => Promise<boolean>;
+    } = {},
 ) {
     expectLog("error");
     const service = soulseekService as any;
@@ -161,6 +175,9 @@ async function runEarly(
         result = await service.downloadTrack(
             { username: name, filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 },
             dest,
+            0,
+            false,
+            { signal: options.signal, keep: options.keep },
         );
     } finally {
         service.DOWNLOAD_TIMEOUT_INITIAL = limit;
@@ -196,13 +213,13 @@ describe("a failed download leaves no partial file", () => {
         const { result, leftBehind } = await runEarly("events-err", (d) =>
             d.events.emit("error", new Error("peer went away")),
         );
-        expect(result).toEqual({ success: false, error: "peer went away" });
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
         expect(leftBehind).toBe(false);
     });
 
     it("after an error on the stream, even one that arrives while the file is opening", async () => {
         const { result, leftBehind } = await runEarly("stream-err", (d) => d.stream.destroy(new Error("read ECONNRESET")));
-        expect(result).toEqual({ success: false, error: "read ECONNRESET" });
+        expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
         expect(leftBehind).toBe(false);
     });
 
@@ -210,6 +227,32 @@ describe("a failed download leaves no partial file", () => {
         const { result, leftBehind } = await runEarly("timed-out", () => {}, { timeout: 1 });
         expect(result).toEqual({ success: false, error: "Download timed out" });
         expect(leftBehind).toBe(false);
+    });
+});
+
+describe("a failed transfer's reason", () => {
+    it("says the connection broke when the peer closes it mid-transfer", async () => {
+        const { result } = await runEarly("closed", (d) =>
+            d.events.emit("error", new Error("Connection closed before transfer completed")),
+        );
+        expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
+    });
+
+    it("does not blame the peer for a fault of the server's own, whatever its message says", async () => {
+        class DatabaseError extends Error {}
+        const { result } = await runEarly("own-fault", (d) =>
+            d.events.emit("error", new DatabaseError("Timed out fetching a new connection from the pool")),
+        );
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
+    });
+
+    it("does not blame the peer for a file of this machine's that is missing", async () => {
+        const missing = Object.assign(new Error("ENOENT: no such file or directory, open '/downloads/a.flac'"), {
+            code: "ENOENT",
+            syscall: "open",
+        });
+        const { result } = await runEarly("own-file", (d) => d.events.emit("error", missing));
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
     });
 });
 
@@ -221,7 +264,22 @@ it("closes the download's own stream when its events report an error", async () 
 describe("a finished download", () => {
     it("is reported only once the whole file is on disk, even when the peer's last byte lands while the file is opening", async () => {
         const { result, dest } = await runEarly("whole-file", sendWholeFile);
+        const { dev, ino } = fs.statSync(dest);
+        // `landed` names the file it wrote, so its caller can tell it from one put there since.
+        expect(result).toEqual({ success: true, landed: { dev, ino } });
+        expect(fs.statSync(dest).size).toBe(10);
+    });
+
+    it("leaves a file its caller keeps at the destination, and removes its own", async () => {
+        const { result, dest, partLeft } = await runEarly("kept", sendWholeFile, { existing: "library", keep: async () => true });
         expect(result).toEqual({ success: true });
+        expect(fs.readFileSync(dest, "utf8")).toBe("library");
+        expect(partLeft).toBe(false);
+    });
+
+    it("replaces a file its caller does not keep", async () => {
+        const { result, dest } = await runEarly("not-kept", sendWholeFile, { existing: "stray", keep: async () => false });
+        expect(result).toMatchObject({ success: true, landed: expect.any(Object) });
         expect(fs.statSync(dest).size).toBe(10);
     });
 
@@ -232,14 +290,14 @@ describe("a finished download", () => {
 
     it("fails with the write error when the file cannot be written, though the peer sent every byte", async () => {
         const { result } = await runEarly("whole-unwritable", sendWholeFile, { folderAtDest: true });
-        expect(result).toEqual({ success: false, error: expect.stringMatching(/^Write error: EISDIR/) });
+        expect(result).toEqual({ success: false, error: "Write error: A folder is in the way of the file" });
     });
 });
 
 it("fails a download whose file cannot be written with the write error, and leaves the peer alone", async () => {
     // a folder where the file should go: the file system refuses to open it for writing
     const { result, markUserFailed, cooledDown } = await runEarly("unwritable", () => {}, { folderAtDest: true });
-    expect(result).toEqual({ success: false, error: expect.stringMatching(/^Write error: EISDIR/) });
+    expect(result).toEqual({ success: false, error: "Write error: A folder is in the way of the file" });
     // the fault is this machine's, not the peer's
     expect(markUserFailed).not.toHaveBeenCalled();
     expect(cooledDown).toBe(false);
@@ -252,7 +310,7 @@ describe("a download always settles", () => {
             timeout: 1,
             recordingFails: true,
         });
-        expect(result).toEqual({ success: false, error: "db down" });
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
         expect(leftBehind).toBe(false);
         expect(removeDownload).toHaveBeenCalledWith(download);
         expect(download.stream.destroyed).toBe(true);
@@ -264,17 +322,17 @@ describe("a download always settles", () => {
             (d) => d.stream.destroy(new Error("read ECONNRESET")),
             { recordingFails: true }
         );
-        expect(result).toEqual({ success: false, error: "db down" });
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
         expect(leftBehind).toBe(false);
         expect(removeDownload).toHaveBeenCalledWith(download);
     });
 
     it("with a failure when the file cannot be opened at all, and drops and closes the download", async () => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
-            throw new Error("EMFILE: too many open files");
+            throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
         });
         const { result, download, removeDownload } = await runEarly("no-file", () => {});
-        expect(result).toEqual({ success: false, error: "EMFILE: too many open files" });
+        expect(result).toEqual({ success: false, error: "The server has too many files open" });
         expect(removeDownload).toHaveBeenCalledWith(download);
         expect(download.stream.destroyed).toBe(true);
     });
@@ -311,10 +369,10 @@ describe("a disk that is full or read-only", () => {
         }) as typeof fs.createWriteStream);
     }
 
-    it.each(["ENOSPC", "EROFS", "EDQUOT"])("%s marks the failure as the disk's, with its error", async (code) => {
+    it.each(["ENOSPC", "EROFS", "EDQUOT"])("%s marks the failure as the disk's, with a plain reason", async (code) => {
         failWritesWith(code);
         const { result, markUserFailed } = await runEarly(`disk-${code}`, () => {});
-        expect(result).toEqual({ success: false, error: `Write error: ${code}: write failed`, diskFault: true });
+        expect(result).toEqual({ success: false, error: `Write error: ${DISK_REASON[code]}`, diskFault: true });
         expect(markUserFailed).not.toHaveBeenCalled();
     });
 
@@ -429,7 +487,7 @@ describe("a download is written beside its destination and moved in once whole",
             return (real as any)(p, ...rest);
         }) as typeof fs.createWriteStream);
         const { result, dest, partLeft } = await runEarly("part-ok", sendWholeFile);
-        expect(result).toEqual({ success: true });
+        expect(result).toMatchObject({ success: true });
         expect(created).toHaveLength(1);
         expect(path.dirname(created[0])).toBe(path.dirname(dest));
         expect(path.basename(created[0])).toMatch(HIDDEN_PART);
@@ -450,10 +508,16 @@ describe("a download is written beside its destination and moved in once whole",
         expect(created[0]).not.toBe(created[1]);
     });
 
-    it("replaces a file already at the destination when the new one is whole", async () => {
+    it("replaces a file already at the destination when the new one is whole, and says it did", async () => {
         const { result, dest } = await runEarly("part-replace", sendWholeFile, { existing: "old" });
-        expect(result).toEqual({ success: true });
+        expect(result).toMatchObject({ success: true, replaced: true });
         expect(fs.statSync(dest).size).toBe(10);
+    });
+
+    it("says it replaced nothing when no file was at the destination", async () => {
+        const { result } = await runEarly("part-fresh", sendWholeFile);
+        expect(result.success).toBe(true);
+        expect(result.replaced).toBeUndefined();
     });
 
     it.each([
@@ -514,7 +578,7 @@ describe("a finished file that cannot be moved in because of this machine", () =
         const { result, partLeft, markUserFailed } = await runEarly(`rename-${code}`, sendWholeFile);
         expect(result).toEqual({
             success: false,
-            error: `Cannot move the download into place: ${code}: no room`,
+            error: `Cannot move the download into place: ${DISK_REASON[code]}`,
             diskFault: true,
         });
         expect(partLeft).toBe(false);
@@ -589,12 +653,16 @@ describe("the peer is cooled down before the failure is written to the database"
 });
 
 describe("a fault on this machine while setting a download up", () => {
-    it.each(["EMFILE", "ENFILE", "EACCES"])("%s does not cool the peer down", async (code) => {
+    it.each([
+        ["EMFILE", "The server has too many files open"],
+        ["ENFILE", "The server has too many files open"],
+        ["EACCES", "Kima is not allowed to write the file"],
+    ])("%s does not cool the peer down, and says so plainly", async (code, reason) => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
-            throw Object.assign(new Error(`${code}: local fault`), { code });
+            throw Object.assign(new Error(`${code}: local fault, open '/music/a.flac'`), { code });
         });
         const { result, markUserFailed, cooledDown } = await runEarly(`setup-${code}`, () => {});
-        expect(result).toEqual({ success: false, error: `${code}: local fault` });
+        expect(result).toEqual({ success: false, error: reason });
         expect(markUserFailed).not.toHaveBeenCalled();
         expect(cooledDown).toBe(false);
     });
@@ -603,8 +671,17 @@ describe("a fault on this machine while setting a download up", () => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
             throw new Error("something odd");
         });
-        const { cooledDown } = await runEarly("setup-odd", () => {});
+        const { result, cooledDown } = await runEarly("setup-odd", () => {});
         expect(cooledDown).toBe(true);
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
+    });
+
+    it("a peer that cannot be reached is named plainly, with no address", async () => {
+        jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
+            throw new Error("peer connection failed: 203.0.113.7:2234");
+        });
+        const { result } = await runEarly("setup-offline", () => {});
+        expect(result).toEqual({ success: false, error: "The Soulseek peer is offline" });
     });
 
     it.each(["ENOSPC", "EROFS", "EDQUOT"])("%s is a disk fault", async (code) => {
@@ -612,7 +689,7 @@ describe("a fault on this machine while setting a download up", () => {
             throw Object.assign(new Error(`${code}: local fault`), { code });
         });
         const { result } = await runEarly(`setup-disk-${code}`, () => {});
-        expect(result).toEqual({ success: false, error: `${code}: local fault`, diskFault: true });
+        expect(result).toEqual({ success: false, error: DISK_REASON[code], diskFault: true });
     });
 });
 
@@ -631,7 +708,7 @@ describe("a destination folder that cannot be made", () => {
     it.each(["ENOSPC", "EROFS", "EDQUOT"])("%s is a disk fault", async (code) => {
         expect(await refuseFolder(code, `${code}: no room`)).toEqual({
             success: false,
-            error: `Cannot create destination directory: ${code}: no room`,
+            error: `Cannot create destination directory: ${DISK_REASON[code]}`,
             diskFault: true,
         });
     });
@@ -722,6 +799,18 @@ describe("stale partial files under the downloads folder", () => {
         expect(fs.existsSync(foreign)).toBe(true);
         expect(fs.existsSync(foreignHidden)).toBe(true);
         expect(fs.existsSync(legacy)).toBe(true);
+    });
+
+    it("removes every partial file it wrote in one folder, fresh ones too, and nothing else", async () => {
+        const { album, old, fresh, song, oldSong, foreign, foreignHidden, legacy } = seed(musicRoot());
+        const linked = path.join(album, ".55555555-5555-5555-5555-555555555555.part");
+        fs.symlinkSync(song, linked);
+
+        await service().removePartFilesIn(album);
+
+        expect([old, fresh].map((f) => fs.existsSync(f))).toEqual([false, false]);
+        expect([song, oldSong, foreign, foreignHidden, legacy, linked].every((f) => fs.existsSync(f))).toBe(true);
+        await expect(service().removePartFilesIn(path.join(dir, "nowhere"))).resolves.toBeUndefined();
     });
 
     it("carries on when the folder is missing or cannot be read", async () => {
@@ -951,6 +1040,102 @@ describe("an album search with groups to try", () => {
         expect(new Set(result.files).size).toBe(2);
     });
 
+    it("leaves out of its files a song written over a file already there, so cleanup never removes it", async () => {
+        setUp(["one", "two", "three"]);
+        jest.spyOn(service(), "downloadTrack").mockImplementation((async (_match: any, destPath: string) =>
+            path.basename(destPath) === "two.flac" ? { success: true, replaced: true } : { success: true }) as any);
+        const result = await service().searchAndDownloadAlbum(
+            "artist",
+            "album",
+            [{ title: "one", position: 1 }, { title: "two", position: 2 }, { title: "three", position: 3 }],
+            dir,
+        );
+        expect(result.successful).toBe(3);
+        expect(result.files.map((f: string) => path.basename(f)).sort()).toEqual(["one.flac", "three.flac"]);
+    });
+
+    it("leaves out a per-song fallback's song written over a file already there", async () => {
+        setUp(["zzz", "yyy"]);
+        service().searchAndDownloadBatch.mockRestore();
+        const hit = (title: string) => ({
+            username: "u3", filename: `${title}.flac`, fullPath: `u3\\${title}.flac`, size: 10, quality: "FLAC", score: 90,
+        });
+        jest.spyOn(service(), "searchTrack").mockImplementation((async (_a: string, title: string) =>
+            ({ found: true, bestMatch: hit(title), allMatches: [hit(title)] })) as any);
+        jest.spyOn(service(), "downloadTrack").mockImplementation((async (_match: any, destPath: string) =>
+            path.basename(destPath) === "two.flac" ? { success: true, replaced: true } : { success: true }) as any);
+        const result = await service().searchAndDownloadAlbum(
+            "artist",
+            "album",
+            [{ title: "one", position: 1 }, { title: "two", position: 2 }],
+            dir,
+        );
+        expect(result.successful).toBe(2);
+        expect(result.files.map((f: string) => path.basename(f))).toEqual(["one.flac"]);
+    });
+
+    it("asked again over a song already in the library, leaves that song once Lidarr takes the album", async () => {
+        const music = fs.mkdtempSync(path.join(os.tmpdir(), "kima-slsk-again-"));
+        const startFolder = config.music.musicPath;
+        useMusicFolder(music);
+        const userId = "slsk_again_user";
+        try {
+            expectLog("error");
+            const titles = ["one", "two", "three", "four", "five"];
+            setUp(titles);
+            const album = path.join(music, "Singles", "artist", "album");
+            const owned = path.join(album, "two.flac");
+            fs.mkdirSync(album, { recursive: true });
+            fs.writeFileSync(owned, "owned");
+            // only "one" and "two" come through: 2 of 5 songs is a short attempt
+            service().client = {
+                download: async (_user: string, fullPath: string) => {
+                    if (!/ - (one|two)\.flac$/.test(fullPath)) throw new Error("peer went away");
+                    const download = makeDownload();
+                    const pipe = download.stream.pipe.bind(download.stream);
+                    (download.stream as any).pipe = (to: any) => {
+                        const piped = pipe(to);
+                        queueMicrotask(() => sendWholeFile(download));
+                        return piped;
+                    };
+                    return download;
+                },
+                removeDownload: jest.fn(),
+            };
+            jest.spyOn(service(), "ensureConnected").mockResolvedValue(undefined);
+            jest.spyOn(service(), "markUserFailed").mockResolvedValue(undefined);
+
+            const result = await service().searchAndDownloadAlbum(
+                "artist", "album", titles.map((title, i) => ({ title, position: i + 1 })), music,
+            );
+            expect(result.successful).toBe(2);
+            expect(result.files).toEqual([path.join(album, "one.flac")]);
+
+            // the acquisition loop hands a short attempt's `files` on as the job's partial files
+            await prisma.user.create({ data: { id: userId, username: userId, passwordHash: "x", role: "user", tokenVersion: 0 } });
+            await prisma.downloadJob.create({
+                data: {
+                    id: "slsk_again_job", userId, subject: "artist - album", type: "album", status: "pending",
+                    targetMbid: AGAIN_MBID, metadata: { artistName: "artist", albumTitle: "album" },
+                },
+            });
+            jest.spyOn(musicBrainzService, "getReleaseGroup").mockResolvedValue({ kind: "absent" } as any);
+            jest.spyOn(lidarrService, "addAlbum").mockResolvedValue({ album: { id: 7, foreignAlbumId: AGAIN_MBID } as any });
+            await simpleDownloadManager.startDownload(
+                "slsk_again_job", "artist", "album", AGAIN_MBID, false, { partialFiles: result.files },
+            );
+
+            // the library's song holds the new copy and stays; the attempt's own song is gone
+            expect(fs.readFileSync(owned)).toEqual(Buffer.alloc(10, 1));
+            expect(fs.readdirSync(album)).toEqual(["two.flac"]);
+        } finally {
+            useMusicFolder(startFolder);
+            await prisma.downloadJob.deleteMany({ where: { userId } });
+            await prisma.user.deleteMany({ where: { id: userId } });
+            fs.rmSync(music, { recursive: true, force: true });
+        }
+    });
+
     it("lets a name go when its download fails, so the next group's try takes the same name", async () => {
         setUp(["Intro", "Intro"]);
         const track = jest
@@ -1026,7 +1211,7 @@ describe("a finished file that is not on disk", () => {
         const statSync = jest.spyOn(fs, "statSync");
         const existsSync = jest.spyOn(fs, "existsSync");
         const { result } = await runEarly("stat-async", sendWholeFile);
-        expect(result).toEqual({ success: true });
+        expect(result).toMatchObject({ success: true });
         const partChecks = (spy: jest.SpyInstance) => spy.mock.calls.filter((c) => HIDDEN_PART.test(path.basename(String(c[0]))));
         expect(partChecks(statSync)).toHaveLength(0);
         expect(partChecks(existsSync)).toHaveLength(0);
@@ -1040,9 +1225,98 @@ describe("a partial file that cannot be removed", () => {
             HIDDEN_PART.test(path.basename(String(p))) ? Promise.reject(new Error("EBUSY: file busy")) : (rm as any)(p, ...rest)) as any);
         const debug = jest.spyOn(logger, "debug");
         const { result } = await runEarly("rm-fails", (d) => d.events.emit("error", new Error("peer went away")));
-        expect(result).toEqual({ success: false, error: "peer went away" });
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
         expect(debug.mock.calls.some((c) => /EBUSY: file busy/.test(String(c[0])))).toBe(true);
         // the file that could not be removed is left for the sweep
         for (const n of fs.readdirSync(dir).filter((n) => HIDDEN_PART.test(n))) fs.rmSync(path.join(dir, n), { force: true });
+    });
+});
+
+describe("a download its caller stops", () => {
+    it("mid-transfer ends cancelled, dropped from the client, with no file and the peer left alone", async () => {
+        const stop = new AbortController();
+        const { result, leftBehind, removeDownload, cooledDown } = await runEarly("stop-mid", (d) => {
+            d.stream.write(Buffer.from("abc"));
+            stop.abort();
+        }, { signal: stop.signal });
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+        expect(leftBehind).toBe(false);
+        expect(removeDownload).toHaveBeenCalled();
+        expect(cooledDown).toBe(false);
+    });
+
+    it("while its last bytes land ends cancelled, with nothing moved into place", async () => {
+        const stop = new AbortController();
+        const stat = fs.promises.stat;
+        jest.spyOn(fs.promises, "stat").mockImplementation(async (...args: Parameters<typeof stat>) => {
+            stop.abort();
+            return stat(...args);
+        });
+        const { result, leftBehind } = await runEarly("stop-landing", sendWholeFile, { signal: stop.signal });
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+        expect(leftBehind).toBe(false);
+    });
+
+    it("before it starts never asks the peer", async () => {
+        const service = soulseekService as any;
+        const download = jest.fn();
+        service.client = { download, removeDownload: jest.fn() };
+        jest.spyOn(service, "ensureConnected").mockResolvedValue(undefined);
+        const stop = new AbortController();
+        stop.abort();
+        const result = await service.downloadTrack(
+            { username: "early", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 },
+            path.join(dir, "early.flac"), 0, false, { signal: stop.signal },
+        );
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+        expect(download).not.toHaveBeenCalled();
+    });
+
+    it("while Kima is still signing in to Soulseek ends cancelled at once, never asking the peer", async () => {
+        const service = soulseekService as any;
+        const download = jest.fn();
+        service.client = { download, removeDownload: jest.fn() };
+        let signedIn!: () => void;
+        jest.spyOn(service, "ensureConnected").mockReturnValue(new Promise<void>((r) => { signedIn = r; }));
+        const stop = new AbortController();
+        const pending = service.downloadTrack(
+            { username: "early", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 },
+            path.join(dir, "signing-in.flac"), 0, false, { signal: stop.signal },
+        );
+        stop.abort();
+        const result = await Promise.race([pending, new Promise((r) => setTimeout(() => r("still waiting"), 200))]);
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+
+        signedIn();
+        await new Promise((r) => setImmediate(r));
+        expect(download).not.toHaveBeenCalled();
+    });
+
+    it("while the peer is still being reached ends cancelled at once, and lets go of the download when it comes", async () => {
+        const service = soulseekService as any;
+        const late = makeDownload();
+        let reached!: (d: DownloadWithToken) => void;
+        const removeDownload = jest.fn();
+        service.client = {
+            download: () => new Promise<DownloadWithToken>((r) => { reached = r; }),
+            removeDownload,
+        };
+        jest.spyOn(service, "ensureConnected").mockResolvedValue(undefined);
+        const before = fs.readdirSync(dir);
+        const stop = new AbortController();
+        const pending = service.downloadTrack(
+            { username: "slow", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 },
+            path.join(dir, "reaching.flac"), 0, false, { signal: stop.signal },
+        );
+        while (!reached) await new Promise((r) => setImmediate(r));
+        stop.abort();
+        const result = await Promise.race([pending, new Promise((r) => setTimeout(() => r("still waiting"), 200))]);
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+
+        reached(late);
+        await new Promise((r) => setImmediate(r));
+        expect(removeDownload).toHaveBeenCalledWith(late);
+        expect(late.stream.destroyed).toBe(true);
+        expect(fs.readdirSync(dir)).toEqual(before);
     });
 });

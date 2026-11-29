@@ -8,6 +8,7 @@ jest.mock("../../utils/logger", () => ({
     logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));
 jest.mock("../lidarr", () => ({
+    ...jest.requireActual("../lidarr"),
     lidarrService: {
         isEnabled: jest.fn().mockResolvedValue(true),
         getAlbum: jest.fn(),

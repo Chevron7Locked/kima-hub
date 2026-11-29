@@ -18,6 +18,7 @@ import soulseekRoutes from "../soulseek";
 import { config, useMusicFolder } from "../../config";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
+import * as downloadJobs from "../../services/downloads/jobs";
 
 const startFolder = config.music.musicPath;
 
@@ -32,6 +33,14 @@ beforeAll(async () => {
 
 beforeEach(() => mockDownloadTrack.mockReset().mockResolvedValue({ success: false, error: "stand-in" }));
 
+// The download ends in the background: wait for its job to settle, then remove it, so each test starts with no jobs.
+afterEach(async () => {
+    const running = () => prisma.downloadJob.count({ where: { userId: ADMIN, status: { in: downloadJobs.ACTIVE_STATUSES } } });
+    while ((await running()) > 0) await new Promise((r) => setTimeout(r, 20));
+    await downloadJobs.whenIdle();
+    await prisma.downloadJob.deleteMany({ where: { userId: ADMIN } });
+});
+
 afterAll(async () => {
     useMusicFolder(startFolder);
     await prisma.downloadJob.deleteMany({ where: { userId: ADMIN } });
@@ -39,14 +48,19 @@ afterAll(async () => {
     await prisma.$disconnect();
 });
 
-const download = (body: Record<string, string>) =>
+const download = (body: Record<string, unknown>) =>
     request(app).post("/soulseek/download").set("Authorization", asAdmin).send({ username: "peer", ...body });
-const savedTo = () => mockDownloadTrack.mock.calls[0][1] as string;
+/** The peer file and destination of the download, once it starts in the background. */
+const started = async () => {
+    while (mockDownloadTrack.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 10));
+    return mockDownloadTrack.mock.calls[0] as [Record<string, unknown>, string];
+};
+const savedTo = async () => (await started())[1];
 
 it("saves as artist/album/file under the music folder, keeping real names", async () => {
     expectLog("warn");
     await download({ filepath: "share\\Trail of Dead\\Source Tags\\01 - Days.flac", artist: "...And You Will Know Us", album: ".hack", filename: "01 - Days.flac" });
-    expect(savedTo()).toBe(path.join("/srv/music", "...And You Will Know Us", ".hack", "01 - Days.flac"));
+    expect(await savedTo()).toBe(path.join("/srv/music", "...And You Will Know Us", ".hack", "01 - Days.flac"));
 });
 
 it.each([
@@ -56,18 +70,26 @@ it.each([
 ])("never saves outside the music folder (%p)", async (names) => {
     expectLog("warn");
     await download({ filepath: "x", ...names });
-    expect(savedTo().startsWith(path.resolve("/srv/music") + path.sep)).toBe(true);
+    expect((await savedTo()).startsWith(path.resolve("/srv/music") + path.sep)).toBe(true);
 });
 
 it("takes the file name from the peer's path when none is given", async () => {
     expectLog("warn");
     await download({ filepath: "share\\Low\\Things\\03 Sunflower.flac", artist: "Low", album: "Things" });
-    expect(savedTo()).toBe(path.join("/srv/music", "Low", "Things", "03 Sunflower.flac"));
-    expect(mockDownloadTrack.mock.calls[0][0]).toMatchObject({ username: "peer", filename: "03 Sunflower.flac" });
+    expect(await savedTo()).toBe(path.join("/srv/music", "Low", "Things", "03 Sunflower.flac"));
+    expect((await started())[0]).toMatchObject({ username: "peer", filename: "03 Sunflower.flac" });
 });
 
 it("names the file track.mp3 when the peer's path ends in a slash and no name is given", async () => {
     expectLog("warn");
     await download({ filepath: "share/Low/Things/", artist: "Low", album: "Things" });
-    expect(savedTo()).toBe(path.join("/srv/music", "Low", "Things", "track.mp3"));
+    expect(await savedTo()).toBe(path.join("/srv/music", "Low", "Things", "track.mp3"));
+});
+
+it.each(["artist", "title", "album", "filename"])("refuses a %s that is not text, opening no job", async (field) => {
+    expectLog("warn");
+    const res = await download({ filepath: "share\\Low\\Things\\03 Sunflower.flac", artist: "Low", [field]: {} });
+    expect(res.status).toBe(400);
+    expect(await prisma.downloadJob.count({ where: { userId: ADMIN } })).toBe(0);
+    expect(mockDownloadTrack).not.toHaveBeenCalled();
 });

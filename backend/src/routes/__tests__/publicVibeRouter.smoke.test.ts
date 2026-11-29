@@ -204,6 +204,16 @@ describe("POST /search", () => {
         expect([res.status, res.body]).toEqual([400, { error: "query must be 2-500 characters" }]);
     });
 
+    it("refuses a query that is not text, and a limit sent twice, without searching", async () => {
+        expectLog("warn");
+        const notText = await request(app).post("/api/public/vibe/search").set(auth).send({ query: 5 });
+        expect([notText.status, notText.body]).toEqual([400, { error: "query must be 2-500 characters" }]);
+
+        const twice = await request(app).post("/api/public/vibe/search?limit=1&limit=2").set(auth).send({ query: "slow rain" });
+        expect([twice.status, twice.body]).toEqual([400, { error: "Invalid request" }]);
+        expect(searchTracksByText).not.toHaveBeenCalled();
+    });
+
     it("answers 503 when the text model is down", async () => {
         expectLog("error");
         (searchTracksByText as jest.Mock).mockRejectedValueOnce(new Error("analyzer offline"));

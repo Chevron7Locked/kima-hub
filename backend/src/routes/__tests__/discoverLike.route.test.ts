@@ -32,13 +32,11 @@ const mockGetAlbum = jest.fn();
 const mockGetOrCreateDiscoveryTag = jest.fn();
 const mockRemoveTagsFromArtist = jest.fn();
 const mockGetArtistById = jest.fn();
-jest.mock('../../services/lidarr', () => ({
-    lidarrService: {
-        getAlbum: (...a: any[]) => mockGetAlbum(...a),
-        getArtistById: (...a: any[]) => mockGetArtistById(...a),
-        getOrCreateDiscoveryTag: (...a: any[]) => mockGetOrCreateDiscoveryTag(...a),
-        removeTagsFromArtist: (...a: any[]) => mockRemoveTagsFromArtist(...a),
-    },
+jest.mock('../../services/lidarr', () => require('./helpers/discoverMocks').lidarrMock({
+    getAlbum: (...a: any[]) => mockGetAlbum(...a),
+    getArtistById: (...a: any[]) => mockGetArtistById(...a),
+    getOrCreateDiscoveryTag: (...a: any[]) => mockGetOrCreateDiscoveryTag(...a),
+    removeTagsFromArtist: (...a: any[]) => mockRemoveTagsFromArtist(...a),
 }));
 
 import express from 'express';

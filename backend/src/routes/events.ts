@@ -1,7 +1,9 @@
 import { Router } from "express";
+import { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { eventBus, SSEEvent, SSESubscriber } from "../services/eventBus";
 import { logger } from "../utils/logger";
+import { invalidRequest } from "../utils/errors";
 import { redisClient } from "../utils/redis";
 
 const router = Router();
@@ -15,13 +17,17 @@ const MAX_BUFFERED_BYTES = 512 * 1024;
 /** Per-user connection cap: each stream holds a Response and a subscription until it closes. */
 const MAX_CONNECTIONS_PER_USER = 5;
 
+const streamQuery = z.object({ ticket: z.string().optional() });
+
 /** GET /api/events?ticket=<uuid>
  * SSE endpoint for real-time event streaming.
  * Auth via short-lived, one-time-use ticket obtained from POST /api/events/ticket. */
 // asyncHandler routes a rejection (Redis down during the ticket lookup) to
 // errorHandler: a 500 before the headers, a closed connection after.
 router.get("/", asyncHandler(async (req, res) => {
-    const ticket = req.query.ticket as string | undefined;
+    const query = streamQuery.safeParse(req.query);
+    if (!query.success) return invalidRequest(req, res, query.error);
+    const { ticket } = query.data;
     if (!ticket) {
         res.status(401).json({ error: "Unauthorized" });
         return;

@@ -1,12 +1,13 @@
 /**
- * Job state on the real test database: a parked download keeps its job waiting
- * and tells the user once, and a job that never started fails after ten minutes
- * unless it is held for Lidarr. Settling a job once is the download-jobs
- * module's own test (downloads/__tests__/jobs.test.ts).
+ * Job state on the real test database: a parked download keeps its job waiting and tells the user once, a job that
+ * never started fails after ten minutes unless it is held for Lidarr or a manual Soulseek download waiting its turn,
+ * and a download Kima runs itself fails after two hours. Settling a job once is the download-jobs module's own test
+ * (downloads/__tests__/jobs.test.ts).
  */
 
 import { prisma } from "../../utils/db";
 import { simpleDownloadManager } from "../simpleDownloadManager";
+import { MANUAL_SOULSEEK_TYPE } from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "sdm_life_user";
@@ -69,6 +70,29 @@ it("fails a job that never started after ten minutes, unless it is held for Lida
     expect(await status("sdm_life_stale")).toBe("failed");
     expect(await status("sdm_life_held")).toBe("pending");
     expect(await status("sdm_life_new")).toBe("pending");
+});
+
+it("leaves a manual Soulseek download waiting its turn, however long it has waited", async () => {
+    await job("sdm_life_queued_file", {
+        type: MANUAL_SOULSEEK_TYPE,
+        status: "pending",
+        targetMbid: "soulseek:queued-file",
+        createdAt: new Date(Date.now() - 3 * 3_600_000),
+        metadata: {},
+    });
+
+    expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(0);
+
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_queued_file" } })).status).toBe("pending");
+});
+
+it("fails a download Kima runs itself after 2 hours, with Lidarr off too", async () => {
+    await job("sdm_life_stalled", { startedAt: new Date(Date.now() - 3 * 3_600_000) });
+
+    expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(1);
+
+    const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_stalled" } });
+    expect(row).toMatchObject({ status: "failed", error: "Download took over 2 hours - try again" });
 });
 
 it("fails held downloads when Lidarr is turned off", async () => {

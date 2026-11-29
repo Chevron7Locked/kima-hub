@@ -177,6 +177,22 @@ export const getApiBaseUrl = () => {
 
 type RefreshResult = "refreshed" | "rejected" | "network-error";
 
+/**
+ * Why a Soulseek download or retry fetched nothing: the file is already at its place in the library, or another
+ * person's download is fetching it.
+ */
+export type NothingFetched = { alreadyInLibrary?: boolean; alreadyQueued?: boolean };
+
+/**
+ * `POST /spotify/import/quick`'s reply. A "failed" import was refused before it was queued: `message` says why, and
+ * the server has already put it in the tray, so the caller shows it only on its own control.
+ */
+export type QuickImportReply = { jobId: string; status: string; message?: string };
+
+/** Why the server failed an import it was asked to start, or null when it started. */
+export const importRefusal = (reply: { status: string; message?: string }): string | null =>
+    reply.status === "failed" ? (reply.message ?? "the import could not be started.") : null;
+
 // Distinguishes a transient network outage during token refresh from a real
 // 401 (session expired) so callers don't log the user out on a dropped
 // connection.
@@ -1709,11 +1725,9 @@ class ApiClient {
         album?: string,
         title?: string
     ) {
-        return this.request<{
-            success: boolean;
-            message: string;
-            filename: string;
-        }>("/soulseek/download", {
+        // Answers once the download has started; its end reaches the person through Activity and the tray. With no
+        // job, it says why (`NothingFetched`).
+        return this.request<{ success: boolean; jobId?: string; message: string } & NothingFetched>("/soulseek/download", {
             method: "POST",
             body: JSON.stringify({
                 username,
@@ -2235,7 +2249,7 @@ class ApiClient {
      */
     async retryFailedDownload(
         id: string
-    ): Promise<{ success: boolean; newJobId?: string; deduplicated?: boolean }> {
+    ): Promise<{ success: boolean; newJobId?: string; deduplicated?: boolean } & NothingFetched> {
         return this.post(`/notifications/downloads/${encodeURIComponent(id)}/retry`);
     }
 

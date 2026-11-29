@@ -13,7 +13,7 @@ const { state, clearAll, clearHistory } = vi.hoisted(() => ({
     clearHistory: vi.fn(async () => ({ success: true })),
 }));
 vi.mock("@/hooks/useNotifications", () => ({
-    useNotifications: () => ({ notifications: state.notifications, isLoading: false, clearAll }),
+    useNotifications: () => ({ notifications: state.notifications, unreadCount: 0, isLoading: false, clearAll }),
     useActiveDownloads: () => ({ downloads: state.downloads }),
     useDownloadHistory: () => ({ history: state.history }),
 }));
@@ -21,6 +21,7 @@ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isAuthenticated: false 
 vi.mock("@/lib/api", () => ({ api: { clearAllDownloadHistory: clearHistory } }));
 
 import { ActivityFeed } from "@/components/activity/ActivityFeed";
+import { useActivityCounts } from "@/components/activity/ActivityBody";
 
 const NO_SOURCE = "no download sources configured. please configure soulseek or lidarr";
 const failed = (id: string, subject: string, error: string, minutesAgo: number) => ({
@@ -118,5 +119,49 @@ describe("the all activity list", () => {
         state.downloads = [{ id: "d1", subject: "muse - absolution", createdAt: new Date().toISOString() }];
         render();
         expect([...dom.host.querySelectorAll("button")].some((b) => b.textContent === "clear notifications")).toBe(false);
+    });
+
+    it("shows a queued download as queued, with no bar, percentage or brand colour", () => {
+        state.downloads = [
+            { id: "d1", subject: "muse - absolution", status: "pending", metadata: { progress: 0 }, createdAt: new Date().toISOString() },
+        ];
+        render();
+        const row = dom.host.querySelector("li button")!;
+        expect(row.textContent).toContain("queued");
+        expect(row.textContent).not.toContain("downloading");
+        expect(row.textContent).not.toContain("%");
+        expect(row.querySelector(".animate-sweep, .bg-brand")).toBeNull();
+        expect(row.querySelector(".text-brand")).toBeNull();
+    });
+
+    it("keeps a running download's status, colour and bar, above older rows", () => {
+        state.history = [failed("h1", "daft punk - homework", NO_SOURCE, 5)];
+        state.downloads = [
+            { id: "d1", subject: "muse - absolution", status: "processing", metadata: { progress: 40 }, createdAt: new Date(0).toISOString() },
+            { id: "d2", subject: "emery - revival", status: "pending", createdAt: new Date(0).toISOString() },
+        ];
+        render();
+        const [running, queued, failure] = [...dom.host.querySelectorAll("li button")];
+        expect(running.textContent).toContain("downloading");
+        expect(running.textContent).toContain("40%");
+        expect(running.querySelector(".text-brand")).not.toBeNull();
+        expect(running.querySelector(".bg-brand")).not.toBeNull();
+        expect(queued.textContent).toContain("emery - revival");
+        expect(queued.querySelector(".animate-sweep, .bg-brand, .text-brand")).toBeNull();
+        expect(failure.textContent).toContain("daft punk - homework");
+    });
+
+    it("counts queued downloads in the activity badge and dot", () => {
+        state.downloads = [
+            { id: "d1", subject: "muse - absolution", status: "processing", createdAt: new Date().toISOString() },
+            { id: "d2", subject: "emery - revival", status: "pending", createdAt: new Date().toISOString() },
+        ];
+        let counts: ReturnType<typeof useActivityCounts> | undefined;
+        const Probe = () => {
+            counts = useActivityCounts();
+            return null;
+        };
+        act(() => dom.root.render(<Probe />));
+        expect(counts).toMatchObject({ downloads: 2, any: true });
     });
 });

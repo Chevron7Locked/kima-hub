@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 import { config } from "../../config";
-import { SpotifyTrack } from "../spotify";
 import { logger } from "../../utils/logger";
 import { deezerService } from "../deezer";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
@@ -11,7 +10,7 @@ import { prisma, Prisma } from "../../utils/db";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { redisClient } from "../../utils/redis";
 import { distributedLock } from "../../utils/distributedLock";
-import { LockLostError } from "../../utils/lockErrors";
+import { LockHeldError, LockLostError, LockUnavailableError } from "../../utils/lockErrors";
 import PQueue from "p-queue";
 import { acquisitionService } from "../acquisitionService";
 import * as jobMoves from "../downloads/jobs";
@@ -21,11 +20,11 @@ import { placeFoundSongs, type FoundSong } from "../playlistService";
 import { requireMusicLink, MusicPlatform } from "../musicLink";
 import { eventBus } from "../eventBus";
 import { announcePlaylistChange } from "../playlistEvents";
-import { nameKey } from "../nameFold";
-import type { ImportJob, ImportPreview, AlbumToDownload } from "./types";
+import type { ImportJob, ImportPreview } from "./types";
+import { chosenAlbums } from "./albumChoice";
 import { readMusicLink, musicLinkName, M3UEntry, M3UNothingMatched } from "./reading";
 import { previewOfTracklist, pendingTracksOf, matchEntries, matchM3UEntries } from "./matching";
-import { failImportJob, jobLoggers, abortImportSearches, importStillOpen, trackImportSearches, untrackImportSearches, stopImportDownloadsAtSource, saveImportJob, updateImportJobFields, recordAlbumProgress, getStoredImportJob, CLOSED_IMPORT_STATES, markBuilding, publishImportJob, announceImportProgress, announceImportCounts, getImportJob, toImportJob, notifyImportFailed, HANDED_OFF_STATES, NOT_WAITING_FOR_DOWNLOADS, recordDownloadsCheck, NOT_SCANNING, newImportJobId, IMPORT_JOB_KEY, IMPORT_JOB_TTL } from "./jobState";
+import { failImportJob, closeImportDownloads, jobLoggers, abortImportSearches, importStillOpen, trackImportSearches, untrackImportSearches, stopImportDownloadsAtSource, saveImportJob, updateImportJobFields, recordAlbumProgress, getStoredImportJob, CLOSED_IMPORT_STATES, markBuilding, publishImportJob, announceImportProgress, announceImportCounts, getImportJob, toImportJob, notifyImportFailed, HANDED_OFF_STATES, NOT_WAITING_FOR_DOWNLOADS, recordDownloadsCheck, NOT_SCANNING, newImportJobId, IMPORT_JOB_KEY, IMPORT_JOB_TTL } from "./jobState";
 
 /** Where an import's preview waits for the worker that runs the import. */
 const previewKey = (importJobId: string) => `import:preview:${importJobId}`;
@@ -45,7 +44,36 @@ async function keepPreview(importJobId: string, preview: ImportPreview): Promise
 }
 
 const IMPORT_NOT_QUEUED = "The import could not be started because it could not be queued. Try again.";
+/**
+ * One quick import per person and link starts at a time. The lock outlasts the name lookup (Spotify's two token
+ * endpoints at 10 s each, then 5 s for the name); a second call waits as long for the first one's job.
+ */
+const QUICK_IMPORT_LOCK_MS = 30_000;
+const QUICK_IMPORT_POLL_MS = 250;
+/** Which job the lock's holder made, for the calls that waited on it. */
+const quickImportMadeKey = (lockKey: string) => `${lockKey}:made`;
+/** The job the holder could not queue, whether or not its row says so. */
+const quickImportRefusedKey = (lockKey: string) => `${lockKey}:refused`;
+const QUICK_IMPORT_ACTIVE: ImportJob["status"][] = ["pending", "fetching", "downloading", "scanning", "creating_playlist"];
+
+type QuickImportReply = { jobId: string; status: ImportJob["status"]; message?: string };
+
 const PREVIEW_NOT_KEPT = "The import could not be started because its preview could not be saved. Try again.";
+
+/**
+ * Fails a start's own just-saved job with its reason. A throw is logged, not raised, so the start still answers failed
+ * with that reason. When the write was refused, the row stays pending until `queueCleaner` fails it and tells them.
+ */
+async function failOwnStart(importJobId: string, reason: string): Promise<void> {
+  try {
+    await failImportJob(importJobId, reason);
+  } catch (error) {
+    logger.error(
+      `[Spotify Import] Job ${importJobId}: could not record that it failed to start; the queue cleaner will close it:`,
+      error,
+    );
+  }
+}
 
 /** Thrown inside the playlist transaction when the job no longer takes a playlist, so the transaction rolls back. */
 class PlaylistNotWanted extends Error {}
@@ -66,20 +94,6 @@ const IMPORT_BUILD_LOCK_TTL_MS = 2 * 60 * 1000;
 
 const PREVIEW_JOB_KEY = (id: string) => `preview:job:${id}`;
 const PREVIEW_JOB_TTL = 2 * 60 * 60; // 2 hours
-/**
- * A show's extra tracks under another edition of one song are one pick, not two: titles compare by `nameKey` (folds
- * letter case, accents and apostrophe shapes), so "DON'T STOP" and "Don’t Stop" are one song. The first stays.
- */
-export function mergeEditionTracks(tracks: SpotifyTrack[]): SpotifyTrack[] {
-  const seen = new Set<string>();
-  return tracks.filter((t) => {
-    const key = nameKey(t.title);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 // The name a playlist shows before its real name resolves.
 const PLAYLIST_HINTS: Record<MusicPlatform, string> = {
   spotify: "Spotify Playlist",
@@ -101,9 +115,12 @@ class PlaylistImportService {
     userId: string,
     spotifyPlaylistId: string,
     playlistName: string,
-    albumMbidsToDownload: string[],
+    chosen: string[],
     preview: ImportPreview,
   ): Promise<ImportJob> {
+    // Editions sharing an id download as one album, so each id counts and queues once, with its songs merged.
+    const albums = chosenAlbums(preview, chosen).albums;
+    const albumMbidsToDownload = albums.map((a) => a.id);
     const jobId = newImportJobId();
 
     const jobLogger = createPlaylistLogger(jobId);
@@ -114,11 +131,7 @@ class PlaylistImportService {
     jobLogger.info(`Albums to download: ${albumMbidsToDownload.length}`);
     jobLogger.info(`Tracks already in library: ${preview.summary.inLibrary}`);
 
-    const tracksFromDownloads = preview.albumsToDownload
-      .filter((a) =>
-        albumMbidsToDownload.includes(a.albumMbid || a.spotifyAlbumId),
-      )
-      .reduce((sum, a) => sum + a.tracksNeeded.length, 0);
+    const tracksFromDownloads = albums.reduce((sum, a) => sum + a.album.tracksNeeded.length, 0);
 
     const pendingTracks = pendingTracksOf(preview);
 
@@ -147,7 +160,7 @@ class PlaylistImportService {
     // Without its preview the worker could only fail the import later: fail it now, through the normal failure move
     // (the person is told once), and queue nothing.
     if (!(await keepPreview(job.id, preview))) {
-      await failImportJob(job.id, PREVIEW_NOT_KEPT);
+      await failOwnStart(job.id, PREVIEW_NOT_KEPT);
       return { ...job, status: "failed", error: PREVIEW_NOT_KEPT };
     }
 
@@ -164,7 +177,7 @@ class PlaylistImportService {
     } catch (error) {
       // An import nobody will run is failed now, not left pending for good.
       logger.error(`[Spotify Import] Could not queue job ${job.id}:`, error);
-      await failImportJob(job.id, IMPORT_NOT_QUEUED);
+      await failOwnStart(job.id, IMPORT_NOT_QUEUED);
       return { ...job, status: "failed", error: IMPORT_NOT_QUEUED };
     }
 
@@ -182,6 +195,7 @@ class PlaylistImportService {
     preview: ImportPreview,
   ): Promise<void> {
     const jobLogger = jobLoggers.get(job.id);
+    const albums = chosenAlbums(preview, albumMbidsToDownload).albums;
     let abortController: AbortController | undefined;
 
     try {
@@ -198,7 +212,7 @@ class PlaylistImportService {
           return;
         }
 
-        if (albumMbidsToDownload.length > 0) {
+        if (albums.length > 0) {
           // Written only while the stored import is open: a stop that landed since the check above stays.
           job.status = "downloading";
           if (!(await updateImportJobFields(job.id, { status: "downloading" }, CLOSED_IMPORT_STATES))) {
@@ -206,10 +220,10 @@ class PlaylistImportService {
             return;
           }
 
-          jobLogger?.logAlbumDownloadStart(albumMbidsToDownload.length);
+          jobLogger?.logAlbumDownloadStart(albums.length);
 
           jobLogger?.info(
-            `Processing ${albumMbidsToDownload.length} albums via AcquisitionService`,
+            `Processing ${albums.length} albums via AcquisitionService`,
           );
 
           // Process albums in parallel with concurrency limit from settings
@@ -220,33 +234,8 @@ class PlaylistImportService {
 
           signal.addEventListener('abort', () => { albumQueue.clear(); }, { once: true });
 
-          const albumPromises = albumMbidsToDownload.map((albumIdentifier) =>
+          const albumPromises = albums.map(({ album }) =>
             albumQueue.add(async () => {
-              // Find ALL matching album groups - multiple Spotify album editions
-              // may resolve to the same MusicBrainz MBID (e.g., "The Fall of Math"
-              // and "The Fall of Math (Deluxe Edition)"). Merge their tracksNeeded.
-              const matchingAlbums = preview.albumsToDownload.filter(
-                (a) =>
-                  a.albumMbid === albumIdentifier ||
-                  a.spotifyAlbumId === albumIdentifier,
-              );
-              if (matchingAlbums.length === 0) return;
-
-              let album: AlbumToDownload;
-              if (matchingAlbums.length === 1) {
-                album = matchingAlbums[0];
-              } else {
-                // Merge tracksNeeded, deduplicate by title
-                const mergedTracks = mergeEditionTracks(matchingAlbums.flatMap((a) => a.tracksNeeded));
-                album = {
-                  ...matchingAlbums[0],
-                  tracksNeeded: mergedTracks,
-                  trackCount: mergedTracks.length,
-                };
-                jobLogger?.debug(
-                  `[Spotify Import] Merged ${matchingAlbums.length} album editions for "${album.albumName}" (${mergedTracks.length} unique tracks)`,
-                );
-              }
 
               try {
                 const isUnknownAlbum =
@@ -375,7 +364,7 @@ class PlaylistImportService {
           await Promise.all(albumPromises);
 
           jobLogger?.info(
-            `Initial acquisition phase finished for ${albumMbidsToDownload.length} album(s). Checking completion state...`,
+            `Initial acquisition phase finished for ${albums.length} album(s). Checking completion state...`,
           );
 
           // Poll until the job is terminal: Soulseek downloads finish inline, Lidarr's via
@@ -1472,6 +1461,7 @@ class PlaylistImportService {
         jobLogger.info(`[Spotify Import] Downloads are no longer allowed for this user; importing without the ${albums.length} album(s)`);
         albums = [];
         job.albumsTotal = 0;
+        job.tracksDownloadable = 0;
       }
       await this.processImport(job, albums, preview);
     } finally {
@@ -1481,13 +1471,9 @@ class PlaylistImportService {
 
   /**
    * Quick import: skip preview, enqueue everything for background processing.
-   * Returns immediately with a jobId.
+   * Returns at once with the job; one that cannot be queued is failed then, with its reason as `message`.
    */
-  async quickImport(
-    url: string,
-    userId: string,
-    playlistName?: string,
-  ): Promise<{ jobId: string }> {
+  async quickImport(url: string, userId: string, playlistName?: string): Promise<QuickImportReply> {
     // Normalize URL for dedup (strip query params, trailing slashes, keep host)
     let normalizedUrl: string;
     try {
@@ -1497,13 +1483,77 @@ class PlaylistImportService {
       normalizedUrl = url;
     }
 
+    const lockKey = `import-quick:${userId}:${normalizedUrl}`;
+    const start = () => this.startQuickImport(url, normalizedUrl, userId, lockKey, playlistName);
+    try {
+      return await distributedLock.withLock(lockKey, QUICK_IMPORT_LOCK_MS, start);
+    } catch (error) {
+      if (error instanceof LockHeldError) return this.awaitQuickImportHolder(lockKey, userId, normalizedUrl, error);
+      if (!(error instanceof LockUnavailableError)) throw error;
+      // With Redis down there is no lock to take; startQuickImport's check still finds an import already running.
+      logger.warn(`[Quick Import] Redis is not reachable: starting the import of ${normalizedUrl} without its lock`, error);
+      return start();
+    }
+  }
+
+  /**
+   * A quick import that found another call of the same person and link holding the lock waits for it to finish, then
+   * answers as it did: with the job it made, whatever state that is in now, or with the import it found running.
+   * Throws when the holder made no job, or is not done within the lock's ttl.
+   */
+  private async awaitQuickImportHolder(
+    lockKey: string,
+    userId: string,
+    sourceUrl: string,
+    held: LockHeldError,
+  ): Promise<QuickImportReply> {
+    const deadline = Date.now() + QUICK_IMPORT_LOCK_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, QUICK_IMPORT_POLL_MS));
+      try {
+        if (await distributedLock.isHeld(lockKey)) continue;
+      } catch (error) {
+        logger.debug(`[Quick Import] Could not ask whether ${lockKey} is held; asking again`, error);
+        continue;
+      }
+      const madeId = await redisClient.get(quickImportMadeKey(lockKey)).catch(() => null);
+      const made = madeId ? await prisma.spotifyImportJob.findUnique({ where: { id: madeId } }) : null;
+      if (made) {
+        const refusedId = await redisClient.get(quickImportRefusedKey(lockKey)).catch(() => null);
+        if (made.status === "failed" || refusedId === made.id) {
+          return { jobId: made.id, status: "failed", message: made.error ?? IMPORT_NOT_QUEUED };
+        }
+        return { jobId: made.id, status: made.status as ImportJob["status"] };
+      }
+      const running = await prisma.spotifyImportJob.findFirst({
+        where: { userId, sourceUrl, status: { in: QUICK_IMPORT_ACTIVE } },
+        orderBy: { createdAt: "desc" },
+      });
+      if (running) return { jobId: running.id, status: running.status as ImportJob["status"] };
+      break;
+    }
+    throw held;
+  }
+
+  /**
+   * The quick import itself, run under its lock: answers the import already running on the link, or starts one and
+   * records it for the calls waiting on the lock.
+   */
+  private async startQuickImport(
+    url: string,
+    normalizedUrl: string,
+    userId: string,
+    lockKey: string,
+    playlistName?: string,
+  ): Promise<QuickImportReply> {
+    const madeKey = quickImportMadeKey(lockKey);
+    const refusedKey = quickImportRefusedKey(lockKey);
+    // An earlier holder's record is not this one's.
+    await redisClient.del(madeKey, refusedKey).catch(() => undefined);
     const existingJobs = await this.getUserJobs(userId);
-    const activeStatuses = ["pending", "fetching", "downloading", "scanning", "creating_playlist"];
-    const activeJob = existingJobs.find(
-      (j) => activeStatuses.includes(j.status) && j.sourceUrl === normalizedUrl,
-    );
+    const activeJob = existingJobs.find((j) => QUICK_IMPORT_ACTIVE.includes(j.status) && j.sourceUrl === normalizedUrl);
     if (activeJob) {
-      return { jobId: activeJob.id };
+      return { jobId: activeJob.id, status: activeJob.status };
     }
 
     const jobId = newImportJobId();
@@ -1541,20 +1591,30 @@ class PlaylistImportService {
     };
 
     await saveImportJob(job);
+    await redisClient.set(madeKey, jobId, "PX", 2 * QUICK_IMPORT_LOCK_MS).catch((error) =>
+      logger.debug(`[Quick Import] Could not record job ${jobId} for calls waiting on ${lockKey}`, error));
 
-    const { importQueue } = await import("../../workers/queues");
-    await importQueue.add("import", {
-      importJobId: jobId,
-      userId,
-      quickImport: true,
-      url,
-      playlistName,
-    }, {
-      jobId,
-    });
+    try {
+      const { importQueue } = await import("../../workers/queues");
+      await importQueue.add("import", {
+        importJobId: jobId,
+        userId,
+        quickImport: true,
+        url,
+        playlistName,
+      }, {
+        jobId,
+      });
+    } catch (error) {
+      logger.error(`[Quick Import] Job ${jobId} could not be queued:`, error);
+      await failOwnStart(jobId, IMPORT_NOT_QUEUED);
+      await redisClient.set(refusedKey, jobId, "PX", 2 * QUICK_IMPORT_LOCK_MS).catch((recordError) =>
+        logger.debug(`[Quick Import] Could not record job ${jobId}'s refusal for calls waiting on ${lockKey}`, recordError));
+      return { jobId, status: "failed", message: IMPORT_NOT_QUEUED };
+    }
 
     logger.info(`[Quick Import] Enqueued job ${jobId} for ${url}`);
-    return { jobId };
+    return { jobId, status: "pending" };
   }
 
   /**
@@ -1613,19 +1673,18 @@ class PlaylistImportService {
       jobLogger.info(`[Quick Import] Playlist: "${resolvedName}" (${preview.summary.total} tracks)`);
       jobLogger.info(`[Quick Import] Already in library: ${preview.summary.inLibrary}, downloadable: ${preview.summary.downloadable}`);
 
-      // Every downloadable album is selected, if this user may start downloads; otherwise the playlist is only
-      // matched against the library.
-      const albumMbidsToDownload = (await this.importerMayAcquire(job.userId))
-        ? preview.albumsToDownload.map((a) => a.albumMbid || a.spotifyAlbumId)
+      // Every downloadable album is selected, editions merged, if this user may start downloads; otherwise the
+      // playlist is only matched against the library.
+      const albums = (await this.importerMayAcquire(job.userId))
+        ? chosenAlbums(preview, preview.albumsToDownload.map((a) => a.albumMbid || a.spotifyAlbumId)).albums
         : [];
+      const albumMbidsToDownload = albums.map((a) => a.id);
 
       if (albumMbidsToDownload.length === 0) {
         jobLogger.info(`[Quick Import] No albums to download, creating playlist from matched tracks`);
       }
 
-      const tracksFromDownloads = preview.albumsToDownload.reduce(
-        (sum, a) => sum + a.tracksNeeded.length, 0,
-      );
+      const tracksFromDownloads = albums.reduce((sum, a) => sum + a.album.tracksNeeded.length, 0);
 
       const pendingTracks = pendingTracksOf(preview);
 
@@ -1704,6 +1763,7 @@ class PlaylistImportService {
       // Only the status and the error: the counts and the listing are whatever a dismissal or a scan left them.
       if (await updateImportJobFields(importJobId, { status: "failed", error: errorMessage }, NOT_OVERWRITTEN_BY_FAILURE)) {
         notifyImportFailed(job);
+        await closeImportDownloads(importJobId);
       }
     } finally {
       // The import is over for this process, whichever way it ended.

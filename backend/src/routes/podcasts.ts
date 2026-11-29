@@ -7,7 +7,7 @@ import { prisma, Prisma } from "../utils/db";
 import { FeedReadError, rssParserService } from "../services/rss-parser";
 import { episodeRow, refreshPodcastFeed } from "../services/podcastRefresh";
 import { parseRangeHeader } from "../utils/rangeParser";
-import { invalidRequest, refuseRequest, safeError } from "../utils/errors";
+import { invalidRequest, safeError } from "../utils/errors";
 import { guardedAxios, validateUrlForFetch } from "../utils/ssrf";
 import axios from "axios";
 import { z } from "zod";
@@ -201,12 +201,28 @@ router.get("/categories", async (_req, res) => {
 /** A category id: a whole number. */
 const categoryId = z.number().int();
 
+// A blank or half-numeric category (`wholeNumber` answers NaN) is malformed, not category 0 or 16.
+const chartsQuery = pageParams.extend({ category: z.string().optional() });
+
+const GENRE_IDS = "comma-separated genre ids required";
+const genresQuery = z.object({
+    genres: z
+        .string(GENRE_IDS)
+        .transform((genres) => genres.split(",").map((g) => wholeNumber(g)))
+        .refine((ids) => !ids.some((id) => Number.isNaN(id)), GENRE_IDS),
+});
+
 /**
  * A page of Apple's chart for a category (null: the overall chart). An id that is not a whole number, or a page
  * out of range, is a 400; an id that is not one of Apple's categories a 404, before Apple is asked for its chart.
  */
-async function answerChart(req: Request, res: Response, category: number | null, query: unknown, label: string) {
-    const page = pageParams.safeParse(query);
+async function answerChart(
+    req: Request,
+    res: Response,
+    category: number | null,
+    page: z.ZodSafeParseResult<z.infer<typeof pageParams>>,
+    label: string,
+) {
     if (!page.success) return invalidRequest(req, res, page.error);
     const id = category === null ? null : categoryId.safeParse(category);
     if (id && !id.success) return invalidRequest(req, res, id.error);
@@ -224,10 +240,10 @@ async function answerChart(req: Request, res: Response, category: number | null,
 
 /** GET /podcasts/charts?category=<id>&limit&offset — Apple's chart for a category, the overall chart without one. */
 router.get("/charts", (req, res) => {
-    // A blank or half-numeric category (`wholeNumber` answers NaN) is malformed, not category 0 or 16.
-    const given = req.query.category;
+    const page = chartsQuery.safeParse(req.query);
+    const given = page.success ? page.data.category : undefined;
     const category = given === undefined ? null : wholeNumber(given);
-    return answerChart(req, res, category, req.query, "Error fetching podcast chart");
+    return answerChart(req, res, category, page, "Error fetching podcast chart");
 });
 
 /** GET /podcasts/for-you — rows from the categories of the shows this user follows. */
@@ -295,17 +311,16 @@ router.get("/listening", async (req, res) => {
 });
 
 /** GET /podcasts/discover/top?limit&offset — the overall chart, as /charts (kept for the iOS app, which asks here). */
-router.get("/discover/top", (req, res) => answerChart(req, res, null, req.query, "Error fetching top podcasts"));
+router.get("/discover/top", (req, res) => answerChart(req, res, null, pageParams.safeParse(req.query), "Error fetching top podcasts"));
 
 /**
  * GET /podcasts/discover/genres?genres=a,b — the first ten of each category's chart, keyed by category id. Only
  * Apple's own categories are asked for, each once; an id that is not one is left out of the answer.
  */
 router.get("/discover/genres", async (req, res) => {
-    const ids = typeof req.query.genres === "string" ? req.query.genres.split(",").map((g) => wholeNumber(g)) : [];
-    if (ids.length === 0 || ids.some((id) => Number.isNaN(id))) {
-        return refuseRequest(req, res, "genres: comma-separated genre ids required");
-    }
+    const asked = genresQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const ids = asked.data.genres;
     try {
         const known = new Set((await categoryTree()).map((c) => c.id));
         const out: Record<number, unknown> = {};
@@ -320,7 +335,13 @@ router.get("/discover/genres", async (req, res) => {
 
 /** GET /podcasts/discover/genre/:genreId?limit&offset — one category's chart, as /charts (kept for the iOS app). */
 router.get("/discover/genre/:genreId", (req, res) =>
-    answerChart(req, res, wholeNumber(req.params.genreId), req.query, "Error fetching paginated genre podcasts"),
+    answerChart(
+        req,
+        res,
+        wholeNumber(req.params.genreId),
+        pageParams.safeParse(req.query),
+        "Error fetching paginated genre podcasts",
+    ),
 );
 
 // Apple (iTunes) ids are numbers. Anything else (Kima's own podcast id, which the podcast page falls back to) is not
@@ -499,30 +520,31 @@ async function previewShow(itunesId: string, res: Response) {
     return show ?? null;
 }
 
-/** limit/offset from the query string, clamped rather than rejected, matching
- * how the other paged lists here behave. A nonsense value falls back to the
- * default instead of 400-ing a client that guessed. */
-function parseEpisodePage(query: Record<string, unknown>): {
-    limit: number;
-    offset: number;
-} {
-    const rawLimit = Number(query.limit);
-    const rawOffset = Number(query.offset);
-    const limit =
-        Number.isFinite(rawLimit) && rawLimit > 0
-            ? Math.min(Math.floor(rawLimit), EPISODE_PAGE_MAX)
-            : EPISODE_PAGE_SIZE;
-    const offset =
-        Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
-    return { limit, offset };
+/** A whole number above 0 read from text; anything else gives null. */
+function countAbove0(raw: string | undefined): number | null {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
 }
 
-/** Which end of the catalogue a page is taken from. "oldest" must decide the
- * page on the server: re-sorting a newest-first page client-side can only
- * ever show the oldest of the newest page, never the true oldest. */
-function parseEpisodeOrder(query: Record<string, unknown>): "asc" | "desc" {
-    return query.order === "oldest" ? "asc" : "desc";
-}
+/**
+ * A page of a show's episodes. limit and offset are clamped rather than refused, as the other paged lists here are: a
+ * nonsense number falls back to the default. "oldest" must decide the page on the server: re-sorting a newest-first
+ * page client-side can only ever show the oldest of the newest page, never the true oldest.
+ */
+const episodePageQuery = z.object({
+    limit: z
+        .string()
+        .optional()
+        .transform((raw) => Math.min(countAbove0(raw) ?? EPISODE_PAGE_SIZE, EPISODE_PAGE_MAX)),
+    offset: z
+        .string()
+        .optional()
+        .transform((raw) => countAbove0(raw) ?? 0),
+    order: z
+        .string()
+        .optional()
+        .transform((order): "asc" | "desc" => (order === "oldest" ? "asc" : "desc")),
+});
 
 async function isSubscribed(userId: string, podcastId: string): Promise<boolean> {
     return (await prisma.podcastSubscription.count({ where: { userId, podcastId } })) > 0;
@@ -536,11 +558,15 @@ async function refusedUnsubscribed(userId: string, podcastId: string, res: Respo
 }
 
 /** A request for a page of a show's episodes the person follows: the show id and the page asked for, or null once a
- * 404 has been sent. */
+ * 400 or 404 has been sent. */
 async function followedEpisodePage(req: Request, res: Response) {
     const { id } = req.params;
-    const { limit, offset } = parseEpisodePage(req.query);
-    const order = parseEpisodeOrder(req.query);
+    const asked = episodePageQuery.safeParse(req.query);
+    if (!asked.success) {
+        invalidRequest(req, res, asked.error);
+        return null;
+    }
+    const { limit, offset, order } = asked.data;
     if (await refusedUnsubscribed(req.user!.id, id, res)) return null;
     return { id, limit, offset, order };
 }
@@ -730,17 +756,19 @@ async function forgetSearches(userId: string) {
     await forgetSearchesOf(userId).catch((error) => logger.warn(`[PODCAST] Could not clear cached searches: ${error.message}`));
 }
 
+const subscribeBody = z
+    .object({ feedUrl: z.string().nullish(), itunesId: z.union([z.string(), z.number()]).nullish() })
+    .refine((body) => Boolean(body.feedUrl) || Boolean(body.itunesId), "feedUrl or itunesId required");
+
 /**
  * POST /podcasts/subscribe
  * Subscribe to a podcast by RSS feed URL or iTunes ID
  */
 router.post("/subscribe", async (req, res) => {
     try {
-        const { feedUrl, itunesId } = req.body;
-
-        if (!feedUrl && !itunesId) {
-            return refuseRequest(req, res, "feedUrl or itunesId: one required");
-        }
+        const body = subscribeBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { feedUrl, itunesId } = body.data;
 
         const appleId = itunesId === undefined || itunesId === null || itunesId === "" ? null : String(itunesId);
         const userId = req.user!.id;
@@ -1201,12 +1229,16 @@ router.get("/:id/similar", async (req, res) => {
     }
 });
 
+const coverQuery = z.object({ token: z.string().optional() });
+
 /** GET /podcasts/:id/cover and /podcasts/episodes/:episodeId/cover: old links (from when Kima served a cached copy)
  * can still be saved in a player's state. They redirect to the feed's own image through Kima's image proxy, as current
  * cover links load, so the page's image policy and colour sampling hold; a `token` comes along. */
 function redirectToCoverProxy(req: Request, res: Response, imageUrl: string) {
+    const asked = coverQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
     const params = new URLSearchParams({ url: imageUrl });
-    if (typeof req.query.token === "string") params.set("token", req.query.token);
+    if (asked.data.token !== undefined) params.set("token", asked.data.token);
     res.redirect(`${req.baseUrl.replace(/\/podcasts$/, "")}/library/cover-art?${params}`);
 }
 

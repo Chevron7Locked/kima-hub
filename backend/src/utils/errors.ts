@@ -26,9 +26,10 @@ const MAX_LOGGED_ISSUE_CHARS = 500;
 
 /**
  * Answer a request that did not parse: a plain 400 that says nothing of the schema, and the issues in the log for
- * whoever runs the server. The path is baseUrl + path, never originalUrl, which can carry a token in its query.
+ * whoever runs the server. The path is baseUrl + path, never originalUrl, which can carry a token in its query. A form
+ * that shows the answer to a person passes its own `answer`, as with `refuseRequest`.
  */
-export function invalidRequest(req: Request, res: Response, error: ZodError): Response {
+export function invalidRequest(req: Request, res: Response, error: ZodError, answer = "Invalid request"): Response {
     // A client picks the keys in an issue's path and can send thousands of bad items: the line shows the first few,
     // on one line, and stops at a fixed length.
     const shown = error.issues
@@ -37,7 +38,7 @@ export function invalidRequest(req: Request, res: Response, error: ZodError): Re
         .join("; ");
     const more = error.issues.length > MAX_LOGGED_ISSUES ? ` (+${error.issues.length - MAX_LOGGED_ISSUES} more)` : "";
     logInvalid(req, `${shown}${more}`);
-    return res.status(400).json({ error: "Invalid request" });
+    return res.status(400).json({ error: answer });
 }
 
 /** The same answer for a route that checks what it was sent by hand: the plain 400, and the reason in the log. The

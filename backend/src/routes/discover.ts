@@ -22,14 +22,28 @@ import { artistNamed, isArtistNamed } from "../services/artistIdentity";
 import { distributedLock } from '../utils/distributedLock';
 import { LockHeldError, LockLostError, LockUnavailableError } from '../utils/lockErrors';
 import { withArtistArtwork } from "../services/artwork";
-import { parseLimit } from "./library/paging";
+import { limitField } from "./library/paging";
 import { config } from "../config";
 import { simpleDownloadManager } from "../services/simpleDownloadManager";
 import * as downloadJobs from "../services/downloads/jobs";
+import { failureReason } from "../services/downloads/failureReason";
 import type { Prisma } from "@prisma/client";
 import { PLAYABLE_DISCOVER_SONG, PLAYABLE_SONG } from "../utils/playableSong";
-import { refuseRequest } from "../utils/errors";
-import { plainNumber, wholeNumber } from "../utils/wholeNumber";
+import { invalidRequest } from "../utils/errors";
+import { plainNumberField, wholeNumberField } from "../utils/wholeNumber";
+import { z } from "zod";
+
+const albumBody = z.object({ albumId: z.string().min(1) });
+const configBody = z.object({
+    playlistSize: wholeNumberField.pipe(z.number().min(5).max(50).multipleOf(5)).optional(),
+    maxRetryAttempts: wholeNumberField.pipe(z.number().min(1).max(10)).optional(),
+    exclusionMonths: wholeNumberField.pipe(z.number().min(0).max(12)).optional(),
+    downloadRatio: plainNumberField.pipe(z.number().min(1).max(2)).optional(),
+    enabled: z.boolean().optional(),
+});
+const popularArtistsQuery = z.object({ limit: limitField(20) });
+// A dry run unless `dryRun=false`.
+const dryRunQuery = z.object({ dryRun: z.string().optional().transform((dryRun) => dryRun !== "false") });
 
 const router = Router();
 
@@ -584,11 +598,9 @@ async function untagAlbumOwner(
 router.post("/like", async (req, res) => {
     try {
         const userId = req.user!.id;
-        const { albumId } = req.body;
-
-        if (!albumId) {
-            return refuseRequest(req, res, "albumId required");
-        }
+        const body = albumBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { albumId } = body.data;
 
         const discoveryAlbum = await prisma.discoveryAlbum.findFirst({
             where: {
@@ -652,11 +664,9 @@ router.post("/like", async (req, res) => {
 router.delete("/unlike", async (req, res) => {
     try {
         const userId = req.user!.id;
-        const { albumId } = req.body;
-
-        if (!albumId) {
-            return refuseRequest(req, res, "albumId required");
-        }
+        const body = albumBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { albumId } = body.data;
 
         // In the clear turn: a clear running meanwhile would move the liked album to the library, or delete it once the
         // unlike made it ACTIVE again, while the unlike moved it back.
@@ -836,7 +846,8 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
                 } catch (error) {
                     logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
                     failed++;
-                    await downloadJobs.fail([job], (error as any)?.message || "Acquisition failed").catch(() => {});
+                    await downloadJobs.fail([job], failureReason(error))
+                        .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
                 }
 
                 await prisma.discoveryBatch.update({
@@ -890,53 +901,9 @@ router.get("/config", async (req, res) => {
 router.patch("/config", async (req, res) => {
     try {
         const userId = req.user!.id;
-        const { playlistSize, maxRetryAttempts, exclusionMonths, downloadRatio, enabled } = req.body;
-        const changes: {
-            playlistSize?: number;
-            maxRetryAttempts?: number;
-            exclusionMonths?: number;
-            downloadRatio?: number;
-            enabled?: boolean;
-        } = {};
-
-        if (playlistSize !== undefined) {
-            const size = wholeNumber(playlistSize);
-            if (isNaN(size) || size < 5 || size > 50 || size % 5 !== 0) {
-                return refuseRequest(req, res, "playlistSize: 5-50 in steps of 5");
-            }
-            changes.playlistSize = size;
-        }
-
-        if (maxRetryAttempts !== undefined) {
-            const retries = wholeNumber(maxRetryAttempts);
-            if (isNaN(retries) || retries < 1 || retries > 10) {
-                return refuseRequest(req, res, "maxRetryAttempts: 1-10");
-            }
-            changes.maxRetryAttempts = retries;
-        }
-
-        if (exclusionMonths !== undefined) {
-            const months = wholeNumber(exclusionMonths);
-            if (isNaN(months) || months < 0 || months > 12) {
-                return refuseRequest(req, res, "exclusionMonths: 0-12");
-            }
-            changes.exclusionMonths = months;
-        }
-
-        if (downloadRatio !== undefined) {
-            const ratio = plainNumber(downloadRatio);
-            if (isNaN(ratio) || ratio < 1.0 || ratio > 2.0) {
-                return refuseRequest(req, res, "downloadRatio: 1.0-2.0");
-            }
-            changes.downloadRatio = ratio;
-        }
-
-        if (enabled !== undefined) {
-            if (typeof enabled !== "boolean") {
-                return refuseRequest(req, res, "enabled: must be a boolean");
-            }
-            changes.enabled = enabled;
-        }
+        const body = configBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const changes = body.data;
 
         // A first save fills whatever it leaves out with the schema's defaults.
         const config = await prisma.userDiscoverConfig.upsert({
@@ -954,7 +921,9 @@ router.patch("/config", async (req, res) => {
 
 router.get("/popular-artists", async (req, res) => {
     try {
-        const limit = parseLimit(req.query.limit, 20);
+        const asked = popularArtistsQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { limit } = asked.data;
 
         const chart = await listenBrainzService.getTopChartArtists(limit);
         // ListenBrainz charts carry no pictures; the artwork door finds them.
@@ -1033,7 +1002,9 @@ router.delete("/clear", async (req, res) => {
 // queued (Lidarr is slow per artist), answers once queued and reports in the admins' tray; a dry run answers now.
 router.post("/cleanup-lidarr", async (req, res) => {
     try {
-        const dryRun = req.query.dryRun !== "false";
+        const asked = dryRunQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { dryRun } = asked.data;
 
         if (!isLidarrConfigured(await getSystemSettings())) {
             return res.status(400).json({ error: "Lidarr not configured" });
@@ -1078,7 +1049,9 @@ router.post("/cleanup-lidarr", async (req, res) => {
 // native library albums are left alone. DESTRUCTIVE. Dry run unless ?dryRun=false.
 router.post("/fix-tagging", async (req, res) => {
     try {
-        const dryRun = req.query.dryRun !== "false";
+        const asked = dryRunQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { dryRun } = asked.data;
 
         logger.debug(
             `\n[FIX-TAGGING] Starting album tagging repair (dryRun=${dryRun})...`

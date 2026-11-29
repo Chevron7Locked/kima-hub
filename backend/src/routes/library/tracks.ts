@@ -10,7 +10,6 @@ import {
   libraryDecades,
   libraryGenres,
   radioRow,
-  type RadioRowScope,
 } from "../../services/mixes/radioRow";
 import { songArtistKey } from "../../services/mixes/recipes";
 import { noOneKeys } from "../../services/mixes/artistCap";
@@ -23,8 +22,28 @@ import { PLAYABLE_ALBUM_WHERE } from "../../services/libraryFilters";
 import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
 import { toAudioFeaturesDTO, AUDIO_FEATURE_SELECT } from "../../utils/audioFeatures";
 import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeSongFiles } from "./trackPath";
-import { parseLimit, parseOffset } from "./paging";
-import { refuseRequest } from "../../utils/errors";
+import { limitField, offsetField } from "./paging";
+import { invalidRequest } from "../../utils/errors";
+import { z } from "zod";
+
+const shelfQuery = z.object({ limit: limitField(10, 100) });
+const tracksQuery = z.object({
+  albumId: z.string().optional(),
+  sortBy: z.string().default("name"),
+  limit: limitField(100),
+  offset: offsetField,
+});
+const shuffleQuery = z.object({ limit: limitField(100) });
+const radioRowQuery = z.object({ scope: z.enum(RADIO_ROW_SCOPES).default("home"), tz: z.string().optional() });
+const radioQuery = z.object({
+  type: z.string().min(1),
+  value: z.string().optional(),
+  limit: limitField(50, 100),
+  // Read by the station that pages (seed and offset) and by the night stations (tz).
+  seed: z.string().optional(),
+  offset: z.string().optional(),
+  tz: z.string().optional(),
+});
 
 const TRACK_SORT_MAP: Record<string, any> = {
   name: { title: "asc" as const },
@@ -41,7 +60,9 @@ const WITH_ALBUM_ARTIST = {
 router.get("/recently-listened", async (req, res) => {
   try {
     const userId = req.user!.id;
-    const limitNum = parseLimit(req.query.limit, 10, 100);
+    const asked = shelfQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const limitNum = asked.data.limit;
 
     const [recentArtists, inProgressAudiobooks, inProgressPodcasts] =
       await Promise.all([
@@ -193,7 +214,9 @@ router.get("/recently-listened", async (req, res) => {
 
 router.get("/recently-added", async (req, res) => {
   try {
-    const limitNum = parseLimit(req.query.limit, 10, 100);
+    const asked = shelfQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const limitNum = asked.data.limit;
 
     // Artists ordered by when their newest library album with a playable song first arrived (createdAt, which a
     // rescan never moves), one row each; Various Artists and Unknown Artist name no one, so they are left out.
@@ -244,18 +267,15 @@ router.get("/recently-added", async (req, res) => {
 
 router.get("/tracks", async (req, res) => {
   try {
-    const { albumId, sortBy = "name" } = req.query;
-    if (albumId !== undefined && typeof albumId !== "string") {
-      return refuseRequest(req, res, "albumId: must be given once");
-    }
-    const limit = parseLimit(req.query.limit, 100);
-    const offset = parseOffset(req.query.offset);
+    const asked = tracksQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const { albumId, sortBy, limit, offset } = asked.data;
 
     let orderBy: any;
     if (albumId) {
       orderBy = { trackNo: "asc" as const };
     } else {
-      orderBy = TRACK_SORT_MAP[sortBy as string] ?? { title: "asc" as const };
+      orderBy = (Object.hasOwn(TRACK_SORT_MAP, sortBy) && TRACK_SORT_MAP[sortBy]) || { title: "asc" as const };
     }
 
     const where: Prisma.TrackWhereInput = { ...PLAYABLE_SONG };
@@ -292,7 +312,9 @@ router.get("/tracks", async (req, res) => {
 
 router.get("/tracks/shuffle", async (req, res) => {
   try {
-    const limit = parseLimit(req.query.limit, 100);
+    const asked = shuffleQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const { limit } = asked.data;
 
     const totalTracks = await prisma.track.count({ where: PLAYABLE_SONG });
 
@@ -551,11 +573,9 @@ router.get("/radio/stations", (_req, res) => {
  */
 router.get("/radio/row", async (req, res) => {
   try {
-    const scope = req.query.scope ?? "home";
-    if (!RADIO_ROW_SCOPES.includes(scope as RadioRowScope)) {
-      return refuseRequest(req, res, "scope: must be home or all");
-    }
-    res.json({ stations: await radioRow(req.user!.id, req.query.tz, scope as RadioRowScope) });
+    const asked = radioRowQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    res.json({ stations: await radioRow(req.user!.id, asked.data.tz, asked.data.scope) });
   } catch (error) {
     logger.error("Radio row endpoint error:", error);
     res.status(500).json({ error: "Failed to get radio stations" });
@@ -564,12 +584,10 @@ router.get("/radio/row", async (req, res) => {
 
 router.get("/radio", async (req, res) => {
   try {
-    const { type, value } = req.query;
-    const limitNum = parseLimit(req.query.limit, 50, 100);
-    if (!type) {
-      return refuseRequest(req, res, "type: radio type required");
-    }
-    const picked = await selectRadioTracks(type, value, req.query, limitNum, req.user?.id);
+    const asked = radioQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const { type, value, limit: limitNum, ...stationQuery } = asked.data;
+    const picked = await selectRadioTracks(type, value, stationQuery, limitNum, req.user?.id);
     if ("reply" in picked) return res.status(picked.reply.status).json(picked.reply.body);
     const { trackIds, station, next } = picked;
 

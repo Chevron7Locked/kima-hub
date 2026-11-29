@@ -12,6 +12,25 @@ import { searchService, normalizeCacheQuery, type SearchResults } from "../servi
 import { redisClient } from "../utils/redis";
 import { categoryIdsFrom, searchShows } from "../services/podcastCatalog";
 import { failureCause } from "../utils/outcome";
+import { invalidRequest } from "../utils/errors";
+import { z } from "zod";
+
+/** A result count from `?limit=`: 20 when absent or not a number, else between 1 and `max`. */
+const resultLimit = (max: number) =>
+    z.string().optional().transform((raw) => {
+        const parsed = parseInt(raw ?? "", 10);
+        return Number.isNaN(parsed) ? 20 : Math.min(Math.max(parsed, 1), max);
+    });
+const searchText = z.string().default("").transform((raw) => raw.trim());
+
+const searchQuery = z.object({
+    q: searchText,
+    type: z.string().default("all"),
+    genre: z.string().optional(),
+    limit: resultLimit(100),
+});
+const discoverQuery = z.object({ q: searchText, type: z.string().default("music"), limit: resultLimit(50) });
+const similarQuery = z.object({ artist: searchText, mbid: searchText });
 
 const router = Router();
 
@@ -59,11 +78,9 @@ function transformSearchResults(serviceResults: SearchResults) {
 
 router.get("/", async (req, res) => {
     try {
-        const { q = "", type = "all", genre, limit = "20" } = req.query;
-
-        const query = (q as string).trim();
-        const parsed = parseInt(limit as string, 10);
-        const searchLimit = Number.isNaN(parsed) ? 20 : Math.min(Math.max(parsed, 1), 100);
+        const parsed = searchQuery.safeParse(req.query);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const { q: query, type, genre, limit: searchLimit } = parsed.data;
 
         if (!query) {
             return res.json({
@@ -81,7 +98,7 @@ router.get("/", async (req, res) => {
             const serviceResults = await searchService.searchAll({
                 query,
                 limit: searchLimit,
-                genre: genre as string | undefined,
+                genre,
                 userId: req.user!.id,
             });
 
@@ -91,9 +108,9 @@ router.get("/", async (req, res) => {
         // Single-type search (service handles caching)
         const serviceResults = await searchService.searchByType({
             query,
-            type: type as string,
+            type,
             limit: searchLimit,
-            genre: genre as string | undefined,
+            genre,
             userId: req.user!.id,
         });
 
@@ -110,11 +127,9 @@ router.get("/", async (req, res) => {
  */
 router.get("/discover", async (req, res) => {
     try {
-        const { q = "", type = "music", limit = "20" } = req.query;
-
-        const query = (q as string).trim();
-        const parsedLimit = parseInt(limit as string, 10);
-        const searchLimit = Number.isNaN(parsedLimit) ? 20 : Math.min(Math.max(parsedLimit, 1), 50);
+        const parsed = discoverQuery.safeParse(req.query);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const { q: query, type, limit: searchLimit } = parsed.data;
 
         if (!query) {
             return res.json({ results: [], aliasInfo: null });
@@ -285,9 +300,9 @@ router.get("/discover", async (req, res) => {
  * Separate from discover so main search results return immediately; cached for an hour. */
 router.get("/discover/similar", async (req, res) => {
     try {
-        const { artist = "", mbid = "" } = req.query;
-        const artistName = (artist as string).trim();
-        const artistMbid = (mbid as string).trim();
+        const parsed = similarQuery.safeParse(req.query);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const { artist: artistName, mbid: artistMbid } = parsed.data;
 
         if (!artistName) {
             return res.json({ similarArtists: [] });

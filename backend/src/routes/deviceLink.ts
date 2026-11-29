@@ -5,7 +5,8 @@ import crypto from "crypto";
 import { Prisma } from "@prisma/client";
 import { cleanDeviceName, createApiKey, listApiKeys, revokeApiKey } from "../services/users/apiKeyStore";
 import { approve, deny, waitForAnswer, waitingDevice, withdraw } from "../services/users/deviceLinkApproval";
-import { refuseRequest } from "../utils/errors";
+import { z } from "zod";
+import { invalidRequest } from "../utils/errors";
 
 const router = Router();
 
@@ -68,15 +69,16 @@ router.post("/generate", async (req, res) => {
     }
 });
 
+// A device name that is missing, blank or not text is named "Mobile Device" (`cleanDeviceName`): the link goes on.
+const verifyBody = z.object({ code: z.string().min(1), deviceName: z.string().nullish().catch(null) });
+
 // POST /device-link/verify - Verify a code and get API key (no auth required)
 router.post("/verify", async (req, res) => {
     try {
-        const { code } = req.body;
-        const deviceName = cleanDeviceName(req.body.deviceName);
-
-        if (!code || typeof code !== "string") {
-            return refuseRequest(req, res, "code: a string required");
-        }
+        const parsed = verifyBody.safeParse(req.body);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const { code } = parsed.data;
+        const deviceName = cleanDeviceName(parsed.data.deviceName);
 
         const linkCode = await prisma.deviceLinkCode.findUnique({
             where: { code: code.toUpperCase() },

@@ -1,8 +1,17 @@
 import express from "express";
 import { logger } from "../utils/logger";
-import { refuseRequest } from "../utils/errors";
+import { invalidRequest } from "../utils/errors";
+import { z } from "zod";
 import { LiveQueueEntry, isPublicListener, reportLive } from "../services/liveListening";
-import { clearPlaybackState, queueLimit, readPlaybackState, readWebSave, saveWebState } from "../services/savedQueue";
+import {
+    clearPlaybackState,
+    clearQuery,
+    queueLimit,
+    readPlaybackState,
+    saveWebState,
+    webSaveAnswer,
+    webSaveBody,
+} from "../services/savedQueue";
 
 const router = express.Router();
 
@@ -24,10 +33,10 @@ router.get("/", async (req, res) => {
 router.post("/", async (req, res) => {
     try {
         const userId = req.user!.id;
-        const read = readWebSave(req.body);
-        if ("refused" in read) return refuseRequest(req, res, read.refused.reason, read.refused.answer);
+        const read = webSaveBody.safeParse(req.body);
+        if (!read.success) return invalidRequest(req, res, read.error, webSaveAnswer(read.error));
 
-        const answer = await saveWebState(userId, read.save);
+        const answer = await saveWebState(userId, read.data);
         if ("changed" in answer) return res.status(409).json(answer.changed);
         res.json(answer.saved);
     } catch (error) {
@@ -36,12 +45,26 @@ router.post("/", async (req, res) => {
     }
 });
 
-const LIVE_STATUSES = new Set(["playing", "paused", "stopped"]);
+/** A place or a length in milliseconds: a number of 0 or more, rounded. Null, text, true and [] are refused. */
+const millis = z.number().min(0).transform(Math.round);
+const liveQueueEntry = z.object({ trackId: z.string(), duration: millis });
 
-// Only a real number counts: Number() would turn null, "", true and [] into 0.
-function millis(value: unknown): number | null {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
-}
+/** A live report. A queue that is not an array is read as none; an entry without a text id or a length is dropped. */
+const liveBody = z.object({
+    status: z.enum(["playing", "paused", "stopped"]),
+    trackId: z.string().min(1),
+    position: millis,
+    duration: millis,
+    queue: z
+        .array(z.unknown())
+        .catch([])
+        .transform((entries): LiveQueueEntry[] =>
+            entries.flatMap((entry) => {
+                const read = liveQueueEntry.safeParse(entry);
+                return read.success ? [read.data] : [];
+            }),
+        ),
+});
 
 // The web player's play/pause/seek/track changes, for the public live trip. Players only send
 // them when /system/features says so; anyone else still gets a 404, which silences them.
@@ -50,18 +73,9 @@ router.post("/live", async (req, res) => {
         if (!(await isPublicListener(req.user!.id))) {
             return res.status(404).json({ error: "Not available" });
         }
-        const { status, trackId, position, duration, queue } = req.body ?? {};
-        const positionMs = millis(position);
-        const durationMs = millis(duration);
-        if (!LIVE_STATUSES.has(status) || typeof trackId !== "string" || !trackId || positionMs === null || durationMs === null) {
-            return refuseRequest(req, res, "live report needs a status, a trackId and numeric position and duration", "status, trackId, position and duration are required");
-        }
-        const upNext: LiveQueueEntry[] = Array.isArray(queue)
-            ? queue
-                .filter((e: any) => e && typeof e.trackId === "string" && millis(e.duration) !== null)
-                .map((e: any) => ({ trackId: e.trackId, duration: millis(e.duration)! }))
-            : [];
-        reportLive({ status, trackId, position: positionMs, duration: durationMs, queue: upNext });
+        const report = liveBody.safeParse(req.body);
+        if (!report.success) return invalidRequest(req, res, report.error, "status, trackId, position and duration are required");
+        reportLive(report.data);
         res.json({ ok: true });
     } catch (error) {
         // Not a 404: that would silence the player for the session over one failed lookup.
@@ -73,8 +87,9 @@ router.post("/live", async (req, res) => {
 // Clear playback state (when user stops playback completely)
 router.delete("/", async (req, res) => {
     try {
-        const cleared = await clearPlaybackState(req.user!.id, req.query.expectedUpdatedAt);
-        if ("refused" in cleared) return refuseRequest(req, res, cleared.refused.reason, cleared.refused.answer);
+        const query = clearQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const cleared = await clearPlaybackState(req.user!.id, query.data.expectedUpdatedAt ?? null);
         if ("changed" in cleared) return res.status(409).json(cleared.changed);
         res.json({ success: true, cleared: cleared.cleared });
     } catch (error) {

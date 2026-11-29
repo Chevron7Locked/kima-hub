@@ -200,8 +200,57 @@ const ROUTES: Row[] = [
     ["auth: new recovery codes with no password", "post", () => "/api/auth/2fa/recovery-codes", { token: "123456" }],
 ];
 
+/**
+ * One field of the wrong type per file that reads a request: a body field of another JSON type, or a query value sent
+ * twice (it arrives as an array). Each answers a plain 400 from its schema.
+ */
+const WRONG_TYPES: Row[] = [
+    ["api keys: a device name that is a list", "post", () => "/api/api-keys", { deviceName: ["phone"] }],
+    ["recommendations: a limit sent twice", "get", () => "/api/recommendations/for-you?limit=1&limit=2", undefined],
+    ["events: a ticket sent twice", "get", () => "/api/events?ticket=a&ticket=b", undefined],
+    ["onboarding: a register with a username that is a number", "post", () => "/api/onboarding/register", { username: 5, password: "abcdef" }],
+    ["auth: a sign-in with a password that is a number", "post", () => "/api/auth/login", { username: "x", password: 5 }],
+    ["device link: a code that is a number", "post", () => "/api/device-link/verify", { code: 123456 }],
+    ["stream: a quality sent twice", "get", () => "/api/library/tracks/none/stream?quality=high&quality=low", undefined],
+    ["albums: a limit sent twice", "get", () => "/api/library/albums?limit=1&limit=2", undefined],
+    ["scan: removals with a limit sent twice", "get", () => "/api/library/removals?limit=1&limit=2", undefined],
+    ["artists: a limit sent twice", "get", () => "/api/library/artists?limit=1&limit=2", undefined],
+    ["cover art: an address sent twice", "get", () => "/api/library/cover-art?url=a&url=b", undefined],
+    ["tracks: recently added with a limit sent twice", "get", () => "/api/library/recently-added?limit=1&limit=2", undefined],
+    ["releases: days back sent twice", "get", () => "/api/releases/radar?daysBack=1&daysBack=2", undefined],
+    ["playlists: a list with a page sent twice", "get", () => "/api/playlists?page=1&page=2", undefined],
+    ["mixes: saving a mix with a name that is a number", "post", () => "/api/mixes/some-mix/save", { name: 5 }],
+    ["share: a share of a type that is a number", "post", () => "/api/share", { entityType: 5, entityId: "x" }],
+    ["search: a query sent twice", "get", () => "/api/search?q=ab&q=cd", undefined],
+    ["spotify: a quick import with a name that is a number", "post", () => "/api/spotify/import/quick", { url: "https://open.spotify.com/playlist/abc", playlistName: 5 }],
+    ["playback state: a clear with its query sent twice", "delete", () => "/api/playback-state?expectedUpdatedAt=a&expectedUpdatedAt=b", undefined],
+    ["downloads: a request with an id that is a number", "post", () => "/api/downloads", { type: "album", mbid: 5, subject: "y" }],
+    ["downloads: clearing jobs with a status sent twice", "delete", () => "/api/downloads/clear-all?status=failed&status=completed", undefined],
+    ["system settings: a gpu switch that is text", "post", () => "/api/system-settings/gpu", { enabled: "yes" }],
+    ["browse: a search sent twice", "get", () => "/api/browse/playlists/search?q=ab&q=cd", undefined],
+    ["browse: a link that is a number", "post", () => "/api/browse/playlists/parse", { url: 5 }],
+    ["vibe: a search that is a number", "post", () => "/api/vibe/search", { query: 5 }],
+    ["vibe: similar songs with a limit sent twice", "get", () => `/api/vibe/similar/${CUID}?limit=1&limit=2`, undefined],
+    ["analysis: together that is text", "put", () => "/api/analysis/together", { together: "yes" }],
+    ["analysis: a force that is text", "post", () => "/api/analysis/vibe/start", { force: "yes" }],
+    ["discover: liking an album that is a number", "post", () => "/api/discover/like", { albumId: 5 }],
+    ["discover: popular artists with a limit sent twice", "get", () => "/api/discover/popular-artists?limit=1&limit=2", undefined],
+    ["enrichment: a retry with ids that are numbers", "post", () => "/api/enrichment/retry", { ids: [1, 2] }],
+    ["podcasts: subscribe with a feed that is a number", "post", () => "/api/podcasts/subscribe", { feedUrl: 5 }],
+    ["stats: an hour with its day sent twice", "get", () => "/api/stats/hour?dow=1&dow=2&hour=1", undefined],
+];
+
 describe("a request that does not parse", () => {
     it.each(ROUTES)("is answered with a plain 400 and no schema details: %s", async (_name, method, path, body) => {
+        expectLog("warn");
+        const call = request(app)[method](path()).set("Authorization", bearer);
+
+        const res = await (body === undefined ? call : call.send(body as object));
+
+        expect([res.status, res.body]).toEqual([400, { error: "Invalid request" }]);
+    });
+
+    it.each(WRONG_TYPES)("is answered with a plain 400 when a field has the wrong type: %s", async (_name, method, path, body) => {
         expectLog("warn");
         const call = request(app)[method](path()).set("Authorization", bearer);
 

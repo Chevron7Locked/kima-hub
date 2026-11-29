@@ -17,8 +17,12 @@ import { getLiveState, liveListenerCount, publicUserId, subscribeLive, LiveEvent
 import { searchTracksByText, TextSearchRow } from "../services/textEmbeddingBridge";
 import { findAlbumArtwork } from "../services/artwork";
 import { getLocalImagePath, readPicture } from "../services/imageStorage";
-import { parseLimit } from "./library/paging";
-import { refuseRequest } from "../utils/errors";
+import { limitField } from "./library/paging";
+import { invalidRequest, refuseRequest } from "../utils/errors";
+import { z } from "zod";
+
+const textSearchBody = z.object({ query: z.string().trim().min(2).max(500) });
+const textSearchQuery = z.object({ limit: limitField(20, 100) });
 
 const TRACK_ID_RE = /^c[a-z0-9]{16,30}$/;
 const LIVE_STREAM_CAP = 4;
@@ -180,13 +184,19 @@ router.get(
 router.post(
     "/search",
     asyncHandler(async (req: Request, res: Response) => {
-        const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
-        if (query.length < 2 || query.length > 500) {
-            refuseRequest(req, res, "query: 2-500 characters", "query must be 2-500 characters");
+        const body = textSearchBody.safeParse(req.body);
+        if (!body.success) {
+            invalidRequest(req, res, body.error, "query must be 2-500 characters");
             return;
         }
+        const asked = textSearchQuery.safeParse(req.query);
+        if (!asked.success) {
+            invalidRequest(req, res, asked.error);
+            return;
+        }
+        const { query } = body.data;
         try {
-            const ranked = await searchTracksByText(query, parseLimit(req.query.limit, 20, 100));
+            const ranked = await searchTracksByText(query, asked.data.limit);
             res.header("Cache-Control", "no-store");
             res.json({
                 query,

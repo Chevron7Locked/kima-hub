@@ -9,7 +9,8 @@ import { ownedSongSql } from "../utils/playableSong";
 import * as stageRecords from "../services/stages/stageRecords";
 import os from "os";
 import { isInternalSecret } from "../utils/internalSecret";
-import { refuseRequest } from "../utils/errors";
+import { invalidRequest } from "../utils/errors";
+import { z } from "zod";
 import { featureDetection } from "../services/featureDetection";
 
 /**
@@ -61,6 +62,19 @@ async function dispatchWorkerCount(
  * The analyzers' report body: the internal secret checked (403 without it), the track named (400 without one) and the
  * claim named (a report that names none is answered and ignored, so the caller stops on null as for the others).
  */
+const reportBody = z.object({
+    trackId: z.string().min(1),
+    // A claim that is not text names none.
+    jobId: z.string().optional().catch(undefined),
+});
+const vibeFailureBody = z.object({
+    trackName: z.string().nullish(),
+    errorMessage: z.string().nullish(),
+    errorCode: z.string().nullish(),
+});
+const vibeStartBody = z.object({ force: z.boolean().default(false) });
+const togetherBody = z.object({ together: z.boolean() });
+
 async function analyzerReport(
     req: Request,
     res: Response,
@@ -70,12 +84,12 @@ async function analyzerReport(
         res.status(403).json({ error: "Forbidden" });
         return null;
     }
-    const { trackId, jobId } = req.body;
-    if (!trackId) {
-        refuseRequest(req, res, "trackId required");
+    const body = reportBody.safeParse(req.body);
+    if (!body.success) {
+        invalidRequest(req, res, body.error);
         return null;
     }
-    const claim = typeof jobId === "string" ? jobId : undefined;
+    const { trackId, jobId: claim } = body.data;
     if (!stageRecords.reportNamesClaim(trackId, stage, claim)) {
         res.json({ message: "Report names no claim; ignored" });
         return null;
@@ -166,12 +180,13 @@ function workerSlider(
 
     router.put(path, async (req, res) => {
         try {
-            const { workers } = req.body;
             const cpuCores = os.cpus().length;
-
-            if (typeof workers !== "number" || workers < 1 || workers > cpuCores) {
-                return refuseRequest(req, res, `workers: a number from 1 to ${cpuCores}`);
-            }
+            const workersRange = `a number from 1 to ${cpuCores}`;
+            const body = z
+                .object({ workers: z.number(workersRange).min(1, workersRange).max(cpuCores, workersRange) })
+                .safeParse(req.body);
+            if (!body.success) return invalidRequest(req, res, body.error);
+            const { workers } = body.data;
 
             await saveSystemSettings({ [slider.field]: workers });
 
@@ -218,7 +233,9 @@ router.post("/vibe/failure", async (req, res) => {
     try {
         const report = await analyzerReport(req, res, "embedding");
         if (!report) return;
-        const { trackName, errorMessage, errorCode } = req.body;
+        const body = vibeFailureBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { trackName, errorMessage, errorCode } = body.data;
 
         // The stage record is the only record of this failure: the failures API
         // reads TrackStage for track stages, so no EnrichmentFailure row is written.
@@ -250,7 +267,9 @@ const VIBE_START_BATCH = 500;
  */
 router.post("/vibe/start", async (req, res) => {
     try {
-        const { force = false } = req.body;
+        const body = vibeStartBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { force } = body.data;
 
         if (force) {
             // Force reopens every embedding question without deleting anything: the old embeddings stay readable for
@@ -353,10 +372,9 @@ router.get("/together", async (_req, res) => {
  * Body { together: boolean }. New work follows it from the next claim; work already handed out finishes as it is.
  */
 router.put("/together", async (req, res) => {
-    const together = req.body?.together;
-    if (typeof together !== "boolean") {
-        return refuseRequest(req, res, "together: must be a boolean");
-    }
+    const body = togetherBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { together } = body.data;
     try {
         await saveSystemSettings({ analysisAndVectorsTogether: together });
         logger.info(`Audio analysis and sound vectors now run ${together ? "side by side" : "one after the other"}`);

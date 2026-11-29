@@ -3,7 +3,8 @@ import { api } from '@/lib/api';
 import { notify } from "@/lib/notify";
 import { isMbid } from "@/lib/mbid";
 import { useDownloadContext } from '@/lib/download-context';
-import { Artist, Album } from '../types';
+import { useAlbumDownload } from '@/hooks/useAlbumDownload';
+import { Artist } from '../types';
 
 export function useDownloadActions() {
   const { addPendingDownload, isPendingByMbid } = useDownloadContext();
@@ -30,27 +31,7 @@ export function useDownloadActions() {
     [addPendingDownload, isPendingByMbid]
   );
 
-  const downloadAlbum = useCallback(
-    async (album: Album, artistName: string) => {
-      const mbid = [album.rgMbid, album.mbid].find(isMbid);
-
-      if (!mbid) {
-        notify.error("can't download this album", { message: 'it has no musicbrainz id.' });
-        return;
-      }
-
-      if (isPendingByMbid(mbid)) return;
-
-      try {
-        addPendingDownload('album', `${artistName} - ${album.title}`, mbid);
-        await api.downloadAlbum(artistName, album.title, mbid);
-      } catch (error: unknown) {
-        console.error('Failed to download album:', error);
-        notify.error('failed to download album', { message: error instanceof Error ? error.message : undefined });
-      }
-    },
-    [addPendingDownload, isPendingByMbid]
-  );
+  const downloadAlbum = useAlbumDownload();
 
   return {
     downloadArtist,

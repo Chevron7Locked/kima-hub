@@ -46,6 +46,13 @@ describe('GET /tracks ordering', () => {
         expect(mine).toEqual([`${P}_a`, `${P}_b`, `${P}_c`, `${P}_d`]);
     });
 
+    it.each(['nonsense', 'constructor', 'toString', '__proto__'])('falls back to the title sort for sortBy=%s', async (sortBy) => {
+        const res = await request(app).get(`/tracks?sortBy=${sortBy}&limit=100`).expect(200);
+
+        const mine = res.body.tracks.map((t: { id: string }) => t.id).filter((id: string) => id.startsWith(`${P}_`));
+        expect(mine).toEqual([`${P}_a`, `${P}_b`, `${P}_c`, `${P}_d`]);
+    });
+
     it('breaks ties in the per-album track number sort by id', async () => {
         const res = await request(app).get(`/tracks?albumId=${P}_alb`).expect(200);
 

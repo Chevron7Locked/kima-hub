@@ -20,7 +20,8 @@ vi.mock("@/lib/audio-context", () => ({ useAudioControls: () => ({ playTracks: v
 const createPlaylist = vi.fn();
 const post = vi.fn();
 const importM3U = vi.fn();
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (real) => ({
+    ...(await real<object>()),
     api: {
         getPlaylists: async () => [],
         createPlaylist: (...args: unknown[]) => createPlaylist(...args),
@@ -127,6 +128,20 @@ describe("the playlists page's starter panels", () => {
 
         expect(post).toHaveBeenLastCalledWith("/spotify/import/quick", { url: "https://example.com/p/1" });
         expect(container.querySelector('input[placeholder^="paste a playlist url"]'), "the panel closed").toBeNull();
+    });
+
+    it("import link: an import the server fails at once shows why and leaves the panel open", async () => {
+        const reason = "The import could not be started because it could not be queued. Try again.";
+        post.mockResolvedValueOnce({ jobId: "j-1", status: "failed", message: reason });
+        await openPage();
+        await openPanel("import from spotify or deezer");
+
+        const input = container.querySelector<HTMLInputElement>('input[placeholder^="paste a playlist url"]')!;
+        await type(input, "https://example.com/p/1");
+        await submit(input.form!);
+
+        expect(container.textContent).toContain(reason);
+        expect(container.querySelector('input[placeholder^="paste a playlist url"]'), "the panel stayed").not.toBeNull();
     });
 
     it("import file: a refused file shows the reason; a good one shows how many songs matched", async () => {

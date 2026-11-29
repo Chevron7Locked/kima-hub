@@ -2,8 +2,11 @@ import { Request, Response, NextFunction } from "express";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import jwt from "jsonwebtoken";
+import { z } from "zod";
 import { findApiKeyUser } from "../services/users/apiKeyStore";
 import { ACQUIRE_REFUSED, mayAcquire } from "../utils/acquirePermission";
+
+const tokenQuery = z.object({ token: z.string().optional() });
 
 // JWT_SECRET, or SESSION_SECRET when it is unset (the backend image's entrypoint and the all-in-one start script
 // generate it).
@@ -217,7 +220,9 @@ async function authenticateRequest(
 
     // Check for token in query param (for streaming URLs)
     if (checkQueryToken) {
-        const tokenParam = req.query.token as string;
+        // A token sent twice arrives as an array and is not a token: auth falls through to the header.
+        const query = tokenQuery.safeParse(req.query);
+        const tokenParam = query.success ? query.data.token : undefined;
         if (tokenParam) {
             const result = await authenticateToken(tokenParam, req);
             if (result !== undefined) return result;

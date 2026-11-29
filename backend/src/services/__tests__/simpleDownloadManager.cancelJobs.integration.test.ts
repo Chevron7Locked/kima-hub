@@ -13,6 +13,7 @@ import { closeEngineConnections } from "../../__tests__/helpers/engineConnection
 const { unmonitored, removedFromQueue } = useLidarrCancelScenario();
 
 const USER = "zz-cancel-jobs-user";
+const OTHER = "zz-cancel-jobs-other";
 // The download and album the recorded Lidarr run queued.
 const LIDARR_DOWNLOAD = "70C868D890F259E14337C4B7F37FA5E6A41B9C9F";
 const LIDARR_ALBUM = 308;
@@ -24,18 +25,20 @@ const job = (status: string, extra: Record<string, unknown> = {}) =>
     });
 
 beforeAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
-    await prisma.user.create({ data: { id: USER, username: USER, passwordHash: "x", role: "user", tokenVersion: 0 } });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });
+    for (const id of [USER, OTHER]) {
+        await prisma.user.create({ data: { id, username: id, passwordHash: "x", role: "user", tokenVersion: 0 } });
+    }
 });
 
 afterEach(async () => {
     jest.restoreAllMocks();
-    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+    await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
     await prisma.handledDownload.deleteMany({ where: { downloadId: { in: [LIDARR_DOWNLOAD, "dead-ref"] } } });
 });
 
 afterAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });
     await closeEngineConnections();
 });
 
@@ -46,6 +49,16 @@ it("keeps the queue entry while another live job without a download yet wants th
     await simpleDownloadManager.cancelJobs([mine]);
 
     expect(removedFromQueue()).toEqual([]);
+    expect(unmonitored()).toEqual([]);
+});
+
+it("keeps watching the album while another live job for it is still being added", async () => {
+    const MBID = "d0484284-1ee7-4157-951a-50f003cbcfb4";
+    const mine = await job("processing", { lidarrAlbumId: LIDARR_ALBUM, targetMbid: MBID });
+    await job("pending", { userId: OTHER, targetMbid: MBID });
+
+    await simpleDownloadManager.cancelJobs([mine]);
+
     expect(unmonitored()).toEqual([]);
 });
 

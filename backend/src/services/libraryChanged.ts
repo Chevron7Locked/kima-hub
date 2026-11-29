@@ -74,6 +74,9 @@ export async function markLibraryChangedIfListed(listed: () => Promise<boolean>,
  */
 export const songIsListed = (songId: string) => holdsPlayableSong({ id: songId });
 
+/** Whether a client lists any of the songs. Ask before a change, as `songIsListed`. */
+export const anySongIsListed = (songIds: string[]) => holdsPlayableSong({ id: { in: songIds } });
+
 /** Whether a client lists the album: it holds a playable song. */
 export const albumIsListed = (albumId: string) => holdsPlayableSong({ albumId });
 

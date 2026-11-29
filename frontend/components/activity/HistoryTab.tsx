@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Trash2, RotateCcw } from "lucide-react";
 import { api } from "@/lib/api";
+import { noticeNothingFetched } from "@/lib/soulseekNotices";
 import { GradientSpinner } from "../ui/GradientSpinner";
 import { useDownloadHistory, type DownloadHistoryItem } from "@/hooks/useNotifications";
 import { DownloadRow, RowAction } from "./DownloadRow";
@@ -38,13 +39,15 @@ export function HistoryTab() {
         }
     };
 
-    const handleRetry = async (id: string) => {
+    const handleRetry = async (id: string, subject: string) => {
         setRetrying((prev) => new Set(prev).add(id));
         setRetryFailed(({ [id]: _, ...rest }) => rest);
         try {
             const result = await api.retryFailedDownload(id);
             if (!result.success) throw new Error("The retry did not start");
-            setHistory((prev) => prev.filter((h) => h.id !== id));
+            noticeNothingFetched(result, subject, id);
+            // Another person's download may still fail, so the failed row stays to retry.
+            if (!result.alreadyQueued) setHistory((prev) => prev.filter((h) => h.id !== id));
             queryClient.invalidateQueries({ queryKey: ["active-downloads"] });
         } catch (error) {
             // A retry that could not start answers a non-2xx status. When its replacement was made and failed, that
@@ -96,7 +99,7 @@ export function HistoryTab() {
                                         {canAcquire && (
                                             <RowAction
                                                 label={`retry ${item.subject}`}
-                                                onClick={() => handleRetry(item.id)}
+                                                onClick={() => handleRetry(item.id, item.subject)}
                                                 disabled={retrying.has(item.id)}
                                             >
                                                 {retrying.has(item.id) ? <GradientSpinner size="sm" /> : <RotateCcw className="size-4" />}

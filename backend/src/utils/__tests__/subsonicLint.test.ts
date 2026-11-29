@@ -54,6 +54,25 @@ describe("the Subsonic parameter lint", () => {
     });
 
     it("leaves the rest of the backend alone", () => {
-        expect(lint("src/routes/library.ts", CAST).errors).toBe(0);
+        expect(lint("src/services/library.ts", CAST).errors).toBe(0);
+        expect(lint("src/routes/library.ts", CAST).messages.join()).not.toContain("one(req, name)");
+    });
+});
+
+describe("the route schema lint", () => {
+    const errors = (source: string) => lint("src/routes/library.ts", source).errors;
+    const zod = `import { z } from "zod";\n`;
+
+    it("passes a read that is a schema's parse argument", () => {
+        expect(errors(`${zod}export const q = (req: any) => z.object({}).safeParse(req.query);\n`)).toBe(0);
+        expect(errors(`${zod}export const q = (req: any) => z.object({}).parse(req.body);\n`)).toBe(0);
+    });
+
+    it("fails a bare read, a cast, another name for the request, a pattern and JSON.parse", () => {
+        expect(errors(`export const q = (req: any) => req.query.id as string;\n`)).toBe(1);
+        expect(errors(`export const q = (req: any) => (req as any).body.id;\n`)).toBe(1);
+        expect(errors(`export const q = (_req: any) => _req.query.id;\n`)).toBe(1);
+        expect(errors(`export const q = ({ body }: any) => body;\n`)).toBe(1);
+        expect(errors(`export const q = (req: any) => JSON.parse(req.body);\n`)).toBe(1);
     });
 });

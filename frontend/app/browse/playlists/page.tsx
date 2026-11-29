@@ -11,7 +11,7 @@ import {
     Info,
     ArrowLeft,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, importRefusal, type QuickImportReply } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
@@ -43,6 +43,8 @@ export default function BrowsePlaylistsPage() {
     const [showUrlModal, setShowUrlModal] = useState(false);
     const [urlInput, setUrlInput] = useState("");
     const [isParsing, setIsParsing] = useState(false);
+    // Why the server refused to start the pasted import, shown in the box (its own tray row says it too).
+    const [urlRefusal, setUrlRefusal] = useState<string | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
 
     const [playlists, setPlaylists] = useState<PlaylistPreview[]>([]);
@@ -110,9 +112,15 @@ export default function BrowsePlaylistsPage() {
         reloadContent();
     };
 
+    const closeUrlModal = () => {
+        setShowUrlModal(false);
+        setUrlRefusal(null);
+    };
+
     const handleUrlSubmit = async () => {
         if (!urlInput.trim()) return;
         setIsParsing(true);
+        setUrlRefusal(null);
 
         try {
             // Parse URL first to validate it
@@ -121,7 +129,12 @@ export default function BrowsePlaylistsPage() {
                 { url: urlInput.trim() },
             );
 
-            await api.post("/spotify/import/quick", { url: response.url });
+            const reply = await api.post<QuickImportReply>("/spotify/import/quick", { url: response.url });
+            const refusal = importRefusal(reply);
+            if (refusal) {
+                setUrlRefusal(refusal);
+                return;
+            }
 
             setShowUrlModal(false);
             setUrlInput("");
@@ -399,11 +412,11 @@ export default function BrowsePlaylistsPage() {
 
             <Modal
                 isOpen={showUrlModal}
-                onClose={() => setShowUrlModal(false)}
+                onClose={closeUrlModal}
                 title="import playlist"
                 footer={
                     <>
-                        <Button variant="secondary" size="sm" onClick={() => setShowUrlModal(false)}>
+                        <Button variant="secondary" size="sm" onClick={closeUrlModal}>
                             Cancel
                         </Button>
                         <Button
@@ -465,9 +478,10 @@ export default function BrowsePlaylistsPage() {
                             <input
                                 type="text"
                                 value={urlInput}
-                                onChange={(e) =>
-                                    setUrlInput(e.target.value)
-                                }
+                                onChange={(e) => {
+                                    setUrlInput(e.target.value);
+                                    setUrlRefusal(null);
+                                }}
                                 placeholder="paste a playlist url (spotify, youtube, soundcloud...)"
                                 className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-sm text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:border-brand/40 transition-all tabular-nums"
                                 onKeyDown={(e) =>
@@ -487,6 +501,9 @@ export default function BrowsePlaylistsPage() {
                         <p className="text-xs text-[var(--text-muted)] mt-2 ml-1">
                             Spotify, Deezer, YouTube, SoundCloud, Mixcloud
                         </p>
+                        {urlRefusal && (
+                            <p role="alert" className="text-xs text-danger-light mt-2 ml-1">{urlRefusal}</p>
+                        )}
                     </div>
                 </div>
             </Modal>

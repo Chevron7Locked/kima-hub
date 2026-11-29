@@ -14,7 +14,8 @@ jest.mock("../notificationService", () => ({
 import { prisma } from "../../utils/db";
 import { redisClient, waitForRedisReady } from "../../utils/redis";
 import { artistIdentityKey } from "../artistIdentity";
-import { playlistImportService, getImportJob } from "../playlistImport";
+import { playlistImportService, getImportJob, failImportJob, recordAlbumProgress } from "../playlistImport";
+import { updateImportJobFields, publishImportJob } from "../playlistImport/jobState";
 import { deezerService } from "../deezer";
 import { distributedLock } from "../../utils/distributedLock";
 import { LockLostError } from "../../utils/lockErrors";
@@ -271,6 +272,77 @@ describe("telling the import page", () => {
         } finally {
             stop();
         }
+    });
+});
+
+describe("a write whose read-back fails", () => {
+    /** A running import, cached as the page last saw it. */
+    const cachedRunning = async () => {
+        await prisma.spotifyImportJob.create({
+            data: { id: JOB, userId: USER, spotifyPlaylistId: "pl", playlistName: `${P} list`, status: "downloading", progress: 40, albumsTotal: 4, albumsCompleted: 1, tracksTotal: 1, pendingTracks: [matched()] as any },
+        });
+        expect((await getImportJob(JOB))!.status).toBe("downloading");
+        expect(await redisClient.get(`import:job:${JOB}`)).not.toBeNull();
+    };
+    /** Postgres refuses the first read of the row after its write is committed, and only that one. */
+    const refuseReadAfterWrite = () => {
+        let written = false;
+        const realUpdate = prisma.spotifyImportJob.updateMany.bind(prisma.spotifyImportJob);
+        jest.spyOn(prisma.spotifyImportJob, "updateMany").mockImplementation((async (args: any) => {
+            const result = await realUpdate(args);
+            written = true;
+            return result;
+        }) as any);
+        const realFind = prisma.spotifyImportJob.findUnique.bind(prisma.spotifyImportJob);
+        jest.spyOn(prisma.spotifyImportJob, "findUnique").mockImplementation((async (args: any) => {
+            if (written) {
+                written = false;
+                throw new Error("Connection terminated unexpectedly");
+            }
+            return realFind(args);
+        }) as any);
+    };
+
+    it("shows a failed import as failed, not the cached copy from before", async () => {
+        await cachedRunning();
+        refuseReadAfterWrite();
+        jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+        expect(await failImportJob(JOB, "Scan timed out after 30 minutes")).toBe(true);
+
+        expect(await row()).toMatchObject({ status: "failed", error: "Scan timed out after 30 minutes" });
+        expect(await getImportJob(JOB)).toMatchObject({ status: "failed", error: "Scan timed out after 30 minutes" });
+        expect(JSON.parse((await redisClient.get(`import:job:${JOB}`))!)).toMatchObject({ status: "failed" });
+    });
+
+    it("still raises the read's error to its caller", async () => {
+        await cachedRunning();
+        jest.spyOn(prisma.spotifyImportJob, "findUnique").mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+
+        await expect(publishImportJob(JOB)).rejects.toThrow("Connection terminated unexpectedly");
+        expect(await redisClient.get(`import:job:${JOB}`)).toBeNull();
+    });
+
+    it("shows an album's progress, not the counts cached before it", async () => {
+        await cachedRunning();
+        jest.spyOn(prisma.spotifyImportJob, "findUnique").mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+        jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+        expect(await recordAlbumProgress(JOB, 3, 70)).toBe(true);
+
+        expect(await getImportJob(JOB)).toMatchObject({ status: "downloading", albumsCompleted: 3, progress: 70 });
+    });
+
+    it("still answers that the write was made when the cache cannot be cleared either, and logs it", async () => {
+        await cachedRunning();
+        refuseReadAfterWrite();
+        jest.spyOn(redisClient, "del").mockRejectedValueOnce(new Error("Redis down"));
+        const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+        expect(await updateImportJobFields(JOB, { status: "cancelled" })).toBe(true);
+
+        expect((await row()).status).toBe("cancelled");
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`clear the cached import ${JOB}`), expect.any(Error));
     });
 });
 

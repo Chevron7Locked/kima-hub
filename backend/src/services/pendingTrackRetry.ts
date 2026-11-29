@@ -10,6 +10,7 @@ import { config } from "../config";
 import { soulseekService } from "./soulseek";
 import * as downloadJobs from "./downloads/jobs";
 import { requestScan } from "../workers/scanRequest";
+import { failureReason } from "./downloads/failureReason";
 
 type Matches = Awaited<ReturnType<typeof soulseekService.searchTrack>>["allMatches"];
 
@@ -108,7 +109,7 @@ export async function findSources(job: DownloadJob, pendingTrack: PlaylistPendin
         await failRetryJob(job.id, NO_SOURCES);
         return [];
     } catch (error: any) {
-        await failRetryJob(job.id, error?.message || "Soulseek search failed").catch(() => undefined);
+        await failRetryJob(job.id, failureReason(error, "Soulseek")).catch(() => undefined);
         throw error;
     }
 }
@@ -153,7 +154,7 @@ export async function downloadSources(
         if (settled.length === 0) logger.debug(`[Pending retry] Job ${job.id} was settled before its download finished`);
     } catch (error: any) {
         logger.error(`[Pending retry] Download of job ${job.id} failed:`, error);
-        await failRetryJob(job.id, error?.message || "Download exception").catch(() => undefined);
+        await failRetryJob(job.id, failureReason(error, "Soulseek")).catch(() => undefined);
     }
 }
 
@@ -182,7 +183,7 @@ export async function startPendingRetry(
     } catch (error: any) {
         // findSources has already failed the job.
         logger.error(`[Retry] Soulseek search for job ${job.id} failed:`, error);
-        return { refused: { status: 502, error: error?.message || "Soulseek search failed" } };
+        return { refused: { status: 502, error: failureReason(error, "Soulseek") } };
     }
     if (matches.length === 0) return { refused: { status: 404, error: NO_SOURCES, code: NO_SOURCES_CODE } };
 

@@ -140,9 +140,9 @@ it("reports an album Lidarr holds in full as owned without searching", async () 
     jest.spyOn(service, "getArtistList").mockResolvedValue([artist([])]);
     catalog = [{ ...album("rg-asked", "Antics", 11), statistics: { trackFileCount: 11, percentOfTracks: 100 } as any }];
 
-    await expect(
-        lidarrService.addAlbum("rg-asked", "Interpol", "Antics", "/music", ARTIST_MBID)
-    ).rejects.toMatchObject({ type: AcquisitionErrorType.ALREADY_OWNED });
+    const owned = await lidarrService.addAlbum("rg-asked", "Interpol", "Antics", "/music", ARTIST_MBID).catch((e) => e);
+    expect(owned).toMatchObject({ type: AcquisitionErrorType.ALREADY_OWNED });
+    expect(owned.lidarrAlbumId).toBeUndefined();
     expect(client.post).not.toHaveBeenCalled();
 });
 
@@ -199,6 +199,24 @@ describe("a search that grabs nothing", () => {
         client.post.mockRejectedValue(Object.assign(new Error("socket hang up"), { isAxiosError: true }));
 
         await expect(addForLibrary()).rejects.toMatchObject({ type: AcquisitionErrorType.LIDARR_UNAVAILABLE });
+    });
+
+    it("names the album it took when the search then finds nothing, or Lidarr drops out", async () => {
+        searchMessage = "Album search completed. 0 reports downloaded.";
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.NO_RELEASES_AVAILABLE, lidarrAlbumId: 7,
+        });
+
+        client.post.mockRejectedValue(Object.assign(new Error("socket hang up"), { isAxiosError: true }));
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.LIDARR_UNAVAILABLE, lidarrAlbumId: 7,
+        });
+    });
+
+    it("names the album it took on an error it passes through", async () => {
+        client.post.mockRejectedValue(Object.assign(new Error("Bad request"), { isAxiosError: true, response: { status: 400 } }));
+
+        await expect(addForLibrary()).rejects.toMatchObject({ message: "Bad request", lidarrAlbumId: 7 });
     });
 
     it("passes a Lidarr 400 through unchanged", async () => {

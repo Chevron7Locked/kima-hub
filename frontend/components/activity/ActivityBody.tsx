@@ -18,7 +18,7 @@ const ACTIVITY_VIEWS: readonly ActivityView[] = ["all", "notifications", "downlo
 export const isActivityView = (value: unknown): value is ActivityView =>
     ACTIVITY_VIEWS.includes(value as ActivityView);
 
-/** Unread alerts and running downloads: what a closed panel or its toggle marks with a dot. */
+/** Unread alerts and active downloads, queued included: what a closed panel or its toggle marks with a dot. */
 export function useActivityCounts() {
     const { unreadCount } = useNotifications();
     const { downloads } = useActiveDownloads();

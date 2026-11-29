@@ -16,7 +16,7 @@ import { announceImportCounts } from "../services/playlistImport";
 import { proxyPreviewStream } from "../utils/previewProxy";
 import { downloadSources, findSources, openRetryJob, soulseekTarget, startPendingRetry } from "../services/pendingTrackRetry";
 import { notificationService } from "../services/notificationService";
-import { parseLimit } from "./library/paging";
+import { limitField } from "./library/paging";
 
 const router = Router();
 
@@ -59,7 +59,12 @@ const updatePlaylistSchema = z.object({
     reverseOrder: z.boolean().optional(),
 });
 
-const playlistOrderSchema = z.enum(["asc", "rev"]).optional();
+const playlistOrderSchema = z.object({ order: z.enum(["asc", "rev"]).optional() });
+
+const listQuery = z.object({
+    limit: limitField(50, 100),
+    page: z.string().optional().transform((raw) => Math.max(1, parseInt(raw ?? "", 10) || 1)),
+});
 
 const addTracksSchema = z
     .object({
@@ -81,12 +86,11 @@ router.get("/", async (req, res) => {
     try {
         const userId = req.user!.id;
 
-        const limit = parseLimit(req.query.limit, 50, 100);
+        const query = listQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const { limit } = query.data;
         // A page past the last is empty; one so far that its offset is not a whole number the database takes is too.
-        const page = Math.min(
-            Math.max(1, parseInt(req.query.page as string, 10) || 1),
-            Math.floor(Number.MAX_SAFE_INTEGER / limit)
-        );
+        const page = Math.min(query.data.page, Math.floor(Number.MAX_SAFE_INTEGER / limit));
 
         const hiddenPlaylists = await prisma.hiddenPlaylist.findMany({
             where: { userId },
@@ -209,14 +213,14 @@ router.get("/:id", requirePlaylistReader, async (req, res) => {
             return res.status(404).json({ error: "Playlist not found" });
         }
 
-        const order = playlistOrderSchema.safeParse(req.query.order);
+        const order = playlistOrderSchema.safeParse(req.query);
         if (!order.success) {
             return invalidRequest(req, res, order.error);
         }
         // An explicit ?order= wins; otherwise the playlist's stored flag.
         const reversed =
-            order.data === "rev" ||
-            (order.data === undefined && playlist.reverseOrder);
+            order.data.order === "rev" ||
+            (order.data.order === undefined && playlist.reverseOrder);
 
         const markedItems = await playlistService.markUnavailable(playlist.items);
         // Items and pending tracks share one rank space, so a string compare orders them; the rank itself is not sent.

@@ -8,6 +8,7 @@ import { ConfigurationError, invalidRequest } from "../utils/errors";
 import { requireAcquirePermission } from "../middleware/auth";
 import { acquisitionService } from "../services/acquisitionService";
 import * as downloadJobs from "../services/downloads/jobs";
+import { failureReason } from "../services/downloads/failureReason";
 import { withAlbumArtwork } from "../services/artwork";
 import { z } from "zod";
 
@@ -61,14 +62,20 @@ interface ReleaseItem {
     canDownload: boolean;
 }
 
+/** A day count: the default when absent or not a number, as before. */
+const dayCount = (fallback: number) =>
+    z.string().optional().transform((raw) => parseInt(raw ?? "", 10) || fallback);
+const radarQuery = z.object({ daysBack: dayCount(30), daysAhead: dayCount(90) });
+
 /**
  * GET /releases/radar
  */
 router.get("/radar", async (req, res) => {
     try {
         const now = new Date();
-        const daysBack = parseInt(req.query.daysBack as string) || 30;
-        const daysAhead = parseInt(req.query.daysAhead as string) || 90;
+        const query = radarQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const { daysBack, daysAhead } = query.data;
 
         const startDate = new Date(now);
         startDate.setDate(startDate.getDate() - daysBack);
@@ -186,7 +193,7 @@ router.post("/download/:albumMbid", requireAcquirePermission, async (req, res) =
                         `[Releases] Background acquisition failed for ${albumMbid}:`,
                         error?.message || error
                     );
-                    void markFailed(error?.message || "Acquisition failed");
+                    void markFailed(failureReason(error));
                 });
         }
 

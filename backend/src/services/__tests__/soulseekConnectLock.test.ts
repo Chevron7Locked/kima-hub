@@ -18,6 +18,8 @@ import { distributedLock } from "../../utils/distributedLock";
 import { soulseekLogin } from "../soulseekLogin";
 import { EventEmitter } from "events";
 import { resolveSlskClient } from "../../lib/soulseek/client";
+import { IntegrationError } from "../../utils/errors";
+import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
 import { LockHeldError, LockLostError, LockUnavailableError } from "../../utils/lockErrors";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 
@@ -114,7 +116,7 @@ describe("a lock another process holds", () => {
     });
 
     it("names the real cause, and keeps it as the error's cause, when the connect it waited on fails", async () => {
-        const cause = new Error("login refused: invalid password");
+        const cause = new IntegrationError("Soulseek login failed: INVALIDPASS", "soulseek");
         const failed = Promise.reject(cause);
         failed.catch(() => undefined);
         service().connectPromise = failed;
@@ -122,7 +124,7 @@ describe("a lock another process holds", () => {
         const failure = await service().waitForConnection().catch((err: Error) => err);
 
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toContain("login refused: invalid password");
+        expect((failure as Error).message).toBe("Soulseek login failed: INVALIDPASS");
         expect((failure as Error).cause).toBe(cause);
     });
 
@@ -157,8 +159,8 @@ describe("the login marker", () => {
         const failure = await service().ensureConnected("request").catch((err: Error) => err);
 
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toContain("another process");
-        expect((failure as Error).message).toContain("other-host:77");
+        expect((failure as Error).message).toContain("another Kima process");
+        expect((failure as Error).message).not.toContain("other-host:77");
         expect(resolveSlskClient).not.toHaveBeenCalled();
     });
 
@@ -171,8 +173,8 @@ describe("the login marker", () => {
         const first = await service().ensureConnected("force").catch((err: Error) => err);
         const second = await service().ensureConnected("force").catch((err: Error) => err);
 
-        expect((first as Error).message).toContain("other-host:77");
-        expect((second as Error).message).toContain("other-host:77");
+        expect((first as Error).message).toContain("another Kima process");
+        expect((second as Error).message).toContain("another Kima process");
         expect(resolveSlskClient).not.toHaveBeenCalled();
     });
 
@@ -386,7 +388,7 @@ describe("a request while the reconnect backoff runs", () => {
 
         const result = await service().downloadTrack({ user: "u", file: "f.mp3", size: 1, slots: true, speed: 1 }, "/tmp/x.mp3");
 
-        expect(result).toEqual({ success: false, error: "stop here" });
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
         expect(ensure).toHaveBeenCalledWith("request");
     });
 

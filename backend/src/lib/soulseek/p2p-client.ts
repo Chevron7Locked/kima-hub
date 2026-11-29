@@ -4,6 +4,7 @@ import net from 'net'
 import stream from 'stream'
 
 import { logger } from '../../utils/logger'
+import { IntegrationError } from '../../utils/errors'
 import type TypedEventEmitter from 'typed-emitter'
 
 import type { Address } from './common'
@@ -338,7 +339,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
             const download = findPendingDownload(this.downloads, peer.username, msg.filename)
 
             if (download && canBeDenied(download)) {
-              download.stream.destroy(new Error(`Upload denied: ${msg.reason}`))
+              download.stream.destroy(new IntegrationError(`Upload denied: ${msg.reason}`, 'soulseek'))
               const denied = {
                 ...download,
                 status: 'denied' as const,
@@ -388,7 +389,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     const loginResult = await new Promise<Login>((resolve, reject) => {
       const timeout_ = setTimeout(() => {
         this.server.off('message', listener)
-        reject(new Error('Login timed out'))
+        reject(new IntegrationError('Soulseek login timed out', 'soulseek', true))
       }, timeout)
 
       const listener = (msg: FromServerMessage) => {
@@ -404,7 +405,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     })
 
     if (!loginResult.success) {
-      throw new Error(`Login failed: ${loginResult.reason}`)
+      throw new IntegrationError(`Soulseek login failed: ${loginResult.reason}`, 'soulseek')
     }
 
     this.username = username
@@ -521,7 +522,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
         try {
           // The error reaches a consumer still waiting on the stream (kept for one yet to listen).
           download.stream?.destroy(
-            new Error(`Stuck download: unfinished after ${this.DOWNLOAD_TTL / 60000} minutes`)
+            new IntegrationError(`Stuck download: unfinished after ${this.DOWNLOAD_TTL / 60000} minutes`, 'soulseek', true)
           )
         } catch {
           // Ignore cleanup errors
@@ -647,7 +648,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     try {
       peer = await Promise.any([peerA, peerB])
     } catch {
-      throw new Error(`Could not connect to ${username}`)
+      throw new IntegrationError(`Could not connect to ${username}`, 'soulseek', true)
     }
 
     // The peer that lost the race is closed so its socket does not leak.
@@ -668,7 +669,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       // Another connection to this user was held first, and is the one to use.
       const held = this.liveHeldPeer(username)
       if (held) return held
-      throw new Error(`Could not connect to ${username}`)
+      throw new IntegrationError(`Could not connect to ${username}`, 'soulseek', true)
     }
 
     return peer

@@ -11,6 +11,7 @@ import { useActiveDownloads, useDownloadHistory, useNotifications, type Download
 import type { ActivityKind } from "./ActivityBody";
 import { statusLabel, userImportsQuery } from "./ImportsTab";
 import { ActivityIcon } from "./ActivityIcon";
+import { isQueued } from "./DownloadRow";
 import { ListHeader } from "./ListHeader";
 
 interface FeedRow {
@@ -23,6 +24,7 @@ interface FeedRow {
     at: string;
     /** 0-100 while something is running; undefined when it is not, or its progress is unknown. */
     progress?: number;
+    /** Moving now: shows the percentage and bar in place of the time. */
     running?: boolean;
     unread?: boolean;
 }
@@ -64,17 +66,21 @@ export function ActivityFeed({ onOpen }: { onOpen: (kind: ActivityKind) => void 
     const { data: imports = [] } = useQuery({ ...userImportsQuery, enabled: isAuthenticated });
 
     const running: FeedRow[] = [
-        ...downloads.map<FeedRow>((d) => ({
-            key: `dl-${d.id}`,
-            opens: "downloads",
-            icon: Download,
-            tone: "busy",
-            title: d.subject,
-            detail: typeof d.metadata?.statusText === "string" ? d.metadata.statusText : "downloading",
-            at: d.createdAt,
-            progress: typeof d.metadata?.progress === "number" ? (d.metadata.progress as number) : undefined,
-            running: true,
-        })),
+        // A queued download sits with the running ones but shows no colour, percentage or bar until it starts.
+        ...downloads.map<FeedRow>((d) => {
+            const queued = isQueued(d);
+            return {
+                key: `dl-${d.id}`,
+                opens: "downloads",
+                icon: Download,
+                tone: queued ? "quiet" : "busy",
+                title: d.subject,
+                detail: typeof d.metadata?.statusText === "string" ? d.metadata.statusText : queued ? "queued" : "downloading",
+                at: d.createdAt,
+                progress: !queued && typeof d.metadata?.progress === "number" ? (d.metadata.progress as number) : undefined,
+                running: !queued,
+            };
+        }),
         ...imports
             .filter((i) => !FINISHED_IMPORT.has(i.status))
             .map<FeedRow>((i) => ({

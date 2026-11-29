@@ -154,4 +154,12 @@ describe("GET /mixes/mood/buckets/:mood remembers what it served (database)", ()
         const after = await prisma.userMoodMix.findUnique({ where: { userId: USER_ID } });
         expect(after?.trackIds).toEqual(before?.trackIds);
     });
+
+    it("saves exactly the limit of picks", async () => {
+        const picks = Array.from({ length: 15 }, (_, i) => trackId(i));
+        const res = await request(app).post("/mixes/mood/buckets/chill/save").send({ trackIds: picks });
+        expect(res.status).toBe(200);
+        const after = await prisma.userMoodMix.findUnique({ where: { userId: USER_ID } });
+        expect(after?.trackIds).toEqual(picks);
+    });
 });

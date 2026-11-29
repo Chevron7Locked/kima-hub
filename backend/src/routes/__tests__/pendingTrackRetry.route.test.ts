@@ -34,6 +34,7 @@ jest.mock("../../middleware/auth", () => {
     };
 });
 
+import { UNEXPECTED_FAILURE } from "../../services/downloads/failureReason";
 import express from "express";
 import request from "supertest";
 import { prisma } from "../../utils/db";
@@ -179,8 +180,8 @@ describe("POST /playlists/:id/pending/:trackId/retry", () => {
         const res = await retry(pt.id).expect(502);
 
         const [job] = await jobsFor(pt.id);
-        expect(job).toMatchObject({ status: "failed", error: "slskd is down" });
-        expect(res.body).toEqual({ success: false, error: "slskd is down", downloadJobId: job.id });
+        expect(job).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
+        expect(res.body).toEqual({ success: false, error: UNEXPECTED_FAILURE, downloadJobId: job.id });
     });
 
     it("refuses when Soulseek is not set up, and the failed job says why", async () => {
@@ -468,9 +469,9 @@ describe("POST /notifications/downloads/:id/retry of a pending song", () => {
 
         const res = await retryFromActivity(failed.id).expect(502);
 
-        expect(res.body).toMatchObject({ success: false, error: "slskd exploded" });
+        expect(res.body).toMatchObject({ success: false, error: UNEXPECTED_FAILURE });
         const [old, replacement] = await jobsFor(pt.id);
-        expect(replacement).toMatchObject({ id: res.body.newJobId, status: "failed", error: "slskd exploded", cleared: false });
+        expect(replacement).toMatchObject({ id: res.body.newJobId, status: "failed", error: UNEXPECTED_FAILURE, cleared: false });
         expect(old.cleared).toBe(true);
     });
 

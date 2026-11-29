@@ -1,39 +1,63 @@
 /** CJS mock for p-queue (pure ESM package incompatible with Jest's CJS runner).
- * Provides the minimal PQueue API the services use.
- * Functions start immediately -- no rate limiting in tests -- and onIdle waits for every one still running, as the
- * real queue's does. */
+ * Provides the minimal PQueue API the services use, keeping the real queue's rules: at most `concurrency` functions
+ * run at once and the rest wait in order, raising `concurrency` starts waiting ones at once, `clear` drops the waiting
+ * ones (their promises never settle), and onIdle waits for every one still running or waiting. No intervals or
+ * priorities. */
 class PQueue {
     constructor(opts = {}) {
-        this.concurrency = opts.concurrency ?? Infinity;
         this.pending = 0;
-        this.size = 0;
-        this.running = new Set();
+        this.waiting = [];
+        this.idle = [];
+        this.limit = opts.concurrency ?? Infinity;
+    }
+
+    get concurrency() {
+        return this.limit;
+    }
+
+    set concurrency(value) {
+        this.limit = value;
+        this.next();
+    }
+
+    get size() {
+        return this.waiting.length;
     }
 
     add(fn) {
-        const run = Promise.resolve().then(fn);
-        const tracked = run.then(
-            () => undefined,
-            () => undefined,
-        );
-        this.running.add(tracked);
-        this.pending = this.running.size;
-        tracked.then(() => {
-            this.running.delete(tracked);
-            this.pending = this.running.size;
+        return new Promise((resolve, reject) => {
+            this.waiting.push(() => {
+                this.pending++;
+                Promise.resolve()
+                    .then(fn)
+                    .then(resolve, reject)
+                    .finally(() => {
+                        this.pending--;
+                        this.next();
+                    });
+            });
+            // Started on a later tick, as the real queue does.
+            Promise.resolve().then(() => this.next());
         });
-        return run;
     }
 
-    // Nothing ever waits here, so there is nothing to move.
+    next() {
+        while (this.pending < this.limit && this.waiting.length > 0) this.waiting.shift()();
+        if (this.pending === 0 && this.waiting.length === 0) {
+            for (const done of this.idle.splice(0)) done();
+        }
+    }
+
+    // Nothing here reorders waiting functions.
     setPriority() {}
 
-    async onIdle() {
-        while (this.running.size > 0) await Promise.all([...this.running]);
+    onIdle() {
+        if (this.pending === 0 && this.waiting.length === 0) return Promise.resolve();
+        return new Promise((resolve) => this.idle.push(resolve));
     }
 
     clear() {
-        this.size = 0;
+        this.waiting = [];
     }
 }
 

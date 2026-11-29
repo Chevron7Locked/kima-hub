@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useActiveDownloads } from "@/hooks/useNotifications";
 import { GradientSpinner } from "../ui/GradientSpinner";
-import { DownloadRow, RowAction } from "./DownloadRow";
+import { DownloadRow, RowAction, isQueued } from "./DownloadRow";
 import { ListHeader } from "./ListHeader";
 
 export function ActiveDownloadsTab() {
@@ -54,11 +54,15 @@ export function ActiveDownloadsTab() {
         return <p className="px-3 py-4 text-xs text-[var(--text-muted)]">nothing downloading right now</p>;
     }
 
+    const queued = downloads.filter(isQueued).length;
+    const running = downloads.length - queued;
+    const counts = [running > 0 && `${running} downloading`, queued > 0 && `${queued} queued`].filter(Boolean);
+
     return (
         <div className="flex flex-col h-full">
             <ListHeader action={{ label: "cancel all", onClick: handleCancelAll, danger: true }}>
-                <span className="size-1.5 rounded-full bg-brand animate-pulse" aria-hidden />
-                <span className="text-brand">{downloads.length} downloading</span>
+                {running > 0 && <span className="size-1.5 rounded-full bg-brand animate-pulse" aria-hidden />}
+                <span className={running > 0 ? "text-brand" : undefined}>{counts.join(" · ")}</span>
             </ListHeader>
 
             <ul className="flex-1 space-y-0.5 overflow-y-auto p-2">

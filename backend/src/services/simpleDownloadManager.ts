@@ -6,13 +6,15 @@
 import { logger } from "../utils/logger";
 import { retryOnConflict } from "../utils/dbConflict";
 import { prisma } from "../utils/db";
-import { Prisma, PrismaClient } from "@prisma/client";
-import { lidarrService, AcquisitionError, AcquisitionErrorType, albumComplete, downloadProgress, type ReconciliationSnapshot } from "./lidarr";
+import { Prisma, PrismaClient, type DownloadJob } from "@prisma/client";
+import { lidarrService, AcquisitionError, AcquisitionErrorType, lidarrFailureLabel, albumComplete, downloadProgress, markWatchedAlbum, watchedAlbumOf, type ReconciliationSnapshot } from "./lidarr";
 import { musicBrainzService } from "./musicbrainz";
 import { getSystemSettings } from "../utils/systemSettings";
 import * as downloadJobs from "./downloads/jobs";
+import { failureReason } from "./downloads/failureReason";
 import { requestScan } from "../workers/scanRequest";
 import { config } from "../config";
+import { removeSongFiles } from "./library/songFiles";
 import * as crypto from "crypto";
 import { activeDownloads } from "../utils/metrics";
 import { sourcePauseController } from "./sourcePauseController";
@@ -53,11 +55,57 @@ function generateCorrelationId(): string {
     return crypto.randomUUID();
 }
 
+/** Why a start that found its job settled or removed answers failure. */
+export const JOB_GONE = "The download was cancelled or removed while it was starting";
+
+/** What Activity shows for a Lidarr search that grabbed no release. */
+const NO_RELEASES_LABEL = lidarrFailureLabel(AcquisitionErrorType.NO_RELEASES_AVAILABLE);
+
+/** Whether Soulseek can carry on an album job Lidarr gave up on: it names its album and Soulseek has not tried it. */
+function soulseekCanTake(job: DownloadJob): boolean {
+    const album = downloadJobs.albumRequestOf(job);
+    return job.type === "album" && !!album.mbid && !!album.artistName && !!album.albumTitle && !(job.metadata as any)?.soulseekAttempts;
+}
+
+/** Whether a job wants the album a Lidarr event names: by its MusicBrainz id or its Lidarr album id. */
+function wantsAlbum(
+    job: { targetMbid: string | null; lidarrAlbumId: number | null; metadata: Prisma.JsonValue },
+    album: { albumMbid?: string; lidarrAlbumId?: number }
+): boolean {
+    const meta = (job.metadata as any) ?? {};
+    const mbidMatch = !!album.albumMbid && (job.targetMbid === album.albumMbid || meta.lidarrMbid === album.albumMbid);
+    const idMatch = !!album.lidarrAlbumId && job.lidarrAlbumId === album.lidarrAlbumId;
+    return mbidMatch || idMatch;
+}
+
+/** What a download that `startDownload` took became. */
+export type StartOutcome = "started" | "held" | "alreadyOwned";
+
+/**
+ * Soulseek's side of the fallback for an album Lidarr gave up on, registered at start by `connectJobOwners`. This
+ * module imports no acquisition code: Soulseek is reached only through what was registered.
+ */
+export interface LidarrFallback {
+    /** Whether Soulseek follows Lidarr in the source order today. */
+    soulseekFollows(): Promise<boolean>;
+    /** Soulseek carries on a job `downloadJobs.fallBack` claimed, settling it itself. */
+    carryOn(job: DownloadJob, lidarr: { reason: string; statusText?: string }): Promise<unknown>;
+}
+
 class SimpleDownloadManager {
     private readonly PENDING_TIMEOUT_MS = 10 * 60 * 1000;
     // After Lidarr's last search for an album, how long a job waits for a download to appear.
     private readonly GRAB_WAIT_MS = 15 * 60 * 1000;
     private readonly QUEUE_MISSING_CYCLES = 3;
+    private lidarrFallback: LidarrFallback | undefined;
+
+    /** Registers the Soulseek fallback in place of any earlier one. Returns a remover. */
+    onLidarrGaveUp(fallback: LidarrFallback): () => void {
+        this.lidarrFallback = fallback;
+        return () => {
+            if (this.lidarrFallback === fallback) this.lidarrFallback = undefined;
+        };
+    }
 
     private async updateActiveDownloadsMetric(): Promise<void> {
         try {
@@ -112,24 +160,41 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Starts a download and returns the correlation id webhooks are matched by.
-     * `isDiscovery` tags the artist in Lidarr so discovery cleanup can find it.
+     * Starts a download: Lidarr started (or joined another job's download), the job is held until Lidarr is back, or
+     * the album is owned. `isDiscovery` tags the artist for cleanup; `leaveJobOpen` keeps a failed start open for the
+     * next source; `partialFiles` go on started or owned and stay with a held job. With `soulseekNext` an unreachable
+     * Lidarr fails rather than holds. An album Lidarr was set watching before a failure is let go.
      */
     async startDownload(
         jobId: string,
         artistName: string,
         albumTitle: string,
         albumMbid: string,
-        isDiscovery: boolean = false
-    ): Promise<{ success: boolean; correlationId?: string; error?: string; errorType?: AcquisitionErrorType; isRecoverable?: boolean }> {
+        isDiscovery: boolean = false,
+        {
+            leaveJobOpen = false,
+            partialFiles = [],
+            soulseekNext = false,
+        }: { leaveJobOpen?: boolean; partialFiles?: string[]; soulseekNext?: boolean } = {}
+    ): Promise<{
+        success: boolean;
+        outcome?: StartOutcome;
+        correlationId?: string;
+        error?: string;
+        errorType?: AcquisitionErrorType;
+        isRecoverable?: boolean;
+    }> {
         logger.debug(`\nStarting download: ${artistName} - ${albumTitle}${isDiscovery ? " (discovery)" : ""}`);
 
         const correlationId = generateCorrelationId();
 
         try {
-            if (await this.joinActiveDownload(jobId, correlationId, albumMbid, artistName, albumTitle)) {
-                return { success: true, correlationId };
+            const joined = await this.joinActiveDownload(jobId, correlationId, albumMbid, artistName, albumTitle);
+            if (joined === "joined") {
+                await this.removePartialFiles(jobId, partialFiles);
+                return { success: true, outcome: "started", correlationId };
             }
+            if (joined === "jobGone") return { success: false, error: JOB_GONE };
 
             const musicPath = config.music.musicPath;
 
@@ -160,7 +225,7 @@ class SimpleDownloadManager {
                 isDiscovery ? { restoreTag: ensureDiscoverTag } : undefined
             );
 
-            await downloadJobs.start(jobId, {
+            const started = await downloadJobs.start(jobId, {
                 correlationId,
                 lidarrAlbumId: album.id,
                 artistMbid,
@@ -171,40 +236,52 @@ class SimpleDownloadManager {
                     albumMbid,
                     lidarrMbid: album.foreignAlbumId,
                     currentSource: "lidarr",
-                    statusText: searchCommandId ? "Searching" : "Lidarr #1",
+                    statusText: searchCommandId ? "Searching" : `${downloadJobs.SOURCE_LABEL.lidarr} #1`,
                     searchCommandId: searchCommandId ?? null,
                 },
+            }).catch(async (error) => {
+                // No job follows the album Lidarr took, so it gets a cancel's cleanup.
+                await this.releaseAlbum(album.id, [albumMbid], [jobId]);
+                throw error;
             });
 
+            if (!started) {
+                // The job was cancelled or removed while Lidarr added its album: the album gets a cancel's cleanup.
+                await this.releaseAlbum(album.id, [albumMbid]);
+                return { success: false, error: JOB_GONE };
+            }
+            await this.removePartialFiles(jobId, partialFiles);
             this.updateActiveDownloadsMetric().catch(() => {});
-            return { success: true, correlationId };
+            return { success: true, outcome: "started", correlationId };
         } catch (error: any) {
             const errorType = error instanceof AcquisitionError ? error.type : undefined;
             const isRecoverable = error instanceof AcquisitionError ? error.isRecoverable : undefined;
+            const reason: string = error instanceof Error ? error.message : String(error);
 
+            // A job cancelled or removed meanwhile stops here, whatever Lidarr answered: nothing is written for it,
+            // and an album Lidarr was set watching before it failed gets a cancel's cleanup.
             const job = await prisma.downloadJob.findUnique({ where: { id: jobId } });
+            if (!job || !downloadJobs.isActive(job.status)) return this.gone(error, albumMbid);
 
-            if (job && errorType === AcquisitionErrorType.ALREADY_OWNED) {
-                await this.completeAlreadyOwned(job, error.message);
-                return { success: true };
+            if (errorType === AcquisitionErrorType.ALREADY_OWNED) {
+                const owned = await this.completeAlreadyOwned(job, reason);
+                if (!owned) return { success: false, error: JOB_GONE };
+                await this.removePartialFiles(jobId, partialFiles);
+                return { success: true, outcome: "alreadyOwned" };
             }
 
-            if (job && errorType === AcquisitionErrorType.LIDARR_UNAVAILABLE) {
-                await this.holdForLidarr(job, artistName, albumTitle, error.message);
-                return { success: true };
+            if (errorType === AcquisitionErrorType.LIDARR_UNAVAILABLE && !soulseekNext) {
+                const held = await this.holdForLidarr(job, artistName, albumTitle, reason, partialFiles);
+                return held ? { success: true, outcome: "held" } : this.gone(error, albumMbid);
             }
 
-            logger.error(`   Failed to start download:`, error.message);
-            const message = error.message || "Failed to add album to Lidarr";
-            if (job) {
-                await downloadJobs.fail([job], message, {
-                    statusText:
-                        errorType === AcquisitionErrorType.NO_RELEASES_AVAILABLE
-                            ? "No sources available"
-                            : errorType === AcquisitionErrorType.ALBUM_NOT_FOUND
-                              ? "Not in Lidarr"
-                              : "Failed to start",
-                });
+            logger.error(`   Failed to start download:`, reason);
+            // Lidarr may have taken the album before failing: it is let go.
+            const watched = watchedAlbumOf(error);
+            if (watched !== undefined) await this.releaseAlbum(watched, [albumMbid], [jobId]);
+            const message = failureReason(error, "Lidarr");
+            if (!leaveJobOpen) {
+                await downloadJobs.fail([job], message, { statusText: lidarrFailureLabel(errorType) });
             }
             return { success: false, error: message, errorType, isRecoverable };
         }
@@ -217,6 +294,7 @@ class SimpleDownloadManager {
     private async addAlbumToLidarr(
         ...args: Parameters<typeof lidarrService.addAlbum>
     ): Promise<NonNullable<Awaited<ReturnType<typeof lidarrService.addAlbum>>>> {
+        let watched: number | undefined;
         for (let attempt = 0; ; attempt++) {
             try {
                 const album = await lidarrService.addAlbum(...args);
@@ -228,6 +306,9 @@ class SimpleDownloadManager {
                 }
                 return album;
             } catch (error) {
+                // An album an earlier try set watching stays named on a later try's error.
+                watched = watchedAlbumOf(error) ?? watched;
+                markWatchedAlbum(error, watched);
                 const unavailable =
                     error instanceof AcquisitionError &&
                     error.type === AcquisitionErrorType.LIDARR_UNAVAILABLE;
@@ -245,51 +326,72 @@ class SimpleDownloadManager {
         }
     }
 
-    /** Lidarr is down or unhealthy: the job waits as pending until the health monitor resumes it. */
+    /** Lidarr is down or unhealthy: the job waits as pending until the health monitor resumes it. False if settled. */
     private async holdForLidarr(
         job: { id: string },
         artistName: string,
         albumTitle: string,
-        reason: string
-    ): Promise<void> {
+        reason: string,
+        partialFiles: string[]
+    ): Promise<boolean> {
         logger.warn(`   ${reason}; waiting for Lidarr`);
-        await downloadJobs.hold([job], { artistName, albumTitle });
+        const patch = { artistName, albumTitle, ...(partialFiles.length > 0 && { partialFiles }) };
+        return (await downloadJobs.hold([job], patch)).length > 0;
     }
 
-    /** Start every download that was held while Lidarr was unavailable. */
+    /**
+     * A short Soulseek attempt's songs go once the whole album is coming (songs a scan already stored read missing at
+     * once). The job's record keeps only the songs a failure left, for the next try. A failure is logged and never
+     * changes what the start answers.
+     */
+    private async removePartialFiles(jobId: string, files: string[]): Promise<void> {
+        if (files.length === 0) return;
+        try {
+            const { failed } = await removeSongFiles(files);
+            await downloadJobs.mergeMetadata(jobId, { partialFiles: failed.length > 0 ? failed : null });
+        } catch (error: any) {
+            logger.warn(`   Could not remove a short Soulseek attempt's songs: ${error?.message ?? error}`);
+        }
+    }
+
+    /**
+     * Starts every download held while Lidarr was unavailable, stopping when one is held again. Returns how many
+     * Lidarr started or already owned.
+     */
     async resumeHeldDownloads(): Promise<number> {
-        const held = await prisma.downloadJob.findMany({
-            where: { status: "pending", metadata: { path: ["waitingForLidarr"], equals: true } },
-            orderBy: { createdAt: "asc" },
-        });
+        const held = await downloadJobs.findHeld();
         let resumed = 0;
         for (const job of held) {
             if (await sourcePauseController.isPaused("lidarr")) break;
             const [claimed] = await downloadJobs.resume([job]);
             if (!claimed) continue;
             const metadata = claimed.metadata as any;
-            await this.startDownload(
+            const result = await this.startDownload(
                 job.id,
                 metadata.artistName,
                 metadata.albumTitle,
                 job.targetMbid!,
-                !!job.discoveryBatchId
+                !!job.discoveryBatchId,
+                { partialFiles: Array.isArray(metadata.partialFiles) ? metadata.partialFiles : [] }
             );
-            resumed++;
+            if (result.outcome === "held") break;
+            if (result.success) resumed++;
         }
         if (resumed > 0) logger.info(`[LIDARR] Resumed ${resumed} download(s) held while Lidarr was unavailable`);
         return resumed;
     }
 
-    /** Lidarr already has this album at or above the wanted quality: the job is done. */
-    private async completeAlreadyOwned(job: CompletableJob, reason: string): Promise<void> {
-        await downloadJobs.complete([job], { statusText: "Already in library", alreadyOwnedReason: reason });
-        logger.debug(`   ${reason} - job ${job.id} complete`);
+    /** Lidarr already has this album at or above the wanted quality: the job is done. False if it had settled. */
+    private async completeAlreadyOwned(job: CompletableJob, reason: string): Promise<boolean> {
+        const done = await downloadJobs.complete([job], { statusText: "Already in library", alreadyOwnedReason: reason });
+        if (done.length > 0) logger.debug(`   ${reason} - job ${job.id} complete`);
+        return done.length > 0;
     }
 
     /**
      * Another job already has Lidarr fetching this album, so this one takes the same download instead of starting a
-     * second search, which Lidarr would turn away because the album is already in its queue.
+     * second search, which Lidarr would turn away because the album is already in its queue. "jobGone" means this
+     * job was settled or removed first; "none" means no download to join.
      */
     private async joinActiveDownload(
         jobId: string,
@@ -297,12 +399,12 @@ class SimpleDownloadManager {
         albumMbid: string,
         artistName: string,
         albumTitle: string
-    ): Promise<boolean> {
+    ): Promise<"joined" | "jobGone" | "none"> {
         const active = await prisma.downloadJob.findFirst({
             where: { id: { not: jobId }, targetMbid: albumMbid, status: "processing", lidarrAlbumId: { not: null } },
             select: { lidarrAlbumId: true, lidarrRef: true, artistMbid: true, metadata: true },
         });
-        if (!active) return false;
+        if (!active) return "none";
 
         const activeMeta = (active.metadata as any) ?? {};
         const started = await downloadJobs.start(jobId, {
@@ -318,27 +420,23 @@ class SimpleDownloadManager {
                 downloadId: active.lidarrRef ?? undefined,
                 searchCommandId: activeMeta.searchCommandId,
                 currentSource: "lidarr",
-                statusText: activeMeta.statusText ?? "Lidarr #1",
+                statusText: activeMeta.statusText ?? `${downloadJobs.SOURCE_LABEL.lidarr} #1`,
             },
         });
-        if (started) logger.debug(`   Joined the download already running for ${albumMbid}`);
-        return true;
+        if (!started) return "jobGone";
+        logger.debug(`   Joined the download already running for ${albumMbid}`);
+        return "joined";
     }
 
     /**
-     * The jobs a Lidarr event about an album belongs to: those carrying its
-     * MusicBrainz id or Lidarr album id. Several users can each have a job on one album.
+     * The jobs a Lidarr event about an album belongs to: those carrying its MusicBrainz id or Lidarr album id, less
+     * those Soulseek is downloading. Several users can each have a job on one album.
      */
     private jobsForAlbum<J extends { targetMbid: string | null; lidarrAlbumId: number | null; metadata: Prisma.JsonValue }>(
         jobs: J[],
         album: { albumMbid?: string; lidarrAlbumId?: number }
     ): J[] {
-        return jobs.filter((j) => {
-            const meta = (j.metadata as any) ?? {};
-            const mbidMatch = !!album.albumMbid && (j.targetMbid === album.albumMbid || meta.lidarrMbid === album.albumMbid);
-            const idMatch = !!album.lidarrAlbumId && j.lidarrAlbumId === album.lidarrAlbumId;
-            return mbidMatch || idMatch;
-        });
+        return jobs.filter((j) => !downloadJobs.isCarriedBySoulseek(j) && wantsAlbum(j, album));
     }
 
     /**
@@ -448,7 +546,8 @@ class SimpleDownloadManager {
                     ...new Set([
                         ...byDownload.filter(imported),
                         ...active.filter((j) => j.lidarrAlbumId !== null && albumIds.has(j.lidarrAlbumId)),
-                        ...this.jobsForAlbum(active, { albumMbid }),
+                        // A job Soulseek is downloading the album for completes too: its download stops.
+                        ...active.filter((j) => wantsAlbum(j, { albumMbid })),
                     ]),
                 ];
                 if (matched.length === 0) {
@@ -507,7 +606,7 @@ class SimpleDownloadManager {
     ): Promise<void> {
         logger.debug(`[COMPLETE] ${downloadId}: ${reason}`);
         if (!((await getSystemSettings())?.lidarrRemoveJunk ?? true)) {
-            await downloadJobs.fail(jobs, reason);
+            await this.lidarrGaveUp(await prisma.downloadJob.findMany({ where: { id: { in: jobs.map((j) => j.id) } } }), reason);
             return;
         }
         const { retryingAlbumIds } = await this.onImportFailed(downloadId, reason, undefined, jobs.map((j) => j.id));
@@ -559,12 +658,11 @@ class SimpleDownloadManager {
                     orderBy: { createdAt: "asc" },
                 });
                 if (jobs.length === 0 && albumMbid) {
-                    jobs.push(
-                        ...(await tx.downloadJob.findMany({
-                            where: { status: "processing", targetMbid: albumMbid, lidarrRef: null },
-                            orderBy: { createdAt: "asc" },
-                        }))
-                    );
+                    const waiting = await tx.downloadJob.findMany({
+                        where: { status: "processing", targetMbid: albumMbid, lidarrRef: null },
+                        orderBy: { createdAt: "asc" },
+                    });
+                    jobs.push(...waiting);
                 }
 
                 const albumIds = [
@@ -587,7 +685,8 @@ class SimpleDownloadManager {
                 }
 
                 const results = [];
-                for (const job of jobs) {
+                // A job Soulseek carries on has left Lidarr: a report about its album's download is not its own.
+                for (const job of jobs.filter((j) => !downloadJobs.isCarriedBySoulseek(j))) {
                     const release = await downloadJobs.countFailedRelease(job, { downloadId, reason }, tx);
                     if (release) results.push({ job, metadata: release.metadata, exhausted: release.exhausted });
                 }
@@ -607,7 +706,7 @@ class SimpleDownloadManager {
         for (const job of exhausted) {
             logger.debug(`[RETRY] ${job.subject}: retry limit reached after ${job.attempts} releases`);
             if (await this.completeFromDuplicate(job)) continue;
-            await downloadJobs.fail([job], `Every release failed: ${reason}`);
+            await this.lidarrGaveUp([job], `Every release failed: ${reason}`);
         }
         const retryingAlbumIds = [
             ...new Set(counted.filter((c) => !c.exhausted).map((c) => c.job.lidarrAlbumId).filter((id): id is number => !!id)),
@@ -626,43 +725,70 @@ class SimpleDownloadManager {
         return (await downloadJobs.park(jobs, reason)).length;
     }
 
-    // The user cancelled these jobs: a running download leaves Lidarr's queue without a blocklist or new search unless
-    // another active job shares it or wants its album (even one with no download yet), and an album no other active job
-    // wants is unmonitored. Each download and album is handled alone: a failure is logged and the rest still go. The
-    // caller deletes the rows.
-    async cancelJobs(jobs: { id: string; status: string; lidarrRef: string | null; lidarrAlbumId: number | null }[]): Promise<void> {
-        const active = jobs.filter((j) => downloadJobs.isActive(j.status));
-        const cancelled = active.map((j) => j.id);
-        const stillWanted = (where: Prisma.DownloadJobWhereInput) =>
-            prisma.downloadJob.count({
-                where: { ...where, status: { in: downloadJobs.ACTIVE_STATUSES }, id: { notIn: cancelled } },
-            });
+    /** The user cancelled these jobs: Lidarr lets go of the running ones. The caller deletes the rows. */
+    async cancelJobs(jobs: downloadJobs.CancellableJob[]): Promise<void> {
+        await this.letLidarrGo(jobs.filter((j) => downloadJobs.isActive(j.status)), "Cancelled");
+    }
+
+    // A job's download leaves Lidarr's queue without a blocklist or new search unless another active job shares it or
+    // wants its album (even one with no download yet), and an album no other active job wants is unmonitored.
+    private async letLidarrGo(active: Omit<downloadJobs.CancellableJob, "status">[], removalReason: string): Promise<void> {
+        const letGo = active.map((j) => j.id);
 
         // Each ref and album is handled on its own: one that fails is logged and the rest still go.
         // Another job (another user's, or one with no download yet) can share the download or its album; it keeps them.
         for (const ref of new Set(active.map((j) => j.lidarrRef).filter((r): r is string => !!r))) {
             try {
                 const albumIds = [...new Set(active.filter((j) => j.lidarrRef === ref).map((j) => j.lidarrAlbumId).filter((id): id is number => !!id))];
-                const wanted = await stillWanted({ OR: [{ lidarrRef: ref }, ...(albumIds.length > 0 ? [{ lidarrAlbumId: { in: albumIds } }] : [])] });
-                if (wanted === 0) await removeFailedDownload(ref, "Cancelled", { searchAgain: false, blocklist: false });
+                const wanted = await this.stillWanted(letGo, { OR: [{ lidarrRef: ref }, ...(albumIds.length > 0 ? [{ lidarrAlbumId: { in: albumIds } }] : [])] });
+                if (wanted === 0) await removeFailedDownload(ref, removalReason, { searchAgain: false, blocklist: false });
             } catch (error) {
-                logger.error(`[CANCEL] Could not remove download ${ref} from Lidarr's queue:`, error);
+                logger.error(`[Lidarr] Could not remove download ${ref} from Lidarr's queue:`, error);
             }
         }
         for (const albumId of new Set(active.map((j) => j.lidarrAlbumId).filter((id): id is number => !!id))) {
-            try {
-                if ((await stillWanted({ lidarrAlbumId: albumId })) === 0) await lidarrService.unmonitorAlbum(albumId);
-            } catch (error) {
-                logger.error(`[CANCEL] Could not stop watching album ${albumId} in Lidarr:`, error);
-            }
+            const mbids = active.filter((j) => j.lidarrAlbumId === albumId).map((j) => j.targetMbid);
+            await this.releaseAlbum(albumId, mbids, letGo);
         }
+    }
+
+    /** How many active jobs, other than those let go and those Soulseek is downloading, match `where`. */
+    private async stillWanted(letGo: string[], where: Prisma.DownloadJobWhereInput): Promise<number> {
+        const active = await prisma.downloadJob.findMany({
+            where: { ...where, status: { in: downloadJobs.ACTIVE_STATUSES }, id: { notIn: letGo } },
+            select: { metadata: true },
+        });
+        return active.filter((j) => !downloadJobs.isCarriedBySoulseek(j)).length;
+    }
+
+    /**
+     * Lidarr stops watching an album unless an active job other than those let go wants it: by its Lidarr id, or by
+     * its MusicBrainz id (a job still being added has no Lidarr id yet). A failure is logged, not thrown.
+     */
+    private async releaseAlbum(albumId: number, mbids: (string | null)[], letGo: string[] = []): Promise<void> {
+        const byMbid = mbids.filter((m): m is string => !!m);
+        try {
+            const wanted = await this.stillWanted(letGo, {
+                OR: [{ lidarrAlbumId: albumId }, ...(byMbid.length > 0 ? [{ targetMbid: { in: byMbid } }] : [])],
+            });
+            if (wanted === 0) await lidarrService.unmonitorAlbum(albumId);
+        } catch (error) {
+            logger.error(`[Lidarr] Could not stop watching album ${albumId}:`, error);
+        }
+    }
+
+    /** The answer for a start whose job is gone; an album Lidarr was set watching before failing is released. */
+    private async gone(error: unknown, albumMbid: string): Promise<{ success: false; error: string }> {
+        const albumId = watchedAlbumOf(error);
+        if (albumId !== undefined) await this.releaseAlbum(albumId, [albumMbid]);
+        return { success: false, error: JOB_GONE };
     }
 
     /**
      * The user removes these jobs: Lidarr lets go of the running ones (a Lidarr that cannot be reached does not stop
      * the removal), then the rows go (`downloadJobs.remove`). Returns how many rows came off the list.
      */
-    async removeJobs(jobs: { id: string; status: string; lidarrRef: string | null; lidarrAlbumId: number | null }[]): Promise<number> {
+    async removeJobs(jobs: downloadJobs.CancellableJob[]): Promise<number> {
         try {
             await this.cancelJobs(jobs);
         } catch (error) {
@@ -671,12 +797,39 @@ class SimpleDownloadManager {
         return downloadJobs.remove(jobs);
     }
 
-    /** Lidarr was turned off or its settings cleared: downloads held for it fail with that reason. */
+    /** Lidarr was turned off or its settings cleared: downloads held for it give up with that reason. */
     async failHeldDownloads(): Promise<number> {
-        const held = await prisma.downloadJob.findMany({
-            where: { status: "pending", metadata: { path: ["waitingForLidarr"], equals: true } },
-        });
-        return failCount(held, "Lidarr is turned off");
+        return this.lidarrGaveUp(await downloadJobs.findHeld(), "Lidarr is turned off");
+    }
+
+    /**
+     * Lidarr gave up on the jobs' album. With Soulseek after Lidarr in the source order, a job Soulseek has not tried
+     * leaves Lidarr and Soulseek carries it on, detached, failing it once with both reasons if it fails too. The rest
+     * fail with `reason` and `patch`. Returns how many failed here.
+     */
+    private async lidarrGaveUp(jobs: DownloadJob[], reason: string, patch: { statusText?: string } = {}): Promise<number> {
+        const fallback = this.lidarrFallback;
+        const untried = jobs.filter(soulseekCanTake);
+        const lidarr = { reason, ...patch };
+        if (untried.length > 0 && !fallback) {
+            logger.error(`No Soulseek fallback is registered, so ${untried.length} job(s) Lidarr gave up on fail: ${reason}`);
+        }
+        const offered = untried.length > 0 && !!fallback && (await fallback.soulseekFollows());
+        const claimed = new Set(offered ? (await downloadJobs.fallBack(untried, lidarr)).map((j) => j.id) : []);
+        // An offered job fallBack did not claim is settled or already carried on by Soulseek, so it is not failed.
+        const failed = await failCount(offered ? jobs.filter((j) => !untried.includes(j)) : jobs, reason, patch);
+        const carried = untried.filter((j) => claimed.has(j.id));
+        if (carried.length > 0) {
+            await this.letLidarrGo(carried, reason)
+                .catch((error) => logger.error(`[DOWNLOAD] Lidarr could not let go of ${carried.length} job(s):`, error));
+        }
+        for (const job of carried) {
+            logger.debug(`[DOWNLOAD] ${job.subject}: Lidarr gave up (${reason}); trying Soulseek`);
+            fallback?.carryOn(job, lidarr).catch((error) =>
+                logger.error(`[DOWNLOAD] Soulseek could not carry on ${job.subject}:`, error)
+            );
+        }
+        return failed;
     }
 
     /**
@@ -708,10 +861,10 @@ class SimpleDownloadManager {
         return (await downloadJobs.complete([job], { mergedWithJob: duplicate.id })).length > 0;
     }
 
-    // Jobs waiting on something other than a running download. A pending job not started in 10 minutes fails unless
-    // held for Lidarr. A job with no download takes the one Lidarr queued for its album, waits while a search runs, and
-    // fails with Lidarr's reason when the search grabs nothing or 15 minutes pass since the last search. Returns how
-    // many failed.
+    // A pending job not started in 10 minutes fails unless held for Lidarr or a manual Soulseek download waiting its
+    // turn; a download Kima runs itself fails after `STALLED_AFTER_MS`. A job with no download takes the one Lidarr
+    // queued for its album, waits while a search runs, and fails with Lidarr's reason when the search grabs nothing or
+    // 15 minutes pass since the last search. Returns how many failed.
     async checkWaitingJobs(snapshot: ReconciliationSnapshot | null): Promise<number> {
         const now = Date.now();
         const active = await prisma.downloadJob.findMany({
@@ -722,9 +875,11 @@ class SimpleDownloadManager {
         const neverStarted = active.filter((job) => {
             const meta = (job.metadata as any) ?? {};
             const since = meta.pendingSince ? new Date(meta.pendingSince).getTime() : job.createdAt.getTime();
-            return job.status === "pending" && !meta.waitingForLidarr && now - since > this.PENDING_TIMEOUT_MS;
+            const heldOrQueued = downloadJobs.isHeldForLidarr(job) || job.type === downloadJobs.MANUAL_SOULSEEK_TYPE;
+            return job.status === "pending" && !heldOrQueued && now - since > this.PENDING_TIMEOUT_MS;
         });
         let failed = await failCount(neverStarted, "Download never started - timed out");
+        failed += (await downloadJobs.failStalled()).length;
         if (!snapshot) return failed;
 
         const queuedForAlbum = new Map<number, LidarrQueueItem[]>();
@@ -768,7 +923,7 @@ class SimpleDownloadManager {
                     );
                 } catch (error: any) {
                     if (!(error instanceof AcquisitionError)) throw error;
-                    failed += await failCount([job], error.message, { statusText: "No sources available" });
+                    failed += await this.lidarrGaveUp([job], error.message, { statusText: NO_RELEASES_LABEL });
                     continue;
                 }
                 await downloadJobs.mergeMetadata(job.id, { searchCommandId: null, searchFinishedAt: new Date().toISOString() });
@@ -780,10 +935,10 @@ class SimpleDownloadManager {
             const since = new Date(meta.searchFinishedAt ?? meta.startedAt ?? job.createdAt).getTime();
             if (now - since < this.GRAB_WAIT_MS) continue;
             if (await this.completeFromDuplicate(job)) continue;
-            failed += await failCount(
+            failed += await this.lidarrGaveUp(
                 [job],
                 meta.lastError ? `${meta.lastError} - no other release found` : "Lidarr's search grabbed nothing",
-                { statusText: "No sources available" }
+                { statusText: NO_RELEASES_LABEL }
             );
         }
         return failed;
@@ -867,7 +1022,7 @@ class SimpleDownloadManager {
                 await downloadJobs.mergeMetadata(job.id, { queueSyncMissingCount: missing });
                 continue;
             }
-            cancelled += await failCount([job], "Lidarr removed the download without importing it", {
+            cancelled += await this.lidarrGaveUp([job], "Lidarr removed the download without importing it", {
                 statusText: "Removed in Lidarr",
             });
         }

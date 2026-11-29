@@ -32,7 +32,7 @@ const mockLidarr = {
     removeTagsFromArtist: jest.fn(),
     removeDiscoveryTagByMbid: jest.fn(),
 };
-jest.mock("../../services/lidarr", () => ({ lidarrService: mockLidarr }));
+jest.mock("../../services/lidarr", () => require("./helpers/discoverMocks").lidarrMock(mockLidarr));
 
 import express from "express";
 import request from "supertest";

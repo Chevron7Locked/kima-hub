@@ -8,12 +8,18 @@ import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "./helpers/dom";
 
-const { retryFailedDownload, history } = vi.hoisted(() => ({
-    retryFailedDownload: vi.fn(),
-    history: { current: [] as unknown[] },
-}));
+const { retryFailedDownload, notifyInfo } = vi.hoisted(() => ({ retryFailedDownload: vi.fn(), notifyInfo: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { retryFailedDownload, clearDownloadFromHistory: vi.fn(), clearAllDownloadHistory: vi.fn() } }));
-vi.mock("@/hooks/useNotifications", () => ({ useDownloadHistory: () => ({ history: history.current, isLoading: false }) }));
+vi.mock("@/lib/notify", () => ({ notify: { info: notifyInfo } }));
+vi.mock("@/hooks/useNotifications", async () => {
+    const { useQuery } = await import("@tanstack/react-query");
+    return {
+        useDownloadHistory: () => {
+            const { data = [] } = useQuery<unknown[]>({ queryKey: ["download-history"], queryFn: () => [], enabled: false });
+            return { history: data, isLoading: false };
+        },
+    };
+});
 vi.mock("@/hooks/useQueries", () => ({ usePublicConfig: () => ({ canAcquire: true }) }));
 vi.mock("@/components/activity/DownloadRow", () => ({
     DownloadRow: ({ item, notice, actions }: { item: { id: string; subject: string }; notice?: string; actions: React.ReactNode }) => (
@@ -49,15 +55,20 @@ async function render() {
     });
 }
 
-async function clickRetry(id: string) {
-    history.current = [failedItem(id)];
+async function show(items: unknown[]) {
+    queryClient.setQueryData(["download-history"], items);
     await render();
+}
+
+async function clickRetry(id: string) {
+    await show([failedItem(id)]);
     const button = dom.host.querySelector<HTMLButtonElement>('[aria-label="retry low - sunflower"]')!;
     await act(async () => {
         button.click();
     });
 }
 
+const row = (id: string) => dom.host.querySelector(`[data-testid="row-${id}"]`);
 const notice = (id: string) => dom.host.querySelector(`[data-testid="row-${id}"] [role="status"]`)?.textContent;
 
 afterEach(() => retryFailedDownload.mockReset());
@@ -83,9 +94,35 @@ describe("history tab: a retry that could not start", () => {
         retryFailedDownload.mockRejectedValue(failure(404, "No matching files found", { newJobId: "m2" }));
         await clickRetry("m1");
 
-        history.current = [failedItem("m2")];
-        await render();
+        await show([failedItem("m2")]);
 
         expect(notice("m2")).toBe("Retry failed: No matching files found");
+    });
+});
+
+describe("history tab: a retry that downloads nothing", () => {
+    it("tells the person in the tray", async () => {
+        retryFailedDownload.mockResolvedValue({ success: true, alreadyInLibrary: true });
+
+        await clickRetry("n1");
+
+        expect(notifyInfo).toHaveBeenCalledWith("already in your library", { message: "low - sunflower", groupKey: "already-in-library:n1" });
+    });
+
+    it("tells the person in the tray when another user's download is fetching it", async () => {
+        retryFailedDownload.mockResolvedValue({ success: true, alreadyQueued: true });
+
+        await clickRetry("q1");
+
+        expect(notifyInfo).toHaveBeenCalledWith("already queued by another user", { message: "low - sunflower", groupKey: "already-queued:q1" });
+        expect(row("q1")).not.toBeNull();
+    });
+
+    it("takes the row off the list when the song is already in the library", async () => {
+        retryFailedDownload.mockResolvedValue({ success: true, alreadyInLibrary: true });
+
+        await clickRetry("n2");
+
+        expect(row("n2")).toBeNull();
     });
 });

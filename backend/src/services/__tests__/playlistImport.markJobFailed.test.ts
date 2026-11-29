@@ -14,6 +14,9 @@ jest.mock("../../utils/playlistLogger", () => {
 import { prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
 import { playlistImportService } from "../playlistImport";
+import { logger } from "../../utils/logger";
+import { simpleDownloadManager } from "../simpleDownloadManager";
+import * as downloadJobs from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "sif_user";
@@ -36,6 +39,8 @@ const importJob = (pendingTracks: unknown[], status = "downloading") =>
 const trayRows = () => prisma.notification.findMany({ where: { userId: USER, title: "Import failed" } });
 
 const wipeJob = async () => {
+    await downloadJobs.whenIdle();
+    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
     await prisma.spotifyImportJob.deleteMany({ where: { userId: USER } });
     await redisClient.del(`import:job:${JOB}`);
@@ -82,6 +87,54 @@ it("tells the user once and keeps a partly matched import", async () => {
 
     expect((await trayRows()).map((n) => n.message)).toEqual(['"Road Trip": Worker crashed']);
     expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
+});
+
+it("stops the downloads of a partly matched import it fails, after the notice", async () => {
+    await importJob([{ artist: "Interpol", title: "Evil", preMatchedTrackId: "t1" }]);
+    const download = await prisma.downloadJob.create({
+        data: {
+            userId: USER, subject: "Antics", type: "album", status: "processing", lidarrRef: "dl-ref", lidarrAlbumId: 308,
+            metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB },
+        },
+    });
+    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue(undefined as never);
+    try {
+        await playlistImportService.markJobFailed(JOB, "Worker crashed");
+        await downloadJobs.whenIdle();
+        await waitForRows(1);
+
+        expect(stop).toHaveBeenCalledWith([expect.objectContaining({ id: download.id })]);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: download.id } })).status).toBe("failed");
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
+        expect(await trayRows()).toHaveLength(1);
+    } finally {
+        stop.mockRestore();
+    }
+});
+
+it("still fails a partly matched import and tells the user once when its downloads cannot be cancelled", async () => {
+    await importJob([{ artist: "Interpol", title: "Evil", preMatchedTrackId: "t1" }]);
+    await prisma.downloadJob.create({
+        data: {
+            userId: USER, subject: "Antics", type: "album", status: "pending",
+            metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB },
+        },
+    });
+    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue(undefined as never);
+    const cancel = jest.spyOn(downloadJobs, "cancel").mockRejectedValueOnce(new Error("db down"));
+    const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
+    try {
+        await expect(playlistImportService.markJobFailed(JOB, "Worker crashed")).resolves.toBeUndefined();
+        await waitForRows(1);
+
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining(JOB), expect.any(Error));
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
+        expect(await trayRows()).toHaveLength(1);
+    } finally {
+        stop.mockRestore();
+        cancel.mockRestore();
+        logged.mockRestore();
+    }
 });
 
 describe("a late worker failure", () => {

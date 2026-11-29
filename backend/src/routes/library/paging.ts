@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 const MAX_LIMIT = 10000;
 
 /**
@@ -15,3 +17,10 @@ export function parseLimit(raw: unknown, fallback: number, max = MAX_LIMIT): num
 export function parseOffset(raw: unknown): number {
   return Math.max(0, parseInt(raw as string, 10) || 0);
 }
+
+/** `parseLimit` as a schema field: text or a number, so a repeated query value or an object is refused. */
+export const limitField = (fallback: number, max = MAX_LIMIT) =>
+  z.union([z.string(), z.number()]).nullish().transform((raw) => parseLimit(raw, fallback, max));
+
+/** `parseOffset` as a schema field, refusing what `limitField` refuses. */
+export const offsetField = z.union([z.string(), z.number()]).nullish().transform(parseOffset);

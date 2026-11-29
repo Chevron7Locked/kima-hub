@@ -5,14 +5,15 @@ import { notificationService } from "../services/notificationService";
 import { requireAcquirePermission } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { z } from "zod";
-import type { DownloadJob } from "@prisma/client";
 import { config } from "../config";
 import * as downloadJobs from "../services/downloads/jobs";
+import { failureReason } from "../services/downloads/failureReason";
 import { createRetryJob, retryJobTarget, startPendingRetry } from "../services/pendingTrackRetry";
+import { MANUAL_LINE_FULL, retryManualDownload } from "../services/downloads/manualSoulseek";
 
 const router = Router();
 
-const deduplicated = (running: DownloadJob) => ({ success: true, newJobId: running.id, deduplicated: true });
+const deduplicated = (running: { id: string }) => ({ success: true, newJobId: running.id, deduplicated: true });
 const ALREADY_RETRIED = "This download was already retried or removed";
 
 /**
@@ -288,6 +289,21 @@ router.post(
             const plan = downloadJobs.planRetry(failedJob);
             if ("refused" in plan) return res.status(400).json({ error: plan.refused });
 
+            // A manual Soulseek download fetches the same peer file again, answered as a fresh download is.
+            if (plan.kind === "manual") {
+                const outcome = await retryManualDownload(failedJob, plan.file);
+                if (outcome.kind === "full") return res.status(429).json({ error: MANUAL_LINE_FULL });
+                if (outcome.kind === "alreadyRetried") return res.status(409).json({ error: ALREADY_RETRIED });
+                // The file is there now (the failed job has left the list), or another person's download is fetching
+                // it (the failed job stays, to retry if theirs fails).
+                if (outcome.kind === "inLibrary") return res.json({ success: true, alreadyInLibrary: true });
+                if (outcome.kind === "queuedByOther") return res.json({ success: true, alreadyQueued: true });
+                if (outcome.kind === "alreadyRunning") {
+                    return res.json(deduplicated({ id: outcome.jobId }));
+                }
+                return res.json({ success: true, newJobId: outcome.jobId });
+            }
+
             // A pending-track retry job re-runs the pending-track retry flow
             if (plan.kind === "pending-track") {
                 const { playlistId, pendingTrackId } = plan;
@@ -411,7 +427,7 @@ router.post(
                             logger.error(`[Retry] Soulseek error:`, error);
                             await downloadJobs.fail(
                                 [newJobRecord],
-                                error?.message || "Soulseek error"
+                                failureReason(error, "Soulseek")
                             ).catch((failError) => logger.error(`[Retry] Could not fail job ${newJobRecord.id}:`, failError));
                         });
 
@@ -419,7 +435,7 @@ router.post(
                 } catch (error: any) {
                     // The replacement could not start: it fails, so the user sees it and can retry again.
                     logger.error(`[Retry] Could not start job ${newJobRecord.id}:`, error);
-                    const message = error?.message || "Retry could not start";
+                    const message = failureReason(error);
                     await downloadJobs.fail([newJobRecord], message).catch((failError) => logger.error(`[Retry] Could not fail job ${newJobRecord.id}:`, failError));
                     return res.json({ success: false, newJobId: newJobRecord.id, error: message });
                 }
@@ -431,31 +447,28 @@ router.post(
             if ("alreadyRetried" in outcome) return res.status(409).json({ error: ALREADY_RETRIED });
             const newJobRecord = outcome.replacement;
 
-            let result: { success: boolean; error?: string };
-            try {
-                const { simpleDownloadManager } = await import(
-                    "../services/simpleDownloadManager"
-                );
+            // Every source in the user's order gets the album, as a first download does; the job shows how it goes.
+            const fail = (message: string) =>
+                downloadJobs.fail([newJobRecord], message).catch((failError) => logger.error(`[Retry] Could not fail job ${newJobRecord.id}:`, failError));
+            const { acquisitionService } = await import("../services/acquisitionService");
+            void acquisitionService
+                .acquireAlbum(
+                    { artistName, albumTitle, mbid: targetMbid },
+                    {
+                        userId: req.user!.id,
+                        existingJobId: newJobRecord.id,
+                        ...(failedJob.discoveryBatchId ? { discoveryBatchId: failedJob.discoveryBatchId } : {}),
+                    }
+                )
+                .then((result) => {
+                    if (!result?.success) return fail(result?.error || "Download failed");
+                })
+                .catch((error: any) => {
+                    logger.error(`[Retry] Could not acquire job ${newJobRecord.id}:`, error);
+                    return fail(failureReason(error));
+                });
 
-                result = await simpleDownloadManager.startDownload(
-                    newJobRecord.id,
-                    artistName,
-                    albumTitle,
-                    targetMbid,
-                    false // isDiscovery
-                );
-            } catch (error: any) {
-                // The replacement could not start: it fails, so the user sees it and can retry again.
-                logger.error(`[Retry] Could not start job ${newJobRecord.id}:`, error);
-                result = { success: false, error: error?.message || "Retry could not start" };
-                await downloadJobs.fail([newJobRecord], result.error!).catch((failError) => logger.error(`[Retry] Could not fail job ${newJobRecord.id}:`, failError));
-            }
-
-            res.json({
-                success: result.success,
-                newJobId: newJobRecord.id,
-                error: result.error,
-            });
+            res.json({ success: true, newJobId: newJobRecord.id });
         } catch (error: any) {
             logger.error("Error retrying download:", error);
             res.status(500).json({ error: "Failed to retry download" });

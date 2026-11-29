@@ -5,6 +5,7 @@ import { logger } from "../../../utils/logger";
 import { musicBrainzService } from "../../musicbrainz";
 import { getSystemSettings } from "../../../utils/systemSettings";
 import { isLidarrConfigured } from "../../lidarrClient";
+import { soulseekService } from "../../soulseek";
 import { prisma } from "../../../utils/db";
 import { PLAYABLE_SONG } from "../../../utils/playableSong";
 import { sourcePauseController } from "../../sourcePauseController";
@@ -278,6 +279,7 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
   // Check if Lidarr is configured -- MusicBrainz resolution is only needed for Lidarr
   const previewSettings = await getSystemSettings();
   const lidarrEnabled = isLidarrConfigured(previewSettings);
+  const soulseekSetUp = await soulseekService.isAvailable();
 
   // PHASE 0: Early MusicBrainz resolution for "Unknown Album" tracks
   // This MUST happen BEFORE grouping so tracks get grouped by actual albums
@@ -442,7 +444,8 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
       }
 
       const albumToDownload: AlbumToDownload = {
-        spotifyAlbumId: resolvedAlbumMbid(albumTracks[0].albumId) ?? albumTracks[0].albumId ?? "",
+        // An album the source gives no id gets its artist-and-name key, so each album can still be chosen alone.
+        spotifyAlbumId: resolvedAlbumMbid(albumTracks[0].albumId) ?? (albumTracks[0].albumId || `key:${key}`),
         albumName: resolvedAlbumName,
         artistName,
         artistMbid,
@@ -450,6 +453,7 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
         coverUrl: albumTracks[0].coverUrl,
         trackCount: albumTracks.length,
         tracksNeeded: albumTracks,
+        downloadable: Boolean(albumMbid) || soulseekSetUp,
       };
 
       logger.debug(

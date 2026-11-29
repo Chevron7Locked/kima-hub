@@ -1,9 +1,8 @@
 "use client";
 
-import { KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { useDialog } from "@/hooks/useDialog";
-import { createPortal } from "react-dom";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useIsTV } from "@/lib/tv-utils";
@@ -313,91 +312,71 @@ export function RefinePanel(props: RefineProps) {
     const panelRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
 
-    useEffect(() => {
-        if (!open) return;
-
-        // A window widened past a phone's shows the controls on the toolbar line, so the sheet goes.
-        const wide = window.matchMedia?.(WIDE);
-        const onWide = () => {
-            if (wide?.matches) setOpen(false);
-        };
-
-        wide?.addEventListener?.("change", onWide);
-        return () => {
-            wide?.removeEventListener?.("change", onWide);
-        };
-    }, [open]);
-
-    // Opening moves focus to the chosen sort; declared before the dialog behaviour, which then leaves it there.
+    // Opening moves focus to the chosen sort. BottomSheet's useDialog focuses first (a child's effect runs first).
     useEffect(() => {
         if (open) panelRef.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus();
     }, [open]);
 
-    // Escape, a press outside, Tab kept inside, a still page behind, and focus back to the button.
-    useDialog(panelRef, open, () => setOpen(false), { anchorRef: buttonRef });
-
+    const close = useCallback(() => setOpen(false), []);
     const panel = (
-        <>
-            {/* The sheet covers the page; the scrim says the page behind is not live. */}
-            <div aria-hidden className="fixed inset-0 z-(--z-dropdown) bg-black/50 animate-fade-in" />
-            <div
-                id="refine-panel"
-                ref={panelRef}
-                role="dialog"
-                aria-modal
-                aria-label="refine options"
-                // Along the bottom edge, clear of the home indicator.
-                className="fixed inset-x-0 bottom-0 z-(--z-dropdown) flex max-h-[80dvh] flex-col overflow-y-auto overscroll-contain rounded-t-2xl border border-b-0 border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] animate-panel-up"
-            >
-                <div className="sticky top-0 z-(--z-raised) -mx-4 flex min-h-[44px] items-center justify-between bg-[var(--bg-secondary)] px-2 pt-1">
-                    {hasRefinements ? (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                // This button goes once nothing is changed: keep focus in the sheet, on the sort.
-                                panelRef.current?.querySelector<HTMLElement>('[role="radio"]')?.focus();
-                                onReset();
-                            }}
-                            className="min-h-[44px] rounded-md px-2 text-sm font-medium text-brand hover:bg-brand/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
-                        >
-                            Reset
-                        </button>
-                    ) : (
-                        <span />
-                    )}
-                    <Button variant="icon" aria-label="close refine panel" onClick={() => setOpen(false)}>
-                        <X className="h-4 w-4" />
-                    </Button>
-                </div>
-
-                <div className="flex flex-col gap-4">
-                    <ChoiceGroup
-                        legend="Sort by"
-                        choices={sortOptionsFor(activeTab)}
-                        value={sortBy}
-                        onChange={onSortChange}
-                    />
-
-                    {showFilterSection && (
-                        <ChoiceGroup
-                            legend="Show"
-                            choices={FILTER_OPTIONS}
-                            value={filter}
-                            onChange={onFilterChange}
-                            description={description}
-                        />
-                    )}
-
-                    <ChoiceGroup
-                        legend="Per page"
-                        choices={PER_PAGE_OPTIONS.map((n) => ({ label: String(n), value: n }))}
-                        value={itemsPerPage}
-                        onChange={onItemsPerPageChange}
-                        numeric
-                    />
-                </div>
+        // A window widened past a phone's shows the controls on the toolbar line, so the sheet goes.
+        <BottomSheet
+            id="refine-panel"
+            label="refine options"
+            anchorRef={buttonRef}
+            onClose={close}
+            closeFrom={WIDE}
+            sheetRef={panelRef}
+            className="max-h-[80dvh] overflow-y-auto overscroll-contain px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+        >
+            <div className="sticky top-0 z-(--z-raised) -mx-4 flex min-h-[44px] items-center justify-between bg-[var(--bg-secondary)] px-2 pt-1">
+                {hasRefinements ? (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            // This button goes once nothing is changed: keep focus in the sheet, on the sort.
+                            panelRef.current?.querySelector<HTMLElement>('[role="radio"]')?.focus();
+                            onReset();
+                        }}
+                        className="min-h-[44px] rounded-md px-2 text-sm font-medium text-brand hover:bg-brand/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
+                    >
+                        Reset
+                    </button>
+                ) : (
+                    <span />
+                )}
+                <Button variant="icon" aria-label="close refine panel" onClick={close}>
+                    <X className="h-4 w-4" />
+                </Button>
             </div>
-        </>
+
+            <div className="flex flex-col gap-4">
+                <ChoiceGroup
+                    legend="Sort by"
+                    choices={sortOptionsFor(activeTab)}
+                    value={sortBy}
+                    onChange={onSortChange}
+                />
+
+                {showFilterSection && (
+                    <ChoiceGroup
+                        legend="Show"
+                        choices={FILTER_OPTIONS}
+                        value={filter}
+                        onChange={onFilterChange}
+                        description={description}
+                    />
+                )}
+
+                <ChoiceGroup
+                    legend="Per page"
+                    choices={PER_PAGE_OPTIONS.map((n) => ({ label: String(n), value: n }))}
+                    value={itemsPerPage}
+                    onChange={onItemsPerPageChange}
+                    numeric
+                />
+            </div>
+        </BottomSheet>
     );
 
     return (
@@ -427,8 +406,7 @@ export function RefinePanel(props: RefineProps) {
                 )}
             </button>
 
-            {/* Drawn over the page, not inside it: the page's scrolling area would clip it. */}
-            {open && createPortal(panel, document.body)}
+            {open && panel}
         </div>
     );
 }

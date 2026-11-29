@@ -22,6 +22,8 @@ export interface AlbumToDownload {
   coverUrl: string | null;
   trackCount: number;
   tracksNeeded: SpotifyTrack[];
+  /** Whether a source can fetch it: Lidarr needs its MusicBrainz id, so without one only Soulseek can. */
+  downloadable: boolean;
 }
 
 export interface ImportPreview {

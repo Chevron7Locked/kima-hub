@@ -63,3 +63,25 @@ describe("an import that is no longer open", () => {
         expect(soulseekService.searchAndDownloadBatch).not.toHaveBeenCalled();
     });
 });
+
+describe("a track batch that aborts", () => {
+    const TRACK = { artistName: "Brad Sucks", trackTitle: "One", albumTitle: "x" };
+    const abort = (message: string) => Object.assign(new Error(message), { name: "AbortError" });
+
+    it("records a cancel when the import was stopped meanwhile", async () => {
+        (soulseekService.searchAndDownloadBatch as jest.Mock).mockRejectedValue(abort("This operation was aborted"));
+        const stillOpen = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+        const results = await acquisitionService.acquireTracks([TRACK], { userId: USER, stillOpen });
+
+        expect(results).toEqual([{ success: false, error: "Import cancelled" }]);
+    });
+
+    it("fails as a timeout while the import is still running", async () => {
+        (soulseekService.searchAndDownloadBatch as jest.Mock).mockRejectedValue(abort("slskd search timed out"));
+
+        const results = await acquisitionService.acquireTracks([TRACK], { userId: USER, stillOpen: async () => true });
+
+        expect(results).toEqual([{ success: false, error: "Soulseek took too long to answer" }]);
+    });
+});

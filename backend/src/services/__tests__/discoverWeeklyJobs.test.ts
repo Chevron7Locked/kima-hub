@@ -11,6 +11,7 @@ import { discoveryAlbumLifecycle, discoverySeeding } from "../discovery";
 import { acquisitionService } from "../acquisitionService";
 import * as downloadJobs from "../downloads/jobs";
 import { connectJobOwners } from "../downloads/owners";
+import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
 
 jest.setTimeout(60_000);
 
@@ -67,7 +68,7 @@ describe("generating the playlist", () => {
         expect(byMbid(nothing.albumMbid)).toMatchObject({ status: "failed", error: "nothing found" });
         expect(byMbid(nothing.albumMbid).metadata).toMatchObject({ statusText: "nothing found" });
         expect(byMbid(nothing.albumMbid).metadata).toHaveProperty("failedAt");
-        expect(byMbid(throws.albumMbid)).toMatchObject({ status: "failed", error: "boom" });
+        expect(byMbid(throws.albumMbid)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
         expect(byMbid(throws.albumMbid).metadata).toHaveProperty("failedAt");
         expect(byMbid(settledFirst.albumMbid)).toMatchObject({ status: "failed", error: "Lidarr said no" });
         // The correlation id is not a download id: the job still waits for Lidarr's grab, which matches it.

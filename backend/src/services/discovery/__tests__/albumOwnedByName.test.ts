@@ -13,7 +13,7 @@ jest.mock("../../discovery", () => ({
     discoverySeeding: { getOwnedAlbumIndex: () => mockIndex() },
     discoveryAlbumLifecycle: { processBeforeGeneration: jest.fn() },
 }));
-jest.mock("../../lidarr", () => ({ lidarrService: {} }));
+jest.mock("../../lidarr", () => require("../../../routes/__tests__/helpers/discoverMocks").lidarrMock());
 
 import { discoverWeeklyService } from "../../discoverWeekly";
 

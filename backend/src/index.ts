@@ -4,7 +4,7 @@ import RedisStore from "connect-redis";
 import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config";
-import { redisClient, waitForRedisReady } from "./utils/redis";
+import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
 
@@ -14,15 +14,14 @@ import {
     reportEmbeddingWritePathAtStartup,
 } from "./services/embeddingsHealth";
 import { lidarrHealthMonitor } from "./services/lidarrHealth";
-import { connectJobOwners } from "./services/downloads/owners";
 import { combineAnalyzerStatus, heartbeatFresh } from "./utils/analyzerStatus";
 import { errorHandler } from "./middleware/errorHandler";
-import { resetAdminPassword } from "./services/users/accounts";
 import { trustOneProxyHop } from "./middleware/rateLimiter";
 import { jsonBodyParser } from "./middleware/jsonBody";
 import { createShutdown } from "./shutdown";
 import { closeSteps } from "./closeSteps";
 import { runStartSteps, type StartStep } from "./startup";
+import { startServer } from "./serverStart";
 import { createBackgroundStart } from "./backgroundStart";
 import { useShutdownCheck } from "./utils/stopCheck";
 const app = express();
@@ -172,68 +171,10 @@ const setQueueBoard = mountQueueBoardSlot(app);
 // Error handler: last
 app.use(errorHandler);
 
-// Health check functions
-async function checkPostgresConnection() {
-    try {
-        await prisma.$queryRaw`SELECT 1`;
-        logger.debug("✓ PostgreSQL connection verified");
-    } catch (error) {
-        logger.error("✗ PostgreSQL connection failed:", {
-            error: error instanceof Error ? error.message : String(error),
-            databaseUrl: config.databaseUrl?.replace(/:[^:@]+@/, ":***@"), // Hide password
-        });
-        logger.error("Unable to connect to PostgreSQL. Please ensure:");
-        logger.error(
-            "  1. PostgreSQL is running on the correct port (default: 5433)"
-        );
-        logger.error("  2. DATABASE_URL in .env is correct");
-        logger.error("  3. Database credentials are valid");
-        process.exit(1);
-    }
-}
-
-async function checkRedisConnection() {
-    try {
-        await waitForRedisReady();
-
-        // Ready is necessary but not sufficient: ask for a round trip.
-        await redisClient.ping();
-        logger.debug("✓ Redis connection verified");
-    } catch (error) {
-        logger.error("✗ Redis connection failed:", {
-            error: error instanceof Error ? error.message : String(error),
-            redisUrl: config.redisUrl?.replace(/:[^:@]+@/, ":***@"), // Hide password if any
-        });
-        logger.error("Unable to connect to Redis. Please ensure:");
-        logger.error(
-            "  1. Redis is running on the correct port (default: 6380)"
-        );
-        logger.error("  2. REDIS_URL in .env is correct");
-        process.exit(1);
-    }
-}
-
-async function checkPasswordReset() {
-    const resetPassword = process.env.ADMIN_RESET_PASSWORD;
-    if (!resetPassword) return;
-    await resetAdminPassword(resetPassword);
-}
-
 const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
 
-async function main() {
-    // Before anything can settle a download job: a settled job tells its Discover batch or import through these.
-    connectJobOwners();
-
-    // Verify database connections before accepting traffic
-    await checkPostgresConnection();
-    await checkRedisConnection();
-
-    await checkPasswordReset();
-
-    // A stop signal during the checks above has already run the shutdown, which had no server to close: do not listen.
-    if (gracefulShutdown.hasBegun()) return;
-
+// Called by `startServer` once its checks and the interrupted-download sweep are done.
+function startListening() {
     const server = app.listen(config.port, "0.0.0.0", () => {
         httpServer = server;
         logger.debug(
@@ -554,7 +495,7 @@ healthCheckInterval = setInterval(async () => {
 }, HEALTH_CHECK_INTERVAL);
 
 // Last, so everything the start-up reads (the shutdown, the start steps, the intervals) is declared before it runs.
-main().catch((err) => {
+startServer(startListening, () => gracefulShutdown.hasBegun()).catch((err) => {
     logger.error("Server failed to start:", err);
     process.exit(1);
 });

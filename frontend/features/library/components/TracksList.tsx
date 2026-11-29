@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, memo, useCallback, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useState, memo, useCallback, useRef } from "react";
 import { Track } from "../types";
 import { PlaylistSelector } from "@/components/ui/PlaylistSelector";
 import { LibraryListStatus } from "./LibraryGrid";
@@ -14,7 +13,7 @@ import { useLatest } from "@/hooks/useLatest";
 import { useDoubleTap } from "@/hooks/useDoubleTap";
 import { cascadeStyle } from "@/lib/motion";
 import { shownTitle } from "@/lib/track-title";
-import { useDialog } from "@/hooks/useDialog";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface TracksListProps {
     tracks: Track[];
@@ -272,59 +271,39 @@ interface SongMenuProps {
 const MENU_ITEM =
     "flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-[var(--text-primary)] hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand";
 
-/** A phone row's ⋯ sheet: the row's three buttons along the bottom edge. Portalled: the page animates a transform. */
+/** A phone row's ⋯ sheet: the row's three buttons along the bottom edge. */
 function SongMenu({ track, anchorRef, canDelete, onClose, onChoose }: SongMenuProps) {
-    const sheetRef = useRef<HTMLDivElement>(null);
-    // The scrim is inside the dialog's element and closes on its click, so the click after a tap outside lands on the
-    // scrim, not on the row or the ⋯ button under it.
-    useDialog(sheetRef, true, onClose, { anchorRef });
-    useEffect(() => {
-        // A window widened past a phone's shows the row's own buttons, so the sheet goes.
-        const wide = window.matchMedia?.("(min-width: 768px)");
-        const onWide = () => {
-            if (wide?.matches) onClose();
-        };
-        wide?.addEventListener?.("change", onWide);
-        return () => wide?.removeEventListener?.("change", onWide);
-    }, [onClose]);
     const title = shownTitle(track);
     const choose = (choice: MenuChoice) => () => {
         onClose();
         onChoose(choice, track);
     };
 
-    return createPortal(
-        <div ref={sheetRef}>
-            <div
-                aria-hidden
-                data-testid="song-menu-scrim"
-                onClick={onClose}
-                className="fixed inset-0 z-(--z-dropdown) bg-black/50 animate-fade-in"
-            />
-            <div
-                role="dialog"
-                aria-modal
-                aria-label={title}
-                className="fixed inset-x-0 bottom-0 z-(--z-dropdown) flex flex-col gap-1 rounded-t-2xl border border-b-0 border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] animate-panel-up"
-            >
-                <p className="truncate px-3 pb-1 text-xs text-[var(--text-muted)]">{title}</p>
-                <button type="button" className={MENU_ITEM} onClick={choose("queue")}>
-                    <ListPlus className="h-4 w-4" /> add to queue
+    return (
+        // A window widened past a phone's shows the row's own buttons, so the sheet goes.
+        <BottomSheet
+            label={title}
+            anchorRef={anchorRef}
+            onClose={onClose}
+            closeFrom="(min-width: 768px)"
+            className="gap-1 px-2 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+        >
+            <p className="truncate px-3 pb-1 text-xs text-[var(--text-muted)]">{title}</p>
+            <button type="button" className={MENU_ITEM} onClick={choose("queue")}>
+                <ListPlus className="h-4 w-4" /> add to queue
+            </button>
+            <button type="button" className={MENU_ITEM} onClick={choose("playlist")}>
+                <Plus className="h-4 w-4" /> add to playlist
+            </button>
+            {canDelete && (
+                <button
+                    type="button"
+                    className={`${MENU_ITEM} text-danger hover:bg-danger/10`}
+                    onClick={choose("delete")}
+                >
+                    <Trash2 className="h-4 w-4" /> delete
                 </button>
-                <button type="button" className={MENU_ITEM} onClick={choose("playlist")}>
-                    <Plus className="h-4 w-4" /> add to playlist
-                </button>
-                {canDelete && (
-                    <button
-                        type="button"
-                        className={`${MENU_ITEM} text-danger hover:bg-danger/10`}
-                        onClick={choose("delete")}
-                    >
-                        <Trash2 className="h-4 w-4" /> delete
-                    </button>
-                )}
-            </div>
-        </div>,
-        document.body,
+            )}
+        </BottomSheet>
     );
 }

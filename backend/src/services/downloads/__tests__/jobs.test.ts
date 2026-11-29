@@ -501,6 +501,63 @@ describe("hold and resume", () => {
     });
 });
 
+describe("held for Lidarr", () => {
+    it("is a job hold put back to pending, until resume claims it", async () => {
+        const held = await job("dl_held_read", { status: "processing" });
+        const plain = await job("dl_held_plain", { status: "pending" });
+        await downloadJobs.hold([held]);
+
+        const found = (await downloadJobs.findHeld()).filter((j) => j.userId === USER);
+        expect(found.map((j) => j.id)).toEqual([held.id]);
+        expect(downloadJobs.isHeldForLidarr(found[0])).toBe(true);
+        expect(downloadJobs.isHeldForLidarr(await row(plain.id))).toBe(false);
+
+        await downloadJobs.resume([held]);
+        expect(downloadJobs.isHeldForLidarr(await row(held.id))).toBe(false);
+        expect((await downloadJobs.findHeld()).filter((j) => j.userId === USER)).toEqual([]);
+    });
+
+    it("lists held jobs oldest first", async () => {
+        const newer = await job("dl_held_newer", { status: "pending", createdAt: new Date("2026-10-02T00:00:00Z") });
+        const older = await job("dl_held_older", { status: "pending", createdAt: new Date("2026-10-01T00:00:00Z") });
+        await downloadJobs.hold([newer, older]);
+        const found = (await downloadJobs.findHeld()).filter((j) => j.userId === USER);
+        expect(found.map((j) => j.id)).toEqual([older.id, newer.id]);
+    });
+
+    it.each([
+        ["true", true, true],
+        ["the text \"true\"", "true", false],
+        ["1", 1, false],
+        ["false", false, false],
+        ["null", null, false],
+    ])("counts a job whose mark is %s as held (%p) in its query and its predicate alike", async (_name, mark, held) => {
+        const marked = await job("dl_held_mark", { status: "pending", metadata: { waitingForLidarr: mark } });
+        const found = (await downloadJobs.findHeld()).some((j) => j.id === marked.id);
+        expect(found).toBe(held);
+        expect(downloadJobs.isHeldForLidarr(await row(marked.id))).toBe(held);
+    });
+
+    it("does not count a job with no metadata as held", async () => {
+        const bare = await job("dl_held_bare", { status: "pending", metadata: undefined });
+        expect((await downloadJobs.findHeld()).some((j) => j.id === bare.id)).toBe(false);
+        expect(downloadJobs.isHeldForLidarr(await row(bare.id))).toBe(false);
+    });
+});
+
+describe("stillActive", () => {
+    it("is true for a pending or processing job, false for a settled or deleted one", async () => {
+        const pending = await job("dl_still_pending", { status: "pending" });
+        const processing = await job("dl_still_processing");
+        const failed = await job("dl_still_failed", { status: "failed" });
+
+        expect(await downloadJobs.stillActive(pending.id)).toBe(true);
+        expect(await downloadJobs.stillActive(processing.id)).toBe(true);
+        expect(await downloadJobs.stillActive(failed.id)).toBe(false);
+        expect(await downloadJobs.stillActive("dl_still_gone")).toBe(false);
+    });
+});
+
 describe("grab", () => {
     const grab = { downloadId: "DL-1", lidarrAlbumId: 42, albumMbid: "rg-grab", bundle: false };
 
@@ -751,8 +808,8 @@ describe("findRetryable", () => {
 });
 
 describe("planRetry", () => {
-    const plan = (data: { subject?: string; targetMbid?: string | null; metadata?: Prisma.JsonObject | null }) =>
-        downloadJobs.planRetry({ subject: "Low - Sunflower", targetMbid: "rg-1", metadata: null, ...data });
+    const plan = (data: { type?: string; subject?: string; targetMbid?: string | null; metadata?: Prisma.JsonObject | null }) =>
+        downloadJobs.planRetry({ type: "album", subject: "Low - Sunflower", targetMbid: "rg-1", metadata: null, ...data });
 
     it("sends a retry of a playlist's pending song back to that song", () => {
         expect(plan({ metadata: { downloadType: "pending-track-retry", playlistId: "pl", pendingTrackId: "pt" } })).toEqual({
@@ -789,6 +846,21 @@ describe("planRetry", () => {
         expect(plan({ subject: "Just A Name" })).toMatchObject({ artistName: "Just A Name", albumTitle: "Just A Name" });
     });
 
+    it("runs a manual Soulseek download again from the peer file it kept", () => {
+        const manualFile = { username: "peer", fullPath: "share\\Low\\03.flac", filename: "03.flac", size: 0, artist: "Low", album: "Things" };
+        expect(plan({ type: "soulseek-search", targetMbid: "soulseek:abc", metadata: { manualFile } })).toEqual({
+            kind: "manual", file: manualFile,
+        });
+    });
+
+    it("refuses a manual Soulseek download from before its peer file was kept, asking for a new search", () => {
+        for (const metadata of [null, {}, { manualFile: { username: "peer" } }]) {
+            expect(plan({ type: "soulseek-search", targetMbid: "soulseek:abc", metadata })).toEqual({
+                refused: "Cannot retry: search Soulseek for the file again",
+            });
+        }
+    });
+
     it("refuses a library album with no album id", () => {
         expect(plan({ targetMbid: null })).toEqual({ refused: "Cannot retry: missing album MBID" });
         expect(plan({ targetMbid: "" })).toEqual({ refused: "Cannot retry: missing album MBID" });
@@ -798,14 +870,18 @@ describe("planRetry", () => {
 describe("retryAlbum", () => {
     const albumPlanOf = (failed: Parameters<typeof downloadJobs.planRetry>[0]) => {
         const plan = downloadJobs.planRetry(failed);
-        if (!("kind" in plan) || plan.kind === "pending-track") throw new Error("expected an album plan");
+        if (!("kind" in plan) || plan.kind === "pending-track" || plan.kind === "manual") throw new Error("expected an album plan");
         return plan;
     };
 
-    it("makes a pending copy of a failed library job, without the marks of its failure", async () => {
+    it("makes a pending copy of a failed library job, without the marks of its failure or its sources' tries", async () => {
         const failed = await job("dl_ra_lib", {
             status: "failed", targetMbid: "rg-ra", artistMbid: "ar-1",
-            metadata: { downloadType: "library", artistName: "Low", albumTitle: "Secret Name", notificationSent: true, failedAt: "2026-01-01T00:00:00.000Z", statusText: "old", keep: "me" },
+            metadata: {
+                downloadType: "library", artistName: "Low", albumTitle: "Secret Name", notificationSent: true, failedAt: "2026-01-01T00:00:00.000Z",
+                statusText: "old", keep: "me", soulseekAttempts: 1, lidarrAttempts: 2, lidarrGaveUp: { reason: "Lidarr is turned off" },
+                currentSource: "soulseek",
+            },
         });
 
         const outcome = await downloadJobs.retryAlbum(failed, albumPlanOf(failed));
@@ -817,6 +893,10 @@ describe("retryAlbum", () => {
         expect(m).toMatchObject({ keep: "me", artistName: "Low" });
         expect(m.notificationSent).toBeUndefined();
         expect(m.failedAt).toBeUndefined();
+        expect(m).not.toHaveProperty("soulseekAttempts");
+        expect(m).not.toHaveProperty("lidarrAttempts");
+        expect(m).not.toHaveProperty("lidarrGaveUp");
+        expect(m).not.toHaveProperty("currentSource");
         expect((await row(failed.id)).cleared).toBe(true);
     });
 
@@ -831,7 +911,7 @@ describe("retryAlbum", () => {
         const made = await row((outcome as { replacement: { id: string } }).replacement.id);
         expect(made).toMatchObject({ status: "processing", subject: "Low - Secret Name", attempts: 1 });
         expect(made.targetMbid?.startsWith(downloadJobs.NO_ALBUM_ID)).toBe(true);
-        expect(made.metadata).toMatchObject({ retryAttempt: true, spotifyImportJobId: "imp" });
+        expect(made.metadata).toMatchObject({ retryAttempt: true, spotifyImportJobId: "imp", currentSource: "soulseek" });
         expect((made.metadata as any).notificationSent).toBeUndefined();
     });
 
@@ -1347,5 +1427,155 @@ describe("createOnce", () => {
 
         await expect(downloadJobs.createOnce(input())).rejects.toMatchObject({ code: "P2002" });
         failing.mockRestore();
+    });
+});
+
+describe("failInterrupted", () => {
+    const STOPPED = "Download stopped when Kima restarted - try again";
+
+    it("fails a song retry the stopped process was running, with its reason, and lets the song be retried", async () => {
+        const target = "pendingTrack:dl_interrupted_song";
+        const stuck = await job("dl_interrupted_retry", {
+            type: "track",
+            targetMbid: target,
+            metadata: { downloadType: "pending-track-retry", source: "soulseek", pendingTrackId: "dl_interrupted_song" },
+        });
+
+        await downloadJobs.failInterrupted();
+
+        const r = await row(stuck.id);
+        expect(r).toMatchObject({ status: "failed", error: STOPPED });
+        expect(await meta(stuck.id)).toMatchObject({ statusText: STOPPED });
+        const again = await downloadJobs.createOnce({
+            userId: USER, subject: stuck.subject, type: "track", targetMbid: target, status: "processing",
+        });
+        expect(again).toHaveProperty("created");
+    });
+
+    it("fails a Soulseek album download the stopped process was running and tells the user through the tray", async () => {
+        const album = await job("dl_interrupted_album", {
+            status: "pending",
+            metadata: { downloadType: "library", currentSource: "soulseek", statusText: "Soulseek #1" },
+        });
+
+        expect((await downloadJobs.failInterrupted()).map((j) => j.id)).toContain(album.id);
+
+        expect(await row(album.id)).toMatchObject({ status: "failed", error: STOPPED });
+        expect(await notices("download_failed")).toBe(1);
+    });
+
+    it("fails a manual Soulseek download still waiting its turn, with the restart's reason", async () => {
+        const manualFile = { username: "peer", fullPath: "share\\Low\\03.flac", filename: "03.flac", size: 0, artist: "Low", album: "Things" };
+        const waiting = await job("dl_interrupted_queued_file", {
+            type: downloadJobs.MANUAL_SOULSEEK_TYPE,
+            status: "pending",
+            targetMbid: "soulseek:queued-file",
+            metadata: { manualFile },
+        });
+
+        expect((await downloadJobs.failInterrupted()).map((j) => j.id)).toEqual([waiting.id]);
+
+        expect(await row(waiting.id)).toMatchObject({ status: "failed", error: STOPPED });
+    });
+
+    it("asks for a new search, not a retry, for a manual download from before its peer file was kept", async () => {
+        const old = await job("dl_interrupted_old_file", {
+            type: downloadJobs.MANUAL_SOULSEEK_TYPE,
+            status: "pending",
+            targetMbid: "soulseek:old-file",
+            metadata: {},
+        });
+
+        await downloadJobs.failInterrupted();
+
+        expect(await row(old.id)).toMatchObject({
+            status: "failed", error: "Download stopped when Kima restarted - search Soulseek for the file again",
+        });
+    });
+
+    it("leaves the jobs Lidarr holds or waits on to reconciliation", async () => {
+        const searching = await job("dl_interrupted_lidarr_album", { lidarrAlbumId: 41 });
+        const downloading = await job("dl_interrupted_lidarr_ref", { lidarrRef: "dl-ref-1" });
+        const held = await job("dl_interrupted_held", { status: "pending", metadata: { waitingForLidarr: true } });
+        const done = await job("dl_interrupted_done", { status: "completed" });
+
+        const failed = (await downloadJobs.failInterrupted()).map((j) => j.id);
+
+        for (const left of [searching, downloading, held]) {
+            expect(failed).not.toContain(left.id);
+            expect((await row(left.id)).status).toBe(left.status);
+        }
+        expect((await row(done.id)).status).toBe("completed");
+        expect(await notices("download_failed")).toBe(0);
+    });
+});
+
+describe("failStalled", () => {
+    const STALLED = "Download took over 2 hours - try again";
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
+
+    it("fails a download Kima runs itself once it has run 2 hours, and tells the user", async () => {
+        const stalled = await job("dl_stalled_album", {
+            startedAt: hoursAgo(3),
+            metadata: { downloadType: "library", currentSource: "soulseek" },
+        });
+
+        expect((await downloadJobs.failStalled()).map((j) => j.id)).toEqual([stalled.id]);
+
+        expect(await row(stalled.id)).toMatchObject({ status: "failed", error: STALLED });
+        expect(await notices("download_failed")).toBe(1);
+    });
+
+    it("asks for a new search for a stuck manual download from before its peer file was kept", async () => {
+        const old = await job("dl_stalled_old_file", {
+            type: downloadJobs.MANUAL_SOULSEEK_TYPE, targetMbid: "soulseek:stalled-old", startedAt: hoursAgo(3), metadata: {},
+        });
+
+        await downloadJobs.failStalled();
+
+        expect(await row(old.id)).toMatchObject({ error: "Download took over 2 hours - search Soulseek for the file again" });
+    });
+
+    it("counts from when the job opened when it never recorded a start", async () => {
+        const stalled = await job("dl_stalled_song", { createdAt: hoursAgo(3) });
+
+        await downloadJobs.failStalled();
+
+        expect((await row(stalled.id)).status).toBe("failed");
+    });
+
+    it("leaves a fresh download, a pending one, and the ones Lidarr holds", async () => {
+        const fresh = await job("dl_stalled_fresh", { startedAt: hoursAgo(1), createdAt: hoursAgo(5) });
+        const pending = await job("dl_stalled_pending", { status: "pending", createdAt: hoursAgo(3) });
+        const lidarr = await job("dl_stalled_lidarr", { lidarrAlbumId: 42, startedAt: hoursAgo(3) });
+        const grabbed = await job("dl_stalled_ref", { lidarrRef: "dl-ref-2", startedAt: hoursAgo(3) });
+
+        expect(await downloadJobs.failStalled()).toEqual([]);
+
+        for (const left of [fresh, pending, lidarr, grabbed]) expect((await row(left.id)).status).toBe(left.status);
+    });
+});
+
+describe("startInProcess", () => {
+    it("runs a pending job, starting its clock and its first attempt, and keeps what it held", async () => {
+        const pending = await job("dl_inproc_pending", { status: "pending" });
+
+        expect(await downloadJobs.startInProcess(pending.id, { statusText: "Soulseek #1" })).toBe(true);
+
+        const r = await row(pending.id);
+        expect(r).toMatchObject({ status: "processing", attempts: 1 });
+        expect(r.startedAt).not.toBeNull();
+        expect(await meta(pending.id)).toMatchObject({ statusText: "Soulseek #1", artistName: "Brad Sucks" });
+    });
+
+    it("keeps a running job's attempt count, and leaves a settled job alone", async () => {
+        const running = await job("dl_inproc_running", { attempts: 2 });
+        const cancelled = await job("dl_inproc_cancelled", { status: "cancelled" });
+
+        expect(await downloadJobs.startInProcess(running.id, {})).toBe(true);
+        expect(await downloadJobs.startInProcess(cancelled.id, {})).toBe(false);
+
+        expect((await row(running.id)).attempts).toBe(2);
+        expect((await row(cancelled.id)).status).toBe("cancelled");
     });
 });

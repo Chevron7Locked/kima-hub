@@ -4,7 +4,7 @@
  */
 
 import path from "path";
-import { pathInMusicFolder } from "../utils/musicFolderPath";
+import { pathInMusicFolder, placeInMusicFolder, placeKey } from "../utils/musicFolderPath";
 import fs from "fs";
 import { randomUUID } from "crypto";
 import { mkdir } from "fs/promises";
@@ -30,6 +30,8 @@ import {
     soulseekDownloadDuration
 } from "../utils/metrics";
 import { sourcePauseController } from "./sourcePauseController";
+import { failureReason, UNEXPECTED_FAILURE } from "./downloads/failureReason";
+import { IntegrationError } from "../utils/errors";
 import { soulseekConfigured } from "../utils/soulseekConfigured";
 import { nameKey, nameWords } from "./nameFold";
 
@@ -57,6 +59,9 @@ interface TrackMatch {
     score: number;
 }
 
+/** A file as the file system knows it, whatever its name: a move keeps it, a replacement does not. */
+export type FileIdentity = { dev: number; ino: number };
+
 /**
  * How one download ended. `diskFault` marks a full or read-only disk: it is this machine's, so no other
  * peer can do better and a search stops trying them.
@@ -65,6 +70,38 @@ interface DownloadResult {
     success: boolean;
     error?: string;
     diskFault?: boolean;
+    /** On success, the file this download wrote at the destination, so a caller removes only its own. */
+    landed?: FileIdentity;
+    /** On success, a file was already at the destination and this one replaced it: the place is not this try's own. */
+    replaced?: true;
+}
+
+type DownloadOptions = {
+    signal?: AbortSignal;
+    /**
+     * Asked just before the file is moved into place: true keeps the file already at the destination, and the download
+     * removes its own and succeeds with no `landed`.
+     */
+    keep?: () => Promise<boolean>;
+};
+
+/** What a download stopped by its caller answers. */
+const cancelled = (): DownloadResult => ({ success: false, error: "Cancelled" });
+
+const STOPPED = Symbol("stopped");
+
+/** Settles with the work, or with STOPPED the moment the signal fires; stopped work runs on, its error logged. */
+function unlessStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | typeof STOPPED> {
+    if (!signal) return work;
+    return new Promise((resolve, reject) => {
+        const stop = () => {
+            work.catch((err) => logger.debug(`[Soulseek] Stopped step failed afterwards: ${err?.message ?? err}`));
+            resolve(STOPPED);
+        };
+        if (signal.aborted) return stop();
+        signal.addEventListener("abort", stop, { once: true });
+        work.finally(() => signal.removeEventListener("abort", stop)).then(resolve, reject);
+    });
 }
 
 /** Write errors that mean the disk (not the peer, and not the path) is why nothing can be saved. */
@@ -82,6 +119,30 @@ const PART_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /** A try's partial file is named whole `.<uuid>.part`. A file someone else named `.part` is not ours to sweep. */
 const OWN_PART_NAME = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.part$/i;
 
+/** What a failed transfer from a peer was, by its message. */
+type PeerFault = "user_offline" | "timeout" | "connection" | "file_not_found" | "unknown";
+
+/** A failed peer transfer's reason when `failureReason` has no plainer one, by what `categorizeError` makes of it. */
+const PEER_FAULT_REASONS: Partial<Record<PeerFault, string>> = {
+    user_offline: "The Soulseek peer is offline",
+    timeout: "The Soulseek peer took too long to answer",
+    connection: "The connection to the Soulseek peer broke",
+    file_not_found: "The Soulseek peer no longer shares the file",
+};
+
+/** Socket codes a broken connection to a peer carries. */
+const PEER_SOCKET_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH"]);
+
+/**
+ * Whether an error is the peer's: a plain `Error` with no code or a socket code. A subclass (a database or Redis
+ * error) or a file code (a missing `.part` file) is this machine's own.
+ */
+function isPeerFault(err: unknown): err is Error {
+    if (!(err instanceof Error) || err.constructor !== Error) return false;
+    const { code } = err as { code?: unknown };
+    return code === undefined || (typeof code === "string" && PEER_SOCKET_CODES.has(code));
+}
+
 /** `{ diskFault: true }` for an error whose code says the disk is full or read-only, else nothing. */
 const diskFaultOf = (err: { code?: string } | undefined) =>
     DISK_FAULT_CODES.has(err?.code ?? "") ? { diskFault: true } : {};
@@ -95,8 +156,21 @@ interface SearchTrackResult {
     allMatches: TrackMatch[];
 }
 
-function singlesPath(musicPath: string, artistName: string, albumName: string, fileName: string): string {
-    return pathInMusicFolder(musicPath, "Singles", artistName, albumName, fileName);
+/** Removes a download's partial file last written before `cutoff` (any, by default), logging what it cannot. */
+async function removeOwnPartFile(file: string, cutoff = Infinity): Promise<void> {
+    try {
+        const stat = await fs.promises.lstat(file);
+        if (!stat.isFile() || stat.mtimeMs >= cutoff) return;
+        await fs.promises.rm(file, { force: true });
+        logger.debug(`[Soulseek] Removed a stale partial file: ${file}`);
+    } catch (err) {
+        logger.debug(`[Soulseek] Could not remove ${file}: ${(err as Error).message}`);
+    }
+}
+
+/** A song's place under `Singles/`, reusing folders and a file there differing only in case or Unicode form. */
+function singlesPath(musicPath: string, artistName: string, albumName: string, fileName: string): Promise<string> {
+    return placeInMusicFolder(musicPath, "Singles", artistName, albumName, fileName);
 }
 
 interface RateLimiterWaiter {
@@ -307,7 +381,7 @@ class SoulseekService {
         }
 
         if (settings.soulseekEnabled === false) {
-            throw new Error('Soulseek is disabled in settings');
+            throw new IntegrationError("Soulseek is disabled in settings", "soulseek");
         }
 
         const username = settings.soulseekUsername || process.env.SOULSEEK_USERNAME;
@@ -337,7 +411,7 @@ class SoulseekService {
         const settings = await this.getSettings();
 
         if (!settings.enabled) {
-            throw new Error('Soulseek is not enabled');
+            throw new IntegrationError("Soulseek is not enabled", "soulseek");
         }
 
         const isSlskd = settings.mode === 'slskd';
@@ -353,15 +427,17 @@ class SoulseekService {
             sessionLog("SOULSEEK", `Using slskd backend at ${settings.slskdUrl}...`);
         } else {
             if (!settings.username || !settings.password) {
-                throw new Error("Soulseek credentials not configured");
+                throw new IntegrationError("Soulseek credentials not configured", "soulseek");
             }
             // A second login as the account drops the first. The connection lock covers a connect only, so whoever
             // finds it free, after a wait or not, looks for a login another process already holds before making one.
             const other = await soulseekLogin.heldByOther();
             if (other) {
                 const since = Number.isNaN(other.at.getTime()) ? "an unknown time" : other.at.toISOString();
-                throw new Error(
-                    `soulseek is connected by another process (${other.by}, since ${since}); only one process can be logged in as the account`,
+                sessionLog("SOULSEEK", `Login held by ${other.by} since ${since}`, "WARN");
+                throw new IntegrationError(
+                    "Soulseek is signed in from another Kima process; only one can be signed in as the account",
+                    "soulseek",
                 );
             }
             sessionLog("SOULSEEK", `Connecting as ${settings.username}...`);
@@ -574,7 +650,7 @@ class SoulseekService {
             }
             const left = this.backoffLeftMs();
             if (left > 0) {
-                throw new Error(`soulseek is reconnecting, try again in ${Math.ceil(left / 1000)}s`);
+                throw new IntegrationError(`soulseek is reconnecting, try again in ${Math.ceil(left / 1000)}s`, "soulseek", true);
             }
         }
 
@@ -654,7 +730,7 @@ class SoulseekService {
             // the error goes up as it is rather than after a 30 s wait.
             if (error instanceof LockHeldError) {
                 if (waited.forHolder) {
-                    throw new Error("soulseek connection is busy in another process, try again");
+                    throw new IntegrationError("soulseek connection is busy in another process, try again", "soulseek", true);
                 }
                 waited.forHolder = true;
                 sessionLog("SOULSEEK", "Connection already in progress - waiting for it to complete", "DEBUG");
@@ -703,8 +779,8 @@ class SoulseekService {
                     await this.connectPromise;
                     return "connected";
                 } catch (cause) {
-                    const reason = cause instanceof Error ? cause.message : String(cause);
-                    throw new Error(`Soulseek connection attempt failed: ${reason}`, { cause });
+                    const failed = new IntegrationError(failureReason(cause, "Soulseek"), "soulseek", true);
+                    throw Object.assign(failed, { cause });
                 }
             }
 
@@ -719,7 +795,7 @@ class SoulseekService {
             await new Promise(resolve => setTimeout(resolve, pollInterval));
         }
 
-        throw new Error('Timed out waiting for Soulseek connection');
+        throw new IntegrationError("Timed out waiting for Soulseek connection", "soulseek", true);
     }
 
     isConnected(): boolean {
@@ -1055,13 +1131,15 @@ class SoulseekService {
         await this.markUserFailed(username);
     }
 
+    /** The reason a failed transfer from a peer shows: a peer is named as the peer, never by its address. */
+    private peerFailureReason(err: unknown, fault: PeerFault): string {
+        const reason = failureReason(err);
+        if (reason !== UNEXPECTED_FAILURE || !isPeerFault(err)) return reason;
+        return PEER_FAULT_REASONS[fault] ?? UNEXPECTED_FAILURE;
+    }
+
     private categorizeError(error: Error): {
-        type:
-            | "user_offline"
-            | "timeout"
-            | "connection"
-            | "file_not_found"
-            | "unknown";
+        type: PeerFault;
         skipUser: boolean;
     } {
         const message = error.message.toLowerCase();
@@ -1087,6 +1165,7 @@ class SoulseekService {
         if (
             message.includes("connection refused") ||
             message.includes("connection reset") ||
+            message.includes("connection closed") ||
             message.includes("econnrefused") ||
             message.includes("econnreset") ||
             message.includes("epipe")
@@ -1225,11 +1304,13 @@ class SoulseekService {
             .slice(0, 20);
     }
 
+    /** Downloads `match` to `destPath`. Aborting `signal` stops the transfer and removes its partial file. */
     public async downloadTrack(
         match: TrackMatch,
         destPath: string,
         attemptNumber: number = 0,
-        skipCooldown: boolean = false
+        skipCooldown: boolean = false,
+        { signal, keep }: DownloadOptions = {}
     ): Promise<DownloadResult> {
         this.activeDownloads++;
         this.maxConcurrentDownloads = Math.max(
@@ -1241,7 +1322,7 @@ class SoulseekService {
             `Active downloads: ${this.activeDownloads}/${this.maxConcurrentDownloads} max`
         );
         try {
-            return await this.runDownload(match, destPath, attemptNumber, skipCooldown);
+            return await this.runDownload(match, destPath, attemptNumber, skipCooldown, signal, keep);
         } finally {
             this.activeDownloads--;
         }
@@ -1251,21 +1332,26 @@ class SoulseekService {
         match: TrackMatch,
         destPath: string,
         attemptNumber: number,
-        skipCooldown: boolean
+        skipCooldown: boolean,
+        signal?: AbortSignal,
+        keep?: DownloadOptions["keep"]
     ): Promise<DownloadResult> {
         const downloadStartTime = Date.now();
+        if (signal?.aborted) return cancelled();
 
         const timeout =
             attemptNumber === 0
                 ? this.DOWNLOAD_TIMEOUT_INITIAL
                 : this.DOWNLOAD_TIMEOUT_RETRY;
 
+        // A stop is seen at once, not after the sign-in or the peer's reply, each of which can take ~20 s.
         try {
-            await this.ensureConnected("request");
+            if (await unlessStopped(this.ensureConnected("request"), signal) === STOPPED) return cancelled();
         } catch (err: any) {
-            return { success: false, error: err.message };
+            return { success: false, error: failureReason(err, "Soulseek") };
         }
 
+        if (signal?.aborted) return cancelled();
         if (!this.client) {
             return { success: false, error: "Not connected" };
         }
@@ -1285,10 +1371,12 @@ class SoulseekService {
             );
             return {
                 success: false,
-                error: `Cannot create destination directory: ${err.message}`,
+                error: `Cannot create destination directory: ${failureReason(err, "Soulseek")}`,
                 ...diskFaultOf(err),
             };
         }
+
+        if (signal?.aborted) return cancelled();
 
         sessionLog(
             "SOULSEEK",
@@ -1298,10 +1386,17 @@ class SoulseekService {
         // Set once the client has handed the download over, so a throw after that point can let go of it.
         let opened: Download | undefined;
         try {
-            const download = await this.client.download(
-                match.username,
-                match.fullPath
-            );
+            const client = this.client;
+            const pendingDownload = client.download(match.username, match.fullPath);
+            const download = await unlessStopped(pendingDownload, signal);
+            if (download === STOPPED) {
+                // The peer may still hand the download over; it is let go of when it does.
+                pendingDownload.then((late) => {
+                    client.removeDownload(late);
+                    late.stream.destroy();
+                }).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
+                return cancelled();
+            }
             opened = download;
 
             // The file is written beside its destination and moved in once whole, so a failed try never
@@ -1332,7 +1427,7 @@ class SoulseekService {
                         try {
                             await fs.promises.rm(partPath, { force: true });
                         } catch (err) {
-                            // The download's own outcome stands; the sweep removes what is left once it is old.
+                            // The download's own outcome stands; the hourly sweep clears what is left under Singles.
                             logger.debug(`[Soulseek] Could not remove ${partPath}: ${(err as Error).message}`);
                         }
                     };
@@ -1354,16 +1449,17 @@ class SoulseekService {
                     const finish = async (work: () => Promise<DownloadResult>) => {
                         if (resolved) return;
                         clearTimeout(timeoutId);
+                        signal?.removeEventListener("abort", onAbort);
                         resolved = true;
                         let result: DownloadResult;
                         try {
                             result = await work();
                         } catch (err: any) {
-                            result = { success: false, error: err?.message ?? String(err), ...diskFaultOf(err) };
+                            result = { success: false, error: failureReason(err, "Soulseek"), ...diskFaultOf(err) };
                             try {
                                 sessionLog(
                                     "SOULSEEK",
-                                    `Download ${match.filename} ended with an error: ${result.error}`,
+                                    `Download ${match.filename} ended with an error: ${err?.message ?? String(err)}`,
                                     "ERROR"
                                 );
                                 await abandon();
@@ -1393,6 +1489,15 @@ class SoulseekService {
                         timeout
                     );
 
+                    // Declared before `finish` can run, which removes it.
+                    function onAbort() {
+                        void finish(async () => {
+                            sessionLog("SOULSEEK", `Download stopped: ${match.filename}`);
+                            await abandon();
+                            return cancelled();
+                        });
+                    }
+
                     try {
                         // First, so that an error on the file is never left without a listener.
                         writeStream.on("error", (err: NodeJS.ErrnoException) => {
@@ -1407,7 +1512,7 @@ class SoulseekService {
                                 await abandon();
                                 return {
                                     success: false,
-                                    error: `Write error: ${err.message}`,
+                                    error: `Write error: ${failureReason(err, "Soulseek")}`,
                                     ...diskFaultOf(err),
                                 };
                             });
@@ -1451,11 +1556,29 @@ class SoulseekService {
                                         error: `File on disk is ${stats.size} bytes, but ${download.receivedBytes} were transferred`,
                                     };
                                 }
+                                // A stop that came while the last bytes landed still wins.
+                                if (signal?.aborted) {
+                                    await removePartialFile();
+                                    return cancelled();
+                                }
+                                if (keep && (await keep())) {
+                                    await removePartialFile();
+                                    sessionLog("SOULSEEK", `Kept the file already at ${destPath}; dropped the download`);
+                                    return { success: true };
+                                }
+                                // Anything but a sure "nothing there" counts as there, so cleanup never removes it.
+                                const replaced = await fs.promises.lstat(destPath).then(
+                                    () => true,
+                                    (err: NodeJS.ErrnoException) => err.code !== "ENOENT"
+                                );
                                 try {
                                     await fs.promises.rename(partPath, destPath);
                                 } catch (err: any) {
                                     throw Object.assign(
-                                        new Error(`Cannot move the download into place: ${err.message}`),
+                                        new IntegrationError(
+                                            `Cannot move the download into place: ${failureReason(err, "Soulseek")}`,
+                                            "soulseek"
+                                        ),
                                         { code: err.code }
                                     );
                                 }
@@ -1463,7 +1586,11 @@ class SoulseekService {
                                     "SOULSEEK",
                                     `Downloaded: ${match.filename} (${Math.round(stats.size / 1024)}KB)`
                                 );
-                                return { success: true };
+                                return {
+                                    success: true,
+                                    landed: { dev: stats.dev, ino: stats.ino },
+                                    ...(replaced && { replaced: true as const }),
+                                };
                             });
                         });
 
@@ -1475,7 +1602,8 @@ class SoulseekService {
                                     "ERROR"
                                 );
                                 await abandon();
-                                return { success: false, error: err?.message ?? String(err) };
+                                const fault = err instanceof Error ? this.categorizeError(err).type : "unknown";
+                                return { success: false, error: this.peerFailureReason(err, fault) };
                             });
                         });
 
@@ -1492,11 +1620,13 @@ class SoulseekService {
                                 }
                                 this.client?.removeDownload(download);
                                 await removePartialFile();
-                                return { success: false, error: err.message };
+                                return { success: false, error: this.peerFailureReason(err, errorInfo.type) };
                             });
                         download.stream.on("error", (err) => void onStreamError(err));
                         // An error the stream raised before this listener (a denial) is handled like a live one.
                         if (download.streamError) void onStreamError(download.streamError);
+                        if (signal?.aborted) onAbort();
+                        else signal?.addEventListener("abort", onAbort, { once: true });
                     } catch (err) {
                         // Setting the listeners up threw: end the download like any other failure.
                         void finish(async () => {
@@ -1508,7 +1638,8 @@ class SoulseekService {
 
             const duration = (Date.now() - downloadStartTime) / 1000;
             const status = result.success ? 'success' : 'failed';
-            this.recordDownloadMetrics(status, duration);
+            // A download its caller stopped neither succeeded nor failed.
+            if (result.success || !signal?.aborted) this.recordDownloadMetrics(status, duration);
 
             return result;
         } catch (err: any) {
@@ -1537,7 +1668,7 @@ class SoulseekService {
 
             return {
                 success: false,
-                error: err.message,
+                error: this.peerFailureReason(err, errorInfo.type),
                 ...diskFaultOf(err),
             };
         }
@@ -1567,14 +1698,7 @@ class SoulseekService {
                         if (entry.isDirectory()) {
                             pending.push(file);
                         } else if (entry.isFile() && OWN_PART_NAME.test(entry.name)) {
-                            try {
-                                if ((await fs.promises.stat(file)).mtimeMs < cutoff) {
-                                    await fs.promises.rm(file, { force: true });
-                                    logger.debug(`[Soulseek] Removed a stale partial file: ${file}`);
-                                }
-                            } catch (err) {
-                                logger.debug(`[Soulseek] Could not remove ${file}: ${(err as Error).message}`);
-                            }
+                            await removeOwnPartFile(file, cutoff);
                         }
                     }
                 } catch (err) {
@@ -1585,6 +1709,18 @@ class SoulseekService {
         })();
         this.partSweeps.set(root, { at: Date.now(), sweep });
         return sweep;
+    }
+
+    /**
+     * Removes every partial file a download wrote directly in `dir`, whatever its age. Only for a folder no download
+     * is writing now, such as an interrupted download's folder at start. A missing or unreadable folder is skipped.
+     */
+    async removePartFilesIn(dir: string): Promise<void> {
+        const names = await fs.promises.readdir(dir).catch((err: Error) => {
+            logger.debug(`[Soulseek] Could not read ${dir} for partial files: ${err.message}`);
+            return [] as string[];
+        });
+        for (const name of names.filter((n) => OWN_PART_NAME.test(n))) await removeOwnPartFile(path.join(dir, name));
     }
 
     /** A metrics failure must never turn a finished download into a failed one, or escape the caller. */
@@ -1620,7 +1756,7 @@ class SoulseekService {
                 `[${artistName} - ${trackTitle}] Attempt ${attempt + 1}/${matchesToTry.length}: Trying ${match.username}`
             );
 
-            const destPath = singlesPath(musicPath, artistName, albumName, match.filename);
+            const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
 
             const downloadResult = await this.downloadTrack(match, destPath);
 
@@ -1654,6 +1790,10 @@ class SoulseekService {
         };
     }
 
+    /**
+     * `files` are the songs this run put where no file was. A song written over a file already there is counted but
+     * not listed, so the cleanup of a short attempt never removes a file the library held.
+     */
     async searchAndDownloadAlbum(
         artistName: string,
         albumName: string,
@@ -1902,11 +2042,11 @@ class SoulseekService {
         // Where each song of this run is written. Two songs of one title (an intro on each disc) get "(2)", "(3)"
         // before the extension, so one never writes over the other; a name is let go when its download fails.
         const claimedPaths = new Set<string>();
-        const claimPath = (title: string, ext: string): string => {
+        const claimPath = async (title: string, ext: string): Promise<string> => {
             for (let n = 1; ; n++) {
-                const destPath = singlesPath(musicPath, artistName, albumName, n === 1 ? title + ext : `${title} (${n})${ext}`);
-                if (!claimedPaths.has(destPath)) {
-                    claimedPaths.add(destPath);
+                const destPath = await singlesPath(musicPath, artistName, albumName, n === 1 ? title + ext : `${title} (${n})${ext}`);
+                if (!claimedPaths.has(placeKey(destPath))) {
+                    claimedPaths.add(placeKey(destPath));
                     return destPath;
                 }
             }
@@ -1948,7 +2088,7 @@ class SoulseekService {
                         if (signal?.aborted || diskFault) return;
 
                         const track = tracks[trackIdx];
-                        const destPath = claimPath(track.title, path.extname(file.file));
+                        const destPath = await claimPath(track.title, path.extname(file.file));
                         let landed = false;
                         try {
                             const match: TrackMatch = {
@@ -1965,7 +2105,7 @@ class SoulseekService {
                             if (downloadResult.success) {
                                 landed = true;
                                 results.successful++;
-                                results.files.push(destPath);
+                                if (!downloadResult.replaced) results.files.push(destPath);
                                 downloadedTrackIndices.add(trackIdx);
                             } else {
                                 groupFailures++;
@@ -1974,7 +2114,7 @@ class SoulseekService {
                                 sessionLog("SOULSEEK", `[Album Search] Download failed for "${track.title}" from ${username}: ${downloadResult.error}`, "WARN");
                             }
                         } finally {
-                            if (!landed) claimedPaths.delete(destPath);
+                            if (!landed) claimedPaths.delete(placeKey(destPath));
                         }
                     }, signal ? { signal } : {})
                 );
@@ -2040,6 +2180,7 @@ class SoulseekService {
         return results;
     }
 
+    /** `files` are listed as for `searchAndDownloadAlbum`: only songs put where no file was. */
     async searchAndDownloadBatch(
         tracks: Array<{ artist: string; title: string; album: string }>,
         musicPath: string,
@@ -2131,7 +2272,7 @@ class SoulseekService {
                     );
                     if (downloadResult.success && downloadResult.filePath) {
                         results.successful++;
-                        results.files.push(downloadResult.filePath);
+                        if (!downloadResult.replaced) results.files.push(downloadResult.filePath);
                     } else {
                         results.failed++;
                         results.errors.push(
@@ -2168,7 +2309,7 @@ class SoulseekService {
         allMatches: TrackMatch[],
         musicPath: string,
         signal?: AbortSignal
-    ): Promise<{ success: boolean; filePath?: string; error?: string }> {
+    ): Promise<{ success: boolean; filePath?: string; replaced?: true; error?: string }> {
         const errors: string[] = [];
         const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
 
@@ -2185,7 +2326,7 @@ class SoulseekService {
                 `[${artistName} - ${trackTitle}] Attempt ${attempt + 1}/${matchesToTry.length}: Trying ${match.username}`
             );
 
-            const destPath = singlesPath(musicPath, artistName, albumName, match.filename);
+            const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
 
             const result = await this.downloadTrack(match, destPath, attempt);
             if (result.success) {
@@ -2195,7 +2336,7 @@ class SoulseekService {
                         `[${artistName} - ${trackTitle}] Success on attempt ${attempt + 1}`
                     );
                 }
-                return { success: true, filePath: destPath };
+                return { success: true, filePath: destPath, ...(result.replaced && { replaced: true as const }) };
             }
 
             sessionLog(

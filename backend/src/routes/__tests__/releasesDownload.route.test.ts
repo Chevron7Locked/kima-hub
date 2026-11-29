@@ -20,6 +20,7 @@ import * as downloadJobs from "../../services/downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import releasesRoutes from "../releases";
 import { mountAsServer } from "./helpers/serverMount";
+import { UNEXPECTED_FAILURE } from "../../services/downloads/failureReason";
 
 const USER = "rdl_user";
 const RG = "5b1b2c3d-1111-2222-3333-444455556666";
@@ -119,7 +120,7 @@ describe("an acquisition that does not start", () => {
         await acquisitionSettled();
 
         const job = await prisma.downloadJob.findUniqueOrThrow({ where: { id: res.body.jobId } });
-        expect(job).toMatchObject({ status: "failed", error: "Lidarr unreachable" });
+        expect(job).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
         expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
     });
 

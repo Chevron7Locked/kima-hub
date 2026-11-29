@@ -9,34 +9,29 @@ import { simpleDownloadManager } from "../services/simpleDownloadManager";
 import * as downloadJobs from "../services/downloads/jobs";
 import { sweepFailedDownloads } from "../services/lidarrFailures";
 import crypto from "crypto";
-import { refuseRequest, safeError, UserFacingError } from "../utils/errors";
+import { invalidRequest, safeError, UserFacingError } from "../utils/errors";
+import { z } from "zod";
 import { failureCause } from "../utils/outcome";
 import { isMbid } from "../services/artistIdentity";
 
 const router = Router();
 
+const optionalName = z.string().nullish().transform((name) => name ?? undefined);
+const downloadBody = z.object({
+    type: z.enum(["artist", "album"]),
+    mbid: z.string().refine(isMbid, "not a MusicBrainz id"),
+    subject: z.string().min(1),
+    artistName: optionalName,
+    albumTitle: optionalName,
+});
+const clearAllQuery = z.object({ status: z.enum(downloadJobs.JOB_STATUSES).optional() });
+
 router.post("/", requireAcquirePermission, async (req, res) => {
+    const body = downloadBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { type, mbid, subject, artistName, albumTitle } = body.data;
     try {
-        const {
-            type,
-            mbid,
-            subject,
-            artistName,
-            albumTitle,
-        } = req.body;
         const userId = req.user!.id;
-
-        if (!type || !mbid || !subject) {
-            return refuseRequest(req, res, "type, mbid and subject required");
-        }
-
-        if (!isMbid(mbid)) {
-            return refuseRequest(req, res, "mbid: not a MusicBrainz id");
-        }
-
-        if (type !== "artist" && type !== "album") {
-            return refuseRequest(req, res, "type: must be artist or album");
-        }
 
         const lidarrEnabled = await lidarrService.isEnabled();
         if (!lidarrEnabled) {
@@ -148,7 +143,6 @@ router.post("/", requireAcquirePermission, async (req, res) => {
     } catch (error: any) {
         // Two inserts that both saw no row: the unique index rejects the loser.
         if (error.code === "P2002") {
-            const { mbid } = req.body;
             const existingJob = await downloadJobs.findActive({ userId: req.user!.id, type: "album", targetMbid: mbid });
             if (existingJob) {
                 return res.json({
@@ -336,15 +330,11 @@ async function processDownload(
 router.delete("/clear-all", async (req, res) => {
     try {
         const userId = req.user!.id;
-        const { status } = req.query;
+        const query = clearAllQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const { status } = query.data;
 
-        const where: { userId: string; status?: string } = { userId };
-        if (status !== undefined) {
-            if (typeof status !== "string" || !downloadJobs.isJobStatus(status)) {
-                return refuseRequest(req, res, "status: not a job status");
-            }
-            where.status = status;
-        }
+        const where: { userId: string; status?: string } = status ? { userId, status } : { userId };
 
         const deleted = await simpleDownloadManager.removeJobs(await prisma.downloadJob.findMany({ where }));
 

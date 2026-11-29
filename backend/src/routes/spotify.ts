@@ -14,6 +14,7 @@ import {
   M3UTooManyEntries,
   decodeM3U,
   parseM3U,
+  chosenAlbums,
 } from "../services/playlistImport";
 import { recogniseMusicLink, lacksLinkScheme, FULL_LINK_MESSAGE, MusicLink, MusicPlatform } from "../services/musicLink";
 
@@ -63,6 +64,9 @@ const importSchema = z.object({
     // The web and the app both make a preview first; the import is built from it.
     previewJobId: z.string(),
 });
+
+/** The form fields sent with an uploaded playlist file. */
+const m3uUploadBody = z.object({ playlistName: z.string().trim().min(1).max(200) });
 
 const quickImportSchema = z.object({
     // Not .url(): that refuses a link typed without https:// with a message that says nothing about the link.
@@ -175,7 +179,8 @@ router.get("/preview/:jobId", async (req, res) => {
 
 /**
  * POST /api/spotify/import/quick
- * Fire-and-forget import: skip preview, fetch + match + download all in background
+ * Fire-and-forget import: skip preview, fetch + match + download all in background.
+ * Answers `{ jobId, status }`; an import that could not be queued answers status "failed" with its reason as `message`.
  */
 router.post("/import/quick", async (req, res) => {
     try {
@@ -186,9 +191,8 @@ router.post("/import/quick", async (req, res) => {
             return refuseLink(req, res, url);
         }
 
-        const { jobId } = await playlistImportService.quickImport(link.url, req.user!.id, playlistName);
-
-        res.json({ jobId });
+        const { jobId, status, message } = await playlistImportService.quickImport(link.url, req.user!.id, playlistName);
+        res.json({ jobId, status, message });
     } catch (error) {
         answerFailure(req, res, "Quick import", error);
     }
@@ -217,6 +221,12 @@ router.post("/import", async (req, res) => {
         if (stored.userId && stored.userId !== userId) {
             return res.status(403).json({ error: "Not authorized to use this preview" });
         }
+        // An album the preview does not list could never download, and progress would wait on it forever.
+        if (chosenAlbums(stored.preview, albumMbidsToDownload).unknown.length > 0) {
+            return res.status(400).json({
+                error: "Some chosen albums are not in this preview. Please generate a new preview.",
+            });
+        }
 
         logger.debug(
             `[Spotify Import] Starting import for user ${userId}: ${playlistName}`
@@ -237,6 +247,9 @@ router.post("/import", async (req, res) => {
             jobId: job.id,
             status: job.status,
             message: job.status === "failed" ? job.error : "Import started",
+            // What this import fetches, editions merged, so the page need not count it again.
+            albumsTotal: job.albumsTotal,
+            tracksDownloadable: job.tracksDownloadable,
         });
     } catch (error) {
         answerFailure(req, res, "Spotify import", error);
@@ -341,10 +354,9 @@ router.post("/import/m3u", m3uImportLimiter, (req, res, next) => {
     try {
         if (!req.file) return refuseRequest(req, res, "file: an uploaded playlist file required", "No file uploaded");
 
-        const playlistName = typeof req.body.playlistName === "string" ? req.body.playlistName.trim() : "";
-        if (!playlistName || playlistName.length > 200) {
-            return refuseRequest(req, res, "playlistName: 1-200 characters", "playlistName is required (1-200 chars)");
-        }
+        const body = m3uUploadBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error, "playlistName is required (1-200 chars)");
+        const { playlistName } = body.data;
 
         const entries = parseM3U(decodeM3U(req.file.buffer));
 

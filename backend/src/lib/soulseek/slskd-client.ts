@@ -9,6 +9,8 @@ import http from 'http'
 import https from 'https'
 import fs from 'fs'
 
+import { logger } from '../../utils/logger'
+import { IntegrationError } from '../../utils/errors'
 import { findFinishedFile } from './finishedFile'
 import type { Download, SlskDownloadEventEmitter } from './downloads'
 import type { FileSearchResponse } from './messages/from/peer'
@@ -55,7 +57,9 @@ function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<
       res.on('data', (chunk: string) => (data += chunk))
       res.on('end', () => {
         if (res.statusCode! >= 400) {
-          reject(new Error(`slskd ${method} ${urlPath}: ${res.statusCode} ${data.slice(0, 200)}`))
+          logger.warn(`[slskd] ${method} ${urlPath} answered ${res.statusCode}: ${data.slice(0, 200)}`)
+          const retryable = res.statusCode! >= 500
+          reject(new IntegrationError(`slskd answered with an error (HTTP ${res.statusCode})`, 'soulseek', retryable))
           return
         }
         if (res.statusCode === 204 || !data) {
@@ -72,7 +76,8 @@ function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<
     req.on('error', reject)
     req.on('timeout', () => {
       req.destroy()
-      reject(new Error(`slskd ${method} ${urlPath} timed out`))
+      logger.debug(`[slskd] ${method} ${urlPath} timed out`)
+      reject(new IntegrationError('slskd took too long to answer', 'soulseek', true))
     })
     if (body != null) req.write(JSON.stringify(body))
     req.end()
@@ -148,6 +153,7 @@ interface SlskdSearchResponse {
 }
 
 interface SlskdTransferFile {
+  id: string
   filename: string
   size?: number
   bytesTransferred?: number
@@ -185,8 +191,16 @@ export class SlskdClient extends EventEmitter {
     this._fileSizeCache.set(key, size)
   }
 
-  constructor() {
+  private static readonly POLL_MS = 2000
+  private static readonly MAX_POLLS = 300
+  private readonly _pollMs: number
+  private readonly _maxPolls: number
+
+  /** A download's transfer is polled every `pollMs` and given up on after `maxPolls` polls. */
+  constructor({ pollMs = SlskdClient.POLL_MS, maxPolls = SlskdClient.MAX_POLLS } = {}) {
     super()
+    this._pollMs = pollMs
+    this._maxPolls = maxPolls
     this.server = { conn: new FakeServerConn() }
     this._initConnection()
   }
@@ -197,17 +211,19 @@ export class SlskdClient extends EventEmitter {
       if (app && app.server) {
         this.server.conn.markConnected()
       } else {
-        this.server.conn.emit('error', new Error('slskd returned unexpected application state'))
+        this.server.conn.emit('error', new IntegrationError('slskd answered in a way Kima does not understand', 'soulseek', true))
       }
     } catch (err: any) {
-      this.server.conn.emit('error', new Error('slskd unreachable: ' + err.message))
+      if (err instanceof IntegrationError) return void this.server.conn.emit('error', err)
+      logger.warn(`[slskd] unreachable: ${err?.message ?? err}`)
+      this.server.conn.emit('error', new IntegrationError('slskd could not be reached', 'soulseek', true))
     }
   }
 
   async login(_username: string, _password: string, _timeout?: number): Promise<void> {
     const app = await slskdGet('/api/v0/application')
     if (!app.server || !app.server.isConnected || !app.server.isLoggedIn) {
-      throw new Error('slskd is not connected to Soulseek network')
+      throw new IntegrationError('slskd is not connected to Soulseek network', 'soulseek', true)
     }
     this.loggedIn = true
   }
@@ -333,19 +349,19 @@ export class SlskdClient extends EventEmitter {
       await slskdPost(`/api/v0/transfers/downloads/${userEnc}`, [dlRequest])
     } catch (err: any) {
       ;(dl as any).status = 'denied'
-      dl.events.emit('error', new Error('slskd enqueue failed: ' + err.message))
+      logger.warn(`[slskd] Could not queue ${filename} from ${username}: ${err?.message ?? err}`)
+      dl.events.emit('error', new IntegrationError('slskd could not queue the download', 'soulseek', true))
       return
     }
 
     ;(dl as any).status = 'queued'
 
-    const POLL_INTERVAL = 2000
-    const MAX_POLLS = 300
+    let transferId: string | undefined
 
-    for (let i = 0; i < MAX_POLLS; i++) {
-      await sleep(POLL_INTERVAL)
+    for (let i = 0; i < this._maxPolls; i++) {
+      await sleep(this._pollMs)
       if (dl.stream.destroyed) {
-        slskdDelete(`/api/v0/transfers/downloads/${userEnc}`).catch(() => {})
+        await this._cancelTransfer(username, filename, transferId)
         return
       }
 
@@ -358,6 +374,7 @@ export class SlskdClient extends EventEmitter {
 
       const file = this._findTransfer(transfers, username, filename)
       if (!file) continue
+      transferId ??= file.id
 
       ;(dl as any).totalBytes = BigInt(file.size || 0)
       dl.receivedBytes = BigInt(file.bytesTransferred || 0)
@@ -381,7 +398,7 @@ export class SlskdClient extends EventEmitter {
         state.includes('timedout') ||
         state.includes('errored')
       ) {
-        dl.events.emit('error', new Error('slskd download ' + file.state))
+        dl.events.emit('error', new IntegrationError('slskd download ' + file.state, 'soulseek'))
         return
       }
 
@@ -403,7 +420,32 @@ export class SlskdClient extends EventEmitter {
       }
     }
 
-    dl.events.emit('error', new Error('slskd download polling timed out'))
+    dl.events.emit('error', new IntegrationError('slskd download polling timed out', 'soulseek', true))
+    await this._cancelTransfer(username, filename, transferId)
+  }
+
+  /**
+   * Cancels one transfer by its id with `remove=true`, as slskd's web UI does, so a peer cannot send it after Kima gave
+   * up. The list is read once for its current state: a completed transfer is left alone, and one never listed is
+   * skipped. When that read fails, the id seen while polling is used. Never throws.
+   */
+  private async _cancelTransfer(username: string, filename: string, knownId: string | undefined): Promise<void> {
+    try {
+      let id = knownId
+      const listed = await slskdGet('/api/v0/transfers/downloads').then(
+        (transfers) => ({ file: this._findTransfer(transfers, username, filename) }),
+        () => null,
+      )
+      if (listed) {
+        if (!listed.file || (listed.file.state || '').toLowerCase().includes('completed')) return
+        id = listed.file.id
+      }
+      if (!id) return
+      const path = `/api/v0/transfers/downloads/${encodeURIComponent(username)}/${encodeURIComponent(id)}`
+      await slskdDelete(`${path}?remove=true`)
+    } catch (err: any) {
+      logger.debug(`[slskd] cancelling ${username}'s transfer of ${filename} failed: ${err?.message ?? err}`)
+    }
   }
 
   private _findTransfer(
@@ -427,14 +469,12 @@ export class SlskdClient extends EventEmitter {
     const found = await findFinishedFile(SLSKD_DOWNLOADS, filename)
 
     if (!found.found) {
-      dl.events.emit(
-        'error',
-        new Error(
-          found.reason === 'outside'
-            ? 'Soulseek peer ' + dl.username + ' sent a file name outside the downloads folder: ' + filename
-            : 'Completed file not found under ' + SLSKD_DOWNLOADS + ' for ' + filename
-        )
-      )
+      let reason = 'slskd finished ' + filename + ' but it is not in the downloads folder'
+      if (found.reason === 'outside') {
+        logger.warn(`[slskd] ${dl.username} sent a file name outside the downloads folder: ${JSON.stringify(filename)}`)
+        reason = 'Soulseek peer ' + dl.username + ' sent a file name outside the downloads folder'
+      }
+      dl.events.emit('error', new IntegrationError(reason, 'soulseek'))
       return
     }
     const filePath = found.path

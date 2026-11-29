@@ -60,6 +60,15 @@ it("moves the files into Singles and removes them from Soulseek", async () => {
     ).toBe(true);
 });
 
+it("moves into a Singles folder already there whose name differs only in case", async () => {
+    fs.mkdirSync(path.join(root, "Singles", "artist x", "album y"), { recursive: true });
+
+    await organizeSingles();
+
+    expect(fs.readdirSync(path.join(root, "Singles"))).toEqual(["artist x"]);
+    expect(fs.readdirSync(path.join(root, "Singles", "artist x", "album y")).sort()).toEqual(["01 one.flac", "02 two.flac"]);
+});
+
 it("runs once: the marker stops a second migration", async () => {
     await organizeSingles();
     fs.mkdirSync(path.join(root, "Soulseek", "Late"), { recursive: true });

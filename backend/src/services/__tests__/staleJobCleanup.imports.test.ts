@@ -1,12 +1,15 @@
 /**
  * The stale-job cleanup fails a Spotify import left in any active status past
  * two hours, including one that died while fetching the playlist, and leaves a
- * recent one alone. Real database.
+ * recent one alone. One import it can't fail is left for next time and the rest
+ * are still failed. Real database.
  */
 import { prisma } from "../../utils/db";
 import { staleJobCleanupService } from "../staleJobCleanup";
 import { eventBus, type SSEEvent } from "../eventBus";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
+import * as jobState from "../playlistImport/jobState";
+import { logger } from "../../utils/logger";
 
 jest.setTimeout(30_000);
 
@@ -57,4 +60,33 @@ it("tells the person's import page of each import it fails", async () => {
             payload: expect.objectContaining({ jobId: stuck.id, status: "failed", error: "Cleaned up as stale by user request" }),
         }),
     ]));
+});
+
+it("fails the other stale imports when failing one throws, and still answers with its counts", async () => {
+    await prisma.spotifyImportJob.deleteMany({ where: { userId: USER } });
+    const first = await job("downloading", 3 * HOURS);
+    const second = await job("scanning", 3 * HOURS);
+    const realFail = jobState.failImportJob;
+    const spy = jest.spyOn(jobState, "failImportJob").mockImplementation((id, error) =>
+        id === first.id ? Promise.reject(new Error("connection lost")) : realFail(id, error));
+    const logged = jest.spyOn(logger, "error").mockImplementation(() => {});
+    try {
+        const result = await staleJobCleanupService.cleanupAll();
+
+        expect(result.spotifyImportJobs).toEqual({ cleaned: 1, ids: [second.id] });
+        expect(result).toEqual(expect.objectContaining({
+            discoveryBatches: expect.objectContaining({ cleaned: expect.any(Number) }),
+            downloadJobs: expect.objectContaining({ cleaned: expect.any(Number) }),
+            bullQueues: expect.objectContaining({ cleaned: expect.any(Number) }),
+        }));
+        const rows = await prisma.spotifyImportJob.findMany({ where: { id: { in: [first.id, second.id] } } });
+        expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({
+            [first.id]: "downloading",
+            [second.id]: "failed",
+        });
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining(first.id), expect.anything());
+    } finally {
+        spy.mockRestore();
+        logged.mockRestore();
+    }
 });

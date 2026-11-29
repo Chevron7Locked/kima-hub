@@ -3,10 +3,10 @@ import { logger } from "../utils/logger";
 import { queues } from "../workers/queues";
 import * as downloadJobs from "./downloads/jobs";
 import { failImportJob } from "./playlistImport";
+import { simpleDownloadManager } from "./simpleDownloadManager";
 
 const STALE_THRESHOLDS = {
     discoveryBatch: 60 * 60 * 1000, // 1 hour
-    downloadJob: 2 * 60 * 60 * 1000, // 2 hours
     spotifyImportJob: 2 * 60 * 60 * 1000, // 2 hours
     bullQueueRetention: 7 * 24 * 60 * 60 * 1000, // 7 days
 };
@@ -23,14 +23,13 @@ class StaleJobCleanupService {
     async cleanupAll(): Promise<CleanupResult> {
         logger.debug("[STALE-CLEANUP] Starting on-demand cleanup...");
 
-        const [
-            discoveryBatches,
-            downloadJobs,
-            spotifyImportJobs,
-            bullQueues,
-        ] = await Promise.all([
-            this.cleanupDiscoveryBatches(),
-            this.cleanupDownloadJobs(),
+        // The batch half runs first: a job it ends is no longer active when the job half asks Lidarr whether another
+        // job still wants an album, so two stale jobs on one album, one in each half, do not keep it for each other.
+        const [{ discoveryBatches, downloadJobs }, spotifyImportJobs, bullQueues] = await Promise.all([
+            this.cleanupDiscoveryBatches().then(async (discoveryBatches) => ({
+                discoveryBatches,
+                downloadJobs: await this.cleanupDownloadJobs(),
+            })),
             this.cleanupSpotifyImportJobs(),
             this.cleanupBullQueues(),
         ]);
@@ -82,30 +81,20 @@ class StaleJobCleanupService {
             },
         });
 
-        // Also clean associated DownloadJobs that reference these batches
         const batchJobs = await prisma.downloadJob.findMany({
             where: {
                 discoveryBatchId: { in: ids },
                 status: { in: downloadJobs.ACTIVE_STATUSES },
             },
-            select: { id: true },
+            select: { id: true, status: true, lidarrRef: true, lidarrAlbumId: true, targetMbid: true },
         });
-        await downloadJobs.fail(batchJobs, "Parent batch cleaned up as stale");
+        await this.cancelWithLidarr(batchJobs, "Parent batch cleaned up as stale");
 
         return { cleaned: ids.length, ids };
     }
 
     private async cleanupDownloadJobs() {
-        const cutoff = new Date(Date.now() - STALE_THRESHOLDS.downloadJob);
-
-        // Find stale jobs (not already handled by batch cleanup)
-        const staleJobs = await prisma.downloadJob.findMany({
-            where: {
-                status: { in: downloadJobs.ACTIVE_STATUSES },
-                createdAt: { lt: cutoff },
-            },
-            select: { id: true },
-        });
+        const staleJobs = await downloadJobs.findStale();
 
         if (staleJobs.length === 0) {
             return { cleaned: 0, ids: [] };
@@ -113,11 +102,17 @@ class StaleJobCleanupService {
 
         logger.debug(`[STALE-CLEANUP] Cleaning ${staleJobs.length} download jobs`);
 
-        // Settling tells each job's batch and import, so one that was waiting on a stale job can finish.
-        const settled = await downloadJobs.fail(staleJobs, "Cleaned up as stale by user request");
+        const settled = await this.cancelWithLidarr(staleJobs, "Cleaned up as stale by user request");
         const ids = settled.map((j) => j.id);
 
         return { cleaned: ids.length, ids };
+    }
+
+    // Cancels the jobs: Lidarr lets go of their downloads and albums (the manager logs a Lidarr it cannot reach), then
+    // they end with the reason, which tells each job's batch and import so one waiting on them can finish.
+    private async cancelWithLidarr(jobs: downloadJobs.CancellableJob[], reason: string) {
+        await simpleDownloadManager.cancelJobs(jobs);
+        return downloadJobs.cancel(jobs, reason);
     }
 
     private async cleanupSpotifyImportJobs() {
@@ -147,10 +142,15 @@ class StaleJobCleanupService {
             `[STALE-CLEANUP] Cleaning ${staleJobs.length} Spotify import jobs`
         );
 
-        // Each failure tells the person's import page; an import that closed since the read keeps its outcome.
+        // Each failure tells the person's import page; an import that closed since the read keeps its outcome. One that
+        // throws is logged and left for the next cleanup, so the rest are still failed.
         const ids: string[] = [];
         for (const { id } of staleJobs) {
-            if (await failImportJob(id, "Cleaned up as stale by user request")) ids.push(id);
+            try {
+                if (await failImportJob(id, "Cleaned up as stale by user request")) ids.push(id);
+            } catch (err) {
+                logger.error(`[STALE-CLEANUP] Could not clean up import ${id}:`, err);
+            }
         }
 
         return { cleaned: ids.length, ids };

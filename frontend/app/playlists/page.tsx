@@ -24,7 +24,7 @@ import {
     Check,
 } from "lucide-react";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
-import { api } from "@/lib/api";
+import { api, importRefusal, type QuickImportReply } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SectionHeader } from "@/components/ui/SectionHeader";
@@ -234,7 +234,9 @@ function ImportUrlPanel({ onClose }: { onClose: () => void }) {
         if (!trimmed) return;
 
         await submit("failed to start import", async () => {
-            await api.post<{ jobId: string }>("/spotify/import/quick", { url: trimmed });
+            const reply = await api.post<QuickImportReply>("/spotify/import/quick", { url: trimmed });
+            const refusal = importRefusal(reply);
+            if (refusal) throw new Error(refusal);
             onClose();
         });
     };

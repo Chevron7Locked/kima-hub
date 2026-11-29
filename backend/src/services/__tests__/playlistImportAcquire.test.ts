@@ -43,12 +43,12 @@ const UNMATCHED = {
 const soulseek = soulseekService as unknown as Record<"isConnected" | "searchTrack" | "downloadBestMatch", jest.Mock>;
 const service = playlistImportService as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 
-/** The albums quick import hands to the import that follows it. */
-async function albumsQuickImportHandsOn(userId: string): Promise<string[]> {
+/** A quick import's job, and the albums it hands to the import that follows it. */
+async function quickImportFor(userId: string, from: typeof preview = preview): Promise<{ jobId: string; albums: string[] }> {
     jest.spyOn(deezerService, "getPlaylist").mockResolvedValue({ id: "90210", title: "Road trip", tracks: [] } as never);
     // quickImport asks Deezer for the playlist's name; this test is about who may download, so it gets none.
     jest.spyOn(deezerService, "getPlaylistName").mockResolvedValue(null);
-    (matching.previewOfTracklist as jest.Mock).mockResolvedValue(preview);
+    (matching.previewOfTracklist as jest.Mock).mockResolvedValue(from);
     (matching.pendingTracksOf as jest.Mock).mockReturnValue([]);
     const processImport = jest.spyOn(playlistImportService as never, "processImport").mockResolvedValue(undefined as never);
     const { jobId } = await playlistImportService.quickImport(URL, userId);
@@ -56,20 +56,23 @@ async function albumsQuickImportHandsOn(userId: string): Promise<string[]> {
     expect(processImport).toHaveBeenCalledTimes(1);
     // The preview goes to the import directly; nothing reads a cached copy, so none is kept.
     expect(await redisClient.get(`import:preview:${jobId}`)).toBeNull();
-    return (processImport.mock.calls[0] as unknown[])[1] as string[];
+    return { jobId, albums: (processImport.mock.calls[0] as unknown[])[1] as string[] };
 }
 
-/** The albums a queued import downloads, for an import queued with one album chosen. */
-async function albumsQueuedImportDownloads(userId: string): Promise<string[]> {
+/** A queued import with one album chosen: the albums it downloads, and the song and album counts it shows. */
+async function queuedImportFor(userId: string): Promise<{ albums: string[]; albumsTotal: number; tracksDownloadable: number }> {
     const id = `zz-queued-${userId}`;
+    // A previous run's cached copy of this job would be read before the row made here.
+    await redisClient.del(`import:job:${id}`);
     await prisma.spotifyImportJob.create({
-        data: { id, userId, spotifyPlaylistId: "90210", playlistName: "Road trip", status: "pending", albumsTotal: 1, tracksTotal: 1, pendingTracks: [] },
+        data: { id, userId, spotifyPlaylistId: "90210", playlistName: "Road trip", status: "pending", albumsTotal: 1, tracksDownloadable: 1, tracksTotal: 1, pendingTracks: [] },
     });
     await redisClient.setex(`import:preview:${id}`, 60, JSON.stringify(preview));
     const processImport = jest.spyOn(playlistImportService as never, "processImport").mockResolvedValue(undefined as never);
     await playlistImportService.processImportFromQueue(id, ["mbid-a"]);
     expect(processImport).toHaveBeenCalledTimes(1);
-    return (processImport.mock.calls[0] as unknown[])[1] as string[];
+    const [job, albums] = processImport.mock.calls[0] as unknown as [{ albumsTotal: number; tracksDownloadable: number }, string[]];
+    return { albums, albumsTotal: job.albumsTotal, tracksDownloadable: job.tracksDownloadable };
 }
 
 /**
@@ -132,21 +135,31 @@ afterAll(removeUsers);
 
 describe("quick import", () => {
     it("hands no albums on for a member while member downloads are off", async () => {
-        expect(await albumsQuickImportHandsOn(MEMBER)).toEqual([]);
+        expect((await quickImportFor(MEMBER)).albums).toEqual([]);
     });
 
     it("hands every missing album on for an admin", async () => {
-        expect(await albumsQuickImportHandsOn(ADMIN)).toEqual(["mbid-a"]);
+        expect((await quickImportFor(ADMIN)).albums).toEqual(["mbid-a"]);
+    });
+
+    it("hands two editions of one album on once, and counts it once", async () => {
+        const editions = { ...preview, albumsToDownload: [
+            { albumMbid: "mbid-a", spotifyAlbumId: "sp-a", tracksNeeded: [{}] },
+            { albumMbid: "mbid-a", spotifyAlbumId: "sp-a-deluxe", tracksNeeded: [{}] },
+        ] };
+        const { jobId, albums } = await quickImportFor(ADMIN, editions);
+        expect(albums).toEqual(["mbid-a"]);
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: jobId } })).albumsTotal).toBe(1);
     });
 });
 
 describe("a queued import", () => {
     it("drops the chosen albums for a member whose downloads were switched off after queueing", async () => {
-        expect(await albumsQueuedImportDownloads(MEMBER)).toEqual([]);
+        expect(await queuedImportFor(MEMBER)).toEqual({ albums: [], albumsTotal: 0, tracksDownloadable: 0 });
     });
 
     it("downloads them for an admin", async () => {
-        expect(await albumsQueuedImportDownloads(ADMIN)).toEqual(["mbid-a"]);
+        expect(await queuedImportFor(ADMIN)).toEqual({ albums: ["mbid-a"], albumsTotal: 1, tracksDownloadable: 1 });
     });
 });
 

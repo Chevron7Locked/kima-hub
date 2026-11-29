@@ -29,16 +29,17 @@
  * - A save reads the queue limit (`queueLimit`) before it opens its transaction, never inside it: the read may take its
  *   own connection from the pool, and a save must not hold one connection while it waits for a second.
  *
- * The interface is what a caller does with a person's playback state: read a web request into a save (`readWebSave`),
- * save it (`saveWebState`), read the state a client is shown (`readPlaybackState`), clear it (`clearPlaybackState`),
- * save a Subsonic app's queue (`saveQueueOfIds`) and read it for one (`playableQueue`). The locks, the plan and the
- * write are inside, in one order. `entriesOf`, `hydrateQueue` and `ON_LIBRARY_ALBUM_LOCATION` are what the library
- * sweep reads a queue it rewrites with.
+ * The interface is what a caller does with a person's playback state: read a web request into a save (`webSaveBody`),
+ * save it (`saveWebState`), read the state a client is shown (`readPlaybackState`), clear it (`clearQuery`,
+ * `clearPlaybackState`), save a Subsonic app's queue (`saveQueueOfIds`) and read it for one (`playableQueue`). The
+ * locks, the plan and the write are inside, in one order. `entriesOf`, `hydrateQueue` and `ON_LIBRARY_ALBUM_LOCATION`
+ * are what the library sweep reads a queue it rewrites with.
  */
 import { prisma, Prisma } from "../utils/db";
 import { PLAYABLE_SONG } from "../utils/playableSong";
 import { getSystemSettings, QUEUE_LENGTH } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
+import { z } from "zod";
 
 export type QueueEntry = {
     id: string;
@@ -475,14 +476,18 @@ async function shownState(state: PlaybackStateRow | null) {
 // The time of a state as the server answers it (`updatedAt` in JSON): an ISO 8601 date and time with its zone.
 const SEEN_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
-// The time of the state a save or a clear says it saw (`expectedUpdatedAt`), or null when what was sent is not one: not
-// text, or not an ISO 8601 date and time with its zone. `new Date` alone would take "1" as a year and "2026-01-01" as
-// midnight, times the server never answered, so a check against one can only fail.
-function seenTime(raw: unknown): Date | null {
-    if (typeof raw !== "string" || !SEEN_TIME.test(raw)) return null;
-    const at = new Date(raw);
-    return Number.isNaN(at.getTime()) ? null : at;
-}
+// The time of the state a save or a clear says it saw (`expectedUpdatedAt`): text that is an ISO 8601 date and time
+// with its zone, else refused. `new Date` alone would take "1" as a year and "2026-01-01" as midnight, times the server
+// never answered, so a check against one can only fail.
+const seenTimeField = z
+    .string("an ISO date and time required")
+    .regex(SEEN_TIME, "an ISO date and time required")
+    .transform((raw, ctx) => {
+        const at = new Date(raw);
+        if (!Number.isNaN(at.getTime())) return at;
+        ctx.addIssue({ code: "custom", message: "an ISO date and time required" });
+        return z.NEVER;
+    });
 
 /**
  * The answer to a save or a clear that named a time other than the stored one (409): the state as stored now, shown as
@@ -491,12 +496,6 @@ function seenTime(raw: unknown): Date | null {
 async function changedSinceRead(current: PlaybackStateRow | null) {
     return { error: "Playback state changed since it was read", state: await shownState(current) };
 }
-
-/**
- * What a refused request is logged as (`reason`, which never carries a value the client sent) and, when it has one,
- * what the client is told.
- */
-export type Refusal = { reason: string; answer?: string };
 
 /** A playback state as a client is shown it (null: none), and the answer to a save or clear that named a stale time. */
 export type ShownState = Awaited<ReturnType<typeof shownState>>;
@@ -521,52 +520,47 @@ export type WebSave = {
 };
 
 const PLAYBACK_TYPES = ["track", "audiobook", "podcast"] as const;
-const SEEN_TIME_REQUIRED = "expectedUpdatedAt: an ISO date and time required";
-const INDEX_REQUIRED = "currentIndex: a whole number of 0 or more required";
 // A queue source is a short page address such as `album:<id>`; anything longer is not one and is dropped.
 const MAX_QUEUE_SOURCE_LENGTH = 200;
 /** Who saved the queue, as a Subsonic app reads it (`changedBy`): a save from the web is Kima's. */
 const CHANGED_BY = "Kima";
 
-// A web save as its request body sends it, or why it is refused. A refusal is a person's mistake, answered before the
-// database is touched: a type that is none of the three, a time that is not an ISO date and time, an index that is no
-// place in a queue (not clamped), or an id that is not text or null. A client that predates the time sends none, and
-// its save then writes whatever is stored.
-export function readWebSave(body: unknown): { save: WebSave } | { refused: Refusal } {
-    const sent = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-    const { playbackType, trackId, audiobookId, podcastId, queue, currentIndex, isShuffle, queueSource, expectedUpdatedAt } = sent;
+const optionalId = z.string("text or null required").nullish();
+const INDEX_REQUIRED = "a whole number of 0 or more required";
 
-    if (!PLAYBACK_TYPES.some((type) => type === playbackType)) {
-        return { refused: { reason: "playbackType: track, audiobook or podcast required", answer: "playbackType must be track, audiobook or podcast" } };
-    }
-    let seenAt: Date | null = null;
-    if (expectedUpdatedAt !== undefined) {
-        seenAt = seenTime(expectedUpdatedAt);
-        if (!seenAt) return { refused: { reason: SEEN_TIME_REQUIRED } };
-    }
-    // Null is left out.
-    if (currentIndex !== undefined && currentIndex !== null && !isQueueIndex(currentIndex)) {
-        return { refused: { reason: INDEX_REQUIRED } };
-    }
-    for (const [name, value] of [["trackId", trackId], ["audiobookId", audiobookId], ["podcastId", podcastId]] as const) {
-        if (value !== undefined && value !== null && typeof value !== "string") {
-            return { refused: { reason: `${name}: text or null required` } };
-        }
-    }
-    return {
-        save: {
-            playbackType: playbackType as WebSave["playbackType"],
-            trackId: trackId as string | null | undefined,
-            audiobookId: audiobookId as string | null | undefined,
-            podcastId: podcastId as string | null | undefined,
-            queue: Array.isArray(queue) ? queue : undefined,
-            currentIndex: typeof currentIndex === "number" ? currentIndex : undefined,
-            isShuffle: typeof isShuffle === "boolean" ? isShuffle : undefined,
-            queueSource: typeof queueSource === "string" && queueSource.length > 0 && queueSource.length <= MAX_QUEUE_SOURCE_LENGTH ? queueSource : null,
-            seenAt,
-        },
-    };
+/**
+ * A web save's request body. Refused before the database is touched: an unknown type, a time that is not ISO, an
+ * index that is no place in the queue, an id that is not text or null. A bad queue, shuffle or source is dropped.
+ * A save with no time (an older client) writes whatever is stored.
+ */
+export const webSaveBody = z
+    .object({
+        playbackType: z.enum(PLAYBACK_TYPES),
+        trackId: optionalId,
+        audiobookId: optionalId,
+        podcastId: optionalId,
+        queue: z.array(z.unknown()).optional().catch(undefined),
+        currentIndex: z.number(INDEX_REQUIRED).int(INDEX_REQUIRED).min(0, INDEX_REQUIRED).nullish(),
+        isShuffle: z.boolean().optional().catch(undefined),
+        queueSource: z.string().min(1).max(MAX_QUEUE_SOURCE_LENGTH).nullish().catch(null),
+        expectedUpdatedAt: seenTimeField.optional(),
+    })
+    .transform(({ currentIndex, queueSource, expectedUpdatedAt, ...save }): WebSave => ({
+        ...save,
+        currentIndex: currentIndex ?? undefined,
+        queueSource: queueSource ?? null,
+        seenAt: expectedUpdatedAt ?? null,
+    }));
+
+/** What a refused web save tells the client: which types there are when the type is wrong, else the plain answer. */
+export function webSaveAnswer(error: z.ZodError): string | undefined {
+    return error.issues.some((issue) => issue.path.length === 0 || issue.path[0] === "playbackType")
+        ? "playbackType must be track, audiobook or podcast"
+        : undefined;
 }
+
+/** A clear's address: the time of the state the client saw, if it names one; more than one is refused. */
+export const clearQuery = z.object({ expectedUpdatedAt: seenTimeField.optional() });
 
 /** A person's playback state as a client is shown it; none when they have none. */
 export async function readPlaybackState(userId: string) {
@@ -703,16 +697,14 @@ export async function saveWebState(
     return { saved: await shownState(written) };
 }
 
-// Clears a person's playback state. `seen` is the time of the state the client saw (`?expectedUpdatedAt=`): the clear
-// happens only while it is still the stored time, else a state another device saved is kept (`changed`). With
-// `undefined` it clears whatever is stored, because the iOS app sends no time. The time travels in the address; more
-// than one ISO time is refused. Check and delete run under the save turn. Clearing state already gone succeeds.
+// Clears a person's playback state. `at` is the time of the state the client saw (`clearQuery`): the clear happens only
+// while it is still the stored time, else a state another device saved is kept (`changed`). With null it clears
+// whatever is stored, because the iOS app sends no time. Check and delete run under the save turn. Clearing state
+// already gone succeeds.
 export async function clearPlaybackState(
     userId: string,
-    seen: unknown,
-): Promise<{ refused: Refusal } | { changed: ChangedAnswer } | { cleared: number }> {
-    const at = seen === undefined ? null : seenTime(seen);
-    if (seen !== undefined && !at) return { refused: { reason: SEEN_TIME_REQUIRED } };
+    at: Date | null,
+): Promise<{ changed: ChangedAnswer } | { cleared: number }> {
     const { count, current } = await prisma.$transaction(async (tx) => {
         await lockPlaybackState(tx, userId);
         const { count } = await tx.playbackState.deleteMany({ where: at ? { userId, updatedAt: at } : { userId } });

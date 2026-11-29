@@ -9,20 +9,31 @@ import {
 } from "../services/moodBucketService";
 import { prisma } from "../utils/db";
 import { redisClient } from "../utils/redis";
-import { MOOD_MIX_LIMIT, validateSaveTrackIds } from "./mixesValidation";
+import { z } from "zod";
 import { rankForPosition } from "../utils/lexoRank";
 import { announcePlaylistChange } from "../services/playlistEvents";
 import { PLAYABLE_SONG } from "../utils/playableSong";
-import { refuseRequest } from "../utils/errors";
+import { invalidRequest, refuseRequest } from "../utils/errors";
 
 const router = Router();
 
+/** How many songs a mood mix holds, whether the listener picks them or the mix is made for them. */
+const MOOD_MIX_LIMIT = 15;
+
+const zoneQuery = z.object({ tz: z.string().optional() });
+const moodSaveBody = z.object({ trackIds: z.array(z.string()).max(MOOD_MIX_LIMIT).optional() });
+const mixSaveBody = z.object({ name: z.string().nullish() });
+
 /**
  * The listener's IANA time zone from `?tz=`, as GET /stats takes it: the night mixes (Late Night, Midnight Drive) read
- * "after dark" in it. Absent, the server's own zone is used (nightPlays.nightZone).
+ * "after dark" in it. Absent, the server's own zone is used (nightPlays.nightZone). Answers 400 and returns null for a
+ * zone that is not text.
  */
-function requestedZone(req: { query: Record<string, unknown> }): string | undefined {
-    return typeof req.query.tz === "string" ? req.query.tz : undefined;
+function requestedZone(req: Request, res: Response): { tz?: string } | null {
+    const parsed = zoneQuery.safeParse(req.query);
+    if (parsed.success) return parsed.data;
+    invalidRequest(req, res, parsed.error);
+    return null;
 }
 
 const MIXES_CACHE_TTL = 3600; // 1 hour
@@ -104,9 +115,11 @@ async function loadTracksInMixOrder(trackIds: string[]): Promise<any[]> {
     return trackIds.flatMap((id) => byId.get(id) ?? []);
 }
 
-/** The signed-in person's mix named by `:id`; answers 404 and returns undefined when they have no such mix. */
+/** The signed-in person's mix named by `:id`; answers 404 (or 400) and returns undefined when they have no such mix. */
 async function ownMixOr404(req: Request<{ id: string }>, res: Response) {
-    const mixes = await getMixesForUser(req.user!.id, requestedZone(req));
+    const zone = requestedZone(req, res);
+    if (!zone) return undefined;
+    const mixes = await getMixesForUser(req.user!.id, zone.tz);
     const mix = mixes.find((m: any) => m.id === req.params.id);
     if (!mix) res.status(404).json({ error: "Mix not found" });
     return mix;
@@ -120,8 +133,10 @@ async function mixWithTracks(mix: { trackIds: string[] }) {
 router.get("/", async (req, res) => {
     try {
         const userId = req.user!.id;
+        const zone = requestedZone(req, res);
+        if (!zone) return;
 
-        res.json(await getMixesForUser(userId, requestedZone(req)));
+        res.json(await getMixesForUser(userId, zone.tz));
     } catch (error) {
         logger.error("Get mixes error:", error);
         res.status(500).json({ error: "Failed to get mixes" });
@@ -174,12 +189,10 @@ router.post("/mood/buckets/:mood/save", async (req, res) => {
             return refuseRequest(req, res, "mood: not one of the known moods");
         }
 
-        // The listener's own picks, if sent.
-        const validation = validateSaveTrackIds(req.body.trackIds, MOOD_MIX_LIMIT);
-        if ("error" in validation) {
-            return refuseRequest(req, res, `trackIds: ${validation.error}`);
-        }
-        const trackIds = validation.trackIds;
+        // The listener's own picks, if sent; none makes a new mix.
+        const body = moodSaveBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { trackIds } = body.data;
 
         const savedMix = await moodBucketService.saveUserMoodMix(
             userId,
@@ -227,7 +240,9 @@ router.post("/refresh", async (req, res) => {
         const userId = req.user!.id;
 
         // Regenerate with random selection (not date-based) and replace this zone's list in the cache
-        const zone = await nightZone(requestedZone(req));
+        const asked = requestedZone(req, res);
+        if (!asked) return;
+        const zone = await nightZone(asked.tz);
         const mixes = await programmaticPlaylistService.generateAllMixes(
             userId,
             true,
@@ -247,7 +262,9 @@ router.post("/:id/save", async (req, res) => {
     try {
         const userId = req.user!.id;
         const mixId = req.params.id;
-        const customName = req.body.name;
+        const body = mixSaveBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const customName = body.data.name;
 
         const mix = await ownMixOr404(req, res);
         if (!mix) return;

@@ -4,7 +4,7 @@
  */
 
 import path from "path";
-import { pathInMusicFolder } from "../utils/musicFolderPath";
+import { placeInMusicFolder } from "../utils/musicFolderPath";
 import { readdir, copyFile, unlink, mkdir, rmdir, writeFile, stat, rename } from "fs/promises";
 import { sessionLog } from "../utils/playlistLogger";
 import { config } from "../config";
@@ -132,8 +132,8 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
                 }
             }
 
-            const destDir = pathInMusicFolder(musicPath, "Singles", artist, album);
-            const destFile = path.join(destDir, filename);
+            const destFile = await placeInMusicFolder(musicPath, "Singles", artist, album, filename);
+            const destDir = path.dirname(destFile);
 
             // Skip if destination already exists
             if (await pathExists(destFile)) {

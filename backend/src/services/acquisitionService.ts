@@ -7,24 +7,69 @@ import { logger } from "../utils/logger";
 import { config } from "../config";
 import { prisma } from "../utils/db";
 import * as downloadJobs from "./downloads/jobs";
+import { failureReason } from "./downloads/failureReason";
 import { getSystemSettings } from "../utils/systemSettings";
 import { soulseekService } from "./soulseek";
-import { simpleDownloadManager } from "./simpleDownloadManager";
+import { simpleDownloadManager, type StartOutcome } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
 import { isLidarrConfigured } from "./lidarrClient";
 import { failureCause } from "../utils/outcome";
 import { getArtistCorrection } from "./artistCorrection";
 import { isMbid } from "./artistIdentity";
-import { AcquisitionErrorType } from "./lidarr";
+import { AcquisitionErrorType, lidarrFailureLabel } from "./lidarr";
 import { distributedLock } from "../utils/distributedLock";
 import { LockHeldError, LockUnavailableError } from "../utils/lockErrors";
 import PQueue from "p-queue";
+import { removeSongFiles } from "./library/songFiles";
 import { downloadJobsTotal, downloadJobDuration } from "../utils/metrics";
 import {
   UserFacingError,
-  IntegrationError,
   ConfigurationError,
 } from '../utils/errors';
+
+/** What a stopped import answers, and the reason a job it carried on fails with. */
+const IMPORT_CANCELLED = "Import cancelled";
+
+/** How long an album acquisition may run once it has a queue slot. */
+export const MAX_ACQUISITION_MS = 5 * 60 * 1000;
+
+/** The reason an album acquisition's signal aborts when it outlasts its limit. */
+class AcquisitionTimeout extends Error {
+    constructor(limitMs: number) {
+        super(`Acquisition timed out after ${Math.round(limitMs / 1000)}s`);
+        this.name = "AcquisitionTimeout";
+    }
+}
+
+/** Why a Soulseek album download stopped once another path (Lidarr's import) completed its job. */
+class AlbumArrived extends Error {
+    constructor() {
+        super("The album arrived from another source");
+        this.name = "AlbumArrived";
+    }
+}
+
+/** Each Soulseek album download running in this process, by job: a cancel, stall or completion of its job aborts it. */
+const soulseekAlbumStops = new Map<string, AbortController>();
+downloadJobs.onStopped((jobs) => {
+    for (const job of jobs) soulseekAlbumStops.get(job.id)?.abort();
+});
+downloadJobs.onCompleted((jobs) => {
+    for (const job of jobs) soulseekAlbumStops.get(job.id)?.abort(new AlbumArrived());
+});
+
+/** Why Lidarr gave up on an album, and the label Activity shows for it. */
+type LidarrGaveUp = { reason: string; statusText?: string };
+
+/** A job's failure: the reason, or for a job carried on from Lidarr each source's reason under Lidarr's label. */
+function failureOf(reason: string, carriedFrom?: LidarrGaveUp): { reason: string; patch: Record<string, unknown> } {
+    if (!carriedFrom) return { reason, patch: {} };
+    const label = downloadJobs.SOURCE_LABEL;
+    return {
+        reason: `${label.lidarr}: ${carriedFrom.reason}; ${label.soulseek}: ${reason}`,
+        patch: carriedFrom.statusText ? { statusText: carriedFrom.statusText } : {},
+    };
+}
 
 /**
  * A request that finds the by-name lock held looks for the holder's job this often, this many times (2 s in all, the
@@ -39,8 +84,9 @@ interface AcquisitionContext {
     discoveryBatchId?: string;
     spotifyImportJobId?: string;
     existingJobId?: string;
-    retryCount?: number;
     signal?: AbortSignal;
+    /** The Lidarr give-up this attempt carries on from: a failed job then says both sources' reasons. */
+    carriedFrom?: LidarrGaveUp;
     /**
      * Asked before a download starts: false once whoever asked no longer wants it (an import stopped from another
      * process).
@@ -64,20 +110,26 @@ interface TrackAcquisitionRequest {
 interface AcquisitionResult {
     success: boolean;
     downloadJobId?: string;
-    source?: "soulseek" | "lidarr";
+    source?: downloadJobs.DownloadSource;
     error?: string;
     errorType?: AcquisitionErrorType;
     isRecoverable?: boolean;
     tracksDownloaded?: number;
     tracksTotal?: number;
     correlationId?: string;
+    /** Files a Soulseek attempt that fell short left in the music folder. */
+    partialFiles?: string[];
+    /** What a Lidarr download `startDownload` took became: started, held for Lidarr or already owned. */
+    outcome?: StartOutcome;
+    /** The attempt ended because the import was stopped or ran out of time, not on a source's answer. */
+    stopped?: true;
 }
 
 interface DownloadBehavior {
     hasPrimarySource: boolean;
-    primarySource: "soulseek" | "lidarr" | null;
+    primarySource: downloadJobs.DownloadSource | null;
     hasFallbackSource: boolean;
-    fallbackSource: "soulseek" | "lidarr" | null;
+    fallbackSource: downloadJobs.DownloadSource | null;
 }
 
 class AcquisitionService {
@@ -178,21 +230,10 @@ class AcquisitionService {
         };
     }
 
-    /** Stores source-specific status text in the job's metadata for the frontend. */
-    private async updateJobStatusText(
-        jobId: string,
-        source: "lidarr" | "soulseek",
-        attemptNumber: number
-    ): Promise<void> {
-        const sourceLabel = source.charAt(0).toUpperCase() + source.slice(1);
-        const statusText = `${sourceLabel} #${attemptNumber}`;
-
-        await downloadJobs.mergeMetadata(jobId, {
-            currentSource: source,
-            [source === "lidarr" ? "lidarrAttempts" : "soulseekAttempts"]: attemptNumber,
-            statusText,
-        });
-
+    /** Records on the job that Lidarr is trying it, and which attempt this is, with its status text. */
+    private async recordLidarrAttempt(jobId: string, attemptNumber: number): Promise<void> {
+        const statusText = `${downloadJobs.SOURCE_LABEL.lidarr} #${attemptNumber}`;
+        await downloadJobs.mergeMetadata(jobId, { currentSource: "lidarr", lidarrAttempts: attemptNumber, statusText });
         logger.debug(`[Acquisition] Updated job ${jobId}: ${statusText}`);
     }
 
@@ -236,48 +277,126 @@ class AcquisitionService {
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
     ): Promise<AcquisitionResult> {
+        return this.runUnderAlbumLimit(context, (limited) => this.acquireAlbumInternal(request, limited));
+    }
+
+    /**
+     * Whether Soulseek follows Lidarr in the source order today, or Lidarr is no longer a source: the test for an
+     * album Lidarr gave up on after taking it.
+     */
+    async soulseekFollowsLidarr(): Promise<boolean> {
+        const order = this.sourceOrder(await this.getDownloadBehavior(), { albumTitle: "", artistName: "", mbid: "-" });
+        return order.includes("soulseek") && order.indexOf("soulseek") > order.indexOf("lidarr");
+    }
+
+    /**
+     * Soulseek carries on an album job Lidarr gave up on (`downloadJobs.fallBack` claimed it), in the album queue
+     * under the same limit. When Soulseek fails too, the job fails once with both reasons and Lidarr's status text. An
+     * error that escapes fails the job the same way, if still active, and is thrown on.
+     */
+    async carryOnFromLidarr(
+        job: { id: string; userId: string } & downloadJobs.AlbumJobFields,
+        lidarr: LidarrGaveUp
+    ): Promise<AcquisitionResult> {
+        const { artistName = "", albumTitle = "", ...album } = downloadJobs.albumRequestOf(job);
+        const request = { artistName, albumTitle, ...album };
+        try {
+            return await this.runUnderAlbumLimit({ userId: job.userId, existingJobId: job.id, carriedFrom: lidarr }, async (context) => {
+                const result = await this.acquireAlbumViaSoulseek(request, context, true);
+                if (!result.success && !result.stopped) {
+                    const { reason, patch } = failureOf(result.error || "unknown error", lidarr);
+                    await this.settleJob(job.id, reason, patch);
+                }
+                return result;
+            });
+        } catch (error) {
+            await this.stopJob(job.id, failureReason(error), lidarr);
+            throw error;
+        }
+    }
+
+    /** Runs an album attempt in the album queue, under the acquisition limit; a stopped caller stops its job. */
+    private async runUnderAlbumLimit(
+        context: AcquisitionContext,
+        attempt: (context: AcquisitionContext) => Promise<AcquisitionResult>
+    ): Promise<AcquisitionResult> {
         await this.updateQueueConcurrency();
 
-        // Timeout is applied INSIDE the queue callback so it only counts
-        // actual processing time, not time spent waiting for a queue slot.
-        const MAX_ACQUISITION_TIME = 5 * 60 * 1000; // 5 minutes
-        const result = await this.albumQueue.add(async () => {
-            if (context.signal?.aborted) {
-                return { success: false, error: 'Import cancelled' } as AcquisitionResult;
-            }
-
-            let timeoutId: NodeJS.Timeout;
-            const timeoutPromise = new Promise<AcquisitionResult>((resolve) => {
-                timeoutId = setTimeout(() => {
-                    resolve({
-                        success: false,
-                        source: undefined,
-                        error: `Acquisition timed out after ${Math.round(MAX_ACQUISITION_TIME / 1000)}s - tried all available sources`,
-                    });
-                }, MAX_ACQUISITION_TIME);
-            });
-
+        // The limit counts from the queue slot, not the wait for one. It aborts the attempt as the caller's stop does.
+        // The queue rejects with the signal's reason on the caller's stop, before the attempt starts or while it runs.
+        const queued = this.albumQueue.add(async () => {
+            const limit = new AbortController();
+            const timer = setTimeout(() => limit.abort(new AcquisitionTimeout(MAX_ACQUISITION_MS)), MAX_ACQUISITION_MS);
+            const signal = context.signal ? AbortSignal.any([context.signal, limit.signal]) : limit.signal;
             try {
-                return await Promise.race([
-                    this.acquireAlbumInternal(request, context),
-                    timeoutPromise,
-                ]);
+                return await attempt({ ...context, signal });
             } finally {
-                clearTimeout(timeoutId!);
+                clearTimeout(timer);
             }
         }, context.signal ? { signal: context.signal } : {});
 
-        return result as AcquisitionResult;
+        try {
+            return (await queued) as AcquisitionResult;
+        } catch (error) {
+            if (context.signal?.aborted) await this.stopJob(context.existingJobId);
+            throw error;
+        }
     }
 
-    /** The queued body of acquireAlbum. */
+    /** Fails the job a stopped or broken attempt carried on with `reason`, if still active, logging a failed write. */
+    private async stopJob(jobId: string | undefined, reason = IMPORT_CANCELLED, carriedFrom?: LidarrGaveUp): Promise<void> {
+        if (!jobId) return;
+        const failure = failureOf(reason, carriedFrom);
+        await this.settleJob(jobId, failure.reason, failure.patch).catch((e) =>
+            logger.error(`[Acquisition] Failed to stop job ${jobId}: ${e?.message ?? e}`)
+        );
+    }
+
+    /** A stopped attempt's answer, once the job it carried on has failed: the time limit's reason, or a cancel. */
+    private async stopped(context: AcquisitionContext, jobId: string | undefined): Promise<AcquisitionResult> {
+        const reason = context.signal?.reason;
+        const error = reason instanceof AcquisitionTimeout ? reason.message : IMPORT_CANCELLED;
+        await this.stopJob(jobId, error, context.carriedFrom);
+        return { success: false, error, stopped: true };
+    }
+
+    /** The sources to try for an album, primary first; none when none is set up. With no album id, Soulseek alone. */
+    private sourceOrder(behavior: DownloadBehavior, request: AlbumAcquisitionRequest): downloadJobs.DownloadSource[] {
+        const { primarySource, hasFallbackSource, fallbackSource } = behavior;
+        if (!primarySource) return [];
+        if (!request.mbid) return ["soulseek"];
+        const fallback = hasFallbackSource ? fallbackSource : null;
+        return [primarySource, ...(fallback && fallback !== primarySource ? [fallback] : [])];
+    }
+
+    /**
+     * The queued body of acquireAlbum. An error that escapes fails the job it carries, if still active, with its
+     * `failureReason`, and is thrown on.
+     */
     private async acquireAlbumInternal(
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
     ): Promise<AcquisitionResult> {
-        if (await this.importStopped(context)) {
-            return { success: false, error: 'Import cancelled' };
+        const albumJob = { id: context.existingJobId };
+        try {
+            return await this.acquireFromSources(request, context, albumJob);
+        } catch (error) {
+            if (albumJob.id) {
+                await this.settleJob(albumJob.id, failureReason(error)).catch((e) =>
+                    logger.error(`[Acquisition] Failed to fail job ${albumJob.id}: ${e?.message ?? e}`)
+                );
+            }
+            throw error;
         }
+    }
+
+    /** Tries each source in order; `albumJob.id` follows the job the attempts carry on. */
+    private async acquireFromSources(
+        request: AlbumAcquisitionRequest,
+        context: AcquisitionContext,
+        albumJob: { id?: string }
+    ): Promise<AcquisitionResult> {
+        if (await this.importStopped(context)) return this.stopped(context, albumJob.id);
 
         const startTime = Date.now();
         logger.debug(
@@ -307,92 +426,52 @@ class AcquisitionService {
 
         const behavior = await this.getDownloadBehavior();
 
-        let result: AcquisitionResult;
+        // No source can find an album with neither an album id nor a track list.
+        const findable = Boolean(request.mbid || request.requestedTracks?.length);
+        let result: AcquisitionResult = {
+            success: false,
+            error: findable ? "No download source can take this album" : "Album MBID or track list required",
+        };
 
-        try {
-            if (behavior.primarySource === "soulseek") {
-                logger.debug(`[Acquisition] Trying primary: Soulseek`);
-                result = await this.acquireAlbumViaSoulseek(request, context);
-
-                // Fallback to Lidarr if Soulseek fails and fallback is configured
-                if (!result.success) {
-                    logger.debug(
-                        `[Acquisition] Soulseek failed: ${result.error || "unknown error"}`
-                    );
-                    logger.debug(
-                        `[Acquisition] Fallback available: hasFallback=${behavior.hasFallbackSource}, source=${behavior.fallbackSource}`
-                    );
-
-                    if (
-                        behavior.hasFallbackSource &&
-                        behavior.fallbackSource === "lidarr" &&
-                        request.mbid
-                    ) {
-                        logger.debug(
-                            `[Acquisition] Attempting Lidarr fallback...`
-                        );
-                        result = await this.acquireAlbumViaLidarr(request, context);
-                    } else {
-                        logger.debug(
-                            `[Acquisition] No fallback configured or fallback not Lidarr`
-                        );
-                    }
-                }
-            } else if (behavior.primarySource === "lidarr") {
-                if (!request.mbid) {
-                    // No MBID -- Lidarr requires it, skip directly to Soulseek
-                    logger.info(`[Acquisition] No MBID for "${request.albumTitle}", skipping Lidarr, trying Soulseek directly`);
-                    result = await this.acquireAlbumViaSoulseek(request, context);
-                } else {
-                    logger.debug(`[Acquisition] Trying primary: Lidarr`);
-                    result = await this.acquireAlbumViaLidarr(request, context);
-
-                    // Fallback to Soulseek if Lidarr fails and fallback is configured
-                    if (!result.success) {
-                        logger.debug(
-                            `[Acquisition] Lidarr failed: ${result.error || "unknown error"}`
-                        );
-                        logger.debug(
-                            `[Acquisition] Fallback available: hasFallback=${behavior.hasFallbackSource}, source=${behavior.fallbackSource}`
-                        );
-
-                        if (
-                            behavior.hasFallbackSource &&
-                            behavior.fallbackSource === "soulseek"
-                        ) {
-                            logger.debug(
-                                `[Acquisition] Attempting Soulseek fallback...`
-                            );
-                            result = await this.acquireAlbumViaSoulseek(request, context);
-                        } else {
-                            logger.debug(
-                                `[Acquisition] No fallback configured or fallback not Soulseek`
-                            );
-                        }
-                    }
-                }
-            } else {
-                // This should never happen due to validation above
-                throw new ConfigurationError("No primary source configured");
+        const sources = findable ? this.sourceOrder(behavior, request) : [];
+        logger.debug(`[Acquisition] Sources in order: ${sources.join(", ") || "none"}`);
+        // With no source to try the attempt fails with a reason, never throws.
+        if (sources.length === 0 && albumJob.id) await this.settleJob(albumJob.id, result.error);
+        // With two sources, a failed attempt leaves the job open: the next source carries it on, and when every
+        // source fails the job fails once with each one's reason. A job cancelled or removed meanwhile is left.
+        const leaveJobOpen = sources.length > 1;
+        const reasons: string[] = [];
+        // Songs a short Soulseek attempt left go to `startDownload`, which removes them once the whole album is coming.
+        let partialFiles: string[] | undefined;
+        // Set once Lidarr failed: the failed job then reads Lidarr's label for why.
+        let lidarrLabel: string | undefined;
+        for (const [index, source] of sources.entries()) {
+            if (index > 0 && (await this.importStopped(context))) {
+                result = await this.stopped(context, albumJob.id);
+                break;
             }
-        } catch (error) {
-            if (error instanceof IntegrationError && error.retryable) {
-                const currentRetryCount = context.retryCount || 0;
-                const maxRetries = 3;
-
-                if (currentRetryCount < maxRetries) {
-                    logger.info(`Retrying download for ${request.mbid} due to retryable error (attempt ${currentRetryCount + 1}/${maxRetries})`);
-                    return await this.acquireAlbumInternal(request, { ...context, retryCount: currentRetryCount + 1 });
-                } else {
-                    logger.error(`Max retries (${maxRetries}) exceeded for ${request.mbid}`);
-                    throw new IntegrationError(
-                        `Failed after ${maxRetries} retry attempts`,
-                        error.integration,
-                        false
-                    );
-                }
-            }
-            throw error;
+            // A job the user cancelled or removed meanwhile is not tried again.
+            if (index > 0 && albumJob.id && !(await downloadJobs.stillActive(albumJob.id))) break;
+            const attemptContext = albumJob.id ? { ...context, existingJobId: albumJob.id } : context;
+            result = source === "soulseek"
+                ? await this.acquireAlbumViaSoulseek(request, attemptContext, leaveJobOpen)
+                : await this.acquireAlbumViaLidarr(request, attemptContext, {
+                    leaveJobOpen,
+                    partialFiles,
+                    soulseekNext: sources[index + 1] === "soulseek",
+                });
+            albumJob.id = result.downloadJobId ?? albumJob.id;
+            // A stopped attempt (its job was cancelled) ends the import's tries too.
+            if (result.success || result.stopped) break;
+            partialFiles = result.partialFiles;
+            if (source === "lidarr") lidarrLabel = lidarrFailureLabel(result.errorType);
+            const reason = result.error || "unknown error";
+            logger.debug(`[Acquisition] ${source} failed: ${reason}`);
+            reasons.push(leaveJobOpen ? `${downloadJobs.SOURCE_LABEL[source]}: ${reason}` : reason);
+        }
+        if (!result.success && albumJob.id && leaveJobOpen) {
+            const failureMeta = lidarrLabel ? { statusText: lidarrLabel } : {};
+            await this.settleJob(albumJob.id, reasons.join("; ") || result.error || "Download failed", failureMeta);
         }
 
         const duration = (Date.now() - startTime) / 1000;
@@ -405,13 +484,23 @@ class AcquisitionService {
         return result;
     }
 
+    /**
+     * After an attempt fell short: only a stopped import makes it a stop, so any other failure keeps its own reason.
+     * A stop check that cannot be read counts as not stopped unless the signal aborted.
+     */
+    private async stoppedAfter(context: AcquisitionContext, outcome: unknown): Promise<boolean> {
+        const stopped = await this.importStopped(context).catch(() => !!context.signal?.aborted);
+        if (stopped) logger.debug(`[Acquisition] Import stopped; the attempt ended with: ${String(outcome)}`);
+        return stopped;
+    }
+
     /** Acquire individual tracks via Soulseek, for tracks with no album MBID. */
     async acquireTracks(
         requests: TrackAcquisitionRequest[],
         context: AcquisitionContext
     ): Promise<AcquisitionResult[]> {
         if (await this.importStopped(context)) {
-            return requests.map(() => ({ success: false, error: 'Import cancelled' }));
+            return requests.map(() => ({ success: false, error: IMPORT_CANCELLED }));
         }
 
         logger.debug(
@@ -469,33 +558,30 @@ class AcquisitionService {
 
             return results;
         } catch (error: any) {
-            if (error?.name === 'AbortError' || context.signal?.aborted) {
+            if (await this.stoppedAfter(context, error)) {
                 return requests.map(() => ({
                     success: false,
-                    error: 'Import cancelled',
+                    error: IMPORT_CANCELLED,
                 }));
             }
             logger.error(
                 `[Acquisition] Batch track download error: ${error.message}`
             );
-            return requests.map(() => ({
-                success: false,
-                error: error.message,
-            }));
+            const reason = failureReason(error, "Soulseek");
+            return requests.map(() => ({ success: false, error: reason }));
         }
     }
 
     /**
      * Acquire an album via Soulseek track by track, using MusicBrainz for the
-     * track list. The job completes inline, with no webhook.
+     * track list. The job completes inline, with no webhook. With `leaveJobOpen`, a failure leaves the job running.
      */
     private async acquireAlbumViaSoulseek(
         request: AlbumAcquisitionRequest,
-        context: AcquisitionContext
+        context: AcquisitionContext,
+        leaveJobOpen = false
     ): Promise<AcquisitionResult> {
-        if (await this.importStopped(context)) {
-            return { success: false, error: 'Import cancelled' };
-        }
+        if (await this.importStopped(context)) return this.stopped(context, context.existingJobId);
 
         logger.debug(
             `[Acquisition/Soulseek] Downloading: ${request.artistName} - ${request.albumTitle}`
@@ -503,24 +589,25 @@ class AcquisitionService {
 
         const musicPath = config.music.musicPath;
 
-        if (!request.mbid && (!request.requestedTracks || request.requestedTracks.length === 0)) {
-            return {
-                success: false,
-                error: "Album MBID or track list required for Soulseek download",
-            };
-        }
-
         let job: any;
+        const cancel = new AbortController();
+        // Lidarr's import completed the job, so this download answers as Lidarr's success.
+        const arrived = () => cancel.signal.reason instanceof AlbumArrived;
+        const arrivedAnswer = (jobId: string): AcquisitionResult => ({ success: true, source: "lidarr", downloadJobId: jobId });
         try {
             job = await this.createDownloadJob(request, context);
+            soulseekAlbumStops.set(job.id, cancel);
+            context = { ...context, signal: context.signal ? AbortSignal.any([context.signal, cancel.signal]) : cancel.signal };
 
             const jobMetadata = (job.metadata as any) || {};
             const soulseekAttempts = (jobMetadata.soulseekAttempts || 0) + 1;
-            await this.updateJobStatusText(
-                job.id,
-                "soulseek",
-                soulseekAttempts
-            );
+            const started = await downloadJobs.startInProcess(job.id, {
+                currentSource: "soulseek",
+                soulseekAttempts,
+                statusText: `${downloadJobs.SOURCE_LABEL.soulseek} #${soulseekAttempts}`,
+            });
+            // A job another path settled meanwhile (the user cancelled it) is not downloaded.
+            if (!started) return { success: false, downloadJobId: job.id, error: "Download stopped" };
 
             let tracks: Array<{ title: string; position?: number }>;
 
@@ -530,7 +617,7 @@ class AcquisitionService {
                     `[Acquisition/Soulseek] Using ${tracks.length} requested tracks (not full album)`
                 );
             } else {
-                // The track list comes from MusicBrainz; mbid is guaranteed by the guard above
+                // From MusicBrainz: with no track list, acquireAlbumInternal has checked there is an mbid
                 const mbTracks = await musicBrainzService.getAlbumCatalogue(request.mbid!);
                 if (mbTracks.kind === "answered") {
                     tracks = mbTracks.value.recordings.map((rec) => ({
@@ -539,22 +626,21 @@ class AcquisitionService {
                     }));
                 } else if (mbTracks.kind === "absent") {
                     logger.debug(
-                        `[Acquisition/Soulseek] MusicBrainz has no tracks; no fallback source`
+                        `[Acquisition/Soulseek] MusicBrainz has no tracks`
                     );
-                    await this.settleJob(job.id, "Could not get track list from MusicBrainz");
+                    await this.failAttempt(job.id, "Could not get track list from MusicBrainz", leaveJobOpen);
                     return {
                         success: false,
+                        downloadJobId: job.id,
                         error: "Could not get track list from MusicBrainz",
                     };
                 } else {
                     // A failed lookup must not look like "the album has no
                     // tracks": the job fails with the real cause.
-                    const cause = failureCause(mbTracks);
-                    await this.settleJob(job.id, `Track list lookup failed: ${cause}`);
-                    return {
-                        success: false,
-                        error: `Track list lookup failed: ${cause}`,
-                    };
+                    logger.warn(`[Acquisition/Soulseek] Track list lookup for job ${job.id} failed: ${failureCause(mbTracks)}`);
+                    const reason = "The track list could not be read from MusicBrainz";
+                    await this.failAttempt(job.id, reason, leaveJobOpen);
+                    return { success: false, downloadJobId: job.id, error: reason };
                 }
 
                 logger.debug(
@@ -571,8 +657,29 @@ class AcquisitionService {
                 context.signal
             );
 
+            // The whole album came another way, so every song this download left goes.
+            const leaveForArrival = async () => {
+                await removeSongFiles(batchResult.files ?? []).catch((e) =>
+                    logger.warn(`[Acquisition/Soulseek] Could not remove a duplicate download's songs: ${e?.message ?? e}`)
+                );
+                return arrivedAnswer(job.id);
+            };
+            if (arrived()) return leaveForArrival();
+
+            // Songs that arrived before a stop are kept when they reach the threshold; a short result is removed and
+            // answers the stop.
+            const successThreshold = Math.ceil(tracks.length * 0.5);
+            const isSuccess = batchResult.successful >= successThreshold;
+            const found = `${batchResult.successful}/${tracks.length} songs`;
+            if (!isSuccess && (await this.stoppedAfter(context, found))) {
+                await removeSongFiles(batchResult.files ?? []).catch((e) =>
+                    logger.warn(`[Acquisition/Soulseek] Could not remove a stopped attempt's songs: ${e?.message ?? e}`)
+                );
+                return this.stopped(context, job.id);
+            }
+
             if (batchResult.successful === 0) {
-                await this.settleJob(job.id, `No tracks found on Soulseek (searched ${tracks.length} tracks)`);
+                await this.failAttempt(job.id, `No tracks found on Soulseek (searched ${tracks.length} tracks)`, leaveJobOpen);
                 return {
                     success: false,
                     tracksTotal: tracks.length,
@@ -581,20 +688,20 @@ class AcquisitionService {
                 };
             }
 
-            // Success threshold: at least 50% of tracks
-            const successThreshold = Math.ceil(tracks.length * 0.5);
-            const isSuccess = batchResult.successful >= successThreshold;
-
             logger.debug(
                 `[Acquisition/Soulseek] Downloaded ${batchResult.successful}/${tracks.length} tracks (threshold: ${successThreshold})`
             );
 
-            // Mark job as completed immediately (Soulseek doesn't use webhooks)
-            await this.settleJob(
-                job.id,
-                isSuccess ? undefined : `Only ${batchResult.successful}/${tracks.length} tracks found`,
-                { tracksDownloaded: batchResult.successful, tracksTotal: tracks.length }
-            );
+            // Soulseek has no webhook, so the job ends here.
+            const counts = { tracksDownloaded: batchResult.successful, tracksTotal: tracks.length };
+            let completedHere = false;
+            if (isSuccess) completedHere = await this.settleJob(job.id, undefined, counts);
+            else {
+                const shortfall = `Only ${batchResult.successful}/${tracks.length} tracks found`;
+                await this.failAttempt(job.id, shortfall, leaveJobOpen, counts);
+            }
+            // Lidarr's import can complete the job while this download settles it, before its listeners hear of it.
+            if (!completedHere && (arrived() || (await this.completedElsewhere(job.id)))) return leaveForArrival();
 
             return {
                 success: isSuccess,
@@ -605,34 +712,41 @@ class AcquisitionService {
                 error: isSuccess
                     ? undefined
                     : `Only ${batchResult.successful}/${tracks.length} tracks found`,
+                partialFiles: isSuccess ? undefined : batchResult.files,
             };
         } catch (error: any) {
-            if (error?.name === 'AbortError' || context.signal?.aborted) {
-                if (job) {
-                    await this.settleJob(job.id, "Import cancelled").catch(() => {});
-                }
-                return { success: false, error: 'Import cancelled' };
+            if (arrived()) return arrivedAnswer(job.id);
+            if (await this.stoppedAfter(context, error)) {
+                return this.stopped(context, job?.id ?? context.existingJobId);
             }
             logger.error(`[Acquisition/Soulseek] Error: ${error.message}`);
+            const reason = failureReason(error, "Soulseek");
             if (job) {
-                await this.settleJob(job.id, error.message).catch((e) =>
+                await this.failAttempt(job.id, reason, leaveJobOpen).catch((e) =>
                     logger.error(
                         `[Acquisition/Soulseek] Failed to update job status: ${e.message}`
                     )
                 );
             }
-            return { success: false, error: error.message };
+            return { success: false, downloadJobId: job?.id, error: reason };
+        } finally {
+            if (job && soulseekAlbumStops.get(job.id) === cancel) soulseekAlbumStops.delete(job.id);
         }
     }
 
-    /** Acquire an album via Lidarr; the job completes when its webhook arrives. */
+    /**
+     * Acquire an album via Lidarr; the job completes when its webhook arrives. With `leaveJobOpen`, a download that
+     * cannot start leaves the job open. `partialFiles` are a short Soulseek attempt's songs, for `startDownload`, and
+     * `soulseekNext` says Soulseek is the next source.
+     */
     private async acquireAlbumViaLidarr(
         request: AlbumAcquisitionRequest,
-        context: AcquisitionContext
+        context: AcquisitionContext,
+        { leaveJobOpen = false, partialFiles, soulseekNext = false }: {
+            leaveJobOpen?: boolean; partialFiles?: string[]; soulseekNext?: boolean;
+        } = {}
     ): Promise<AcquisitionResult> {
-        if (await this.importStopped(context)) {
-            return { success: false, error: 'Import cancelled' };
-        }
+        if (await this.importStopped(context)) return this.stopped(context, context.existingJobId);
 
         logger.debug(
             `[Acquisition/Lidarr] Downloading: ${request.artistName} - ${request.albumTitle}`
@@ -651,7 +765,7 @@ class AcquisitionService {
 
             const jobMetadata = (job.metadata as any) || {};
             const lidarrAttempts = (jobMetadata.lidarrAttempts || 0) + 1;
-            await this.updateJobStatusText(job.id, "lidarr", lidarrAttempts);
+            await this.recordLidarrAttempt(job.id, lidarrAttempts);
 
             const isDiscovery = !!context.discoveryBatchId;
             const result = await simpleDownloadManager.startDownload(
@@ -659,12 +773,15 @@ class AcquisitionService {
                 request.artistName,
                 request.albumTitle,
                 request.mbid,
-                isDiscovery
+                isDiscovery,
+                { leaveJobOpen, partialFiles, soulseekNext }
             );
 
             if (result.success) {
                 logger.debug(
-                    `[Acquisition/Lidarr] Download started (correlation: ${result.correlationId})`
+                    result.outcome === "started"
+                        ? `[Acquisition/Lidarr] Download started (correlation: ${result.correlationId})`
+                        : `[Acquisition/Lidarr] Download not started: ${result.outcome}`
                 );
 
                 return {
@@ -672,31 +789,36 @@ class AcquisitionService {
                     source: "lidarr",
                     downloadJobId: job.id,
                     correlationId: result.correlationId,
+                    outcome: result.outcome,
                 };
             } else {
+                if (await this.stoppedAfter(context, result.error)) return this.stopped(context, job.id);
                 logger.error(
                     `[Acquisition/Lidarr] Failed to start: ${result.error}`
                 );
 
-                await this.settleJob(job.id, result.error ?? "Lidarr could not start the download");
+                await this.failAttempt(job.id, result.error ?? "Lidarr could not start the download", leaveJobOpen);
 
                 return {
                     success: false,
+                    downloadJobId: job.id,
                     error: result.error,
                     errorType: result.errorType,
                     isRecoverable: result.isRecoverable,
                 };
             }
         } catch (error: any) {
+            if (await this.stoppedAfter(context, error)) return this.stopped(context, job?.id ?? context.existingJobId);
             logger.error(`[Acquisition/Lidarr] Error: ${error.message}`);
+            const reason = failureReason(error, "Lidarr");
             if (job) {
-                await this.settleJob(job.id, error.message).catch((e) =>
+                await this.failAttempt(job.id, reason, leaveJobOpen).catch((e) =>
                     logger.error(
                         `[Acquisition/Lidarr] Failed to update job status: ${e.message}`
                     )
                 );
             }
-            return { success: false, error: error.message };
+            return { success: false, downloadJobId: job?.id, error: reason };
         }
     }
 
@@ -708,7 +830,7 @@ class AcquisitionService {
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
     ): Promise<any> {
-        // Check for existing job first - return full object (not stub) to preserve metadata
+        // A job to carry on that was removed meanwhile ends the attempt: nothing would show the download.
         if (context.existingJobId) {
             logger.debug(
                 `[Acquisition] Using existing download job: ${context.existingJobId}`
@@ -716,8 +838,8 @@ class AcquisitionService {
             const existingJob = await prisma.downloadJob.findUnique({
                 where: { id: context.existingJobId },
             });
-            if (existingJob) return existingJob;
-            return { id: context.existingJobId };
+            if (!existingJob) throw new UserFacingError("Download job no longer exists", 404);
+            return existingJob;
         }
 
         return (await this.findOrCreateDownloadJob(request, context)).job;
@@ -728,7 +850,7 @@ class AcquisitionService {
      * `created` says which. With an album id the active-album unique index decides a race; by name only, a lock does.
      */
     async findOrCreateDownloadJob(
-        request: Pick<AlbumAcquisitionRequest, "artistName" | "albumTitle" | "mbid">,
+        request: Pick<AlbumAcquisitionRequest, "artistName" | "albumTitle" | "mbid" | "requestedTracks">,
         context: Pick<AcquisitionContext, "userId" | "discoveryBatchId" | "spotifyImportJobId">
     ): Promise<{ job: any; created: boolean }> {
         const dedupKey = request.mbid || `${request.artistName}::${request.albumTitle}`;
@@ -767,6 +889,8 @@ class AcquisitionService {
                 artistName: request.artistName,
                 albumTitle: request.albumTitle,
                 albumMbid: request.mbid || null,
+                // The songs asked for, so a source that carries the job on later fetches only those.
+                ...(request.requestedTracks?.length ? { requestedTracks: request.requestedTracks } : {}),
             },
         };
         if (context.discoveryBatchId) {
@@ -824,15 +948,33 @@ class AcquisitionService {
         }
     }
 
+    /** A failed attempt fails its job, unless the job is left open for the next source; `patch` joins it either way. */
+    private async failAttempt(
+        jobId: string,
+        error: string,
+        leaveJobOpen: boolean,
+        patch: Record<string, unknown> = {}
+    ): Promise<void> {
+        if (!leaveJobOpen) await this.settleJob(jobId, error, patch);
+        else if (Object.keys(patch).length > 0) await downloadJobs.mergeMetadata(jobId, patch);
+    }
+
+    /** Whether another path completed the job: a cancel or failure is not an arrival. */
+    private async completedElsewhere(jobId: string): Promise<boolean> {
+        const row = await prisma.downloadJob.findUnique({ where: { id: jobId }, select: { status: true } });
+        return !!row && downloadJobs.isCompleted(row.status);
+    }
+
     /**
      * Ends a download job through the download-job module: failed with the reason when one is given, completed
-     * otherwise. A job another path settled first is left as it is. `patch` joins the job's metadata.
+     * otherwise. A job another path settled first is left as it is. `patch` joins the job's metadata. Answers whether
+     * this call settled it.
      */
     private async settleJob(
         jobId: string,
         error?: string,
         patch: Record<string, unknown> = {}
-    ): Promise<void> {
+    ): Promise<boolean> {
         const failed = error !== undefined;
         const settled = failed
             ? await downloadJobs.fail([{ id: jobId }], error || "Download failed", patch)
@@ -843,6 +985,7 @@ class AcquisitionService {
                 settled.length === 0 ? "already settled" : failed ? `failed, error=${error}` : "completed"
             }`
         );
+        return settled.length > 0;
     }
 }
 

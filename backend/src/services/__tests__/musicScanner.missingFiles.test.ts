@@ -20,6 +20,7 @@ import path from "path";
 import { parseFile } from "music-metadata";
 import { prisma } from "../../utils/db";
 import { MusicScannerService } from "../musicScanner";
+import { removeSongFiles } from "../library/songFiles";
 import { config } from "../../config";
 import { insertEmbeddings, vectorLiteral } from "../../__tests__/helpers/embeddingFixtures";
 
@@ -197,6 +198,20 @@ describe("scan with a vanished file", () => {
         expect(row?.missingSince).toBeNull();
         // And the scan says so.
         expect(third.tracksMissing).toBe(0);
+    });
+
+    it("clears the flag a download's file removal set once a file is written back at that path (Lidarr's import)", async () => {
+        jest.spyOn(config, "music", "get").mockReturnValue({ ...config.music, reconcileMode: "flag", musicPath: musicDir });
+        const scanner = new MusicScannerService();
+        await scanner.scanLibrary(musicDir);
+
+        await removeSongFiles([trackFile]);
+        expect((await findTrack())?.missingSince).not.toBeNull();
+
+        writeFile();
+        await scanner.scanLibrary(musicDir);
+
+        expect((await findTrack())?.missingSince).toBeNull();
     });
 });
 

@@ -1,10 +1,8 @@
-import { api } from "@/lib/api";
 import { useAudioControls } from "@/lib/audio-context";
-import { useDownloadContext } from "@/lib/download-context";
+import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { shuffleArray } from "@/lib/shuffle";
 import { queueSource } from "@/lib/queue-source";
 import { notify } from "@/lib/notify";
-import { isMbid } from "@/lib/mbid";
 import { Album, Track } from "../types";
 
 const toQueueTrack = (track: Track, album: Album) => ({
@@ -29,7 +27,7 @@ export function useAlbumActions() {
         playTrack: playTrackAudio,
         addToQueue: addToQueueAudio,
     } = useAudioControls();
-    const { addPendingDownload, isPendingByMbid } = useDownloadContext();
+    const startAlbumDownload = useAlbumDownload();
 
     const requireAlbum = (album: Album | null): album is Album => {
         if (!album) notify.error("album data not available");
@@ -59,30 +57,9 @@ export function useAlbumActions() {
     };
 
     const downloadAlbum = async (album: Album | null, e?: React.MouseEvent) => {
-        if (e) {
-            e.stopPropagation();
-        }
-
+        e?.stopPropagation();
         if (!requireAlbum(album)) return;
-
-        const mbid = [album.rgMbid, album.mbid].find(isMbid);
-        if (!mbid) {
-            notify.error("can't download this album", { message: "it has no musicbrainz id." });
-            return;
-        }
-
-        if (isPendingByMbid(mbid)) return;
-
-        try {
-            addPendingDownload("album", album.title, mbid);
-            await api.downloadAlbum(
-                album.artist?.name || "Unknown Artist",
-                album.title,
-                mbid
-            );
-        } catch {
-            notify.error("failed to start album download");
-        }
+        await startAlbumDownload(album, album.artist?.name || "Unknown Artist");
     };
 
     return {

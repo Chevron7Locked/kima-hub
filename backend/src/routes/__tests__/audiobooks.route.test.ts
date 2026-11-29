@@ -213,6 +213,20 @@ describe("GET /audiobooks", () => {
 
 // ── GET /series/:name ─────────────────────────────────────────────────────────
 
+describe("GET /audiobooks/search", () => {
+    const app = createApp();
+
+    beforeEach(() => {
+        (getSystemSettings as jest.Mock).mockResolvedValue(enabledSettings);
+    });
+
+    it("refuses a search sent twice with a plain 400", async () => {
+        expectLog("warn");
+        const res = await request(app).get("/audiobooks/search?q=a&q=b");
+        expect([res.status, res.body]).toEqual([400, { error: "Invalid request" }]);
+    });
+});
+
 describe("GET /audiobooks/series/:seriesName", () => {
     const app = createApp();
 

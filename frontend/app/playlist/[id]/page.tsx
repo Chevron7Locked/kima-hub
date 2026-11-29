@@ -63,11 +63,15 @@ import { copyText } from "@/lib/clipboard";
 import { openActivityPanel } from "@/hooks/useActivityPanel";
 import { shownTitle } from "@/lib/track-title";
 
-/** A track row's small icon button; its tooltip is the label in lower case. Clicks never reach the row. */
+/**
+ * A track row's small icon button; its tooltip is the label in lower case. Clicks never reach the row. `active` marks
+ * an action in progress in brand amber.
+ */
 function RowIconButton({
     label,
     onClick,
     danger = false,
+    active = false,
     desktopOnly = false,
     disabled,
     children,
@@ -75,6 +79,7 @@ function RowIconButton({
     label: string;
     onClick: () => void;
     danger?: boolean;
+    active?: boolean;
     desktopOnly?: boolean;
     disabled?: boolean;
     children: ReactNode;
@@ -91,7 +96,7 @@ function RowIconButton({
             className={cn(
                 "items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] transition-all",
                 desktopOnly ? "hidden md:flex w-9 h-9" : "flex w-11 h-11 md:w-9 md:h-9",
-                danger ? "hover:text-danger-light" : "hover:text-white",
+                active ? "text-brand" : danger ? "hover:text-danger-light" : "hover:text-white",
             )}
         >
             {children}
@@ -604,27 +609,18 @@ export default function PlaylistDetailPage() {
                             {isMissing ? "Missing from disk" : "Failed"}
                         </span>
                         {!isMissing && canAcquire && (
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleRetryPendingTrack(pending.id);
-                                }}
+                            <RowIconButton
+                                label="retry download"
+                                active={isRetrying}
                                 disabled={isRetrying}
-                                className={cn(
-                                    "w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 transition-all",
-                                    isRetrying
-                                        ? "text-brand"
-                                        : "text-[var(--text-muted)] hover:text-white/60"
-                                )}
-                                aria-label="retry download"
-                                title="retry download"
+                                onClick={() => handleRetryPendingTrack(pending.id)}
                             >
                                 {isRetrying ? (
                                     <GradientSpinner size="sm" />
                                 ) : (
                                     <RefreshCw className="w-4 h-4" />
                                 )}
-                            </button>
+                            </RowIconButton>
                         )}
                         {playlist?.isOwner && (
                             <RowIconButton label="remove from playlist" danger disabled={isRemoving} onClick={() => handleRemovePendingTrack(pending.id)}>

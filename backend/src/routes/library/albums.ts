@@ -4,9 +4,10 @@ import { prisma, Prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { deezerService } from "../../services/deezer";
 import { lidarrService } from "../../services/lidarr";
-import { safeError } from "../../utils/errors";
+import { z } from "zod";
+import { invalidRequest, safeError } from "../../utils/errors";
 import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeEmptiedFolders, removeSongFiles } from "./trackPath";
-import { parseLimit, parseOffset } from "./paging";
+import { limitField, offsetField } from "./paging";
 import pLimit from "p-limit";
 import { toAudioFeaturesDTO } from "../../utils/audioFeatures";
 import { collectionAlbumWhere, collectionFilter, yourDiscoverRgMbids } from "../../services/libraryFilters";
@@ -21,13 +22,22 @@ const ALBUM_SORT_MAP: Record<string, any> = {
 
 const router = Router();
 
+// An unknown sort is the name sort; an unknown filter is the library (`collectionFilter`).
+const albumsQuery = z.object({
+  artistId: z.string().optional(),
+  filter: z.string().optional(),
+  sortBy: z.string().default("name"),
+  limit: limitField(500),
+  offset: offsetField,
+});
+
 router.get("/albums", async (req, res) => {
   try {
-    const { artistId, filter = "owned", sortBy = "name" } = req.query;
-    const limit = parseLimit(req.query.limit, 500);
-    const offset = parseOffset(req.query.offset);
+    const query = albumsQuery.safeParse(req.query);
+    if (!query.success) return invalidRequest(req, res, query.error);
+    const { artistId, filter, sortBy, limit, offset } = query.data;
 
-    const orderBy = ALBUM_SORT_MAP[sortBy as string] ?? {
+    const orderBy = (Object.hasOwn(ALBUM_SORT_MAP, sortBy) && ALBUM_SORT_MAP[sortBy]) || {
       sortName: "asc" as const,
     };
 
@@ -37,7 +47,7 @@ router.get("/albums", async (req, res) => {
       AND: [
         collectionAlbumWhere(show, show === "owned" ? [] : await yourDiscoverRgMbids(req.user!.id)),
         { tracks: { some: {} } },
-        ...(artistId ? [{ artistId: artistId as string }] : []),
+        ...(artistId ? [{ artistId }] : []),
       ],
     };
 

@@ -1,7 +1,27 @@
 import { Router, type Request, type Response } from "express";
 import * as fs from "fs";
 import { logger } from "../utils/logger";
-import { refuseRequest, safeError, UserFacingError } from "../utils/errors";
+import { invalidRequest, safeError, UserFacingError } from "../utils/errors";
+import { z } from "zod";
+
+const searchQuery = z.object({ q: z.string().min(1) });
+/** `?trackIndex=`: the first file when absent or blank, file 1 when it is not a number. */
+const streamQuery = z.object({
+    trackIndex: z
+        .string()
+        .optional()
+        .transform((raw) => (raw === undefined || raw === "" ? undefined : parseInt(raw, 10) || 1)),
+});
+/** A progress save. A length that is not a number is read as 0, and a negative one as 0. */
+const progressBody = z.object({
+    currentTime: z.number().min(0),
+    duration: z.number().transform((seconds) => Math.max(seconds, 0)).catch(0),
+    isFinished: z.boolean().optional().transform((finished) => finished === true),
+});
+const progressAnswer = (error: z.ZodError) =>
+    error.issues.some((issue) => issue.path[0] === "isFinished")
+        ? "isFinished must be true or false"
+        : "currentTime must be a number of seconds, 0 or more";
 import { audiobookCacheService } from "../services/audiobookCache";
 import { audiobookshelfService } from "../services/audiobookshelf";
 import { prisma } from "../utils/db";
@@ -226,11 +246,9 @@ router.get("/search", async (req, res) => {
     try {
         if (!(await listReadable(res))) return;
 
-        const { q } = req.query;
-
-        if (!q || typeof q !== "string") {
-            return refuseRequest(req, res, "q: a search text required");
-        }
+        const query = searchQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const { q } = query.data;
 
         const results = await audiobookshelfService.searchAudiobooks(q);
         res.json(results);
@@ -544,11 +562,9 @@ router.get("/:id/stream", async (req, res) => {
         }
 
         const { id } = req.params;
-        const rawTrackIndex = req.query.trackIndex as string | undefined;
-        const trackIndex =
-            rawTrackIndex !== undefined && rawTrackIndex !== ""
-                ? parseInt(rawTrackIndex, 10) || 1
-                : undefined;
+        const query = streamQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const { trackIndex } = query.data;
         const rangeHeader = req.headers.range as string | undefined;
 
         logger.debug(
@@ -648,24 +664,9 @@ router.post(
             if (!(await progressWritable(res))) return;
 
             const { id } = req.params;
-            const {
-                currentTime: rawCurrentTime,
-                duration: rawDuration,
-                isFinished: rawIsFinished,
-            } = req.body;
-
-            if (rawIsFinished !== undefined && typeof rawIsFinished !== "boolean") {
-                return res.status(400).json({ error: "isFinished must be true or false" });
-            }
-            const isFinished = rawIsFinished === true;
-
-            if (typeof rawCurrentTime !== "number" || !Number.isFinite(rawCurrentTime) || rawCurrentTime < 0) {
-                return res.status(400).json({ error: "currentTime must be a number of seconds, 0 or more" });
-            }
-            const durationValue =
-                typeof rawDuration === "number" && Number.isFinite(rawDuration)
-                    ? Math.max(rawDuration, 0)
-                    : 0;
+            const body = progressBody.safeParse(req.body);
+            if (!body.success) return invalidRequest(req, res, body.error, progressAnswer(body.error));
+            const { currentTime: rawCurrentTime, duration: durationValue, isFinished } = body.data;
 
             logger.debug(
                 `[Audiobook Progress] update from ${req.user!.username} for ${id}: ` +

@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useAudioControls } from "@/lib/audio-controls-context";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Tab, DeleteDialogState } from "@/features/library/types";
 import {
@@ -62,7 +61,6 @@ function oneOf<T extends string | number>(raw: string | null, choices: readonly 
 export default function LibraryPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const { playTracks } = useAudioControls();
 
     // The masthead's mood band and heard line; both cache independently of the
     // tab pages and keep their last copy on failure.
@@ -203,6 +201,8 @@ export default function LibraryPage() {
         playArtist,
         playAlbum,
         addTrackToQueue,
+        playLibraryTracks,
+        shuffleLibrary,
     } = useLibraryActions();
 
     // Increments on tab/filter/sort change to remount grids and replay the
@@ -283,49 +283,6 @@ export default function LibraryPage() {
         [activeTab, filter, sortBy, itemsPerPage, router],
     );
 
-    // Helper to convert library Track to audio context Track format
-    const formatTracksForAudio = useCallback((libraryTracks: typeof tracks) => {
-        return libraryTracks.map((track) => ({
-            id: track.id,
-            title: track.title,
-            displayTitle: track.displayTitle,
-            duration: track.duration,
-            artist: {
-                id: track.album?.artist?.id,
-                name: track.album?.artist?.name || "Unknown Artist",
-            },
-            album: {
-                id: track.album?.id,
-                title: track.album?.title || "Unknown Album",
-                coverArt: track.album?.coverArt,
-            },
-        }));
-    }, []);
-
-    const handlePlayTracks = useCallback(
-        (libraryTracks: typeof tracks, startIndex?: number) => {
-            const formattedTracks = formatTracksForAudio(libraryTracks);
-            playTracks(formattedTracks, startIndex);
-        },
-        [formatTracksForAudio, playTracks],
-    );
-
-    // The server shuffles, so a large library is not fetched whole to shuffle here.
-    const handleShuffleLibrary = useCallback(async () => {
-        try {
-            const { tracks: shuffledTracks } = await api.getShuffledTracks(500);
-
-            if (shuffledTracks.length === 0) {
-                return;
-            }
-
-            const formattedTracks = formatTracksForAudio(shuffledTracks);
-            playTracks(formattedTracks, 0);
-        } catch (error) {
-            console.error("Failed to shuffle library:", error);
-        }
-    }, [formatTracksForAudio, playTracks]);
-
     const closeDelete = useCallback(
         () => setDeleteConfirm({ isOpen: false, id: "", title: "" }),
         [],
@@ -388,7 +345,7 @@ export default function LibraryPage() {
                         onSortChange={changeSort}
                         onItemsPerPageChange={changeItemsPerPage}
                         onReset={resetView}
-                        onShuffleLibrary={handleShuffleLibrary}
+                        onShuffleLibrary={shuffleLibrary}
                     />
                 </div>
 
@@ -426,7 +383,7 @@ export default function LibraryPage() {
                             key={gridKey}
                             tracks={tracks}
                             isLoading={isLoading}
-                            onPlay={handlePlayTracks}
+                            onPlay={playLibraryTracks}
                             onAddToQueue={addTrackToQueue}
                             onDelete={isAdmin ? handleDeleteTrack : undefined}
                         />

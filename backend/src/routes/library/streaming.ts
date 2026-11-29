@@ -1,7 +1,8 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
-import { isFileGone, refuseRequest } from "../../utils/errors";
+import { z } from "zod";
+import { invalidRequest, isFileGone } from "../../utils/errors";
 import { config } from "../../config";
 import { getAudioStreamingService, isQuality, type Quality } from "../../services/audioStreaming";
 import { resolveWithinMusicRoot } from "./trackPath";
@@ -60,6 +61,10 @@ async function resolveAndStream(
   logger.debug(`[STREAM] File sent successfully: ${path.basename(filePath)}`);
 }
 
+const streamQuery = z.object({
+  quality: z.custom<Quality>(isQuality, "must be original, high, medium or low").optional(),
+});
+
 /**
  * What both routes start from: the pinned quality checked, the person known, the track and (when no quality was pinned)
  * the saved tier fetched together. Answers the refusal itself and returns null when the request goes no further.
@@ -67,14 +72,14 @@ async function resolveAndStream(
 async function trackAndTier(
   req: Request,
   res: Response,
-): Promise<{ track: Track; requestedQuality: Quality } | null> {
-  const { quality } = req.query;
-  const userId = req.user?.id;
-
-  if (quality !== undefined && !isQuality(quality)) {
-    refuseRequest(req, res, "quality: must be original, high, medium or low");
+): Promise<{ track: Track; quality?: Quality; requestedQuality: Quality } | null> {
+  const parsed = streamQuery.safeParse(req.query);
+  if (!parsed.success) {
+    invalidRequest(req, res, parsed.error);
     return null;
   }
+  const { quality } = parsed.data;
+  const userId = req.user?.id;
 
   if (!userId) {
     logger.debug("[STREAM] No userId in session - unauthorized");
@@ -96,7 +101,7 @@ async function trackAndTier(
     return null;
   }
 
-  return { track, requestedQuality: tierFor(quality, settings?.playbackQuality) };
+  return { track, quality, requestedQuality: tierFor(quality, settings?.playbackQuality) };
 }
 
 const router = Router();
@@ -104,10 +109,9 @@ const router = Router();
 router.get("/tracks/:id/stream", async (req, res) => {
   try {
     logger.debug("[STREAM] Request received for track:", req.params.id);
-    const { quality } = req.query;
     const found = await trackAndTier(req, res);
     if (!found) return;
-    const { track, requestedQuality } = found;
+    const { track, quality, requestedQuality } = found;
 
     // The scan never deletes a vanished file's row -- it flags it. The flag,
     // not the failed open, is what answers a stream request: a clear

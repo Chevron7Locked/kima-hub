@@ -20,7 +20,7 @@ import { authLimiter } from "../middleware/rateLimiter";
 import { type GuessTry, passwordGuessSubject, webLoginGuesses } from "../services/users/guessLimits";
 import { encrypt } from "../utils/encryption";
 import { isTransactionConflict } from "../utils/dbConflict";
-import { invalidRequest, refuseRequest } from "../utils/errors";
+import { invalidRequest } from "../utils/errors";
 
 const router = Router();
 
@@ -40,6 +40,13 @@ const enableBody = z.object({ token: secondFactor });
 /** The refresh route's body: one non-empty string. */
 const refreshBody = z.object({ refreshToken: z.string().min(1) });
 const proveBody = z.object({ password: z.string().min(1), token: secondFactor });
+const changePasswordBody = z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(1) });
+const createUserBody = z.object({
+    username: z.string().min(1),
+    password: z.string().min(1),
+    // Blank or null means the default role.
+    role: z.union([z.enum(["user", "admin"]), z.literal(""), z.null()]).optional(),
+});
 
 /**
  * A zod refusal as the 400 the routes answer; null when the error is something else. The caller learns nothing of the
@@ -243,11 +250,9 @@ router.get("/me", async (req, res) => {
 // POST /auth/change-password
 router.post("/change-password", authLimiter, async (req, res) => {
     try {
-        const { currentPassword, newPassword } = req.body;
-
-        if (typeof currentPassword !== "string" || typeof newPassword !== "string" || !currentPassword || !newPassword) {
-            return refuseRequest(req, res, "currentPassword and newPassword: non-empty strings required", "Current and new password are required");
-        }
+        const parsed = changePasswordBody.safeParse(req.body);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error, "Current and new password are required");
+        const { currentPassword, newPassword } = parsed.data;
 
         const changed = await changePassword({ userId: req.user!.id, currentPassword, newPassword });
         if (!changed.ok) {
@@ -298,15 +303,12 @@ router.get("/users", async (_req, res) => {
 // POST /auth/create-user (Admin only)
 router.post("/create-user", async (req, res) => {
     try {
-        const { username, password, role } = req.body;
-
-        if (typeof username !== "string" || typeof password !== "string" || !username || !password) {
-            return refuseRequest(req, res, "username and password: non-empty strings required", "Username and password are required");
+        const parsed = createUserBody.safeParse(req.body);
+        if (!parsed.success) {
+            const onlyRole = parsed.error.issues.every((issue) => issue.path[0] === "role");
+            return invalidRequest(req, res, parsed.error, onlyRole ? "Invalid role" : "Username and password are required");
         }
-
-        if (role && !["user", "admin"].includes(role)) {
-            return refuseRequest(req, res, "role: user or admin", "Invalid role");
-        }
+        const { username, password, role } = parsed.data;
 
         // Skips onboarding: an admin made this account.
         const made = await createAccount({

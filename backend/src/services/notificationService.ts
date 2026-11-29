@@ -30,6 +30,9 @@ interface CreateNotificationParams {
 const sameData = (stored: unknown, next: CreateNotificationParams["metadata"]) =>
     isDeepStrictEqual(stored ?? null, JSON.parse(JSON.stringify(next ?? null)));
 
+/** The one key a playlist import's failure notice is stored under, per user. */
+export const importFailedGroupKey = (importJobId: string) => `import-failed:${importJobId}`;
+
 class NotificationService {
     async create(params: CreateNotificationParams) {
         const { userId, type, title, message, metadata, groupKey, renotify } = params;
@@ -269,7 +272,7 @@ class NotificationService {
             title: "Import failed",
             message: `"${playlistName}": ${error}`,
             metadata: { href },
-            groupKey: `import-failed:${importJobId}`,
+            groupKey: importFailedGroupKey(importJobId),
         });
     }
 }

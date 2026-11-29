@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { notify } from "@/lib/notify";
+import { noticeNothingFetched } from "@/lib/soulseekNotices";
 import { searchResultStore } from "@/lib/search-result-store";
 import type { SoulseekResult } from "../types";
 import { openActivityPanel } from "@/hooks/useActivityPanel";
@@ -131,7 +132,7 @@ export function useSoulseekSearch({
         try {
             setDownloadingFiles((prev) => new Set([...prev, downloadKey]));
 
-            await api.downloadFromSoulseek(
+            const reply = await api.downloadFromSoulseek(
                 result.username,
                 result.path,
                 result.filename,
@@ -141,7 +142,8 @@ export function useSoulseekSearch({
                 result.parsedTitle,
             );
 
-            if (typeof window !== "undefined") {
+            const nothingFetched = noticeNothingFetched(reply, result.filename, downloadKey);
+            if (!nothingFetched && typeof window !== "undefined") {
                 openActivityPanel("downloads");
                 queryClient.invalidateQueries({ queryKey: ["notifications"] });
             }

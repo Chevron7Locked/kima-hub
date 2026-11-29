@@ -92,11 +92,8 @@ const SAVED_UNTESTED = "Connection test failed but settings saved. You can test 
  */
 router.post("/register", async (req, res) => {
     try {
-        logger.debug(
-            "[ONBOARDING] Register attempt for user:",
-            req.body?.username
-        );
         const { username, password } = registerSchema.parse(req.body);
+        logger.debug("[ONBOARDING] Register attempt for user:", username);
 
         const made = await signUp({ username, password, registrationOpen: await registrationOpen() });
         if (!made.ok) {

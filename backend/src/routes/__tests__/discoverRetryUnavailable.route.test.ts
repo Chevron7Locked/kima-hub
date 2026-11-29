@@ -39,6 +39,7 @@ import { scanQueue } from "../../workers/queues";
 import { logger } from "../../utils/logger";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
+import { UNEXPECTED_FAILURE } from "../../services/downloads/failureReason";
 
 const MARK = "zz-retry";
 let listener: string;
@@ -194,8 +195,8 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         await waitFor(handedOff, "checkBatchCompletion invoked");
 
         const [job] = await prisma.downloadJob.findMany({ where: { discoveryBatchId: res.body.batchId } });
-        expect(job).toMatchObject({ status: "failed", error: "lidarr exploded" });
-        expect(job.metadata).toMatchObject({ statusText: "lidarr exploded", failedAt: expect.any(String), retryOfUnavailable: true });
+        expect(job).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
+        expect(job.metadata).toMatchObject({ statusText: UNEXPECTED_FAILURE, failedAt: expect.any(String), retryOfUnavailable: true });
         expect(job.completedAt).toBeInstanceOf(Date);
         // The module told the batch, and so did the route's own handoff.
         expect(mockCheckBatchCompletion).toHaveBeenCalledWith(res.body.batchId);

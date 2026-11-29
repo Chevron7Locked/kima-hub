@@ -5,7 +5,7 @@ import { getSystemSettings } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
 import { createLidarrClient } from "./lidarrClient";
 import { sourcePauseController } from "./sourcePauseController";
-import { UserFacingError } from "../utils/errors";
+import { IntegrationError, UserFacingError } from "../utils/errors";
 import type {
     LidarrAlbum,
     LidarrArtist,
@@ -26,13 +26,22 @@ export enum AcquisitionErrorType {
     LIDARR_UNAVAILABLE = "LIDARR_UNAVAILABLE",
 }
 
-/** An acquisition failure carrying its type and whether the fallback may try again. */
+/** What Activity shows for a Lidarr download that could not start, by why it failed. */
+export function lidarrFailureLabel(type?: AcquisitionErrorType): string {
+    if (type === AcquisitionErrorType.NO_RELEASES_AVAILABLE) return "No sources available";
+    if (type === AcquisitionErrorType.ALBUM_NOT_FOUND) return "Not in Lidarr";
+    return "Failed to start";
+}
+
 const ARTIST_ALREADY_REMOVED = "Artist already removed";
 
+/** An acquisition failure carrying its type and whether the fallback may try again. */
 export class AcquisitionError extends Error {
     public readonly type: AcquisitionErrorType;
     public readonly isRecoverable: boolean;
     public readonly originalError?: Error;
+    /** The Lidarr album Kima had set watching before this failure, if it got that far. */
+    public lidarrAlbumId?: number;
 
     constructor(
         message: string,
@@ -104,6 +113,18 @@ function isTransient(error: any): boolean {
  */
 interface DiscoveryAdd {
     restoreTag(artist: LidarrArtist, tagId: number): Promise<"tagged" | "not Discover's" | "refused">;
+}
+
+/** Names, on an error that left `addAlbum`, the Lidarr album it had set watching; a name already there is kept. */
+export function markWatchedAlbum(error: unknown, albumId: number | undefined): void {
+    if (albumId === undefined || typeof error !== "object" || error === null) return;
+    (error as { lidarrAlbumId?: number }).lidarrAlbumId ??= albumId;
+}
+
+/** The Lidarr album an error from `addAlbum` says was set watching, if any. */
+export function watchedAlbumOf(error: unknown): number | undefined {
+    const id = (error as { lidarrAlbumId?: unknown } | null)?.lidarrAlbumId;
+    return typeof id === "number" ? id : undefined;
 }
 
 class LidarrService {
@@ -195,7 +216,7 @@ class LidarrService {
 
     private async requireClient(): Promise<AxiosInstance> {
         await this.ensureInitialized();
-        if (!this.enabled || !this.client) throw new Error("Lidarr not enabled");
+        if (!this.enabled || !this.client) throw new IntegrationError("Lidarr not enabled", "lidarr");
         return this.client;
     }
 
@@ -215,7 +236,7 @@ class LidarrService {
         if (this.artistCache && (Date.now() - this.artistCache.fetchedAt) < this.ARTIST_CACHE_TTL) {
             return this.artistCache.data;
         }
-        if (!this.client) throw new Error("Lidarr client not initialized");
+        if (!this.client) throw new IntegrationError("Lidarr client not initialized", "lidarr");
         const response = await this.client.get("/api/v1/artist");
         this.artistCache = { data: response.data, fetchedAt: Date.now() };
         return this.artistCache.data;
@@ -358,6 +379,7 @@ class LidarrService {
             );
         }
 
+        let watchedAlbumId: number | undefined;
         try {
             logger.debug(
                 `   Adding album: ${albumTitle} by ${artistName}${
@@ -547,6 +569,7 @@ class LidarrService {
                 monitored: true,
                 anyReleaseOk: true,
             });
+            watchedAlbumId = fullAlbum.id;
             const updatedAlbum = (await client.get(`/api/v1/album/${fullAlbum.id}`)).data;
             if (!updatedAlbum.monitored || !updatedAlbum.anyReleaseOk) {
                 logger.error(`   Lidarr did not keep monitoring for "${updatedAlbum.title}" (ID: ${updatedAlbum.id})`);
@@ -570,15 +593,18 @@ class LidarrService {
             logger.debug(`   Album download started: ${updatedAlbum.title}`);
             return { album: updatedAlbum };
         } catch (error: any) {
+            markWatchedAlbum(error, watchedAlbumId);
             if (error instanceof AcquisitionError) throw error;
             logger.error("Lidarr add album error:", error.response?.data || error.message);
             if (isTransient(error)) {
-                throw new AcquisitionError(
-                    `Lidarr unavailable: ${error.message}`,
+                const unavailable = new AcquisitionError(
+                    `Lidarr unavailable${error.response?.status ? ` (HTTP ${error.response.status})` : ""}`,
                     AcquisitionErrorType.LIDARR_UNAVAILABLE,
                     true,
                     error
                 );
+                markWatchedAlbum(unavailable, watchedAlbumId);
+                throw unavailable;
             }
             throw error;
         }

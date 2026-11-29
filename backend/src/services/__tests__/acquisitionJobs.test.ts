@@ -7,17 +7,33 @@
 jest.mock("../soulseek", () => ({
     soulseekService: { searchAndDownloadAlbum: jest.fn(), isAvailable: jest.fn() },
 }));
-jest.mock("../simpleDownloadManager", () => ({ simpleDownloadManager: { startDownload: jest.fn() } }));
+jest.mock("../simpleDownloadManager", () => ({ simpleDownloadManager: { startDownload: jest.fn(), onLidarrGaveUp: jest.fn() } }));
+jest.mock("../../utils/systemSettings", () => {
+    const actual = jest.requireActual("../../utils/systemSettings");
+    return { ...actual, getSystemSettings: jest.fn(actual.getSystemSettings) };
+});
+jest.mock("../musicbrainz", () => ({
+    musicBrainzService: { getReleaseGroup: jest.fn().mockResolvedValue({ kind: "absent" }), getAlbumCatalogue: jest.fn() },
+}));
 
 import { prisma } from "../../utils/db";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
+import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { soulseekService } from "../soulseek";
 import { simpleDownloadManager } from "../simpleDownloadManager";
 import * as downloadJobs from "../downloads/jobs";
 import { connectJobOwners } from "../downloads/owners";
-import { acquisitionService } from "../acquisitionService";
+import { acquisitionService, MAX_ACQUISITION_MS } from "../acquisitionService";
+import { AcquisitionErrorType } from "../lidarr";
+import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
 import { distributedLock } from "../../utils/distributedLock";
+import { musicBrainzService } from "../musicbrainz";
 import { LockHeldError, LockUnavailableError } from "../../utils/lockErrors";
+import { getSystemSettings } from "../../utils/systemSettings";
+import { config, useMusicFolder } from "../../config";
+import fs from "fs";
+import os from "os";
+import path from "path";
 
 jest.setTimeout(30_000);
 
@@ -32,14 +48,17 @@ const soulseek = (job: { id: string }) =>
 const lidarr = (job: { id: string }) =>
     (acquisitionService as any).acquireAlbumViaLidarr(REQUEST, { userId: USER, existingJobId: job.id });
 
-const newJob = (status = "pending", extra: Record<string, unknown> = {}) =>
+// A Discover job gets no notices; a library job does.
+const newJob = (downloadType: "discovery" | "library", status: string, extra: Record<string, unknown>) =>
     prisma.downloadJob.create({
         data: {
             userId: USER, type: "album", status, subject: "Brad Sucks - Guess Who's a Mess",
-            metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who's a Mess", downloadType: "discovery" },
+            metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who's a Mess", downloadType },
             ...extra,
         },
     });
+const newDiscoverJob = (status = "pending", extra: Record<string, unknown> = {}) => newJob("discovery", status, extra);
+const newLibraryJob = (status = "pending", extra: Record<string, unknown> = {}) => newJob("library", status, extra);
 const read = (id: string) => prisma.downloadJob.findUniqueOrThrow({ where: { id } });
 
 beforeAll(async () => {
@@ -58,10 +77,16 @@ beforeEach(() => {
     startDownload.mockReset();
 });
 
+afterEach(async () => {
+    await downloadJobs.whenIdle();
+    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+    await prisma.notification.deleteMany({ where: { userId: USER } });
+});
+
 describe("a Soulseek album", () => {
     it("completes its job with the track counts, and keeps the metadata it had", async () => {
         search.mockResolvedValue({ successful: 3 });
-        const job = await newJob();
+        const job = await newDiscoverJob();
 
         const result = await soulseek(job);
 
@@ -75,9 +100,24 @@ describe("a Soulseek album", () => {
         });
     });
 
+    it("runs its job while Soulseek downloads, so the never-started timeout leaves it alone", async () => {
+        const job = await newDiscoverJob();
+        let during: Awaited<ReturnType<typeof read>> | undefined;
+        search.mockImplementation(async () => {
+            during = await read(job.id);
+            return { successful: 4 };
+        });
+
+        await soulseek(job);
+
+        expect(during).toMatchObject({ status: "processing", attempts: 1 });
+        expect(during!.startedAt).not.toBeNull();
+        expect(during!.metadata).toMatchObject({ statusText: "Soulseek #1", downloadType: "discovery" });
+    });
+
     it("fails its job when too few tracks come, with the counts", async () => {
         search.mockResolvedValue({ successful: 1 });
-        const job = await newJob();
+        const job = await newDiscoverJob();
 
         const result = await soulseek(job);
 
@@ -88,18 +128,85 @@ describe("a Soulseek album", () => {
         expect(row.metadata).toHaveProperty("failedAt");
     });
 
-    it("fails its job when Soulseek finds nothing, or throws", async () => {
+    it("fails its job when Soulseek finds nothing, or throws, with no raw error text", async () => {
         search.mockResolvedValueOnce({ successful: 0 }).mockRejectedValueOnce(new Error("slskd is down"));
-        const none = await newJob();
-        const broken = await newJob();
+        const none = await newDiscoverJob();
+        const broken = await newDiscoverJob();
 
         await soulseek(none);
         await soulseek(broken);
 
         expect(await read(none.id)).toMatchObject({ status: "failed", error: "No tracks found on Soulseek (searched 4 tracks)" });
         expect((await read(none.id)).metadata).toHaveProperty("failedAt");
-        expect(await read(broken.id)).toMatchObject({ status: "failed", error: "slskd is down" });
+        expect(await read(broken.id)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
         expect((await read(broken.id)).metadata).toHaveProperty("failedAt");
+    });
+
+    it("fails a whole album whose track list MusicBrainz could not give, with no raw error text", async () => {
+        expectLog("warn");
+        (musicBrainzService.getAlbumCatalogue as jest.Mock).mockResolvedValueOnce({
+            kind: "transient", error: { code: "ECONNREFUSED", message: "connect ECONNREFUSED 10.0.0.5:443" },
+        });
+        const { requestedTracks: _tracks, ...wholeAlbum } = REQUEST;
+        const job = await newDiscoverJob();
+
+        const result = await (acquisitionService as any).acquireAlbumViaSoulseek(wholeAlbum, { userId: USER, existingJobId: job.id });
+
+        const reason = "The track list could not be read from MusicBrainz";
+        expect(result).toMatchObject({ success: false, error: reason });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: reason });
+    });
+
+    it("records a cancel when the import was stopped mid-download", async () => {
+        const controller = new AbortController();
+        search.mockImplementation(async () => {
+            controller.abort();
+            throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        });
+        const job = await newDiscoverJob();
+
+        const result = await (acquisitionService as any).acquireAlbumViaSoulseek(
+            REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal }
+        );
+
+        expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+    });
+
+    it("fails saying Soulseek took too long when its search aborts while the import is still running", async () => {
+        search.mockRejectedValue(Object.assign(new Error("slskd search timed out"), { name: "AbortError" }));
+        const job = await newDiscoverJob();
+
+        const result = await soulseek(job);
+
+        expect(result).toMatchObject({ success: false, error: "Soulseek took too long to answer" });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "Soulseek took too long to answer" });
+    });
+
+    it("records a cancel when the import's stored status stopped it mid-download", async () => {
+        search.mockRejectedValue(new Error("slskd is down"));
+        const stillOpen = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+        const job = await newDiscoverJob();
+
+        const result = await (acquisitionService as any).acquireAlbumViaSoulseek(
+            REQUEST, { userId: USER, existingJobId: job.id, stillOpen }
+        );
+
+        expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+    });
+
+    it("fails with the download's own reason when the import's status cannot be read", async () => {
+        search.mockRejectedValue(Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5030"), { code: "ECONNREFUSED" }));
+        const stillOpen = jest.fn().mockResolvedValueOnce(true).mockRejectedValue(new Error("database gone"));
+        const job = await newDiscoverJob();
+
+        const result = await (acquisitionService as any).acquireAlbumViaSoulseek(
+            REQUEST, { userId: USER, existingJobId: job.id, stillOpen }
+        );
+
+        expect(result).toMatchObject({ success: false, error: "Soulseek could not be reached" });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "Soulseek could not be reached" });
     });
 
     it("tells the Discover batch its job belongs to, so the batch moves on", async () => {
@@ -110,7 +217,7 @@ describe("a Soulseek album", () => {
                 status: "downloading",
             },
         });
-        const job = await newJob("pending", { discoveryBatchId: batch.id });
+        const job = await newDiscoverJob("pending", { discoveryBatchId: batch.id });
 
         await soulseek(job);
         await downloadJobs.whenIdle();
@@ -122,7 +229,7 @@ describe("a Soulseek album", () => {
 
     it("leaves a job another path settled first as it is", async () => {
         search.mockResolvedValue({ successful: 4 });
-        const job = await newJob("processing");
+        const job = await newDiscoverJob("processing");
         await downloadJobs.cancel([job]);
 
         await soulseek(job);
@@ -135,7 +242,7 @@ describe("a Soulseek album", () => {
 describe("a Lidarr album", () => {
     it("fails its job when Lidarr will not start the download, with the failure marks", async () => {
         startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
-        const job = await newJob();
+        const job = await newDiscoverJob();
 
         const result = await lidarr(job);
 
@@ -148,7 +255,7 @@ describe("a Lidarr album", () => {
 
     it("fails its job, not completes it, when Lidarr's reason is an empty string", async () => {
         startDownload.mockResolvedValue({ success: false, error: "" });
-        const job = await newJob();
+        const job = await newDiscoverJob();
 
         await lidarr(job);
 
@@ -156,21 +263,21 @@ describe("a Lidarr album", () => {
     });
 
     it("fails its job when starting throws, and does not move back a job that was settled meanwhile", async () => {
-        startDownload.mockRejectedValueOnce(new Error("socket hang up"));
-        const job = await newJob();
+        startDownload.mockRejectedValueOnce(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+        const job = await newDiscoverJob();
         await lidarr(job);
-        expect(await read(job.id)).toMatchObject({ status: "failed", error: "socket hang up" });
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "Lidarr could not be reached" });
 
         startDownload.mockResolvedValueOnce({ success: false, error: "too late" });
-        const settled = await newJob("processing");
+        const settled = await newDiscoverJob("processing");
         await downloadJobs.complete([settled]);
         await lidarr(settled);
         expect(await read(settled.id)).toMatchObject({ status: "completed", error: null });
     });
 
     it("keeps what a webhook wrote to the job's metadata while the attempt was recorded", async () => {
-        startDownload.mockResolvedValue({ success: true, correlationId: "corr-1" });
-        const job = await newJob("processing", {
+        startDownload.mockResolvedValue({ success: true, outcome: "started", correlationId: "corr-1" });
+        const job = await newDiscoverJob("processing", {
             metadata: { downloadType: "library", webhookNote: "kept", lidarrAttempts: 2 },
         });
 
@@ -230,6 +337,21 @@ describe("finding a job for an album by name, under a lock", () => {
     });
 });
 
+describe("a new album job", () => {
+    it("keeps the songs an import asked for, so a source that carries it on later fetches only those", async () => {
+        const { job } = await acquisitionService.findOrCreateDownloadJob(REQUEST, { userId: USER });
+
+        expect((await read(job.id)).metadata).toMatchObject({ requestedTracks: TRACKS });
+    });
+
+    it("keeps no song list for a whole album", async () => {
+        const { requestedTracks: _tracks, ...wholeAlbum } = REQUEST;
+        const { job } = await acquisitionService.findOrCreateDownloadJob(wholeAlbum, { userId: USER });
+
+        expect((await read(job.id)).metadata).not.toHaveProperty("requestedTracks");
+    });
+});
+
 describe("finding a job for an album, on the active-album index's own key", () => {
     const MBID = "a0c10000-1111-2222-3333-444455556666";
     const find = () =>
@@ -239,7 +361,7 @@ describe("finding a job for an album, on the active-album index's own key", () =
     });
 
     it("takes a running job of the album even when the listener dismissed it from the list", async () => {
-        const running = await newJob("processing", { targetMbid: MBID, cleared: true });
+        const running = await newDiscoverJob("processing", { targetMbid: MBID, cleared: true });
 
         const found = await find();
 
@@ -247,12 +369,784 @@ describe("finding a job for an album, on the active-album index's own key", () =
     });
 
     it("makes an album job beside a track job that shares the target", async () => {
-        const track = await newJob("processing", { targetMbid: MBID, type: "track" });
+        const track = await newDiscoverJob("processing", { targetMbid: MBID, type: "track" });
 
         const found = await find();
 
         expect(found.created).toBe(true);
         expect(found.job.id).not.toBe(track.id);
         expect(found.job.type).toBe("album");
+    });
+});
+
+describe("a fallback after the first source fails", () => {
+    const settings = getSystemSettings as unknown as jest.Mock;
+    const available = soulseekService.isAvailable as unknown as jest.Mock;
+    const useSources = (downloadSource: "lidarr" | "soulseek", primaryFailureFallback: string | null) =>
+        settings.mockResolvedValue({
+            downloadSource, primaryFailureFallback, lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
+        });
+    const acquire = () => acquisitionService.acquireAlbum(REQUEST, { userId: USER });
+    const jobs = () => prisma.downloadJob.findMany({ where: { userId: USER } });
+
+    beforeEach(() => available.mockResolvedValue(true));
+    afterEach(async () => {
+        const actual = jest.requireActual("../../utils/systemSettings");
+        settings.mockImplementation(actual.getSystemSettings);
+        available.mockReset();
+    });
+
+    it("carries on the job Lidarr could not start, so it completes when Soulseek downloads", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+        search.mockResolvedValue({ successful: 4 });
+
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: true, source: "soulseek" });
+        expect(startDownload.mock.calls[0][5]).toEqual({ leaveJobOpen: true, soulseekNext: true });
+        expect(await jobs()).toHaveLength(1);
+        const job = await read(result.downloadJobId!);
+        expect(job).toMatchObject({ status: "completed", error: null });
+        expect(job.metadata).not.toHaveProperty("failedAt");
+    });
+
+    it("carries on to Soulseek, on the same job, when Lidarr cannot be reached", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockResolvedValue({
+            success: false, error: "Lidarr is not reachable", errorType: AcquisitionErrorType.LIDARR_UNAVAILABLE,
+        });
+        search.mockResolvedValue({ successful: 4 });
+
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: true, source: "soulseek" });
+        expect(startDownload.mock.calls[0][5]).toMatchObject({ soulseekNext: true });
+        expect(await jobs()).toEqual([expect.objectContaining({ status: "completed", error: null })]);
+    });
+
+    it("carries on the job Soulseek found nothing for, so it runs on in Lidarr", async () => {
+        useSources("soulseek", "lidarr");
+        search.mockResolvedValue({ successful: 0 });
+        startDownload.mockResolvedValue({ success: true, outcome: "started", correlationId: "corr-1" });
+
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: true, source: "lidarr" });
+        expect(await jobs()).toHaveLength(1);
+        const job = await read(result.downloadJobId!);
+        expect(job).toMatchObject({ status: "processing", error: null });
+        expect(job.metadata).toMatchObject({ currentSource: "lidarr", soulseekAttempts: 1, lidarrAttempts: 1 });
+        expect(job.metadata).not.toHaveProperty("failedAt");
+    });
+
+    it("fails the one job once, with each source's reason, when both sources fail", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+        search.mockResolvedValue({ successful: 0 });
+
+        const result = await acquire();
+        await downloadJobs.whenIdle();
+
+        expect(await jobs()).toHaveLength(1);
+        expect(await read(result.downloadJobId!)).toMatchObject({
+            status: "failed",
+            error: "Lidarr: Lidarr has no such album; Soulseek: No tracks found on Soulseek (searched 4 tracks)",
+        });
+        expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
+    });
+
+    describe("the label a job both sources failed reads", () => {
+        it("reads Lidarr's no-releases label when Soulseek fell short first", async () => {
+            useSources("soulseek", "lidarr");
+            search.mockResolvedValue({ successful: 1, files: [] });
+            startDownload.mockResolvedValue({
+                success: false, error: "No releases", errorType: AcquisitionErrorType.NO_RELEASES_AVAILABLE,
+            });
+
+            const result = await acquire();
+
+            const job = await read(result.downloadJobId!);
+            expect(job).toMatchObject({ status: "failed", error: "Soulseek: Only 1/4 tracks found; Lidarr: No releases" });
+            expect(job.metadata).toMatchObject({ statusText: "No sources available" });
+        });
+
+        it("reads Lidarr's not-found label when Soulseek then found nothing", async () => {
+            useSources("lidarr", "soulseek");
+            startDownload.mockResolvedValue({
+                success: false, error: "Album not found", errorType: AcquisitionErrorType.ALBUM_NOT_FOUND,
+            });
+            search.mockResolvedValue({ successful: 0 });
+
+            const result = await acquire();
+
+            expect((await read(result.downloadJobId!)).metadata).toMatchObject({ statusText: "Not in Lidarr" });
+        });
+
+        it("reads failed to start when Lidarr failed without a known reason", async () => {
+            useSources("lidarr", "soulseek");
+            startDownload.mockRejectedValue(new Error("socket hang up"));
+            search.mockResolvedValue({ successful: 0 });
+
+            const result = await acquire();
+
+            expect((await read(result.downloadJobId!)).metadata).toMatchObject({ statusText: "Failed to start" });
+        });
+    });
+
+    it("tries no fallback for a job the user cancelled while the first source ran", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockImplementation(async (jobId: string) => {
+            await downloadJobs.cancel([{ id: jobId }]);
+            return { success: false, error: "Lidarr has no such album" };
+        });
+
+        await acquire();
+
+        expect(search).not.toHaveBeenCalled();
+        expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
+    });
+
+    it("tries no fallback for a job removed while Lidarr answered", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockImplementation(async (jobId: string) => {
+            await prisma.downloadJob.delete({ where: { id: jobId } });
+            return { success: false, error: "The download was cancelled or removed while it was starting" };
+        });
+
+        await acquire();
+
+        expect(search).not.toHaveBeenCalled();
+        expect(await jobs()).toHaveLength(0);
+    });
+
+    // The queue's test double ignores `signal`; this makes it act as p-queue 9 does with one, until restored.
+    const queueHonoursSignal = (): (() => void) => {
+        const queue = (acquisitionService as any).albumQueue;
+        const add = queue.add.bind(queue);
+        const spy = jest.spyOn(queue, "add").mockImplementation(((fn: () => Promise<unknown>, options: any = {}) => {
+            const signal: AbortSignal | undefined = options.signal;
+            const ran = add(async () => {
+                signal?.throwIfAborted();
+                return fn();
+            });
+            if (!signal) return ran;
+            const stopped = new Promise((_resolve, reject) =>
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+            return Promise.race([ran, stopped]);
+        }) as any);
+        return () => spy.mockRestore();
+    };
+
+    describe("a stopped import, with a job it carries on", () => {
+        let restoreQueue: () => void;
+        beforeEach(() => {
+            restoreQueue = queueHonoursSignal();
+        });
+        afterEach(async () => {
+            await (acquisitionService as any).albumQueue.onIdle();
+            restoreQueue();
+        });
+
+        it("fails the job as cancelled when the signal had aborted before the attempt started", async () => {
+            useSources("lidarr", "soulseek");
+            const job = await newLibraryJob("processing");
+            const controller = new AbortController();
+            controller.abort();
+
+            await expect(
+                acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
+            ).rejects.toMatchObject({ name: "AbortError" });
+
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+            expect(startDownload).not.toHaveBeenCalled();
+        });
+
+        it("fails the job as cancelled when the import is closed as the attempt starts", async () => {
+            useSources("lidarr", "soulseek");
+            const job = await newLibraryJob("processing");
+
+            const result = await acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, existingJobId: job.id, stillOpen: async () => false }
+            );
+
+            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+        });
+
+        it("fails the job as cancelled when the import is closed before the first source starts", async () => {
+            useSources("lidarr", "none");
+            const job = await newLibraryJob("processing");
+            let open = true;
+            available.mockImplementation(async () => {
+                open = false;
+                return true;
+            });
+
+            const result = await acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, existingJobId: job.id, stillOpen: async () => open }
+            );
+
+            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+        });
+
+        it("fails the job as cancelled when the signal aborts while the attempt runs", async () => {
+            useSources("lidarr", "none");
+            const job = await newLibraryJob("processing");
+            const controller = new AbortController();
+            startDownload.mockImplementation(async () => {
+                controller.abort();
+                // The attempt answers only after the stop has settled the job.
+                for (let i = 0; i < 100 && (await read(job.id)).status !== "failed"; i++) {
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                return { success: false, error: "Lidarr has no such album" };
+            });
+
+            await expect(
+                acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
+            ).rejects.toMatchObject({ name: "AbortError" });
+
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+        });
+
+        it("fails the job as cancelled, not with the first source's reason, when stopped between sources", async () => {
+            useSources("lidarr", "soulseek");
+            const job = await newLibraryJob("processing");
+            let open = true;
+            startDownload.mockImplementation(async () => {
+                open = false;
+                return { success: false, error: "Lidarr has no such album" };
+            });
+            const stillOpen = async () => open;
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, stillOpen });
+
+            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+            expect(search).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+        });
+    });
+
+    describe("an attempt that outlasts its limit", () => {
+        const TIMED_OUT = "Acquisition timed out after 300s";
+        const abortError = () => Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        // The five-minute limit runs out when a test says so, from inside the call it outlasts.
+        let expire: () => void;
+        // The search stalls until its signal aborts, as a stalled slskd search does.
+        const stallUntilAborted = () =>
+            search.mockImplementation((...args: unknown[]) => {
+                const signal = args[4] as AbortSignal;
+                const stalled = new Promise((_resolve, reject) =>
+                    signal.addEventListener("abort", () => reject(abortError()), { once: true }));
+                expire();
+                return stalled;
+            });
+        let restoreQueue: () => void;
+        beforeEach(() => {
+            restoreQueue = queueHonoursSignal();
+            expire = () => { throw new Error("the limit was never set"); };
+            const realSetTimeout = global.setTimeout;
+            jest.spyOn(global, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+                if (ms !== MAX_ACQUISITION_MS) return (realSetTimeout as any)(fn, ms, ...rest);
+                expire = fn;
+                return realSetTimeout(() => undefined, 0);
+            }) as any);
+        });
+        afterEach(async () => {
+            await (acquisitionService as any).albumQueue.onIdle();
+            restoreQueue();
+            (global.setTimeout as unknown as jest.SpyInstance).mockRestore();
+        });
+
+        it("stops, tries no further source, and fails the job it carries on once with the timeout", async () => {
+            useSources("soulseek", "lidarr");
+            const job = await newLibraryJob("processing");
+            stallUntilAborted();
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, error: TIMED_OUT, stopped: true });
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: TIMED_OUT });
+            expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
+        });
+
+        it("fails a job carried on from Lidarr with both sources' reasons and Lidarr's label", async () => {
+            const job = await newLibraryJob("processing", {
+                targetMbid: REQUEST.mbid,
+                metadata: { artistName: REQUEST.artistName, albumTitle: REQUEST.albumTitle, downloadType: "library", requestedTracks: TRACKS },
+            });
+            stallUntilAborted();
+
+            const result = await acquisitionService.carryOnFromLidarr(await read(job.id), {
+                reason: "Every release failed", statusText: "No releases",
+            });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, error: TIMED_OUT });
+            const row = await read(job.id);
+            expect(row).toMatchObject({ status: "failed", error: `Lidarr: Every release failed; Soulseek: ${TIMED_OUT}` });
+            expect(row.metadata).toMatchObject({ statusText: "No releases" });
+        });
+
+        it("settles the job once when the caller stops the import as the limit runs out", async () => {
+            useSources("soulseek", "lidarr");
+            const job = await newLibraryJob("processing");
+            const controller = new AbortController();
+            search.mockImplementation((...args: unknown[]) => {
+                const signal = args[4] as AbortSignal;
+                const stalled = new Promise((_resolve, reject) =>
+                    signal.addEventListener("abort", () => {
+                        controller.abort();
+                        reject(abortError());
+                    }, { once: true }));
+                expire();
+                return stalled;
+            });
+
+            await acquisitionService
+                .acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
+                .catch((error) => error);
+            await (acquisitionService as any).albumQueue.onIdle();
+            await downloadJobs.whenIdle();
+
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed" });
+            expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
+        });
+
+        it("fails with the timeout when Soulseek's downloads come back short after the limit", async () => {
+            useSources("soulseek", "none");
+            const job = await newLibraryJob("processing");
+            search.mockImplementation((...args: unknown[]) => {
+                const signal = args[4] as AbortSignal;
+                const short = new Promise((resolve) =>
+                    signal.addEventListener("abort", () => resolve({ successful: 1, files: [] }), { once: true }));
+                expire();
+                return short;
+            });
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, error: TIMED_OUT });
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: TIMED_OUT });
+            expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
+        });
+
+        it("keeps the songs and completes when Soulseek found enough before the limit", async () => {
+            useSources("soulseek", "none");
+            const job = await newLibraryJob("processing");
+            search.mockImplementation(async () => {
+                expire();
+                return { successful: 3, files: [] };
+            });
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: true, tracksDownloaded: 3 });
+            expect(await read(job.id)).toMatchObject({ status: "completed" });
+        });
+
+        it("fails with the timeout when Lidarr gives up after the limit", async () => {
+            useSources("lidarr", "none");
+            const job = await newLibraryJob("processing");
+            startDownload.mockImplementation(async () => {
+                expire();
+                return { success: false, error: "Lidarr is down" };
+            });
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, error: TIMED_OUT });
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: TIMED_OUT });
+        });
+    });
+
+    it("tries no fallback when the import was stopped before the first source opened a job", async () => {
+        useSources("soulseek", "lidarr");
+        const viaLidarr = jest.spyOn(acquisitionService as any, "acquireAlbumViaLidarr");
+        // Open for the loop's start, stopped by the time the Soulseek attempt looks.
+        const stillOpen = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+        try {
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, stillOpen });
+
+            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+            expect(search).not.toHaveBeenCalled();
+            expect(viaLidarr).not.toHaveBeenCalled();
+            expect(await jobs()).toHaveLength(0);
+        } finally {
+            viaLidarr.mockRestore();
+        }
+    });
+
+    it("tries no fallback when the import's signal aborted before the first source opened a job", async () => {
+        useSources("soulseek", "lidarr");
+        const viaLidarr = jest.spyOn(acquisitionService as any, "acquireAlbumViaLidarr");
+        const controller = new AbortController();
+        // Stored status stays open; the stop arrives through this process's signal only.
+        const stillOpen = jest.fn()
+            .mockResolvedValueOnce(true)
+            .mockImplementation(async () => { controller.abort(); return true; });
+
+        try {
+            const result = await acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, stillOpen, signal: controller.signal }
+            );
+
+            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
+            expect(viaLidarr).not.toHaveBeenCalled();
+        } finally {
+            viaLidarr.mockRestore();
+        }
+    });
+
+    describe("a Soulseek album that falls short", () => {
+        let folder: string;
+        const startFolder = config.music.musicPath;
+        const landed = () => {
+            const album = path.join(folder, "Brad Sucks", "Guess Who's a Mess");
+            fs.mkdirSync(album, { recursive: true });
+            const file = path.join(album, "01 One.flac");
+            fs.writeFileSync(file, "x");
+            search.mockResolvedValue({ successful: 1, failed: 3, files: [file], errors: [] });
+            return file;
+        };
+
+        beforeEach(() => {
+            folder = fs.mkdtempSync(path.join(os.tmpdir(), "acq-partial-"));
+            useMusicFolder(folder);
+        });
+        afterEach(() => {
+            useMusicFolder(startFolder);
+            fs.rmSync(folder, { recursive: true, force: true });
+        });
+
+        it("hands its files to Lidarr's start, which removes them once the whole album is coming", async () => {
+            useSources("soulseek", "lidarr");
+            const file = landed();
+            startDownload.mockResolvedValue({ success: true, outcome: "started", correlationId: "corr-2" });
+
+            await acquire();
+
+            expect(startDownload.mock.calls[0][5]).toEqual({ leaveJobOpen: true, partialFiles: [file], soulseekNext: false });
+            expect(fs.existsSync(file)).toBe(true);
+        });
+
+        it("keeps its files when no other source follows", async () => {
+            useSources("soulseek", "none");
+            const file = landed();
+
+            await acquire();
+
+            expect(fs.existsSync(file)).toBe(true);
+        });
+
+        it("stops when the person cancels its job, and removes the songs that landed", async () => {
+            useSources("soulseek", "lidarr");
+            const file = landed();
+            let signal: AbortSignal | undefined;
+            search.mockImplementation(async (_artist, _album, _tracks, _path, given: AbortSignal) => {
+                signal = given;
+                await downloadJobs.cancel(await jobs());
+                return { successful: 1, failed: 3, files: [file], errors: [] };
+            });
+
+            const result = await acquire();
+
+            expect(signal?.aborted).toBe(true);
+            expect(result).toMatchObject({ success: false, stopped: true });
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(fs.existsSync(file)).toBe(false);
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
+        });
+
+        it("stops when Lidarr imports its album, removes every song that landed, and leaves the job complete", async () => {
+            useSources("soulseek", "lidarr");
+            const files = [landed(), path.join(folder, "Brad Sucks", "Guess Who's a Mess", "02 Two.flac")];
+            fs.writeFileSync(files[1], "x");
+            let signal: AbortSignal | undefined;
+            search.mockImplementation(async (_artist, _album, _tracks, _path, given: AbortSignal) => {
+                signal = given;
+                await downloadJobs.complete(await jobs());
+                return { successful: 2, failed: 2, files, errors: [] };
+            });
+
+            const result = await acquire();
+
+            expect(signal?.aborted).toBe(true);
+            expect(result).toMatchObject({ success: true, source: "lidarr" });
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(files.some((file) => fs.existsSync(file))).toBe(false);
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "completed", error: null })]);
+        });
+
+        it("removes its songs when Lidarr imports the album just as the download ends", async () => {
+            useSources("soulseek", "lidarr");
+            const files = [landed()];
+            search.mockResolvedValue({ successful: 4, failed: 0, files, errors: [] });
+            const complete = downloadJobs.complete;
+            jest.spyOn(downloadJobs, "complete").mockImplementationOnce(async (settling, patch) => {
+                await complete(await jobs());
+                return complete(settling, patch);
+            });
+
+            const result = await acquire();
+
+            expect(result).toMatchObject({ success: true, source: "lidarr" });
+            expect(fs.existsSync(files[0])).toBe(false);
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "completed" })]);
+        });
+
+        it("removes its songs when Lidarr's import has completed the job but its listeners have not yet heard", async () => {
+            useSources("soulseek", "lidarr");
+            const files = [landed()];
+            search.mockResolvedValue({ successful: 4, failed: 0, files, errors: [] });
+            const complete = downloadJobs.complete;
+            jest.spyOn(downloadJobs, "complete").mockImplementationOnce(async (settling, patch) => {
+                await prisma.downloadJob.updateMany({ where: { userId: USER }, data: { status: "completed" } });
+                return complete(settling, patch);
+            });
+
+            const result = await acquire();
+
+            expect(result).toMatchObject({ success: true, source: "lidarr" });
+            expect(fs.existsSync(files[0])).toBe(false);
+        });
+
+        it("removes the songs that landed when the import stops it", async () => {
+            useSources("soulseek", "none");
+            const file = landed();
+            const stop = new AbortController();
+            search.mockImplementation(async () => {
+                stop.abort();
+                return { successful: 1, failed: 3, files: [file], errors: [] };
+            });
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, signal: stop.signal })
+                .catch((error) => error);
+
+            expect(result).not.toMatchObject({ success: true });
+            expect(fs.existsSync(file)).toBe(false);
+        });
+    });
+
+    describe("with no MusicBrainz id", () => {
+        const { mbid: _mbid, ...NO_MBID } = REQUEST;
+        const acquireNoMbid = () => acquisitionService.acquireAlbum(NO_MBID, { userId: USER });
+
+        it("goes to Soulseek, not Lidarr, when Lidarr is the main source and no fallback is set", async () => {
+            useSources("lidarr", "none");
+            search.mockResolvedValue({ successful: 4 });
+
+            const result = await acquireNoMbid();
+
+            expect(result).toMatchObject({ success: true, source: "soulseek" });
+            expect(search).toHaveBeenCalledTimes(1);
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(await read(result.downloadJobId!)).toMatchObject({ status: "completed", error: null });
+        });
+
+        it("tries Soulseek once when Lidarr is the main source and Soulseek the fallback", async () => {
+            useSources("lidarr", "soulseek");
+            search.mockResolvedValue({ successful: 0 });
+
+            const result = await acquireNoMbid();
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, error: "No tracks found on Soulseek (searched 4 tracks)" });
+            expect(search).toHaveBeenCalledTimes(1);
+            expect(startDownload).not.toHaveBeenCalled();
+            expect(await jobs()).toEqual([
+                expect.objectContaining({ status: "failed", error: "No tracks found on Soulseek (searched 4 tracks)" }),
+            ]);
+        });
+
+        describe("or track list", () => {
+            const { requestedTracks: _tracks, ...unfindable } = NO_MBID;
+            const reason = "Album MBID or track list required";
+
+            it("fails the job it carries on, with the reason", async () => {
+                useSources("soulseek", "none");
+                const job = await newLibraryJob();
+
+                const result = await acquisitionService.acquireAlbum(unfindable, { userId: USER, existingJobId: job.id });
+                await downloadJobs.whenIdle();
+
+                expect(result).toMatchObject({ success: false, error: reason });
+                expect(search).not.toHaveBeenCalled();
+                expect(await read(job.id)).toMatchObject({ status: "failed", error: reason });
+                expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
+            });
+
+            it("makes no job when it carries none on", async () => {
+                useSources("soulseek", "none");
+
+                const result = await acquisitionService.acquireAlbum(unfindable, { userId: USER });
+
+                expect(result).toMatchObject({ success: false, error: reason });
+                expect(search).not.toHaveBeenCalled();
+                expect(await prisma.downloadJob.count({ where: { userId: USER } })).toBe(0);
+            });
+        });
+    });
+
+    it("fails the job with a reason, not a throw, when no source is left to try", async () => {
+        settings.mockResolvedValue({ downloadSource: "soulseek", primaryFailureFallback: null, lidarrEnabled: false });
+        available.mockResolvedValueOnce(true).mockResolvedValue(false);
+        const job = await newDiscoverJob("pending", { targetMbid: REQUEST.mbid });
+
+        const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+        await downloadJobs.whenIdle();
+
+        expect(result).toMatchObject({ success: false, error: "No download source can take this album" });
+        expect(search).not.toHaveBeenCalled();
+        expect(await read(job.id)).toMatchObject({ status: "failed", error: "No download source can take this album" });
+    });
+
+    describe("when an error escapes", () => {
+        const failedNotices = () => prisma.notification.count({ where: { userId: USER, type: "download_failed" } });
+
+        it("fails the job it carries on, with no raw error text, when the second source throws, with one notice", async () => {
+            useSources("lidarr", "soulseek");
+            startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+            const job = await newLibraryJob("pending", { targetMbid: REQUEST.mbid });
+            const stillOpen = jest.fn()
+                .mockResolvedValueOnce(true)
+                .mockResolvedValueOnce(true)
+                .mockRejectedValue(new Error("import status could not be read"));
+
+            await expect(
+                acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, stillOpen })
+            ).rejects.toThrow("import status could not be read");
+            await downloadJobs.whenIdle();
+
+            expect(search).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
+            expect(await failedNotices()).toBe(1);
+        });
+
+        it("fails the job it carries on with that reason when no source is set up, with one notice", async () => {
+            settings.mockResolvedValue({ downloadSource: "soulseek", primaryFailureFallback: null, lidarrEnabled: false });
+            available.mockResolvedValue(false);
+            const job = await newLibraryJob("pending", { targetMbid: REQUEST.mbid });
+
+            await expect(
+                acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id })
+            ).rejects.toThrow("No download sources configured");
+            await downloadJobs.whenIdle();
+
+            expect(await read(job.id)).toMatchObject({
+                status: "failed",
+                error: "No download sources configured. Please configure Soulseek or Lidarr in settings.",
+            });
+            expect(await failedNotices()).toBe(1);
+        });
+
+        it("leaves a job another path settled first as it is", async () => {
+            settings.mockResolvedValue({ downloadSource: "soulseek", primaryFailureFallback: null, lidarrEnabled: false });
+            available.mockResolvedValue(false);
+            const job = await newLibraryJob("processing");
+            await downloadJobs.cancel([job]);
+
+            await expect(acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id })).rejects.toThrow();
+            await downloadJobs.whenIdle();
+
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Cancelled by user" });
+            expect(await failedNotices()).toBe(0);
+        });
+
+        it("fails the job it carries on with that reason when an album with no id has no Soulseek, with one notice", async () => {
+            const { mbid: _mbid, ...noMbid } = REQUEST;
+            useSources("lidarr", "none");
+            available.mockResolvedValue(false);
+            const job = await newLibraryJob();
+
+            await expect(
+                acquisitionService.acquireAlbum(noMbid, { userId: USER, existingJobId: job.id })
+            ).rejects.toThrow("Album MBID is required");
+            await downloadJobs.whenIdle();
+
+            expect(await read(job.id)).toMatchObject({
+                status: "failed", error: "Album MBID is required when Soulseek is not available",
+            });
+            expect(await failedNotices()).toBe(1);
+        });
+
+        it("fails a job carried on from Lidarr with both reasons when the carry-on throws before Soulseek starts", async () => {
+            const job = await newLibraryJob("processing", {
+                targetMbid: REQUEST.mbid,
+                metadata: { artistName: REQUEST.artistName, albumTitle: REQUEST.albumTitle, downloadType: "library" },
+            });
+            settings.mockRejectedValueOnce(new Error("settings could not be read"));
+
+            await expect(
+                acquisitionService.carryOnFromLidarr(await read(job.id), { reason: "Every release failed", statusText: "No releases" })
+            ).rejects.toThrow("settings could not be read");
+            await downloadJobs.whenIdle();
+
+            expect(search).not.toHaveBeenCalled();
+            const row = await read(job.id);
+            expect(row).toMatchObject({
+                status: "failed", error: `Lidarr: Every release failed; Soulseek: ${UNEXPECTED_FAILURE}`,
+            });
+            expect(row.metadata).toMatchObject({ statusText: "No releases" });
+            expect(await failedNotices()).toBe(1);
+        });
+    });
+
+    it("fails the job at once when no fallback follows", async () => {
+        useSources("lidarr", "none");
+        startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+
+        await acquire();
+
+        expect(startDownload.mock.calls[0][5]).toEqual({ leaveJobOpen: false, soulseekNext: false });
+        expect(search).not.toHaveBeenCalled();
+        expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Lidarr has no such album" })]);
+    });
+});
+
+describe("a job asked to carry on that no longer exists", () => {
+    const gone = { id: "acquisition_jobs_gone" };
+
+    it("is not downloaded through Soulseek, and no stand-in job is made", async () => {
+        const count = () => prisma.downloadJob.count({ where: { userId: USER } });
+        const before = await count();
+
+        const result = await soulseek(gone);
+
+        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(search).not.toHaveBeenCalled();
+        expect(await count()).toBe(before);
+    });
+
+    it("is tried by neither source when both are set up", async () => {
+        const settings = getSystemSettings as unknown as jest.Mock;
+        settings.mockResolvedValue({
+            downloadSource: "soulseek", primaryFailureFallback: "lidarr", lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
+        });
+        (soulseekService.isAvailable as unknown as jest.Mock).mockResolvedValue(true);
+
+        const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: gone.id });
+
+        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(search).not.toHaveBeenCalled();
+        expect(startDownload).not.toHaveBeenCalled();
+        settings.mockImplementation(jest.requireActual("../../utils/systemSettings").getSystemSettings);
+    });
+
+    it("is not sent to Lidarr", async () => {
+        const result = await lidarr(gone);
+
+        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(startDownload).not.toHaveBeenCalled();
     });
 });

@@ -11,7 +11,8 @@ import { coverCacheControl, coverFileForSize, getLocalImagePath, parseStoredCove
 import { sendStoredFile } from "../utils/sendStoredFile";
 import { getAudioStreamingService } from "../services/audioStreaming";
 import { config } from "../config";
-import { refuseRequest } from "../utils/errors";
+import { invalidRequest } from "../utils/errors";
+import { z } from "zod";
 
 const router = Router();
 
@@ -28,6 +29,10 @@ const shareResolveLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 60 });
 const shareCoverLimiter = createCoverLimiter();
 
 const shareStreamLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 300 });
+
+const createBody = z.object({ entityType: z.string().min(1), entityId: z.string().min(1) });
+const resolveQuery = z.object({ count: z.string().optional() });
+const coverQuery = z.object({ size: z.string().optional() });
 
 /** The share link for `token`, or null once the response has gone out: 404 unknown, 410 expired. */
 async function loadLiveShareLink(token: string, res: Response) {
@@ -63,10 +68,9 @@ async function countVisit(shareId: string): Promise<void> {
  */
 router.post("/", async (req: Request, res: Response) => {
     try {
-        const { entityType, entityId } = req.body;
-        if (!entityType || !entityId) {
-            return refuseRequest(req, res, "entityType and entityId required");
-        }
+        const body = createBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { entityType, entityId } = body.data;
 
         // Creation lives in shareService so the Subsonic surface can create a
         // REAL share rather than fabricating one.
@@ -98,6 +102,8 @@ router.get("/:token", shareResolveLimiter, async (req: Request, res: Response) =
     try {
         const shareLink = await loadLiveShareLink(req.params.token, res);
         if (!shareLink) return;
+        const query = resolveQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
 
         const entity = await loadPublicShare(shareLink);
 
@@ -108,7 +114,7 @@ router.get("/:token", shareResolveLimiter, async (req: Request, res: Response) =
         // Only a person opening the page is a visit. A HEAD (a probe, a link checker) opens nothing, and the web
         // server's reads for the page card (a chat app unfurling the link) and for a check after a playback error ask
         // `?count=0`. Anyone may send it: hiding a visit harms nobody.
-        if (req.method !== "HEAD" && req.query.count !== "0") await countVisit(shareLink.id);
+        if (req.method !== "HEAD" && query.data.count !== "0") await countVisit(shareLink.id);
 
         res.json({
             entityType: shareLink.entityType,
@@ -128,9 +134,11 @@ router.get("/:token/cover-art/:coverArtId", shareCoverLimiter, async (req: Reque
     try {
         const shareLink = await loadLiveShareLink(req.params.token, res);
         if (!shareLink) return;
+        const query = coverQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
 
         const { coverArtId } = req.params;
-        const size = req.query.size as string | undefined;
+        const { size } = query.data;
 
         // A share shows only its own content: any other cover, an artist picture or another album's, is not found.
         const stored = parseStoredCover(coverArtId);

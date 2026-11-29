@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { CASCADE_WINDOW_MS } from "@/lib/motion";
-import { Download, CheckCircle, Music, ChevronDown, ChevronRight, List, Users } from "lucide-react";
+import { Download, CheckCircle, Music, List, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { describeResult, formatFileSize, getQualityBadge, qualityScore, resultKey } from "./soulseekHelpers";
@@ -13,6 +13,7 @@ import type {
     SoulseekFormatFilter,
 } from "../types";
 import { Button } from "@/components/ui/Button";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { usePublicConfig } from "@/hooks/useQueries";
 import { ACQUIRE_LOCKED, ACQUIRE_LOCKED_LABEL } from "@/lib/acquire";
 
@@ -33,6 +34,11 @@ const FORMAT_PILLS: { label: string; value: SoulseekFormatFilter }[] = [
     { label: "FLAC", value: "flac" },
     { label: "320+", value: "320" },
     { label: "256+", value: "256" },
+];
+
+const VIEW_MODES: { label: string; value: SoulseekViewMode; Icon: typeof List }[] = [
+    { label: "flat list", value: "flat", Icon: List },
+    { label: "group by user", value: "grouped", Icon: Users },
 ];
 
 const SORT_OPTIONS: { label: string; value: SoulseekSortField }[] = [
@@ -223,6 +229,8 @@ export function SoulseekBrowser({
                     {FORMAT_PILLS.map((pill) => (
                         <button
                             key={pill.value}
+                            type="button"
+                            aria-pressed={formatFilters.has(pill.value)}
                             onClick={() => handleFormatToggle(pill.value)}
                             className={cn(
                                 "px-3 py-1.5 text-xs font-semibold rounded-full transition-colors",
@@ -249,26 +257,24 @@ export function SoulseekBrowser({
                 </select>
 
                 <div className="flex gap-1 bg-[#282828] rounded-md p-0.5">
-                    <button
-                        onClick={() => setViewMode("flat")}
-                        className={cn(
-                            "p-1.5 rounded transition-colors",
-                            viewMode === "flat" ? "bg-white/10 text-white" : "text-[var(--text-muted)] hover:text-gray-300",
-                        )}
-                        title="flat list"
-                    >
-                        <List className="w-4 h-4" />
-                    </button>
-                    <button
-                        onClick={() => setViewMode("grouped")}
-                        className={cn(
-                            "p-1.5 rounded transition-colors",
-                            viewMode === "grouped" ? "bg-white/10 text-white" : "text-[var(--text-muted)] hover:text-gray-300",
-                        )}
-                        title="group by user"
-                    >
-                        <Users className="w-4 h-4" />
-                    </button>
+                    {VIEW_MODES.map(({ value, label, Icon }) => (
+                        <button
+                            key={value}
+                            type="button"
+                            aria-pressed={viewMode === value}
+                            aria-label={label}
+                            title={label}
+                            onClick={() => setViewMode(value)}
+                            className={cn(
+                                "p-1.5 rounded transition-colors",
+                                viewMode === value
+                                    ? "bg-white/10 text-white"
+                                    : "text-[var(--text-muted)] hover:text-gray-300",
+                            )}
+                        >
+                            <Icon className="w-4 h-4" />
+                        </button>
+                    ))}
                 </div>
 
                 {selectedKeys.size > 0 && (
@@ -483,37 +489,25 @@ function GroupedView({
                 const isExpanded = expandedGroups.has(username);
 
                 return (
-                    <div key={username} className="bg-[#181818] rounded-lg overflow-hidden">
-                        <button
-                            onClick={() => onToggleGroup(username)}
-                            className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/5 transition-colors"
-                        >
-                            {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] flex-shrink-0" />
-                            ) : (
-                                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] flex-shrink-0" />
-                            )}
-                            <span className="text-sm font-medium text-white">{username}</span>
-                            <span className="text-xs text-[var(--text-muted)]">
-                                ({userResults.length} {userResults.length === 1 ? "file" : "files"})
-                            </span>
-                        </button>
-
-                        {isExpanded && (
-                            <div className="px-2 pb-2">
-                                {userResults.map((result, index) => (
-                                    <ResultRow
-                                        key={`${result.path}-${index}`}
-                                        result={result}
-                                        selectedKeys={selectedKeys}
-                                        downloadingFiles={downloadingFiles}
-                                        onToggleSelect={onToggleSelect}
-                                        onDownload={onDownload}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                    <Disclosure
+                        key={username}
+                        open={isExpanded}
+                        onToggle={() => onToggleGroup(username)}
+                        label={username}
+                        count={`${userResults.length} ${userResults.length === 1 ? "file" : "files"}`}
+                        regionClassName="p-2"
+                    >
+                        {userResults.map((result, index) => (
+                            <ResultRow
+                                key={`${result.path}-${index}`}
+                                result={result}
+                                selectedKeys={selectedKeys}
+                                downloadingFiles={downloadingFiles}
+                                onToggleSelect={onToggleSelect}
+                                onDownload={onDownload}
+                            />
+                        ))}
+                    </Disclosure>
                 );
             })}
         </div>

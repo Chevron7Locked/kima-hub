@@ -4,6 +4,7 @@
  */
 
 import { logger } from "../utils/logger";
+import { failureReason } from "./downloads/failureReason";
 import { artistNamed, isArtistNamed, isMbid, normalizeArtistName } from "./artistIdentity";
 import { hasRealArtistId, sameArtist, sameName } from "./discovery/discoverEvidence";
 import { titlesAgree } from "./albumIdentity";
@@ -439,7 +440,7 @@ class DiscoverWeeklyService {
                         1
                     );
 
-                    await downloadJobs.fail([job], errorMsg);
+                    await downloadJobs.fail([job], failureReason(error));
 
                     await discoveryBatchLogger.error(
                         batch.id,

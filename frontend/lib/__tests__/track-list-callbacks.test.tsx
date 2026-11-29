@@ -210,7 +210,7 @@ describe("the library's song list, a phone row's ⋯ menu", () => {
         render({ onPlay });
         await act(async () => moreButton("Song b").click());
 
-        const scrim = document.querySelector<HTMLElement>('[data-testid="song-menu-scrim"]')!;
+        const scrim = document.querySelector<HTMLElement>('[data-testid="sheet-scrim"]')!;
         await act(async () => {
             scrim.dispatchEvent(new Event("pointerdown", { bubbles: true }));
         });

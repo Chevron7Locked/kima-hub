@@ -188,8 +188,8 @@ export class FileTransferReader {
       return;
     }
     // A plain close mid-transfer carries no socket error: the download's own listeners and the stream
-    // both get this generic message, the download's listeners first, so the service takes it as the
-    // reason and the peer is not put on cooldown.
+    // both get this message, the download's listeners first, so the service reads it as a broken
+    // connection to the peer and does not put the peer on cooldown.
     const error = new Error("Connection closed before transfer completed");
     this.port.settle(download);
     this.tell(download, error);

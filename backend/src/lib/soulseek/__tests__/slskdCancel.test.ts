@@ -1,0 +1,127 @@
+/**
+ * When Kima gives up on a download through slskd, it cancels that one transfer by its id with `remove=true`, the way
+ * slskd's own web UI does, so a peer cannot send it later. The client runs against a fake slskd that answers only
+ * slskd's real routes.
+ */
+import { SlskdClient, configureSlskd, peekSlskdConfig } from '../slskd-client'
+import { startFakeSlskd, type FakeRequest, type FakeSlskd } from './fakeSlskd'
+
+const PEER = 'some peer'
+const FILE = 'Music\\Album\\01 song.flac'
+const POLL_MS = 20
+
+let fake: FakeSlskd
+let saved: ReturnType<typeof peekSlskdConfig>
+let client: SlskdClient
+
+beforeAll(async () => {
+  saved = peekSlskdConfig()
+  fake = await startFakeSlskd()
+})
+
+afterAll(async () => {
+  configureSlskd({ url: saved.url, apiKey: saved.apiKey, downloads: saved.downloads })
+  await fake.close()
+})
+
+beforeEach(() => {
+  fake.reset()
+  configureSlskd({ url: fake.url(), apiKey: 'k', downloads: '/nowhere' })
+  client = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10 })
+})
+
+afterEach(() => {
+  client.destroy()
+  expect(fake.unmatched).toEqual([])
+})
+
+const deletes = () => fake.requests.filter((r) => r.method === 'DELETE')
+const isCancel = (r: FakeRequest) => r.method === 'DELETE' && r.path.startsWith('/api/v0/transfers/downloads/')
+const isList = (r: FakeRequest) => r.method === 'GET' && r.path === '/api/v0/transfers/downloads'
+const settle = () => new Promise((r) => setTimeout(r, POLL_MS * 8))
+const listed = () => fake.waitForRequest(isList)
+const stateOf = (id: string) => fake.transfers.find((t) => t.id === id)?.state
+
+function cancelOf(id: string): Partial<FakeRequest> {
+  return {
+    method: 'DELETE',
+    path: `/api/v0/transfers/downloads/${encodeURIComponent(PEER)}/${id}`,
+    query: { remove: 'true' },
+  }
+}
+
+it('cancels a queued transfer by its id when the download is destroyed', async () => {
+  const dl = await client.download(PEER, FILE)
+  await listed()
+  const id = fake.transfers[0].id
+  dl.stream.destroy()
+
+  expect(await fake.waitForRequest(isCancel)).toMatchObject(cancelOf(id))
+  await settle()
+  expect(deletes()).toHaveLength(1)
+  expect(stateOf(id)).toBe('Completed, Cancelled')
+})
+
+it('looks the transfer up once and cancels it by id when destroyed before it was listed', async () => {
+  fake.enqueueState = null
+  const dl = await client.download(PEER, FILE)
+  await fake.waitForRequest((r) => r.method === 'POST')
+  dl.stream.destroy()
+  const before = fake.requests.length
+  fake.transfers.push({ id: '6f1c1a52-0d55-4b8e-9a43-3b0f0a1d2e7c', username: PEER, filename: FILE, size: 0,
+    state: 'Queued, Remotely', bytesTransferred: 0 })
+
+  expect(await fake.waitForRequest(isCancel)).toMatchObject(cancelOf('6f1c1a52-0d55-4b8e-9a43-3b0f0a1d2e7c'))
+  const lists = fake.requests.slice(before).filter(isList)
+  expect(lists).toHaveLength(1)
+})
+
+it('sends no cancel when destroyed before the transfer was listed and it never shows', async () => {
+  fake.enqueueState = null
+  const dl = await client.download(PEER, FILE)
+  await fake.waitForRequest((r) => r.method === 'POST')
+  dl.stream.destroy()
+
+  await settle()
+  expect(deletes()).toEqual([])
+})
+
+it('cancels its transfer by id when polling reaches its cap', async () => {
+  const dl = await client.download(PEER, FILE)
+  const error = new Promise<Error>((resolve) => dl.events.on('error', resolve))
+  await listed()
+  const id = fake.transfers[0].id
+
+  expect((await error).message).toBe('slskd download polling timed out')
+  expect(await fake.waitForRequest(isCancel)).toMatchObject(cancelOf(id))
+  expect(stateOf(id)).toBe('Completed, Cancelled')
+})
+
+it('sends no cancel when the transfer completed and succeeded after it was last polled', async () => {
+  const dl = await client.download(PEER, FILE)
+  await listed()
+  fake.transfers[0].state = 'Completed, Succeeded'
+  dl.stream.destroy()
+
+  await settle()
+  expect(deletes()).toEqual([])
+})
+
+it('keeps the download outcome when the cancel fails', async () => {
+  const dl = await client.download(PEER, FILE)
+  const error = new Promise<Error>((resolve) => dl.events.on('error', resolve))
+  await listed()
+  fake.transfers[0].id = 'not-a-guid'
+
+  expect((await error).message).toBe('slskd download polling timed out')
+  await fake.waitForRequest(isCancel)
+})
+
+it('sends no cancel for a transfer that completed and succeeded', async () => {
+  fake.enqueueState = 'Completed, Succeeded'
+  const dl = await client.download(PEER, FILE)
+  await new Promise<Error>((resolve) => dl.events.on('error', resolve))
+
+  await settle()
+  expect(deletes()).toEqual([])
+})

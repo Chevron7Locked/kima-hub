@@ -580,7 +580,9 @@ describe('GET /share/:token/stream/:trackId -- only a playable song streams', ()
             const token = `${TAG}-ended-expired`;
             await prisma.shareLink.create({ data: { token, entityType: 'track', entityId: songs.playable, createdBy: OWNER, expiresAt: new Date(Date.now() - 1000) } });
 
-            for (const address of [`/share/${token}`, `/share/${token}/stream/${songs.playable}`, `/share/${token}/cover-art/native:albums%2Fx.jpg`]) {
+            const twice = '?count=0&count=1&size=1&size=2';
+            for (const address of [`/share/${token}`, `/share/${token}/stream/${songs.playable}`, `/share/${token}/cover-art/native:albums%2Fx.jpg`,
+                `/share/${token}${twice}`, `/share/${token}/cover-art/native:albums%2Fx.jpg${twice}`]) {
                 const res = await request(app).get(address);
                 expect([address, res.status, res.body]).toEqual([address, 410, { error: 'Share link has expired' }]);
             }

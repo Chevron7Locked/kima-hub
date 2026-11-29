@@ -17,13 +17,11 @@ jest.mock("../../workers/unifiedEnrichment", () => ({ triggerEnrichmentNow: jest
 jest.mock("../../services/artistCountsService", () => ({ updateArtistCounts: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../../workers/queues", () => require("./helpers/discoverMocks").discoverQueuesMock());
 jest.mock("../../utils/distributedLock", () => require("./helpers/discoverMocks").distributedLockMock());
-jest.mock("../../services/lidarr", () => ({
-    lidarrService: {
-        removeDiscoveryTagByMbid: jest.fn().mockResolvedValue(true),
-        getArtists: jest.fn().mockResolvedValue([]),
-        getOrCreateDiscoveryTag: jest.fn().mockResolvedValue(null),
-        removeTagsFromArtist: jest.fn(),
-    },
+jest.mock("../../services/lidarr", () => require("./helpers/discoverMocks").lidarrMock({
+    removeDiscoveryTagByMbid: jest.fn().mockResolvedValue(true),
+    getArtists: jest.fn().mockResolvedValue([]),
+    getOrCreateDiscoveryTag: jest.fn().mockResolvedValue(null),
+    removeTagsFromArtist: jest.fn(),
 }));
 
 import express from "express";

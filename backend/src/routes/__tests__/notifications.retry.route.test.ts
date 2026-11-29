@@ -5,9 +5,9 @@
  * Spotify import it belongs to. The failure marks of the old job do not follow the copy.
  * A replacement that cannot start ends failed, so the user always sees it. A retry is idempotent: a second retry of
  * the same failed job (a double-click, or a stale page) makes nothing, and a retry that finds the album already
- * downloading clears the failed job and answers with the running one. A library retry searches for the artist the job
- * names, even when the name holds " - ".
- * Real database and router; Soulseek, the download manager and the import are stood in for.
+ * downloading clears the failed job and answers with the running one. A library retry goes through every source in
+ * the user's order, for the artist the job names, even when the name holds " - ".
+ * Real database and router; Soulseek, the download manager, album acquisition and the import are stood in for.
  */
 
 jest.mock("../../middleware/auth", () => ({
@@ -25,7 +25,11 @@ const mockRequestScan = jest.fn();
 jest.mock("../../workers/scanRequest", () => ({ requestScan: (...a: unknown[]) => mockRequestScan(...a) }));
 const mockStartDownload = jest.fn();
 jest.mock("../../services/simpleDownloadManager", () => ({
-    simpleDownloadManager: { startDownload: (...a: unknown[]) => mockStartDownload(...a) },
+    simpleDownloadManager: { startDownload: (...a: unknown[]) => mockStartDownload(...a), onLidarrGaveUp: jest.fn() },
+}));
+const mockAcquireAlbum = jest.fn();
+jest.mock("../../services/acquisitionService", () => ({
+    acquisitionService: { acquireAlbum: (...a: unknown[]) => mockAcquireAlbum(...a) },
 }));
 const mockCheckImportCompletion = jest.fn();
 jest.mock("../../services/playlistImport", () => ({
@@ -44,6 +48,7 @@ import { connectJobOwners } from "../../services/downloads/owners";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
+import { UNEXPECTED_FAILURE } from "../../services/downloads/failureReason";
 
 const USER = "nrt_user";
 const IMPORT = "nrt_import";
@@ -100,6 +105,7 @@ beforeAll(async () => {
 beforeEach(() => {
     mockSearchAndDownloadBatch.mockReset();
     mockStartDownload.mockReset();
+    mockAcquireAlbum.mockReset();
     mockRequestScan.mockReset().mockResolvedValue({ queued: true });
     mockCheckImportCompletion.mockReset().mockResolvedValue(undefined);
 });
@@ -175,15 +181,17 @@ describe("a retried Spotify import album, tried on Soulseek first", () => {
         expect(mockCheckImportCompletion).toHaveBeenCalledWith(IMPORT);
     });
 
-    it("fails the new job with the error when Soulseek throws", async () => {
+    it("fails the new job saying Soulseek could not be reached when its connection fails", async () => {
         expectLog("error");
         const old = await failedJob();
-        mockSearchAndDownloadBatch.mockRejectedValue(new Error("slskd unreachable"));
+        mockSearchAndDownloadBatch.mockRejectedValue(
+            Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5030"), { code: "ECONNREFUSED" })
+        );
 
         const res = await retry(old.id);
         await waitFor(settled(res.body.newJobId), "new job settled");
 
-        expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "failed", error: "slskd unreachable" });
+        expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "failed", error: "Soulseek could not be reached" });
         await importTold();
         expect(mockCheckImportCompletion).toHaveBeenCalledWith(IMPORT);
     });
@@ -225,11 +233,11 @@ describe("a retried Spotify import album that Soulseek found", () => {
 });
 
 describe("a retried library album", () => {
-    it("starts a pending copy of the job without the old failure marks", async () => {
+    it("acquires a pending copy of the job, without the old failure marks, through every source in order", async () => {
         const old = await failedJob({
             metadata: { downloadType: "library", albumTitle: "Things We Lost in the Fire", notificationSent: true, failedAt: "2026-01-01T00:00:00.000Z", parked: "Tracks missing", statusText: "Tracks missing" },
         });
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
 
         const res = await retry(old.id);
 
@@ -237,12 +245,27 @@ describe("a retried library album", () => {
         const job = await newJobOf(old.id, res.body.newJobId);
         expect(job.status).toBe("pending");
         expect(meta(job)).toEqual({ downloadType: "library", albumTitle: "Things We Lost in the Fire" });
-        expect(mockStartDownload).toHaveBeenCalledWith(job.id, "Low", "Things We Lost in the Fire", MBID, false);
+        expect(mockAcquireAlbum).toHaveBeenCalledWith(
+            { artistName: "Low", albumTitle: "Things We Lost in the Fire", mbid: MBID },
+            { userId: USER, existingJobId: job.id }
+        );
+        expect(mockStartDownload).not.toHaveBeenCalled();
+    });
+
+    it("fails the new job with the reason when no source gets the album", async () => {
+        expectLog("error");
+        const old = await failedJob({ metadata: { downloadType: "library", albumTitle: "Things We Lost in the Fire" } });
+        mockAcquireAlbum.mockResolvedValue({ success: false, error: "No download source can take this album" });
+
+        const res = await retry(old.id).expect(200);
+
+        await waitFor(settled(res.body.newJobId), "new job settled");
+        expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "failed", error: "No download source can take this album" });
     });
 });
 
 describe("a retry whose replacement cannot start", () => {
-    it("fails the new Spotify import job with the reason, and the old one is cleared", async () => {
+    it("fails the new Spotify import job with a plain reason, and the old one is cleared", async () => {
         expectLog("error");
         const old = await failedJob();
         mockSearchAndDownloadBatch.mockImplementation(() => {
@@ -251,24 +274,25 @@ describe("a retry whose replacement cannot start", () => {
 
         const res = await retry(old.id).expect(200);
 
-        expect(res.body).toMatchObject({ success: false, newJobId: expect.any(String), error: "slskd exploded" });
+        expect(res.body).toMatchObject({ success: false, newJobId: expect.any(String), error: UNEXPECTED_FAILURE });
         const job = await newJobOf(old.id, res.body.newJobId);
-        expect(job).toMatchObject({ status: "failed", error: "slskd exploded", cleared: false });
+        expect(job).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE, cleared: false });
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: old.id } })).cleared).toBe(true);
         await whenIdle();
         expect(mockCheckImportCompletion).toHaveBeenCalledWith(IMPORT);
     });
 
-    it("fails the new library job with the reason, and the old one is cleared", async () => {
+    it("fails the new library job with a plain reason, and the old one is cleared", async () => {
         expectLog("error");
         const old = await failedJob({ metadata: { downloadType: "library", albumTitle: "Things We Lost in the Fire" } });
-        mockStartDownload.mockRejectedValue(new Error("lidarr exploded"));
+        mockAcquireAlbum.mockRejectedValue(new Error("lidarr exploded"));
 
         const res = await retry(old.id).expect(200);
 
-        expect(res.body).toMatchObject({ success: false, newJobId: expect.any(String), error: "lidarr exploded" });
+        expect(res.body).toMatchObject({ success: true, newJobId: expect.any(String) });
+        await waitFor(settled(res.body.newJobId), "new job settled");
         const job = await newJobOf(old.id, res.body.newJobId);
-        expect(job).toMatchObject({ status: "failed", error: "lidarr exploded", cleared: false });
+        expect(job).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE, cleared: false });
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: old.id } })).cleared).toBe(true);
     });
 });
@@ -321,7 +345,7 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
     });
 
     it("does not dedupe a library retry against a track job of the same target", async () => {
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         const old = await failedJob({ metadata: libraryMeta });
         const track = await sibling({ type: "track", subject: "Low - Sunflower" });
 
@@ -333,7 +357,7 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
     });
 
     it("does not dedupe a library retry against a Discover batch's job of the same album", async () => {
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         const old = await failedJob({ metadata: libraryMeta });
         const week = await batch();
         const inBatch = await sibling({ discoveryBatchId: week.id });
@@ -349,6 +373,7 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
         ["Spotify import album", (week: string) => failedJob({ discoveryBatchId: week })],
         ["library album", (week: string) => failedJob({ discoveryBatchId: week, metadata: libraryMeta })],
     ])("keeps the Discover batch on the replacement of a %s job", async (_name, make) => {
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         mockStartDownload.mockResolvedValue({ success: true });
         mockSearchAndDownloadBatch.mockResolvedValue({ successful: 0, failed: 1, files: [] });
         const week = await batch();
@@ -361,6 +386,17 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
         expect(res.body.deduplicated).toBeUndefined();
         expect((await newJobOf(old.id, res.body.newJobId)).discoveryBatchId).toBe(week.id);
         await whenIdle();
+    });
+    it("acquires the replacement of a Discover batch's album job as part of that batch", async () => {
+        mockAcquireAlbum.mockResolvedValue({ success: true });
+        const week = await batch();
+        const old = await failedJob({ discoveryBatchId: week.id, metadata: { ...libraryMeta, downloadType: "discovery" } });
+
+        const res = await retry(old.id).expect(200);
+
+        expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
+            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id,
+        });
     });
 });
 
@@ -380,6 +416,7 @@ describe("retrying the same failed download twice", () => {
             downloading.then(() => ({ successful: 1, failed: 0, files: ["a.flac"] }))
         );
         mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         const old = await make();
 
         const [a, b] = await Promise.all([retry(old.id), retry(old.id)]);
@@ -397,6 +434,7 @@ describe("retrying the same failed download twice", () => {
         expectLog("error");
         mockSearchAndDownloadBatch.mockRejectedValue(new Error("slskd unreachable"));
         mockStartDownload.mockRejectedValue(new Error("lidarr unreachable"));
+        mockAcquireAlbum.mockRejectedValue(new Error("lidarr unreachable"));
         const old = await make();
         const first = await retry(old.id).expect(200);
         await waitFor(settled(first.body.newJobId), "first replacement settled");
@@ -419,6 +457,7 @@ describe("retrying the same failed download twice", () => {
         expect(await replacementsOf(old.id)).toHaveLength(0);
         expect(mockSearchAndDownloadBatch).not.toHaveBeenCalled();
         expect(mockStartDownload).not.toHaveBeenCalled();
+        expect(mockAcquireAlbum).not.toHaveBeenCalled();
     });
 
     it("answers 404 for a download that is not there", async () => {
@@ -426,7 +465,7 @@ describe("retrying the same failed download twice", () => {
     });
 
     it("answers success, never 500, when three failed jobs of one album are retried at once", async () => {
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         const libraryMeta = { downloadType: "library", albumTitle: "Things We Lost in the Fire" };
         const failed = await Promise.all([failedJob({ metadata: libraryMeta }), failedJob({ metadata: libraryMeta }), failedJob({ metadata: libraryMeta })]);
 
@@ -441,7 +480,7 @@ describe("retrying the same failed download twice", () => {
     });
 
     it("makes one replacement when two failed jobs of one album are retried at once", async () => {
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
         const libraryMeta = { downloadType: "library", albumTitle: "Things We Lost in the Fire" };
         const first = await failedJob({ metadata: libraryMeta });
         const second = await failedJob({ metadata: libraryMeta });
@@ -459,11 +498,14 @@ describe("retrying the same failed download twice", () => {
 describe("a retried library album from before its artist and album were recorded", () => {
     it("takes the artist before the first ' - ' of the subject and the album after it", async () => {
         const old = await failedJob({ subject: "Low - Songs for a Dead Pilot - Part 2", metadata: { downloadType: "library" } });
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
 
         const res = await retry(old.id).expect(200);
 
-        expect(mockStartDownload).toHaveBeenCalledWith(res.body.newJobId, "Low", "Songs for a Dead Pilot - Part 2", MBID, false);
+        expect(mockAcquireAlbum).toHaveBeenCalledWith(
+            { artistName: "Low", albumTitle: "Songs for a Dead Pilot - Part 2", mbid: MBID },
+            { userId: USER, existingJobId: res.body.newJobId }
+        );
     });
 });
 
@@ -473,10 +515,13 @@ describe("a retried library album whose artist's name holds ' - '", () => {
             subject: "Crosby - Stills - Deja Vu",
             metadata: { downloadType: "library", artistName: "Crosby - Stills", albumTitle: "Deja Vu" },
         });
-        mockStartDownload.mockResolvedValue({ success: true });
+        mockAcquireAlbum.mockResolvedValue({ success: true });
 
         const res = await retry(old.id).expect(200);
 
-        expect(mockStartDownload).toHaveBeenCalledWith(res.body.newJobId, "Crosby - Stills", "Deja Vu", MBID, false);
+        expect(mockAcquireAlbum).toHaveBeenCalledWith(
+            { artistName: "Crosby - Stills", albumTitle: "Deja Vu", mbid: MBID },
+            { userId: USER, existingJobId: res.body.newJobId }
+        );
     });
 });

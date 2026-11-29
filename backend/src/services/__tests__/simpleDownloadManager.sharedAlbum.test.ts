@@ -82,6 +82,19 @@ it("completes every job on the album when the import names only the download", a
     expect((await row("sdm_b")).status).toBe("completed");
 });
 
+it("completes a job Soulseek is downloading the album for, so that download stops", async () => {
+    await job("sdm_a", ALICE, { lidarrRef: "dl-1" });
+    await job("sdm_b", BOB, {
+        lidarrAlbumId: null,
+        metadata: { artistName: "Interpol", albumTitle: "Antics", currentSource: "soulseek", soulseekAttempts: 1 },
+    });
+
+    await simpleDownloadManager.onDownloadComplete("dl-1", "rg-antics");
+
+    expect((await row("sdm_a")).status).toBe("completed");
+    expect((await row("sdm_b")).status).toBe("completed");
+});
+
 it("still names the job when another path completed it between the read and the move", async () => {
     await job("sdm_a", ALICE, { lidarrRef: "dl-1" });
     const realComplete = downloadJobs.complete;

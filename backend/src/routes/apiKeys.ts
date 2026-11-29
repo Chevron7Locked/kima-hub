@@ -1,17 +1,20 @@
 import { Router } from "express";
 import { logger } from "../utils/logger";
-import { refuseRequest } from "../utils/errors";
+import { z } from "zod";
+import { invalidRequest } from "../utils/errors";
 import { cleanDeviceName, createApiKey, listApiKeys, revokeApiKey } from "../services/users/apiKeyStore";
 
 const router = Router();
 
+const createKeySchema = z.object({
+    deviceName: z.string().refine((name) => name.trim().length > 0, "a device name that is not blank"),
+});
+
 router.post("/", async (req, res) => {
     try {
-        const { deviceName } = req.body;
-
-        if (typeof deviceName !== "string" || deviceName.trim().length === 0) {
-            return refuseRequest(req, res, "deviceName: a non-empty string required");
-        }
+        const parsed = createKeySchema.safeParse(req.body);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const { deviceName } = parsed.data;
 
         const userId = req.user!.id;
 

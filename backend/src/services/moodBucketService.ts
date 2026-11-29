@@ -39,7 +39,7 @@ export const NEUTRAL = "neutral";
 export const UNANALYZED = "unanalyzed";
 
 // How many served song ids a listener's mood memory keeps: the newest 300. A mix serves 15 songs (MOOD_MIX_LIMIT in
-// routes/mixesValidation.ts), so that is about twenty servings, a month of daily visits, a few kilobytes. A pool
+// routes/mixes.ts), so that is about twenty servings, a month of daily visits, a few kilobytes. A pool
 // smaller than the memory still has songs: the pick skips the newest remembered ids as far as MIN_MIX_TRACKS others
 // remain and lets the oldest come back (pickPageTracks).
 export const SERVED_MEMORY = 300;

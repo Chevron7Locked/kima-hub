@@ -16,6 +16,7 @@ jest.mock("../../middleware/auth", () => {
     return { requireAuthOrToken: signIn, requireAuth: signIn, requireAdmin: signIn, requireAcquirePermission: signIn };
 });
 jest.mock("../../services/lidarr", () => ({
+    ...jest.requireActual("../../services/lidarr"),
     lidarrService: {
         removeDiscoveryTagByMbid: jest.fn().mockResolvedValue(false),
         getArtists: jest.fn().mockResolvedValue([]),

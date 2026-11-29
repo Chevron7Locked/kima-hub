@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { logger } from "../utils/logger";
-import { UserFacingError, refuseRequest } from "../utils/errors";
+import { UserFacingError, invalidRequest, refuseRequest } from "../utils/errors";
+import { z } from "zod";
 import { findSimilarTracks } from "../services/hybridSimilarity";
 import { getMoodSummary, getVibeMap, type MapResponse } from "../services/vibeMap";
 import { currentMoodSnapshot, moodOutput } from "../services/moodBucketService";
@@ -11,7 +12,7 @@ import { searchTracksByText } from "../services/textEmbeddingBridge";
 import { SELF_SCORE, blendSelfScore } from "../services/matching/formula";
 import { matchingContext, rankMatches, weightedTracks } from "../services/matching/rank";
 import { createHash } from "node:crypto";
-import { parseLimit } from "./library/paging";
+import { limitField } from "./library/paging";
 import { prisma } from "../utils/db";
 import { PLAYABLE_SONG } from "../utils/playableSong";
 
@@ -19,6 +20,28 @@ const router = Router();
 const gzipAsync = promisify(gzip);
 
 const CUID_RE = /^c[a-z0-9]{20,30}$/;
+
+const trackId = z.string().regex(CUID_RE, "not a track id");
+const trackIds = z.array(trackId).max(10);
+const pathBody = z
+    .object({
+        startTrackId: trackId,
+        endTrackId: trackId,
+        // A whole number of songs; an absent one takes the default.
+        length: z.number().int().nullish(),
+        mode: z.string().nullish(),
+    })
+    .refine((body) => body.startTrackId !== body.endTrackId, "startTrackId and endTrackId are the same track");
+const alchemyBody = z.object({ add: trackIds.min(1), subtract: trackIds.default([]), limit: limitField(20, 100) });
+const similarQuery = z.object({ limit: limitField(20, 100) });
+const textSearchBody = z.object({
+    query: z
+        .string()
+        .max(500)
+        .transform((query) => query.trim())
+        .refine((query) => query.length >= 2, "at least 2 characters required"),
+    limit: limitField(20, 100),
+});
 
 /** Whether `id` is a playable song: the vibe answers speak only of songs a person can play. */
 async function isPlayableSong(id: string): Promise<boolean> {
@@ -98,24 +121,9 @@ async function editedTitles(ids: string[]): Promise<Map<string, string | null>> 
  */
 router.post("/path", async (req, res) => {
     try {
-        const { startTrackId, endTrackId, length, mode } = req.body;
-
-        if (!startTrackId || !endTrackId || typeof startTrackId !== "string" || typeof endTrackId !== "string") {
-            return refuseRequest(req, res, "startTrackId and endTrackId must be strings");
-        }
-
-        if (!CUID_RE.test(startTrackId) || !CUID_RE.test(endTrackId)) {
-            return refuseRequest(req, res, "startTrackId and endTrackId: not track ids");
-        }
-
-        if (startTrackId === endTrackId) {
-            return refuseRequest(req, res, "startTrackId and endTrackId are the same track");
-        }
-
-        // A length is a whole number of songs; an absent one takes the default.
-        if (length !== undefined && length !== null && !Number.isInteger(length)) {
-            return refuseRequest(req, res, "length: a whole number");
-        }
+        const body = pathBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { startTrackId, endTrackId, length, mode } = body.data;
 
         const result = await generateSongPath(startTrackId, endTrackId, {
             length: length ? Math.max(5, Math.min(50, length)) : undefined,
@@ -144,31 +152,9 @@ router.post("/path", async (req, res) => {
  * 1/|add| each, the subtract tracks weighted -1/|subtract| each. */
 router.post("/alchemy", async (req, res) => {
     try {
-        const { add, subtract, limit: requestedLimit } = req.body;
-
-        if (!add || !Array.isArray(add) || add.length === 0) {
-            return refuseRequest(req, res, "add: at least one track id required");
-        }
-
-        if (add.length > 10) {
-            return refuseRequest(req, res, "add: at most 10 tracks");
-        }
-
-        if (subtract !== undefined && (!Array.isArray(subtract) || subtract.length > 10)) {
-            return refuseRequest(req, res, "subtract: must be a list of at most 10 tracks");
-        }
-
-        if (!add.every((id: unknown) => typeof id === "string" && CUID_RE.test(id))) {
-            return refuseRequest(req, res, "add: not all track ids");
-        }
-
-        if (subtract !== undefined && !subtract.every((id: unknown) => typeof id === "string" && CUID_RE.test(id))) {
-            return refuseRequest(req, res, "subtract: not all track ids");
-        }
-
-        const limit = parseLimit(requestedLimit, 20, 100);
-        const addIds: string[] = add;
-        const subtractIds: string[] = subtract ?? [];
+        const body = alchemyBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { add: addIds, subtract: subtractIds, limit } = body.data;
 
         const ctx = await matchingContext([...addIds, ...subtractIds]);
         const missingAdd = addIds.filter((id) => !ctx?.tracks.has(id));
@@ -227,7 +213,9 @@ router.get("/similar/:trackId", async (req, res) => {
     try {
         const { trackId } = req.params;
         if (!CUID_RE.test(trackId)) return refuseRequest(req, res, "trackId: not a track id");
-        const limit = parseLimit(req.query.limit, 20, 100);
+        const asked = similarQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { limit } = asked.data;
 
         // "No such song" and "not analysed yet" are different answers to a client.
         if (!(await isPlayableSong(trackId))) return res.status(404).json({ error: "Song not found" });
@@ -279,19 +267,9 @@ function distanceToSimilarity(distance: number): number {
  */
 router.post("/search", async (req, res) => {
     try {
-        const { query, limit: requestedLimit } = req.body;
-
-        if (!query || typeof query !== "string" || query.trim().length < 2) {
-            return refuseRequest(req, res, "query: a string of at least 2 characters required");
-        }
-
-        if (query.length > 500) {
-            return refuseRequest(req, res, "query: over 500 characters");
-        }
-
-        const limit = parseLimit(requestedLimit, 20, 100);
-
-        const trimmedQuery = query.trim();
+        const body = textSearchBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { query: trimmedQuery, limit } = body.data;
         const rows = await searchTracksByText(trimmedQuery, limit);
 
         logger.debug(`[VIBE-SEARCH] "${sanitizeForLog(trimmedQuery)}": ${rows.length} tracks, top: ${rows[0]?.title || "none"}`);

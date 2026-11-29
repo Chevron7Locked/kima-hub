@@ -149,6 +149,26 @@ describe("a search that grabs nothing", () => {
         expect(row.status).toBe("failed");
         expect(row.error).toBe(`No releases available for "Naturally" - indexers found no releases`);
     });
+
+    it("leaves the job open for the next source when a fallback follows", async () => {
+        const recorded = await scenario("nothing-found");
+        lidarr.replay(requestPhase(recorded));
+        const job = await prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: `${ARTIST} - Naturally`, type: "album", targetMbid: ALBUMS.naturally.mbid,
+                status: "pending", metadata: { artistName: ARTIST, albumTitle: ALBUMS.naturally.title },
+            },
+        });
+
+        const result = await manager.startDownload(job.id, ARTIST, ALBUMS.naturally.title, ALBUMS.naturally.mbid, false, {
+            leaveJobOpen: true,
+        });
+
+        expect(result).toMatchObject({ success: false, error: `No releases available for "Naturally" - indexers found no releases` });
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+        expect(row).toMatchObject({ status: "pending", error: null });
+        expect(row.metadata).not.toHaveProperty("failedAt");
+    });
 });
 
 describe("an album the artist's list in Lidarr leaves out", () => {

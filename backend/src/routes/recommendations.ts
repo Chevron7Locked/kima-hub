@@ -3,17 +3,23 @@ import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { redisClient } from "../utils/redis";
 import { listenedArtists } from "../services/stats/listens";
-import { parseLimit } from "./library/paging";
+import { z } from "zod";
+import { invalidRequest } from "../utils/errors";
+import { limitField } from "./library/paging";
 import type { Artist } from "@prisma/client";
 
 const router = Router();
+
+// Default 10, at least 1, at most 50: a value that is not a number is the default, not NaN.
+const forYouQuery = z.object({ limit: limitField(10, 50) });
 
 // GET /recommendations/for-you?limit=10
 router.get("/for-you", async (req, res) => {
     try {
         const userId = req.user!.id;
-        // Default 10, at least 1, at most 50: a value that is not a number is the default, not NaN.
-        const limitNum = parseLimit(req.query.limit, 10, 50);
+        const query = forYouQuery.safeParse(req.query);
+        if (!query.success) return invalidRequest(req, res, query.error);
+        const limitNum = query.data.limit;
 
         // Every listen of a library song counts, whatever the state of its file: a song whose file has gone still says
         // what this person likes. A Discover song feeds nothing until its album is liked into the library.

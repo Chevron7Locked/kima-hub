@@ -1,6 +1,6 @@
 /**
- * The stale-job cleanup settles download jobs through the download-job module: a stale job fails with its
- * failure marks and tells the Discover batch it belongs to, so a batch that was waiting on it can finish.
+ * The stale-job cleanup settles download jobs through the download-job module: a stale job is cancelled with its
+ * reason and tells the Discover batch it belongs to, so a batch that was waiting on it can finish.
  * Real database.
  */
 import { prisma } from "../../utils/db";
@@ -35,7 +35,7 @@ const job = (status: string, ageMs: number, extra: Record<string, unknown> = {})
         },
     });
 
-it("fails a stale download job with its failure marks and leaves a recent one running", async () => {
+it("cancels a stale download job with its reason and leaves a recent one running", async () => {
     const stale = await job("processing", 3 * HOURS);
     const recent = await job("processing", 10 * 60 * 1000);
 
@@ -46,12 +46,12 @@ it("fails a stale download job with its failure marks and leaves a recent one ru
     const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: stale.id } });
     expect(row).toMatchObject({ status: "failed", error: "Cleaned up as stale by user request" });
     expect(row.completedAt).not.toBeNull();
-    expect(row.metadata).toMatchObject({ statusText: "Cleaned up as stale by user request" });
+    expect(row.metadata).toMatchObject({ cancelled: true });
     expect(row.metadata).toHaveProperty("failedAt");
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: recent.id } })).status).toBe("processing");
 });
 
-it("tells the batch of a stale job, so a batch that was waiting on it moves on", async () => {
+it("tells the batch of a stale job, so a batch that was waiting on it moves on, counting it cancelled", async () => {
     const batch = await prisma.discoveryBatch.create({
         data: {
             userId: USER, weekStart: new Date("2026-10-12T00:00:00.000Z"), targetSongCount: 2, totalAlbums: 2,
@@ -65,11 +65,11 @@ it("tells the batch of a stale job, so a batch that was waiting on it moves on",
     await downloadJobs.whenIdle();
 
     expect(await prisma.discoveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).toMatchObject({
-        status: "scanning", completedAlbums: 1, failedAlbums: 1,
+        status: "scanning", completedAlbums: 1, failedAlbums: 0,
     });
 });
 
-it("fails the jobs of a stale batch with its reason and failure marks", async () => {
+it("cancels the jobs of a stale batch with its reason", async () => {
     const batch = await prisma.discoveryBatch.create({
         data: {
             userId: USER, weekStart: new Date("2026-10-19T00:00:00.000Z"), targetSongCount: 2, totalAlbums: 2,
@@ -85,4 +85,33 @@ it("fails the jobs of a stale batch with its reason and failure marks", async ()
     expect(row).toMatchObject({ status: "failed", error: "Parent batch cleaned up as stale" });
     expect(row.metadata).toHaveProperty("failedAt");
     expect((await prisma.discoveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).status).toBe("failed");
+});
+
+it("times a download from when it started, not from when it was asked for", async () => {
+    const justStarted = await job("processing", 3 * HOURS, { startedAt: new Date(Date.now() - 60 * 1000) });
+    const longRunning = await job("processing", 4 * HOURS, { startedAt: new Date(Date.now() - 3 * HOURS) });
+
+    const result = await staleJobCleanupService.cleanupAll();
+
+    expect(result.downloadJobs.ids).not.toContain(justStarted.id);
+    expect(result.downloadJobs.ids).toContain(longRunning.id);
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: justStarted.id } })).status).toBe("processing");
+    expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: longRunning.id } })).toMatchObject({
+        status: "failed", error: "Cleaned up as stale by user request",
+    });
+});
+
+it("leaves a manual Soulseek download waiting its turn, and still cleans an album job left pending", async () => {
+    const waiting = await job("pending", 3 * HOURS, {
+        type: downloadJobs.MANUAL_SOULSEEK_TYPE, subject: "Brad Sucks - Overreacting.mp3",
+        targetMbid: "soulseek:stale-test-peer/Overreacting.mp3",
+    });
+    const pendingAlbum = await job("pending", 3 * HOURS);
+
+    const result = await staleJobCleanupService.cleanupAll();
+
+    expect(result.downloadJobs.ids).not.toContain(waiting.id);
+    expect(result.downloadJobs.ids).toContain(pendingAlbum.id);
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: waiting.id } })).status).toBe("pending");
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: pendingAlbum.id } })).status).toBe("failed");
 });

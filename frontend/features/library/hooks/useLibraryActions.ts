@@ -88,13 +88,32 @@ export function useLibraryActions() {
         addToQueue(formatTrackForAudio(track));
     }, [addToQueue]);
 
+    const playLibraryTracks = useCallback((tracks: Track[], startIndex?: number) => {
+        playTracks(tracks.map(formatTrackForAudio), startIndex);
+    }, [playTracks]);
+
+    // The server shuffles, so a large library is not fetched whole to shuffle here.
+    const shuffleLibrary = useCallback(async () => {
+        try {
+            const { tracks } = await api.getShuffledTracks(500);
+            if (tracks.length === 0) return;
+            playTracks(tracks.map(formatTrackForAudio), 0);
+        } catch (error) {
+            console.error("Failed to shuffle library:", error);
+        }
+    }, [playTracks]);
+
     return useMemo(() => ({
         playArtist,
         playAlbum,
         addTrackToQueue,
+        playLibraryTracks,
+        shuffleLibrary,
     }), [
         playArtist,
         playAlbum,
         addTrackToQueue,
+        playLibraryTracks,
+        shuffleLibrary,
     ]);
 }

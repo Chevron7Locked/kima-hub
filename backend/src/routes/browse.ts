@@ -1,10 +1,15 @@
 import { Router } from "express";
 import { withRetry } from "../utils/async";
 import { logger } from "../utils/logger";
-import { refuseRequest, safeError } from "../utils/errors";
+import { invalidRequest, refuseRequest, safeError } from "../utils/errors";
+import { z } from "zod";
 import { spotifyService } from "../services/spotify";
 import { deezerService, DeezerPlaylistPreview } from "../services/deezer";
-import { parseLimit } from "./library/paging";
+import { limitField } from "./library/paging";
+
+const playlistSearchQuery = z.object({ q: z.string().min(2), limit: limitField(50, 100) });
+const genrePlaylistsQuery = z.object({ limit: limitField(20, 50) });
+const parseBody = z.object({ url: z.string().min(1) });
 import { recogniseMusicLink, lacksLinkScheme, FULL_LINK_MESSAGE } from "../services/musicLink";
 
 const router = Router();
@@ -47,12 +52,9 @@ function deezerPlaylistToUnified(playlist: DeezerPlaylistPreview): PlaylistPrevi
  */
 router.get("/playlists/search", async (req, res) => {
     try {
-        const query = req.query.q as string;
-        if (!query || query.length < 2) {
-            return refuseRequest(req, res, "q: at least 2 characters required");
-        }
-
-        const limit = parseLimit(req.query.limit, 50, 100);
+        const asked = playlistSearchQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { q: query, limit } = asked.data;
         logger.debug(`[Browse] Searching playlists for "${query}"...`);
 
         const playlists = await deezerService.searchPlaylists(query, limit);
@@ -103,7 +105,9 @@ router.get("/playlists/:id", async (req, res) => {
 router.get("/genres/:id/playlists", async (req, res) => {
     try {
         const genreId = parseInt(req.params.id);
-        const limit = parseLimit(req.query.limit, 20, 50);
+        const asked = genrePlaylistsQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { limit } = asked.data;
 
         const genres = await deezerService.getGenres();
         const genre = genres.find(g => g.id === genreId);
@@ -130,10 +134,9 @@ router.get("/genres/:id/playlists", async (req, res) => {
  * This is the main entry point for URL-based imports */
 router.post("/playlists/parse", async (req, res) => {
     try {
-        const { url } = req.body;
-        if (!url) {
-            return refuseRequest(req, res, "url required");
-        }
+        const body = parseBody.safeParse(req.body);
+        if (!body.success) return invalidRequest(req, res, body.error);
+        const { url } = body.data;
 
         const link = recogniseMusicLink(url);
         if (link) {

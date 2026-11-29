@@ -115,6 +115,13 @@ it("refuses a missing or wrong secret once one is set, and takes the right one",
     expect((await request(app()).post("/webhooks/lidarr").set("x-webhook-secret", "the-secret").send(grab)).status).toBe(200);
 });
 
+it("refuses an event whose type is not text with a plain 400, storing nothing", async () => {
+    expectLog("warn");
+    const res = await request(app()).post("/webhooks/lidarr").send({ eventType: 5 });
+    expect([res.status, res.body]).toEqual([400, { error: "Invalid request" }]);
+    expect(await prisma.webhookEvent.count({ where: { source: "lidarr" } })).toBe(0);
+});
+
 it("answers before the event is processed, and the module's idle hook waits until it has recorded its outcome", async () => {
     const res = await request(app()).post("/webhooks/lidarr").send({ eventType: "Test" });
     expect(res.status).toBe(200);

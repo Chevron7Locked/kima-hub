@@ -3,6 +3,8 @@
  * reads 0; these read only what is the whole value, and answer NaN for anything else so a route can refuse it.
  */
 
+import { z } from "zod";
+
 const WHOLE = /^-?\d+$/;
 const PLAIN = /^-?(\d+\.?\d*|\.\d+)$/;
 
@@ -26,3 +28,20 @@ export function plainNumber(raw: unknown): number {
     const text = asText(raw);
     return text !== null && PLAIN.test(text) && text !== "." ? Number(text) : NaN;
 }
+
+function numberField(read: (raw: unknown) => number, message: string) {
+    return z.union([z.string(), z.number()]).transform((raw, ctx) => {
+        const n = read(raw);
+        if (Number.isNaN(n)) {
+            ctx.addIssue({ code: "custom", message });
+            return z.NEVER;
+        }
+        return n;
+    });
+}
+
+/** `wholeNumber` as a schema field: refuses what it reads as NaN, and any value that is not text or a number. */
+export const wholeNumberField = numberField(wholeNumber, "a whole number required");
+
+/** `plainNumber` as a schema field, refusing what `wholeNumberField` refuses. */
+export const plainNumberField = numberField(plainNumber, "a number required");

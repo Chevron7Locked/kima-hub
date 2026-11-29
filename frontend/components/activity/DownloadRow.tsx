@@ -29,6 +29,11 @@ const STATUS_LABEL: Record<string, string> = {
     processing: "Downloading",
 };
 
+/** A download waiting its turn: counted apart from running ones, and drawn with no moving bar. */
+export function isQueued(item: Pick<DownloadRowItem, "status">): boolean {
+    return item.status === "pending";
+}
+
 function text(value: unknown): string | undefined {
     return typeof value === "string" && value.trim() ? value : undefined;
 }
@@ -83,7 +88,7 @@ export function DownloadRow({
                     ) : (
                         <FallbackIcon className="absolute inset-0 m-auto size-5 text-white/35" aria-hidden />
                     )}
-                    {tone === "active" && (
+                    {tone === "active" && !isQueued(item) && (
                         <span className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-black/60" aria-hidden>
                             {progress === undefined ? (
                                 <span className="block h-full w-1/3 animate-sweep bg-brand" />

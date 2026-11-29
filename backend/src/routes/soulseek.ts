@@ -1,18 +1,16 @@
 /** Soulseek routes: UI searches and track downloads over the vendored soulseek-ts connection. */
 
 import { logger } from "../utils/logger";
-import { refuseRequest, safeError } from "../utils/errors";
+import { z } from "zod";
+import { invalidRequest, refuseRequest, safeError } from "../utils/errors";
 import { Router } from "express";
 import { requireAcquirePermission } from "../middleware/auth";
 import { soulseekService } from "../services/soulseek";
 import { randomUUID } from "crypto";
 import { eventBus } from "../services/eventBus";
-import * as downloadJobs from "../services/downloads/jobs";
-import fs from "fs";
-import { pathInMusicFolder } from "../utils/musicFolderPath";
+import { MANUAL_LINE_FULL, requestManualDownload } from "../services/downloads/manualSoulseek";
 import type { FileSearchResponse } from "../lib/soulseek/messages/from/peer";
 import { FileAttribute } from "../lib/soulseek/messages/common";
-import { config } from "../config";
 
 const router = Router();
 
@@ -29,6 +27,29 @@ const MAX_SEARCH_SESSIONS = 50;
 
 /** The last part of a peer's path, which may use either slash; empty when the path ends in one. */
 const leafName = (peerPath: string) => peerPath.split(/[/\\]/).pop() ?? "";
+
+const optionalText = z.string().nullish();
+
+const searchBody = z.object({ query: optionalText, artist: optionalText, title: optionalText });
+
+const downloadBody = z.object({
+    username: z.string().min(1),
+    filepath: z.string().min(1),
+    artist: optionalText,
+    title: optionalText,
+    album: optionalText,
+    filename: optionalText,
+    // The size of the search result picked, in bytes; a client that sends none gets 0.
+    size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullish(),
+});
+
+/** The download form's answer for what it was sent: the first field it names, in the order the form checks them. */
+function downloadRefusal(error: z.ZodError): string {
+    const fields = new Set(error.issues.map((issue) => String(issue.path[0] ?? "username")));
+    if (fields.has("username") || fields.has("filepath")) return "username and filepath are required";
+    if (fields.has("size") && fields.size === 1) return "size must be a whole number of bytes";
+    return "artist, title, album and filename must be text";
+}
 
 /** A song title from a file name: no extension, no leading track number. */
 const titleFromFileName = (fileName: string) =>
@@ -143,7 +164,9 @@ router.post(
     requireSoulseekConfigured,
     async (req, res) => {
         try {
-            const { query, artist, title } = req.body;
+            const parsed = searchBody.safeParse(req.body);
+            if (!parsed.success) return invalidRequest(req, res, parsed.error);
+            const { query, artist, title } = parsed.data;
 
             // Either a free-text query or an artist and title
             let searchQuery: string;
@@ -287,20 +310,18 @@ router.get("/search/:searchId", async (req, res) => {
 
 /**
  * POST /soulseek/download
- * Download a specific file from a specific user
+ * Download a specific file from a specific user. Answers its job; with no job, `alreadyInLibrary` when a playable
+ * library song has its place, or `alreadyQueued` when another person's download is fetching it.
  */
 router.post(
     "/download",
     requireAcquirePermission,
     requireSoulseekConfigured,
     async (req, res) => {
-        let jobId: string | null = null;
         try {
-            const { username, filepath, artist, title, album, filename } = req.body;
-
-            if (!username || !filepath) {
-                return refuseRequest(req, res, "username and filepath required", "username and filepath are required");
-            }
+            const parsed = downloadBody.safeParse(req.body);
+            if (!parsed.success) return invalidRequest(req, res, parsed.error, downloadRefusal(parsed.error));
+            const { username, filepath, artist, title, album, filename, size } = parsed.data;
 
             const fileName = filename || leafName(filepath) || "track.mp3";
 
@@ -316,72 +337,39 @@ router.post(
                 logger.warn(`[Soulseek] Derived artist/title from filename: "${resolvedArtist}" - "${resolvedTitle}"`);
             }
 
-            const musicPath = config.music.musicPath;
-
-            const destPath = pathInMusicFolder(musicPath, resolvedArtist, album || "Unknown Album", fileName);
-
-            logger.debug(`[Soulseek] Downloading from ${username}: ${filepath} -> ${destPath}`);
+            logger.debug(`[Soulseek] Downloading from ${username}: ${filepath}`);
 
             const match = {
                 username,
                 fullPath: filepath,
                 filename: fileName,
-                size: 0,
+                size: size ?? 0,
                 quality: "unknown",
                 score: 0,
             };
 
-            const userId = req.user!.id;
-            const subject = `${resolvedArtist} - ${resolvedTitle}`;
-
-            // Create a DownloadJob so the activity tracker shows this download in progress
-            const job = await downloadJobs.create({ userId, subject, type: "soulseek-search", status: "processing" });
-            jobId = job.id;
-
-            const result = await soulseekService.downloadTrack(match, destPath);
-
-            if (result.success) {
-                try {
-                    await fs.promises.access(destPath);
-                } catch {
-                    logger.error(`[Soulseek] Download reported success but file missing: ${destPath}`);
-                    await downloadJobs.fail([job], "File not written to disk");
-                    return res.status(500).json({ success: false, error: "Download failed: file not written to disk" });
-                }
-
-                await downloadJobs.complete([job]);
-
-                // Trigger library scan to import the new file (keyed on
-                // this download job; a repeat click finds it queued/running)
-                try {
-                    const { requestScan } = await import("../workers/scanRequest");
-                    await requestScan({
-                        userId,
-                        source: "soulseek-manual-download",
-                        downloadId: job.id,
-                    });
-                    logger.debug(`[Soulseek] Library scan queued for: ${resolvedArtist} - ${resolvedTitle}`);
-                } catch (scanError: any) {
-                    logger.warn(`[Soulseek] Failed to queue library scan: ${scanError.message}`);
-                }
-
-                res.json({
-                    success: true,
-                    filePath: destPath,
-                    message: "Download complete, scanning library...",
-                });
-            } else {
-                await downloadJobs.fail([job], result.error || "Download failed");
-                res.status(500).json({
-                    success: false,
-                    error: result.error || "Download failed",
-                });
+            // The job shows the download in Activity; its end reaches the person through the tray.
+            const outcome = await requestManualDownload({
+                userId: req.user!.id,
+                subject: `${resolvedArtist} - ${resolvedTitle}`,
+                peerFile: match,
+                artist: resolvedArtist,
+                album: album || "Unknown Album",
+            });
+            if (outcome.kind === "alreadyRunning") {
+                return res.json({ success: true, jobId: outcome.jobId, message: "Already downloading" });
             }
+            if (outcome.kind === "full") {
+                return res.status(429).json({ error: MANUAL_LINE_FULL });
+            }
+            if (outcome.kind === "inLibrary") {
+                return res.json({ success: true, alreadyInLibrary: true, message: "Already in the library" });
+            }
+            if (outcome.kind === "queuedByOther") {
+                return res.json({ success: true, alreadyQueued: true, message: "Already queued by another user" });
+            }
+            res.json({ success: true, jobId: outcome.jobId, message: "Download started" });
         } catch (error) {
-            if (jobId) {
-                await downloadJobs.fail([{ id: jobId }], error instanceof Error ? error.message : "Download failed").catch((settleError) =>
-                    logger.warn(`[Soulseek] Could not fail download job ${jobId}:`, settleError));
-            }
             safeError(res, "Soulseek download", error);
         }
     },

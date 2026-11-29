@@ -6,10 +6,12 @@
 import { prisma } from "../../utils/db";
 import {
     clearPlaybackState,
+    clearQuery,
     readPlaybackState,
-    readWebSave,
     saveQueueOfIds,
     saveWebState,
+    webSaveAnswer,
+    webSaveBody,
     type WebSave,
 } from "../savedQueue";
 
@@ -50,18 +52,42 @@ async function newUser(): Promise<string> {
 
 /** A request body as the web player sends it, read the way the route reads it; the test fails if it is refused. */
 function read(body: Record<string, unknown>): WebSave {
-    const parsed = readWebSave({ playbackType: "track", ...body });
-    if ("refused" in parsed) throw new Error(`refused: ${parsed.refused.reason}`);
-    return parsed.save;
+    const parsed = webSaveBody.safeParse({ playbackType: "track", ...body });
+    if (!parsed.success) throw new Error(`refused: ${parsed.error.message}`);
+    return parsed.data;
+}
+
+/** The fields a refused body is refused for, as the issues name them. */
+function refusedFields(schema: typeof webSaveBody | typeof clearQuery, sent: unknown): (string | number)[] | null {
+    const parsed = schema.safeParse(sent);
+    return parsed.success ? null : parsed.error.issues.map((issue) => issue.path[0] as string | number);
+}
+
+/** A clear as the route makes it from `?expectedUpdatedAt=`. */
+function clearAt(userId: string, named?: string) {
+    const query = clearQuery.parse({ expectedUpdatedAt: named });
+    return clearPlaybackState(userId, query.expectedUpdatedAt ?? null);
 }
 
 const stored = (userId: string) => prisma.playbackState.findUnique({ where: { userId } });
 
-describe("readWebSave", () => {
+describe("webSaveBody", () => {
     it("refuses a playbackType that is not track, audiobook or podcast, with the answer a client is shown", () => {
-        const read = readWebSave({ playbackType: "radio" });
-        expect(read).toEqual({ refused: { reason: expect.stringContaining("playbackType"), answer: "playbackType must be track, audiobook or podcast" } });
-        expect(readWebSave(undefined)).toMatchObject({ refused: expect.anything() });
+        const read = webSaveBody.safeParse({ playbackType: "radio" });
+        expect(read.success).toBe(false);
+        expect(refusedFields(webSaveBody, { playbackType: "radio" })).toEqual(["playbackType"]);
+        expect(webSaveAnswer(read.error!)).toBe("playbackType must be track, audiobook or podcast");
+        expect(webSaveBody.safeParse(undefined).success).toBe(false);
+    });
+
+    it("gives the playbackType answer for a body that is not an object, which names no playbackType", () => {
+        const read = webSaveBody.safeParse(["track"]);
+        expect(webSaveAnswer(read.error!)).toBe("playbackType must be track, audiobook or podcast");
+    });
+
+    it("gives the plain answer for any other refusal", () => {
+        const read = webSaveBody.safeParse({ playbackType: "track", trackId: 7 });
+        expect(webSaveAnswer(read.error!)).toBeUndefined();
     });
 
     it.each([
@@ -73,13 +99,12 @@ describe("readWebSave", () => {
         ["a song id that is a number", { trackId: 7 }, "trackId"],
         ["a book id that is an object", { audiobookId: {} }, "audiobookId"],
         ["an episode id that is a number", { podcastId: 3 }, "podcastId"],
-    ])("refuses %s, naming the field in the reason", (_name, body, field) => {
-        const read = readWebSave({ playbackType: "track", ...body });
-        expect(read).toEqual({ refused: { reason: expect.stringContaining(field) } });
+    ])("refuses %s, naming the field", (_name, body, field) => {
+        expect(refusedFields(webSaveBody, { playbackType: "track", ...body })).toEqual([field]);
     });
 
     it("leaves out what is not sent, and reads an index or an id of null as none", () => {
-        const { save } = readWebSave({ playbackType: "track", currentIndex: null, trackId: null }) as { save: WebSave };
+        const save = read({ currentIndex: null, trackId: null });
         expect(save.currentIndex).toBeUndefined();
         expect(save.trackId).toBeNull();
         expect(save.queue).toBeUndefined();
@@ -248,9 +273,9 @@ describe("clearPlaybackState", () => {
         const userId = await newUser();
         await saveWebState(userId, read({ trackId: `${P}s1`, queue: [song("s1")] }));
 
-        expect(await clearPlaybackState(userId, undefined)).toEqual({ cleared: 1 });
+        expect(await clearAt(userId)).toEqual({ cleared: 1 });
         expect(await stored(userId)).toBeNull();
-        expect(await clearPlaybackState(userId, undefined)).toEqual({ cleared: 0 });
+        expect(await clearAt(userId)).toEqual({ cleared: 0 });
     });
 
     it("clears while the time it names is the stored time, and answers the stored state, shown, when it is not", async () => {
@@ -259,24 +284,20 @@ describe("clearPlaybackState", () => {
         const seen = (await stored(userId))!.updatedAt;
         await saveWebState(userId, read({ isShuffle: true }));
 
-        const stale = await clearPlaybackState(userId, seen.toISOString());
+        const stale = await clearAt(userId, seen.toISOString());
 
         expect(stale).toEqual({ changed: { error: "Playback state changed since it was read", state: await readPlaybackState(userId) } });
         expect(await stored(userId)).not.toBeNull();
         const current = (await stored(userId))!.updatedAt.toISOString();
-        expect(await clearPlaybackState(userId, current)).toEqual({ cleared: 1 });
+        expect(await clearAt(userId, current)).toEqual({ cleared: 1 });
     });
 
     it("succeeds for a state that is already gone, even when it names a time", async () => {
-        expect(await clearPlaybackState(await newUser(), new Date().toISOString())).toEqual({ cleared: 0 });
+        expect(await clearAt(await newUser(), new Date().toISOString())).toEqual({ cleared: 0 });
     });
 
-    it.each(["1", "2026-01-01", "yesterday", 5, ["a", "b"], ""])("refuses a time that is not an ISO date and time (%j) and clears nothing", async (named) => {
-        const userId = await newUser();
-        await saveWebState(userId, read({ queue: [song("s1")] }));
-
-        expect(await clearPlaybackState(userId, named)).toEqual({ refused: { reason: expect.stringContaining("expectedUpdatedAt") } });
-        expect(await stored(userId)).not.toBeNull();
+    it.each(["1", "2026-01-01", "yesterday", 5, ["a", "b"], ""])("refuses a time that is not an ISO date and time (%j)", (named) => {
+        expect(refusedFields(clearQuery, { expectedUpdatedAt: named })).toEqual(["expectedUpdatedAt"]);
     });
 });
 

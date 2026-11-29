@@ -139,6 +139,19 @@ describe("RefinePanel", () => {
         expect(trigger().getAttribute("aria-expanded")).toBe("false");
     });
 
+    it("uses up a tap on the dimmed page closing the sheet, so the Refine button under it does not reopen it", () => {
+        show();
+        open();
+        const scrim = document.querySelector<HTMLElement>('[data-testid="sheet-scrim"]')!;
+        act(() => {
+            scrim.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        });
+        expect(panel()).not.toBeNull();
+        act(() => scrim.click());
+        expect(panel()).toBeNull();
+        expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    });
+
     it("holds the page still while open", () => {
         show();
         open();

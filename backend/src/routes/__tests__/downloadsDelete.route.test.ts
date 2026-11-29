@@ -13,7 +13,6 @@ jest.mock("../../middleware/auth", () => ({
     },
     requireAdmin: (_req: any, _res: any, next: any) => next(),
 }));
-jest.mock("../../services/lidarr", () => ({ lidarrService: { isEnabled: jest.fn().mockResolvedValue(true), unmonitorAlbum: jest.fn() } }));
 jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.fn() }));
 jest.mock("../../services/lidarrRemovals", () => ({ removeFailedDownload: jest.fn() }));
 const mockCheckBatchCompletion = jest.fn();
@@ -29,6 +28,7 @@ import * as downloadJobs from "../../services/downloads/jobs";
 import { connectJobOwners } from "../../services/downloads/owners";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { mountAsServer } from "./helpers/serverMount";
+import { lidarrService } from "../../services/lidarr";
 
 const USER = "dld_user";
 const WEEK = new Date("2026-10-12T00:00:00.000Z");
@@ -47,6 +47,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+    jest.spyOn(lidarrService, "isEnabled").mockResolvedValue(true);
+    jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
     mockCheckBatchCompletion.mockReset().mockResolvedValue(undefined);
     batchId = (await prisma.discoveryBatch.create({
         data: { userId: USER, weekStart: WEEK, targetSongCount: 2, totalAlbums: 2, status: "downloading" },
@@ -54,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    jest.restoreAllMocks();
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.discoveryBatch.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });

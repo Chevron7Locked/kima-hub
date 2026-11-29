@@ -2,20 +2,19 @@
  * In slskd mode a finished download is read from slskd's downloads folder, and a peer chooses the file name. Every
  * name and link case is tried once, at `findFinishedFile`. Below that, one case per layer: through the slskd client a
  * hostile name ends the download with an error and not a byte of an outside file is copied, and through the Soulseek
- * service the next source is tried. The folder, the files and the links are real; slskd is a local HTTP server
- * answering with its transfer reply shape.
+ * service the next source is tried. The folder, the files and the links are real; slskd is the shared fake, which
+ * answers only slskd's own routes.
  */
 import fs from 'fs'
-import http from 'http'
 import os from 'os'
 import path from 'path'
-import type { AddressInfo } from 'net'
 
 import { prisma } from '../../../utils/db'
 import { invalidateSystemSettingsCache } from '../../../utils/systemSettings'
 import { soulseekService } from '../../../services/soulseek'
 import { SlskdClient, configureSlskd, peekSlskdConfig } from '../slskd-client'
 import { findFinishedFile } from '../finishedFile'
+import { startFakeSlskd, type FakeSlskd } from './fakeSlskd'
 
 let base: string
 let root: string
@@ -170,69 +169,35 @@ describe('with slskd answering', () => {
   const SECRET = 'TOP-SECRET-BYTES'
   const SETTINGS = { id: 'default' }
 
-  let server: http.Server
+  let fake: FakeSlskd
   let savedClient: ReturnType<typeof peekSlskdConfig>
   let savedRow: Awaited<ReturnType<typeof prisma.systemSettings.findUnique>>
-  let files: Record<string, string> = {}
-  let enqueued: unknown[] = []
-
-  const url = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-
-  function transfers() {
-    return Object.entries(files).map(([username, filename], i) => ({
-      username,
-      directories: [
-        {
-          directory: 'Music\\Album',
-          fileCount: 1,
-          files: [
-            {
-              id: `00000000-0000-4000-8000-00000000000${i}`,
-              username,
-              direction: 'Download',
-              filename,
-              size: 16,
-              state: 'Completed, Succeeded',
-              bytesTransferred: 16,
-              percentComplete: 100,
-            },
-          ],
-        },
-      ],
-    }))
-  }
 
   beforeAll(async () => {
     savedClient = peekSlskdConfig()
     savedRow = await prisma.systemSettings.findUnique({ where: SETTINGS })
-    server = http.createServer((req, res) => {
-      const json = (status: number, body?: unknown) => {
-        res.writeHead(status, { 'Content-Type': 'application/json' })
-        res.end(body === undefined ? undefined : JSON.stringify(body))
-      }
-      if (req.method === 'GET' && req.url === '/api/v0/application') {
-        return json(200, { server: { isConnected: true, isLoggedIn: true } })
-      }
-      if (req.method === 'POST' && req.url?.startsWith('/api/v0/transfers/downloads/')) {
-        return json(201, { enqueued, failed: [] })
-      }
-      if (req.method === 'GET' && req.url === '/api/v0/transfers/downloads') return json(200, transfers())
-      if (req.method === 'DELETE') return json(204)
-      return json(404, {})
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    fake = await startFakeSlskd()
+  })
+
+  beforeEach(() => {
+    fake.reset()
+    fake.enqueueState = 'Completed, Succeeded'
+  })
+
+  afterEach(() => {
+    expect(fake.unmatched).toEqual([])
   })
 
   afterAll(async () => {
     configureSlskd({ url: savedClient.url, apiKey: savedClient.apiKey, downloads: savedClient.downloads })
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await fake.close()
   })
 
   describe('through the slskd client', () => {
     let client: SlskdClient
 
     beforeEach(() => {
-      configureSlskd({ url: url(), apiKey: 'k', downloads: root })
+      configureSlskd({ url: fake.url(), apiKey: 'k', downloads: root })
       client = new SlskdClient()
     })
 
@@ -242,8 +207,6 @@ describe('with slskd answering', () => {
 
     /** Runs one download to its end: the bytes copied, and the error or the completion that ended it. */
     async function run(name: string): Promise<{ bytes: string; error?: string; completed: boolean }> {
-      files = { [PEER]: name }
-      enqueued = [{ filename: name }]
       const dl = await client.download(PEER, name)
       const chunks: Buffer[] = []
       dl.stream.on('data', (c: Buffer) => chunks.push(c))
@@ -265,7 +228,7 @@ describe('with slskd answering', () => {
       expect(await run('../secret.flac')).toEqual({
         bytes: '',
         completed: false,
-        error: 'Soulseek peer badpeer sent a file name outside the downloads folder: ../secret.flac',
+        error: 'Soulseek peer badpeer sent a file name outside the downloads folder',
       })
     }, 20000)
   })
@@ -288,7 +251,7 @@ describe('with slskd answering', () => {
       const data = {
         soulseekEnabled: true,
         soulseekMode: 'slskd',
-        slskdUrl: url(),
+        slskdUrl: fake.url(),
         soulseekDownloadPath: root,
       }
       await prisma.systemSettings.upsert({ where: SETTINGS, update: data, create: { ...SETTINGS, ...data } })
@@ -307,8 +270,6 @@ describe('with slskd answering', () => {
 
     it('fails with an error naming the peer when the only source sends a name leaving the folder, and writes nothing', async () => {
       await put(path.join(base, 'secret.flac'), SECRET)
-      files = { badpeer: '../secret.flac' }
-      enqueued = []
 
       const result = await soulseekService.downloadBestMatch(
         'A',
@@ -321,7 +282,7 @@ describe('with slskd answering', () => {
       expect(result).toEqual({
         success: false,
         error:
-          'All 1 attempts failed: badpeer: Soulseek peer badpeer sent a file name outside the downloads folder: ../secret.flac',
+          'All 1 attempts failed: badpeer: Soulseek peer badpeer sent a file name outside the downloads folder',
       })
       const written = (await fs.promises.readdir(library, { recursive: true })).filter((f) => f.endsWith('.flac'))
       expect(written).toEqual([])
@@ -330,8 +291,6 @@ describe('with slskd answering', () => {
     it('tries the next source after one whose name leaves the folder, and keeps the outside file out', async () => {
       await put(path.join(base, 'secret.flac'), SECRET)
       await put(path.join(root, 'Artist', 'Album', 'good.flac'), 'good-bytes')
-      files = { badpeer: '../secret.flac', goodpeer: 'Artist\\Album\\good.flac' }
-      enqueued = []
 
       const result = await soulseekService.downloadBestMatch(
         'A',

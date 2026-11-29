@@ -3,6 +3,7 @@
 import { pathFor } from "@/lib/paths";
 import { usePublicConfig } from "@/hooks/useQueries";
 import { NumberedRow } from "@/components/ui/NumberedRow";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { ACQUIRE_LOCKED } from "@/lib/acquire";
 import { useState, useEffect, useRef, Suspense, type CSSProperties } from "react";
 import { formatTime, plural } from "@/lib/format";
@@ -15,11 +16,9 @@ import {
     X,
     Download,
     ExternalLink,
-    ChevronDown,
-    ChevronUp,
     Zap,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, importRefusal, type QuickImportReply } from "@/lib/api";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { notify } from "@/lib/notify";
 import { Button } from "@/components/ui/Button";
@@ -63,7 +62,16 @@ interface AlbumToDownload {
     coverUrl: string | null;
     trackCount: number;
     tracksNeeded: SpotifyTrack[];
+    // False when no source can fetch it: no MusicBrainz match and no Soulseek. Missing on older previews.
+    downloadable?: boolean;
 }
+
+// An album with no `downloadable` mark is downloadable.
+const canDownload = (album: AlbumToDownload) => album.downloadable !== false;
+
+/** The row indexes of the albums a source can fetch, as the album checkboxes key them. */
+const downloadableAlbumKeys = (albums: AlbumToDownload[]) =>
+    albums.flatMap((a, i) => (canDownload(a) ? [String(i)] : []));
 
 interface ImportPreview {
     playlist: {
@@ -138,10 +146,23 @@ function ImportPlaylistPageContent() {
     const [selectedAlbums, setSelectedAlbums] = useState<Set<string>>(
         new Set()
     );
-    // Someone who may not start downloads imports only what the library has.
-    const albumCount = canAcquire ? selectedAlbums.size : 0;
+    // The albums the import downloads: the server merges editions sharing an id, so each id counts once. Someone who
+    // may not start downloads imports only what the library has.
+    const downloadIds = canAcquire && preview
+        ? [...new Set(Array.from(selectedAlbums, (idx) => {
+            const album = preview.albumsToDownload[Number(idx)];
+            return album?.albumMbid || album?.spotifyAlbumId || idx;
+        }))]
+        : [];
+    const albumCount = downloadIds.length;
+    // The songs a source can fetch; `summary.downloadable` counts every song the library lacks.
+    const songsToDownload = preview
+        ? preview.albumsToDownload.filter(canDownload).reduce((sum, a) => sum + a.tracksNeeded.length, 0)
+        : 0;
     const [playlistName, setPlaylistName] = useState("");
     const [importJob, setImportJob] = useState<ImportJob | null>(null);
+    // Why the server refused to start the import, shown under the button that started it (its tray row says it too).
+    const [startRefusal, setStartRefusal] = useState<string | null>(null);
     const [refreshStatusMessage, setRefreshStatusMessage] = useState<
         string | null
     >(null);
@@ -232,8 +253,7 @@ function ImportPlaylistPageContent() {
                 const result = ssePreviewStatus.preview;
                 setPreview(result);
                 setPlaylistName(result.playlist.name);
-                const downloadableAlbumIds = result.albumsToDownload.map((_a, i) => String(i));
-                setSelectedAlbums(new Set(downloadableAlbumIds));
+                setSelectedAlbums(new Set(downloadableAlbumKeys(result.albumsToDownload)));
                 setStep("preview");
             } else if (ssePreviewStatus.status === "failed") {
                 setFailedPreview(ssePreviewStatus);
@@ -280,6 +300,7 @@ function ImportPlaylistPageContent() {
                 albumsTotal: sseImportStatus.albumsTotal ?? importJob.albumsTotal,
                 albumsCompleted: sseImportStatus.albumsCompleted ?? importJob.albumsCompleted,
                 tracksMatched: sseImportStatus.tracksMatched ?? importJob.tracksMatched,
+                tracksDownloadable: sseImportStatus.tracksDownloadable ?? importJob.tracksDownloadable,
                 createdPlaylistId: sseImportStatus.createdPlaylistId ?? importJob.createdPlaylistId,
                 error: sseImportStatus.error ?? importJob.error,
             };
@@ -309,6 +330,7 @@ function ImportPlaylistPageContent() {
     const handleFetchPreview = async () => {
         if (!url.trim()) return;
 
+        setStartRefusal(null);
         await startWithLoading("failed to start preview", async () => {
             const { jobId } = await api.post<{ jobId: string }>(
                 "/spotify/preview/start",
@@ -322,13 +344,17 @@ function ImportPlaylistPageContent() {
     const handleQuickImport = async () => {
         if (!url.trim()) return;
 
+        setStartRefusal(null);
         await startWithLoading("failed to start import", async () => {
-            const { jobId } = await api.post<{ jobId: string }>(
-                "/spotify/import/quick",
-                { url }
-            );
+            const reply = await api.post<QuickImportReply>("/spotify/import/quick", { url });
+            // As in handleStartImport: the server failed it before queuing and told the tray.
+            const refusal = importRefusal(reply);
+            if (refusal) {
+                setStartRefusal(refusal);
+                return;
+            }
 
-            setImportJob(pendingImportJob(jobId));
+            setImportJob(pendingImportJob(reply.jobId));
             setStep("importing");
         });
     };
@@ -337,39 +363,33 @@ function ImportPlaylistPageContent() {
         if (!preview) return;
 
         setRefreshStatusMessage(null);
+        setStartRefusal(null);
         await startWithLoading("failed to start import", async () => {
-            // Convert index-based selection keys back to album identifiers
-            // Deduplicate MBIDs since the backend merges groups with the same MBID
-            const selectedMbids = new Set(
-                Array.from(selectedAlbums).map((idx) => {
-                    const album = preview.albumsToDownload[Number(idx)];
-                    return album?.albumMbid || album?.spotifyAlbumId || idx;
-                })
-            );
-            const response = await api.post<{ jobId: string; status: string; message?: string }>(
+            const response = await api.post<{
+                jobId: string; status: string; message?: string; albumsTotal: number; tracksDownloadable: number;
+            }>(
                 "/spotify/import",
                 {
                     spotifyPlaylistId: preview.playlist.id,
                     url,
                     playlistName: playlistName || preview.playlist.name,
-                    // Someone who may not start downloads imports what matches the library and downloads nothing.
-                    albumMbidsToDownload: canAcquire ? Array.from(selectedMbids) : [],
+                    albumMbidsToDownload: downloadIds,
                     previewJobId: previewJobId ?? undefined,
                 }
             );
 
-            // The server failed the import before queuing it: say why here, do not wait on a page that has nothing to
-            // follow.
-            if (response.status === "failed") {
-                notify.error("failed to start import", { message: response.message });
+            // The server failed the import before queuing it and told the tray: say why here, and follow nothing.
+            const refusal = importRefusal(response);
+            if (refusal) {
+                setStartRefusal(refusal);
                 return;
             }
 
             setImportJob(pendingImportJob(response.jobId, {
-                albumsTotal: albumCount,
+                albumsTotal: response.albumsTotal,
                 tracksMatched: preview.summary.inLibrary,
                 tracksTotal: preview.summary.total,
-                tracksDownloadable: preview.summary.downloadable,
+                tracksDownloadable: response.tracksDownloadable,
             }));
             setStep("importing");
         });
@@ -390,9 +410,7 @@ function ImportPlaylistPageContent() {
     const toggleAllAlbums = () => {
         if (!preview) return;
 
-        const allAlbumIds = preview.albumsToDownload.map((_a, i) =>
-            String(i)
-        );
+        const allAlbumIds = downloadableAlbumKeys(preview.albumsToDownload);
 
         if (selectedAlbums.size === allAlbumIds.length) {
             setSelectedAlbums(new Set());
@@ -476,7 +494,7 @@ function ImportPlaylistPageContent() {
                                 id="playlist-url"
                                 type="text"
                                 value={url}
-                                onChange={(e) => setUrl(e.target.value)}
+                                onChange={(e) => { setUrl(e.target.value); setStartRefusal(null); }}
                                 placeholder="https://www.deezer.com/playlist/... or https://open.spotify.com/playlist/..."
                                 className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-brand)]/50 focus:border-[var(--color-brand)] transition-colors"
                                 onKeyDown={(e) =>
@@ -516,6 +534,9 @@ function ImportPlaylistPageContent() {
                                 )}
                             </Button>
                         </div>
+                        {startRefusal && (
+                            <p role="alert" className="text-xs text-danger-light">{startRefusal}</p>
+                        )}
                     </div>
                 )}
 
@@ -558,7 +579,7 @@ function ImportPlaylistPageContent() {
                                 </h2>
                                 <p className="text-sm text-[var(--text-secondary)]">
                                     {preview.playlist.owner} ·{" "}
-                                    {preview.playlist.trackCount} songs
+                                    {plural(preview.playlist.trackCount, "song")}
                                 </p>
                                 {preview.playlist.description && (
                                     <p className="text-sm text-[var(--text-muted)] mt-1 line-clamp-1">
@@ -598,7 +619,7 @@ function ImportPlaylistPageContent() {
                             </div>
                             <div className="animate-rise text-center py-3 bg-success/10 rounded-lg" style={{ "--i": 2 } as CSSProperties}>
                                 <div className="text-xl font-bold text-spotify">
-                                    {preview.summary.downloadable}
+                                    {canAcquire ? songsToDownload : preview.summary.downloadable}
                                 </div>
                                 <div className="text-xs text-[var(--text-muted)]">
                                     {canAcquire ? "To Download" : "Not in Library"}
@@ -615,46 +636,25 @@ function ImportPlaylistPageContent() {
                         </div>
 
                         {preview.summary.inLibrary > 0 && (
-                            <div className="bg-white/5 rounded-lg overflow-hidden">
-                                <button
-                                    onClick={() =>
-                                        setExpandedSection(
-                                            expandedSection === "matched"
-                                                ? null
-                                                : "matched"
-                                        )
-                                    }
-                                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 transition-colors"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Check className="w-4 h-4 text-success" />
-                                        <span className="text-sm font-medium text-white">
-                                            {preview.summary.inLibrary} songs in
-                                            your library
-                                        </span>
-                                    </div>
-                                    {expandedSection === "matched" ? (
-                                        <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />
-                                    ) : (
-                                        <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
-                                    )}
-                                </button>
-                                {expandedSection === "matched" && (
-                                    <div className="border-t border-white/5 max-h-48 overflow-y-auto">
-                                        {preview.matchedTracks
-                                            .filter((m) => m.localTrack)
-                                            .map((match, i) => (
-                                                <NumberedRow
-                                                    key={match.spotifyTrack.spotifyId}
-                                                    n={i + 1}
-                                                    title={match.localTrack?.title || match.spotifyTrack.title}
-                                                    subtitle={match.localTrack?.artistName || match.spotifyTrack.artist}
-                                                    trailing={formatTime(Math.round(match.spotifyTrack.durationMs / 1000))}
-                                                />
-                                            ))}
-                                    </div>
-                                )}
-                            </div>
+                            <Disclosure
+                                open={expandedSection === "matched"}
+                                onToggle={() => setExpandedSection(expandedSection === "matched" ? null : "matched")}
+                                icon={<Check className="w-4 h-4 text-success" />}
+                                label={`${plural(preview.summary.inLibrary, "song")} in your library`}
+                                regionClassName="max-h-48 overflow-y-auto"
+                            >
+                                {preview.matchedTracks
+                                    .filter((m) => m.localTrack)
+                                    .map((match, i) => (
+                                        <NumberedRow
+                                            key={match.spotifyTrack.spotifyId}
+                                            n={i + 1}
+                                            title={match.localTrack?.title || match.spotifyTrack.title}
+                                            subtitle={match.localTrack?.artistName || match.spotifyTrack.artist}
+                                            trailing={formatTime(Math.round(match.spotifyTrack.durationMs / 1000))}
+                                        />
+                                    ))}
+                            </Disclosure>
                         )}
 
                         {!canAcquire && preview.summary.downloadable > 0 && (
@@ -663,113 +663,85 @@ function ImportPlaylistPageContent() {
                             </p>
                         )}
 
-                        {canAcquire && preview.albumsToDownload.filter((a) => a.albumMbid)
-                            .length > 0 && (
-                            <div className="bg-white/5 rounded-lg overflow-hidden">
-                                <button
-                                    onClick={() =>
-                                        setExpandedSection(
-                                            expandedSection === "download"
-                                                ? null
-                                                : "download"
-                                        )
-                                    }
-                                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 transition-colors"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Download className="w-4 h-4 text-spotify" />
-                                        <span className="text-sm font-medium text-white">
-                                            {
-                                                preview.albumsToDownload.filter(
-                                                    (a) =>
-                                                        a.albumMbid ||
-                                                        a.albumName ===
-                                                            "Unknown Album"
-                                                ).length
-                                            }{" "}
-                                            albums to download
-                                        </span>
-                                    </div>
-                                    {expandedSection === "download" ? (
-                                        <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />
-                                    ) : (
-                                        <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />
-                                    )}
-                                </button>
-                                {expandedSection === "download" && (
-                                    <div className="border-t border-white/5">
-                                        <div className="flex items-center justify-between px-4 py-2 bg-black/20">
-                                            <button
-                                                onClick={toggleAllAlbums}
-                                                className="text-xs text-spotify hover:underline"
-                                            >
-                                                {selectedAlbums.size ===
-                                                preview.albumsToDownload.length
-                                                    ? "Deselect All"
-                                                    : "Select All"}
-                                            </button>
-                                            <span className="text-xs text-[var(--text-muted)]">
-                                                {selectedAlbums.size} selected
-                                            </span>
-                                        </div>
-                                        <div className="max-h-48 overflow-y-auto">
-                                            {preview.albumsToDownload.map(
-                                                (album, index) => {
-                                                    const albumKey =
-                                                        String(index);
-                                                    return (
-                                                        <label
-                                                            key={albumKey}
-                                                            className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 cursor-pointer border-b border-white/5 last:border-0"
-                                                        >
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={selectedAlbums.has(
-                                                                    albumKey
-                                                                )}
-                                                                onChange={() =>
-                                                                    toggleAlbum(
-                                                                        albumKey
-                                                                    )
-                                                                }
-                                                                className="w-4 h-4 rounded border-white/20 bg-transparent text-spotify focus:ring-spotify focus:ring-offset-0"
+                        {canAcquire && preview.albumsToDownload.length > 0 && (
+                            <Disclosure
+                                open={expandedSection === "download"}
+                                onToggle={() => setExpandedSection(expandedSection === "download" ? null : "download")}
+                                icon={<Download className="w-4 h-4 text-spotify" />}
+                                label={`${plural(preview.albumsToDownload.length, "album")} to download`}
+                            >
+                                <div className="flex items-center justify-between px-4 py-2 bg-black/20">
+                                    <button
+                                        onClick={toggleAllAlbums}
+                                        disabled={downloadableAlbumKeys(preview.albumsToDownload).length === 0}
+                                        className="text-xs text-spotify hover:underline disabled:opacity-50 disabled:no-underline"
+                                    >
+                                        {selectedAlbums.size > 0 &&
+                                        selectedAlbums.size ===
+                                        downloadableAlbumKeys(preview.albumsToDownload).length
+                                            ? "Deselect All"
+                                            : "Select All"}
+                                    </button>
+                                    <span className="text-xs text-[var(--text-muted)]">
+                                        {selectedAlbums.size} selected
+                                    </span>
+                                </div>
+                                <div className="max-h-48 overflow-y-auto">
+                                    {preview.albumsToDownload.map(
+                                        (album, index) => {
+                                            const albumKey =
+                                                String(index);
+                                            const unavailable = !canDownload(album);
+                                            return (
+                                                <label
+                                                    key={albumKey}
+                                                    className={`flex items-center gap-3 px-4 py-2.5 border-b border-white/5 last:border-0 ${unavailable ? "opacity-50 cursor-not-allowed" : "hover:bg-white/5 cursor-pointer"}`}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        disabled={unavailable}
+                                                        checked={selectedAlbums.has(
+                                                            albumKey
+                                                        )}
+                                                        onChange={() =>
+                                                            toggleAlbum(
+                                                                albumKey
+                                                            )
+                                                        }
+                                                        className="w-4 h-4 rounded border-white/20 bg-transparent text-spotify focus:ring-spotify focus:ring-offset-0"
+                                                    />
+                                                    {album.coverUrl && (
+                                                        <div className="art w-10 h-10 rounded-md">
+                                                            <CachedImage
+                                                                src={album.coverUrl}
+                                                                alt={album.albumName}
+                                                                fill
+                                                                sizes="40px"
+                                                                className="object-cover"
                                                             />
-                                                            {album.coverUrl && (
-                                                                <div className="art w-10 h-10 rounded-md">
-                                                                    <CachedImage
-                                                                        src={album.coverUrl}
-                                                                        alt={album.albumName}
-                                                                        fill
-                                                                        sizes="40px"
-                                                                        className="object-cover"
-                                                                    />
-                                                                </div>
-                                                            )}
-                                                            <div className="flex-1 min-w-0">
-                                                                <div className="text-sm text-white truncate">
-                                                                    {
-                                                                        album.albumName
-                                                                    }
-                                                                </div>
-                                                                <div className="text-xs text-[var(--text-muted)] truncate">
-                                                                    {
-                                                                        album.artistName
-                                                                    }{" "}
-                                                                    ·{" "}
-                                                                    {
-                                                                        album.trackCount
-                                                                    }{" "}
-                                                                    songs
-                                                                </div>
-                                                            </div>
-                                                        </label>
-                                                    );
-                                                }
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
+                                                        </div>
+                                                    )}
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="text-sm text-white truncate">
+                                                            {
+                                                                album.albumName
+                                                            }
+                                                        </div>
+                                                        <div className="text-xs text-[var(--text-muted)] truncate">
+                                                            {
+                                                                album.artistName
+                                                            }{" "}
+                                                            ·{" "}
+                                                            {plural(album.trackCount, "song")}
+                                                            {unavailable && " · no musicbrainz id, needs soulseek"}
+                                                        </div>
+                                                    </div>
+                                                </label>
+                                            );
+                                        }
+                                    )}
+                                </div>
+                            </Disclosure>
                         )}
 
                         <div>
@@ -794,6 +766,7 @@ function ImportPlaylistPageContent() {
                                 onClick={() => {
                                     setStep("input");
                                     setPreview(null);
+                                    setStartRefusal(null);
                                 }}
                             >
                                 Back
@@ -808,11 +781,11 @@ function ImportPlaylistPageContent() {
                                 {isLoading ? (
                                     "Starting..."
                                 ) : preview.summary.inLibrary > 0 && albumCount > 0 ? (
-                                    `Import ${preview.summary.inLibrary} songs + Download ${albumCount} albums`
+                                    `Import ${plural(preview.summary.inLibrary, "song")} + Download ${plural(albumCount, "album")}`
                                 ) : preview.summary.inLibrary > 0 ? (
-                                    `Import ${preview.summary.inLibrary} songs`
+                                    `Import ${plural(preview.summary.inLibrary, "song")}`
                                 ) : albumCount > 0 ? (
-                                    `Download ${albumCount} albums`
+                                    `Download ${plural(albumCount, "album")}`
                                 ) : canAcquire ? (
                                     "Select albums to download"
                                 ) : (
@@ -820,6 +793,9 @@ function ImportPlaylistPageContent() {
                                 )}
                             </Button>
                         </div>
+                        {startRefusal && (
+                            <p role="alert" className="text-xs text-danger-light">{startRefusal}</p>
+                        )}
                     </div>
                 )}
 
@@ -845,13 +821,13 @@ function ImportPlaylistPageContent() {
                             {importJob.status === "downloading" && (
                                 <>
                                     Queued {importJob.albumsCompleted} of{" "}
-                                    {importJob.albumsTotal} albums
+                                    {plural(importJob.albumsTotal, "album")}
                                 </>
                             )}
                             {importJob.status === "pending" && (
                                 <>
                                     {importJob.albumsTotal > 0
-                                        ? `Waiting for ${importJob.albumsTotal - importJob.albumsCompleted} downloads to complete`
+                                        ? `Waiting for ${plural(importJob.albumsTotal - importJob.albumsCompleted, "download")} to complete`
                                         : "Preparing import..."}
                                 </>
                             )}
@@ -860,7 +836,7 @@ function ImportPlaylistPageContent() {
                             )}
                             {(importJob.status === "creating_playlist" ||
                                 importJob.status === "matching_tracks") && (
-                                <>Adding {importJob.tracksMatched} songs</>
+                                <>Adding {plural(importJob.tracksMatched, "song")}</>
                             )}
                         </p>
                         <div className="w-full max-w-xs mx-auto bg-white/10 rounded-full h-1.5">
@@ -930,14 +906,13 @@ function ImportPlaylistPageContent() {
                             <>
                                 <p className="text-sm text-[var(--text-secondary)]">
                                     {importJob.tracksMatched > 0
-                                        ? `Added ${importJob.tracksMatched} songs to your playlist`
+                                        ? `Added ${plural(importJob.tracksMatched, "song")} to your playlist`
                                         : "Playlist created (songs still downloading)"}
                                 </p>
                                 {importJob.tracksDownloadable > 0 &&
                                     importJob.tracksMatched < importJob.tracksTotal && (
                                         <p className="text-sm text-warning mt-2">
-                                            {importJob.tracksDownloadable} songs still
-                                            downloading
+                                            {plural(importJob.tracksDownloadable, "song")} still downloading
                                         </p>
                                     )}
                             </>

@@ -14,6 +14,11 @@ import { logger } from "../utils/logger";
 import { APP_VERSION } from "../config";
 import crypto from "crypto";
 import { webhookEventStore } from "../services/webhookEventStore";
+import { invalidRequest } from "../utils/errors";
+import { z } from "zod";
+
+/** A Lidarr event: its type is text, and every other field Lidarr sends is kept as sent for its handler. */
+const lidarrEvent = z.looseObject({ eventType: z.string() });
 
 const router = Router();
 let webhookSecretWarned = false;
@@ -74,14 +79,17 @@ router.post("/lidarr", async (req, res) => {
             webhookSecretWarned = true;
         }
 
-        const eventType = req.body.eventType;
+        const parsed = lidarrEvent.safeParse(req.body);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        const payload = parsed.data;
+        const { eventType } = payload;
         logger.debug(`[WEBHOOK] Lidarr event: ${eventType}`);
 
-        const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, req.body);
+        const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, payload);
         res.json({ success: true, eventId: event.id });
 
         if (created) {
-            void processStoredEvent(event.id, eventType, req.body);
+            void processStoredEvent(event.id, eventType, payload);
         }
     } catch (error: any) {
         logger.error("Webhook error:", error.message);

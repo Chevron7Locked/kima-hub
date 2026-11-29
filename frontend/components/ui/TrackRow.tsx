@@ -6,6 +6,17 @@ import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
 import { CachedImage } from "@/components/ui/CachedImage";
 
+const CONTROL_SELECTOR = "button, a[href], input, select, textarea, [role='button'], [role='menuitem']";
+
+/** The gesture started on the row itself: not on a control in it, nor in a menu portalled out of it. */
+function startsOnRowBody(event: React.SyntheticEvent<HTMLDivElement>): boolean {
+    const row = event.currentTarget;
+    const target = event.target;
+    if (!(target instanceof Element) || !row.contains(target)) return false;
+    const control = target.closest(CONTROL_SELECTOR);
+    return control === null || control === row || !row.contains(control);
+}
+
 /**
  * A numbered song row: its number (a play button on hover or focus, a pulsing note while it plays), cover, title over
  * subtitle, the caller's columns from the medium breakpoint up, then actions and length. `columns` is the grid class.
@@ -80,8 +91,9 @@ export function TrackRow({
                 e.preventDefault();
                 onPlay();
             }}
-            onDoubleClick={onDoubleClick}
-            onTouchEnd={onTouchEnd}
+            // A double press on a control in the row is two presses of that control, never a play.
+            onDoubleClick={onDoubleClick && ((e) => startsOnRowBody(e) && onDoubleClick())}
+            onTouchEnd={onTouchEnd && ((e) => startsOnRowBody(e) && onTouchEnd(e))}
             style={style}
             title={unplayable}
             className={cn(

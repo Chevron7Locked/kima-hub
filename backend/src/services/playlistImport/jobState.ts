@@ -1,6 +1,6 @@
 import { logger } from "../../utils/logger";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
-import { notificationService } from "../notificationService";
+import { notificationService, importFailedGroupKey } from "../notificationService";
 import { prisma, Prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
 import { eventBus } from "../eventBus";
@@ -152,7 +152,7 @@ export async function stopImportDownloadsAtSource(importJobId: string): Promise<
   abortImportSearches(importJobId);
   const unfinished = await prisma.downloadJob.findMany({
     where: { metadata: { path: ["spotifyImportJobId"], equals: importJobId }, status: { in: jobMoves.ACTIVE_STATUSES } },
-    select: { id: true, status: true, lidarrRef: true, lidarrAlbumId: true },
+    select: { id: true, status: true, lidarrRef: true, lidarrAlbumId: true, targetMbid: true },
   });
   if (unfinished.length === 0) return unfinished;
   try {
@@ -163,23 +163,35 @@ export async function stopImportDownloadsAtSource(importJobId: string): Promise<
   return unfinished;
 }
 
-// Fails an import from outside it (the stuck-work check, the stale-job cleanup). An import already in a final state
-// keeps its outcome. It tells the person's import page and tray, and cancels the import's pending or processing
-// downloads (in Lidarr via `stopImportDownloadsAtSource`, then here); the import is failed first, so each cancelled
-// download finds it closed and tells nobody again. An uncancellable download is logged. False when closed or gone.
+// Closes a failed import's unsettled downloads: stopped in Lidarr (`stopImportDownloadsAtSource`), then cancelled here,
+// so each finds the import closed and tells nobody. A fault is logged, not raised: the stuck-work check is the retry.
+// True when the cancel settled at least one of them.
+export async function closeImportDownloads(importJobId: string): Promise<boolean> {
+  try {
+    const running = await stopImportDownloadsAtSource(importJobId);
+    if (running.length === 0) return false;
+    return (await jobMoves.cancel(running, "Import failed")).length > 0;
+  } catch (cancelError) {
+    logger.error(`[Spotify Import] Job ${importJobId}: could not cancel its downloads:`, cancelError);
+    return false;
+  }
+}
+
+// Fails an import from outside it (the stuck-work check, the stale-job cleanup); a final state keeps its outcome. The
+// tray notice is built from a read before the write, so a written failure is always told. Its downloads are closed
+// after the failure (`closeImportDownloads`). False when closed or gone.
 export async function failImportJob(importJobId: string, error: string): Promise<boolean> {
+  const row = await prisma.spotifyImportJob.findUnique({
+    where: { id: importJobId },
+    select: { userId: true, playlistName: true },
+  });
+  if (!row) return false;
   if (!(await updateImportJobFields(importJobId, { status: "failed", error }, CLOSED_IMPORT_STATES))) return false;
 
   jobLoggers.delete(importJobId);
-  const row = await prisma.spotifyImportJob.findUnique({ where: { id: importJobId } });
-  if (row) notifyImportFailed(toImportJob(row));
+  notifyImportFailed({ id: importJobId, userId: row.userId, playlistName: row.playlistName, error });
 
-  try {
-    const running = await stopImportDownloadsAtSource(importJobId);
-    if (running.length > 0) await jobMoves.cancel(running, "Import failed");
-  } catch (cancelError) {
-    logger.error(`[Spotify Import] Job ${importJobId}: could not cancel its downloads:`, cancelError);
-  }
+  await closeImportDownloads(importJobId);
   return true;
 }
 
@@ -207,9 +219,21 @@ export async function markBuilding(job: ImportJob): Promise<boolean> {
   return true;
 }
 
-/** Cache an import's row as the database holds it and tell the person's open import page. */
+// Cache an import's row as the database holds it and tell the person's open import page. A read that fails drops the
+// cached copy before its error is raised, so no reader is served the state from before the write; the page's poll
+// makes up the missed event.
 export async function publishImportJob(importJobId: string): Promise<void> {
-  const row = await prisma.spotifyImportJob.findUnique({ where: { id: importJobId } });
+  let row;
+  try {
+    row = await prisma.spotifyImportJob.findUnique({ where: { id: importJobId } });
+  } catch (error) {
+    try {
+      await redisClient.del(IMPORT_JOB_KEY(importJobId));
+    } catch (delError) {
+      logger.warn(`Could not clear the cached import ${importJobId} after its read failed:`, delError);
+    }
+    throw error;
+  }
   if (row) await cacheAndAnnounceImportJob(toImportJob(row));
 }
 
@@ -305,13 +329,43 @@ export async function getImportJob(importJobId: string): Promise<ImportJob | nul
   return job;
 }
 
-export function notifyImportFailed(job: ImportJob): void {
-  notificationService
-    .notifyImportFailed(job.userId, job.id, job.playlistName, job.error ?? "Unknown error")
-    .catch((e) => logger.error(`[Spotify Import] Job ${job.id}: failure notification failed:`, e));
+export function notifyImportFailed(job: Pick<ImportJob, "id" | "userId" | "playlistName" | "error">): void {
+  sendImportFailedNotice(job).catch((e) => logger.error(`[Spotify Import] Job ${job.id}: failure notification failed:`, e));
 }
 
+// The tray notice for an import that failed. Resolves once it is stored, so a caller can count it.
+function sendImportFailedNotice(job: Pick<ImportJob, "id" | "userId" | "playlistName" | "error">) {
+  return notificationService.notifyImportFailed(job.userId, job.id, job.playlistName, job.error ?? "Unknown error");
+}
 
+// Every failure write (`failImportJob`, `markJobFailed`, the import's own catch) sends its notice just after the write,
+// so a failed import with no notice under its key lost it to a stop in between. Only failures 5 minutes to a day old
+// are told: younger ones may still be sending, and older notices may have aged out. Run by `recoverStuckWork`.
+export async function announceLostImportFailures(): Promise<number> {
+  const now = Date.now();
+  const failed = await prisma.spotifyImportJob.findMany({
+    where: { status: "failed", updatedAt: { gte: new Date(now - 24 * 60 * 60_000), lte: new Date(now - 5 * 60_000) } },
+    select: { id: true, userId: true, playlistName: true, error: true },
+    orderBy: { updatedAt: "asc" },
+  });
+  if (failed.length === 0) return 0;
+  const notices = await prisma.notification.findMany({
+    where: { groupKey: { in: failed.map((job) => importFailedGroupKey(job.id)) } },
+    select: { userId: true, groupKey: true },
+  });
+  const told = new Set(notices.map((n) => `${n.userId} ${n.groupKey}`));
+  let sent = 0;
+  for (const job of failed) {
+    if (told.has(`${job.userId} ${importFailedGroupKey(job.id)}`)) continue;
+    try {
+      await sendImportFailedNotice(job);
+      sent++;
+    } catch (error) {
+      logger.error(`[Spotify Import] Job ${job.id}: could not send its lost failure notice:`, error);
+    }
+  }
+  return sent;
+}
 
 /** An import past its downloads: finished, given up, or scanning and building its playlist. */
 export const HANDED_OFF_STATES: ImportJob["status"][] = ["completed", "failed", "cancelled", "scanning", "creating_playlist"];

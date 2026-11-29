@@ -14,7 +14,7 @@ import { playableSlice, type Slice } from "../services/stats/playable";
 import { asPeriod, withListens } from "../services/stats/listens";
 import { spokenStats } from "../services/stats/spoken";
 import { systemStats } from "../services/stats/system";
-import { wholeNumber } from "../utils/wholeNumber";
+import { wholeNumberField } from "../utils/wholeNumber";
 import {
     auditFalseStarts,
     collapseDuplicateRows,
@@ -24,6 +24,18 @@ import {
 } from "../services/playHistoryRepair";
 
 const router = Router();
+
+/** A window of plays: 30d, 12mo, or all time for anything else. */
+const periodField = z.string().optional().transform(asPeriod);
+const pageQuery = z.object({ tz: z.string().optional(), period: periodField });
+const hourQuery = z.object({
+    dow: wholeNumberField.pipe(z.number().min(0).max(6)),
+    hour: wholeNumberField.pipe(z.number().min(0).max(23)),
+    tz: z.string().optional(),
+    period: periodField,
+});
+const gridPoint = wholeNumberField.pipe(z.number().min(1).max(24));
+const regionQuery = z.object({ x: gridPoint, y: gridPoint, period: periodField });
 /**
  * GET /stats?tz=Europe/London. The timezone is the client's own IANA zone; without it the hour-of-day grid would be
  * drawn in UTC.
@@ -32,8 +44,9 @@ router.get("/", async (req, res) => {
     try {
         const userId = req.user!.id;
         const isAdmin = req.user!.role === "admin";
-        const tz = typeof req.query.tz === "string" ? req.query.tz : undefined;
-        const period = asPeriod(req.query.period);
+        const asked = pageQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { tz, period } = asked.data;
 
         // Shelf, spoken and system are all-time: they are not made of plays, and a
         // window would give true but useless numbers. The page labels them so.
@@ -60,14 +73,10 @@ router.get("/", async (req, res) => {
  */
 router.get("/hour", async (req, res) => {
     try {
-        const dow = wholeNumber(req.query.dow);
-        const hour = wholeNumber(req.query.hour);
-        if (!Number.isInteger(dow) || dow < 0 || dow > 6 ||
-            !Number.isInteger(hour) || hour < 0 || hour > 23) {
-            return refuseRequest(req, res, "dow must be 0-6 and hour 0-23");
-        }
-        const tz = typeof req.query.tz === "string" ? req.query.tz : undefined;
-        res.json(await hourDetail(req.user!.id, dow, hour, tz, asPeriod(req.query.period)));
+        const asked = hourQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { dow, hour, tz, period } = asked.data;
+        res.json(await hourDetail(req.user!.id, dow, hour, tz, period));
     } catch (error) {
         logger.error("[Stats] hour detail failed:", error);
         res.status(500).json({ error: "Failed to read that hour" });
@@ -78,23 +87,28 @@ router.get("/hour", async (req, res) => {
  * GET /stats/tracks?of=never: a slice of the page as something you can play. Every value of `of` matches a figure
  * the page already states.
  */
-const SLICES = new Set<Slice>(["top", "never", "core", "key", "decade"]);
+const SLICES = ["top", "never", "core", "key", "decade"] as const satisfies readonly Slice[];
+const sliceQuery = z.object({
+    of: z.enum(SLICES),
+    key: z.string().optional(),
+    decade: z
+        .string()
+        .optional()
+        .transform((decade) => (decade ? Number(decade) : undefined)),
+    // NaN is not nullish, so it must be dropped here rather than defaulted later.
+    limit: z
+        .string()
+        .optional()
+        .transform((limit) => (Number.isFinite(Number(limit)) ? Number(limit) : undefined)),
+    period: periodField,
+});
 
 router.get("/tracks", async (req, res) => {
     try {
-        const of = String(req.query.of ?? "") as Slice;
-        if (!SLICES.has(of)) return refuseRequest(req, res, "of: not a known slice");
-        const tracks = await playableSlice({
-            userId: req.user!.id,
-            slice: of,
-            key: typeof req.query.key === "string" ? req.query.key : undefined,
-            decade: req.query.decade ? Number(req.query.decade) : undefined,
-            // NaN is not nullish, so it must be dropped here rather than defaulted later.
-            limit: Number.isFinite(Number(req.query.limit))
-                ? Number(req.query.limit)
-                : undefined,
-            period: asPeriod(req.query.period),
-        });
+        const asked = sliceQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { of, ...slice } = asked.data;
+        const tracks = await playableSlice({ userId: req.user!.id, slice: of, ...slice });
         res.json({ tracks });
     } catch (error) {
         logger.error("[Stats] playable slice failed:", error);
@@ -120,12 +134,10 @@ router.get("/track/:id/plays", async (req, res) => {
 /** GET /stats/region?x=12&y=18 — what sits at one point of the taste plot. */
 router.get("/region", async (req, res) => {
     try {
-        const x = wholeNumber(req.query.x);
-        const y = wholeNumber(req.query.y);
-        if (!Number.isInteger(x) || x < 1 || x > 24 || !Number.isInteger(y) || y < 1 || y > 24) {
-            return refuseRequest(req, res, "x and y must be whole numbers 1-24");
-        }
-        res.json(await regionDetail(req.user!.id, x, y, undefined, asPeriod(req.query.period)));
+        const asked = regionQuery.safeParse(req.query);
+        if (!asked.success) return invalidRequest(req, res, asked.error);
+        const { x, y, period } = asked.data;
+        res.json(await regionDetail(req.user!.id, x, y, undefined, period));
     } catch (error) {
         logger.error("[Stats] region detail failed:", error);
         res.status(500).json({ error: "Failed to read that region" });

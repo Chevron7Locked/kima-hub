@@ -26,6 +26,7 @@ const mockService = {
 const mockGetImportJob = jest.fn();
 jest.mock("../../services/playlistImport", () => ({
     ...jest.requireActual("../../services/playlistImport/reading"),
+    ...jest.requireActual("../../services/playlistImport/albumChoice"),
     playlistImportService: mockService,
     getImportJob: (...a: unknown[]) => mockGetImportJob(...a),
 }));
@@ -192,6 +193,29 @@ describe("POST /spotify/import", () => {
         expect((await request(app).post("/spotify/import").send(importBody)).status).toBe(400);
         mockService.getPreviewResult.mockResolvedValueOnce({ status: "completed", preview: PREVIEW, userId: "someone" });
         expect((await request(app).post("/spotify/import").send(importBody)).status).toBe(403);
+        expect(mockService.startImport).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /spotify/import with albums chosen", () => {
+    const withAlbum = { ...PREVIEW, albumsToDownload: [{ albumMbid: "mbid-a", spotifyAlbumId: "sp-a", tracksNeeded: [] }] };
+    beforeEach(() => mockService.getPreviewResult.mockResolvedValue({ status: "completed", preview: withAlbum, userId: "me" }));
+
+    it("starts with albums its preview lists, by MusicBrainz or Spotify id", async () => {
+        await request(app).post("/spotify/import").send({ ...importBody, albumMbidsToDownload: ["mbid-a", "sp-a"] }).expect(200);
+        expect(mockService.startImport).toHaveBeenCalled();
+    });
+
+    it("answers with the job's album and song counts, so the page shows what this import fetches", async () => {
+        mockService.startImport.mockResolvedValueOnce({ id: "job-1", status: "pending", albumsTotal: 1, tracksDownloadable: 3 });
+        const res = await request(app).post("/spotify/import").send({ ...importBody, albumMbidsToDownload: ["mbid-a"] });
+        expect(res.body).toEqual({ jobId: "job-1", status: "pending", message: "Import started", albumsTotal: 1, tracksDownloadable: 3 });
+    });
+
+    it("refuses an album its preview does not list, and starts nothing", async () => {
+        const res = await request(app).post("/spotify/import").send({ ...importBody, albumMbidsToDownload: ["mbid-a", "nope"] });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("Some chosen albums are not in this preview. Please generate a new preview.");
         expect(mockService.startImport).not.toHaveBeenCalled();
     });
 });

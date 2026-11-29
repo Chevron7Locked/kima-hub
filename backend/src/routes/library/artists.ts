@@ -19,12 +19,13 @@ import {
   getMergedGenres,
   getArtistDisplaySummary,
 } from "../../utils/metadataOverrides";
-import { safeError } from "../../utils/errors";
+import { z } from "zod";
+import { invalidRequest, safeError } from "../../utils/errors";
 import { failureCause } from "../../utils/outcome";
 import pLimit from "p-limit";
 import { toAudioFeaturesDTO } from "../../utils/audioFeatures";
 import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeEmptiedFolders, removeSongFiles } from "./trackPath";
-import { parseLimit, parseOffset } from "./paging";
+import { limitField, offsetField } from "./paging";
 import { runAsRequestWork } from "../../utils/stopCheck";
 import { findArtistArtwork, withAlbumArtwork } from "../../services/artwork";
 import {
@@ -162,17 +163,25 @@ function artistListWhereSql(show: CollectionFilter, yourDiscover: string[], quer
   return Prisma.sql`WHERE ${Prisma.join(clauses, " AND ")}`;
 }
 
+// An unknown sort is the name sort; an unknown filter is the library (`collectionFilter`).
+const artistsQuery = z.object({
+  query: z.string().default(""),
+  filter: z.string().optional(),
+  sortBy: z.string().optional(),
+  limit: limitField(50),
+  offset: offsetField,
+});
+
 router.get("/artists", async (req, res) => {
   try {
-    const { query = "", filter = "owned", sortBy = "name" } = req.query;
-
-    const limit = parseLimit(req.query.limit, 50);
-    const offset = parseOffset(req.query.offset);
+    const parsed = artistsQuery.safeParse(req.query);
+    if (!parsed.success) return invalidRequest(req, res, parsed.error);
+    const { query, filter, sortBy, limit, offset } = parsed.data;
 
     const order = artistOrder(sortBy);
     const show = collectionFilter(filter);
     const yourDiscover = show === "owned" ? [] : await yourDiscoverRgMbids(req.user!.id);
-    const whereSql = artistListWhereSql(show, yourDiscover, query as string);
+    const whereSql = artistListWhereSql(show, yourDiscover, query);
 
     const [artists, countRows] = await Promise.all([
       prisma.$queryRaw<ArtistListRow[]>`

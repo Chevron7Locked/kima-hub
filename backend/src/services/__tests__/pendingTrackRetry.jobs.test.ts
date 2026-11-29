@@ -9,6 +9,8 @@ jest.mock("../soulseek", () => ({
 }));
 jest.mock("../../workers/scanRequest", () => ({ requestScan: jest.fn().mockResolvedValue({ queued: true, jobId: "scan-1" }) }));
 
+import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
+import { IntegrationError } from "../../utils/errors";
 import type { DownloadJob, PlaylistPendingTrack } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
@@ -73,16 +75,26 @@ it("refuses with 502, failing the job with the reason and the failure marks, whe
     expect(await trayRows()).toBe(0);
 });
 
-it("refuses with 502 and the search's own message, failing the job, when the search throws", async () => {
+it("refuses with 502 and a plain reason, failing the job, when the search throws", async () => {
     expectLog("error");
-    soulseek.searchTrack.mockRejectedValue(new Error("slskd exploded"));
+    soulseek.searchTrack.mockRejectedValue(new Error("slskd GET /api/v0/searches: 500 {\"detail\":\"/var/slskd\"}"));
     const job = await newJob();
 
     expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({
-        refused: { status: 502, error: "slskd exploded" },
+        refused: { status: 502, error: UNEXPECTED_FAILURE },
     });
 
-    expect(await read(job.id)).toMatchObject({ status: "failed", error: "slskd exploded" });
+    expect(await read(job.id)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
+});
+
+it("keeps a reason written for a person when the search throws one", async () => {
+    expectLog("error");
+    soulseek.searchTrack.mockRejectedValue(new IntegrationError("Soulseek credentials not configured", "soulseek"));
+    const job = await newJob();
+
+    expect(await startPendingRetry(job, PENDING, "retry-pending-track")).toEqual({
+        refused: { status: 502, error: "Soulseek credentials not configured" },
+    });
 });
 
 it("refuses with 404 and the no-sources code, failing the job, when Soulseek has no files", async () => {

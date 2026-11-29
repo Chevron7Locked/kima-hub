@@ -1,6 +1,7 @@
 /**
  * The alert rows and the import rows in the activity panel: each shows its title, its facts and its links, and its
- * actions (mark as read, dismiss, cancel import) are reachable by label and do their job on click.
+ * actions (mark as read, dismiss, cancel import) are reachable by label and do their job on click. The active
+ * downloads header counts running and queued downloads apart.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
@@ -8,7 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "./helpers/dom";
 
 const { state, markAsRead, clearNotification, post } = vi.hoisted(() => ({
-    state: { notifications: [] as unknown[], imports: [] as unknown[] },
+    state: { notifications: [] as unknown[], imports: [] as unknown[], downloads: [] as unknown[] },
     markAsRead: vi.fn(),
     clearNotification: vi.fn(),
     post: vi.fn(async (..._args: unknown[]) => ({})),
@@ -21,10 +22,11 @@ vi.mock("@/hooks/useNotifications", () => ({
         clearNotification,
         clearAll: vi.fn(),
     }),
+    useActiveDownloads: () => ({ downloads: state.downloads, isLoading: false, refetch: vi.fn() }),
 }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 vi.mock("@/lib/api", () => ({
-    api: { get: vi.fn(async () => state.imports), post },
+    api: { get: vi.fn(async () => state.imports), post, request: vi.fn(), getCoverArtUrl: vi.fn() },
 }));
 vi.mock("next/link", () => ({
     default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -36,6 +38,7 @@ vi.mock("next/link", () => ({
 
 import { NotificationsTab } from "@/components/activity/NotificationsTab";
 import { ImportsTab } from "@/components/activity/ImportsTab";
+import { ActiveDownloadsTab } from "@/components/activity/ActiveDownloadsTab";
 
 const dom = mountHost();
 const now = new Date().toISOString();
@@ -57,6 +60,7 @@ beforeEach(() => {
     post.mockClear();
     state.notifications = [];
     state.imports = [];
+    state.downloads = [];
 });
 
 describe("alert rows", () => {
@@ -137,5 +141,37 @@ describe("import rows", () => {
         await render(<ImportsTab />);
 
         expect(dom.host.textContent).toContain("spotify said no");
+    });
+});
+
+describe("active downloads header", () => {
+    const downloads = (statuses: string[]) =>
+        statuses.map((status, i) => ({ id: `d${i}`, subject: `song ${i}`, type: "album", status, createdAt: now }));
+    const header = () => dom.host.querySelector("ul")!.previousElementSibling!;
+    const pulsing = () => header().querySelector(".animate-pulse");
+
+    it("counts running and queued downloads apart", async () => {
+        state.downloads = downloads(["processing", "processing", "processing", "processing", "pending"]);
+        await render(<ActiveDownloadsTab />);
+
+        expect(header().textContent).toContain("4 downloading · 1 queued");
+        expect(pulsing()).not.toBeNull();
+    });
+
+    it("reads only downloading when nothing waits", async () => {
+        state.downloads = downloads(["processing", "processing"]);
+        await render(<ActiveDownloadsTab />);
+
+        expect(header().textContent).toContain("2 downloading");
+        expect(header().textContent).not.toContain("queued");
+    });
+
+    it("reads only queued, without the pulsing dot, when nothing is running", async () => {
+        state.downloads = downloads(["pending", "pending", "pending"]);
+        await render(<ActiveDownloadsTab />);
+
+        expect(header().textContent).toContain("3 queued");
+        expect(header().textContent).not.toContain("downloading");
+        expect(pulsing()).toBeNull();
     });
 });

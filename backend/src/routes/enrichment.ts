@@ -1,8 +1,9 @@
 import path from "path";
-import { Router, Request, Response } from "express";
+import { Router, Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
-import { refuseRequest, safeError } from "../utils/errors";
+import { invalidRequest, safeError } from "../utils/errors";
+import { z } from "zod";
 import { prisma } from "../utils/db";
 import {
   getEnrichmentProgress,
@@ -36,64 +37,110 @@ import { albumShownChange, artistShownChange, songTitleChanged } from "../servic
 
 const router = Router();
 
-/**
- * A field of a metadata edit that is not what it should be; the reason names the field and the rule, never the value.
- */
-class BadField extends Error {}
-
 /** Text cannot hold a null character (the database refuses it), so one is the caller's mistake, not a server fault. */
 const hasNull = (text: string) => text.includes("\u0000");
 
+const TEXT = "text, or null to clear";
 /** A text override: text, or null (or blank text) to remove the override. */
-function textOverride(field: string, raw: unknown): string | null {
-  if (raw === null) return null;
-  if (typeof raw !== "string" || hasNull(raw)) throw new BadField(`${field}: text, or null to clear`);
-  return raw.trim() === "" ? null : raw;
-}
+const textOverride = z
+  .string(TEXT)
+  .refine((text) => !hasNull(text), TEXT)
+  .nullable()
+  .transform((text) => (text === null || text.trim() === "" ? null : text));
 
+const ADDRESS = "a full http or https address, or null to clear";
 /** The address of an artist's picture or an album's cover: a full http or https address, a picture Kima stored itself
  * (`native:` and a path inside the covers folder), or null or blank to remove the override. Anything else is refused,
  * since a client loads it and the cover proxy fetches it. It is stored trimmed with a lower-case scheme, as Subsonic's
  * cover lookup tests for. */
-function coverAddressOverride(field: string, raw: unknown): string | null {
-  const text = textOverride(field, raw);
+const coverAddressOverride = textOverride.transform((text, ctx) => {
   if (text === null) return null;
   const address = text.trim();
-  const badAddress = () => new BadField(`${field}: a full http or https address, or null to clear`);
+  const refused = () => {
+    ctx.addIssue({ code: "custom", message: ADDRESS });
+    return z.NEVER;
+  };
   const stored = parseStoredCover(address);
   if (stored) {
     // Every stored picture is a file with an extension, so a bare folder name is not one.
     const file = stored.relativePath === "" ? null : resolveInCoversDir(stored.relativePath);
-    if (file === null || path.extname(file) === "") throw badAddress();
-    return address;
+    return file === null || path.extname(file) === "" ? refused() : address;
   }
-  if (!isWebAddress(address)) throw badAddress();
-  try {
-    new URL(address);
-  } catch {
-    throw badAddress();
-  }
+  if (!isWebAddress(address) || !URL.canParse(address)) return refused();
   return address.replace(/^https?/i, (scheme) => scheme.toLowerCase());
-}
+});
 
+const GENRES = "a list of text, or null to clear";
 /** A genre override: a list of text, or null for the empty list a reset writes. */
-function genresOverride(raw: unknown): string[] {
-  if (raw === null) return [];
-  if (!Array.isArray(raw) || raw.some((g) => typeof g !== "string" || hasNull(g))) {
-    throw new BadField("genres: a list of text, or null to clear");
-  }
-  return raw.filter((g) => g.trim() !== "");
+const genresOverride = z
+  .array(z.string(GENRES).refine((genre) => !hasNull(genre), GENRES), GENRES)
+  .nullable()
+  .transform((genres) => (genres === null ? [] : genres.filter((genre) => genre.trim() !== "")));
+
+const MBID = "a MusicBrainz id";
+/** A new MusicBrainz id: an id, or nothing (absent, null or blank text) when the id stays. */
+const mbidInput = z
+  .string(MBID)
+  .nullish()
+  .transform((raw, ctx) => {
+    const id = raw?.trim() ?? "";
+    if (id === "") return null;
+    if (!isMbid(id)) {
+      ctx.addIssue({ code: "custom", message: MBID });
+      return z.NEVER;
+    }
+    return id.toLowerCase();
+  });
+
+/** A whole number from `min` to `max`, as a number or text; null or blank text removes the override. */
+function clearableWholeNumber(min: number, max: number) {
+  const message = `a whole number ${min}-${max}`;
+  return z
+    .union([z.string(message), z.number(message)], message)
+    .nullable()
+    .transform((raw, ctx) => {
+      if (raw === null || raw === "") return null;
+      const n = wholeNumber(raw);
+      if (n >= min && n <= max) return n;
+      ctx.addIssue({ code: "custom", message });
+      return z.NEVER;
+    });
 }
 
-/** A new MusicBrainz id: an id, or nothing (null or blank text) when the id stays. */
-function mbidInput(field: string, raw: unknown): string | null {
-  if (raw === undefined || raw === null) return null;
-  if (typeof raw !== "string") throw new BadField(`${field}: a MusicBrainz id`);
-  const id = raw.trim();
-  if (id === "") return null;
-  if (!isMbid(id)) throw new BadField(`${field}: a MusicBrainz id`);
-  return id.toLowerCase();
-}
+const artistEditBody = z.object({
+  name: textOverride.optional(),
+  bio: textOverride.optional(),
+  genres: genresOverride.optional(),
+  heroUrl: coverAddressOverride.optional(),
+  mbid: mbidInput,
+});
+const albumEditBody = z.object({
+  title: textOverride.optional(),
+  year: clearableWholeNumber(1000, 9999).optional(),
+  genres: genresOverride.optional(),
+  coverUrl: coverAddressOverride.optional(),
+  rgMbid: mbidInput,
+});
+const trackEditBody = z.object({
+  title: textOverride.optional(),
+  trackNo: clearableWholeNumber(1, 9999).optional(),
+});
+
+const rerunBody = z.object({ step: z.enum(RERUN_STEPS as [RerunStep, ...RerunStep[]]) });
+const failuresQuery = z.object({
+  entityType: z
+    .string()
+    .optional()
+    .refine((type) => !type || isFailureType(type), "not a known failure type")
+    .transform((type) => (isFailureType(type) ? type : undefined)),
+  includeSkipped: z.string().optional(),
+  includeResolved: z.string().optional(),
+  limit: z.string().optional(),
+  offset: z.string().optional(),
+});
+const retryBody = z.object({ ids: z.array(z.string()).min(1) });
+const CONCURRENCY = "a number other than 0 required";
+const concurrencyBody = z.object({ concurrency: z.number(CONCURRENCY).refine((n) => n !== 0, CONCURRENCY) });
 
 /** Answer 404 when a Prisma update hit a row that was deleted meanwhile (P2025). */
 function respondIfDeleted(res: Response, error: unknown, entity: string): boolean {
@@ -107,18 +154,13 @@ function respondIfDeleted(res: Response, error: unknown, entity: string): boolea
   return true;
 }
 
-/** Answers a failed metadata edit: a refused field, an MBID taken by another row, a row deleted meanwhile, or a 500. */
+/** Answers a failed metadata edit: an MBID taken by another row, a row deleted meanwhile, or a 500. */
 function answerEditFailure(
-  req: Request,
   res: Response,
   error: unknown,
   entity: "artist" | "album" | "track",
   mbidField = "MBID",
 ): void {
-  if (error instanceof BadField) {
-    refuseRequest(req, res, error.message);
-    return;
-  }
   if (error instanceof DuplicateMbidError) {
     res.status(409).json({ error: `${mbidField} ${error.mbidValue} is already in use by another ${entity}` });
     return;
@@ -309,11 +351,9 @@ const STEP_NAMES: Partial<Record<RerunStep, string>> = {
  */
 router.post("/rerun", async (req, res) => {
   try {
-    const step = req.body?.step;
-    if (!RERUN_STEPS.includes(step)) {
-      refuseRequest(req, res, "step: not a step that can be rerun");
-      return;
-    }
+    const body = rerunBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { step } = body.data;
     const wiped = await rerunEnrichment(step);
     invalidateEnrichmentProgress();
     void startEnrichmentNow();
@@ -365,15 +405,12 @@ router.post("/sync", async (_req, res) => {
  * podcasts from the ledger, in the EnrichmentFailure shape. */
 router.get("/failures", async (req, res) => {
   try {
-    const { entityType, includeSkipped, includeResolved, limit, offset } =
-      req.query;
-
-    if (entityType && !isFailureType(entityType)) {
-      return refuseRequest(req, res, "entityType: not a known failure type");
-    }
+    const asked = failuresQuery.safeParse(req.query);
+    if (!asked.success) return invalidRequest(req, res, asked.error);
+    const { entityType, includeSkipped, includeResolved, limit, offset } = asked.data;
 
     const options: GetFailuresOptions = {};
-    if (isFailureType(entityType)) options.entityType = entityType;
+    if (entityType) options.entityType = entityType;
     if (includeSkipped === "true") options.includeSkipped = true;
     if (includeResolved === "true") options.includeResolved = true;
     if (limit) options.limit = parseLimit(limit, 100);
@@ -407,11 +444,9 @@ router.get("/failures/counts", async (_req, res) => {
  */
 router.post("/retry", async (req, res) => {
   try {
-    const { ids } = req.body;
-
-    if (!ids || !Array.isArray(ids) || ids.length === 0) {
-      return refuseRequest(req, res, "ids: a list of failure ids required");
-    }
+    const body = retryBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { ids } = body.data;
 
     // Reset retry count for these failures
     await enrichmentFailureService.resetRetryCount(ids);
@@ -508,30 +543,30 @@ router.post("/retry", async (req, res) => {
  * User edits are stored as overrides; canonical data preserved for API lookups */
 router.put("/artists/:id/metadata", async (req, res) => {
     try {
-      const { name, bio, genres, heroUrl, mbid } = req.body;
-
       // Every field is read before anything is read from or written to the database.
+      const body = artistEditBody.safeParse(req.body);
+      if (!body.success) return invalidRequest(req, res, body.error);
+      const { name: newName, bio, genres, heroUrl } = body.data;
+      const newMbid = body.data.mbid ?? null;
+
       const updateData: any = {};
       let hasOverrides = false;
-      let newName: string | null | undefined;
-      if (name !== undefined) {
-        newName = textOverride("name", name);
+      if (newName !== undefined) {
         updateData.displayName = newName;
         hasOverrides = true;
       }
       if (bio !== undefined) {
-        updateData.userSummary = textOverride("bio", bio);
+        updateData.userSummary = bio;
         hasOverrides = true;
       }
       if (heroUrl !== undefined) {
-        updateData.userHeroUrl = coverAddressOverride("heroUrl", heroUrl);
+        updateData.userHeroUrl = heroUrl;
         hasOverrides = true;
       }
       if (genres !== undefined) {
-        updateData.userGenres = genresOverride(genres);
+        updateData.userGenres = genres;
         hasOverrides = true;
       }
-      const newMbid = mbidInput("mbid", mbid);
 
       if (hasOverrides) {
         updateData.hasUserOverrides = true;
@@ -562,7 +597,7 @@ router.put("/artists/:id/metadata", async (req, res) => {
       if (artistChange) await markLibraryChangedIfListed(() => artistIsListed(req.params.id), `an artist's ${artistChange} edit`);
       res.json(artist);
     } catch (error) {
-      answerEditFailure(req, res, error, "artist");
+      answerEditFailure(res, error, "artist");
     }
   });
 
@@ -571,35 +606,30 @@ router.put("/artists/:id/metadata", async (req, res) => {
  * User edits are stored as overrides; canonical data preserved for API lookups */
 router.put("/albums/:id/metadata", async (req, res) => {
     try {
-      const { title, year, genres, coverUrl, rgMbid } = req.body;
-
       // Every field is read before anything is read from or written to the database.
+      const body = albumEditBody.safeParse(req.body);
+      if (!body.success) return invalidRequest(req, res, body.error);
+      const { title: newTitle, year, genres, coverUrl } = body.data;
+      const newRgMbid = body.data.rgMbid ?? null;
+
       const updateData: any = {};
       let hasOverrides = false;
-      let newTitle: string | null | undefined;
-      if (title !== undefined) {
-        newTitle = textOverride("title", title);
+      if (newTitle !== undefined) {
         updateData.displayTitle = newTitle;
         hasOverrides = true;
       }
       if (year !== undefined) {
-        // An emptied field arrives as null (or an empty string) and removes the override.
-        const parsedYear = year === null || year === "" ? null : wholeNumber(year);
-        if (parsedYear !== null && !(parsedYear >= 1000 && parsedYear <= 9999)) {
-          return refuseRequest(req, res, "year: a whole number 1000-9999");
-        }
-        updateData.displayYear = parsedYear;
+        updateData.displayYear = year;
         hasOverrides = true;
       }
       if (coverUrl !== undefined) {
-        updateData.userCoverUrl = coverAddressOverride("coverUrl", coverUrl);
+        updateData.userCoverUrl = coverUrl;
         hasOverrides = true;
       }
       if (genres !== undefined) {
-        updateData.userGenres = genresOverride(genres);
+        updateData.userGenres = genres;
         hasOverrides = true;
       }
-      const newRgMbid = mbidInput("rgMbid", rgMbid);
 
       if (hasOverrides) {
         updateData.hasUserOverrides = true;
@@ -628,7 +658,7 @@ router.put("/albums/:id/metadata", async (req, res) => {
       if (albumChange) await markLibraryChangedIfListed(() => albumIsListed(req.params.id), `an album's ${albumChange} edit`);
       res.json(album);
     } catch (error) {
-      answerEditFailure(req, res, error, "album", "rgMbid");
+      answerEditFailure(res, error, "album", "rgMbid");
     }
   });
 
@@ -637,24 +667,20 @@ router.put("/albums/:id/metadata", async (req, res) => {
  * User edits are stored as overrides; canonical data preserved */
 router.put("/tracks/:id/metadata", async (req, res) => {
   try {
-    const { title, trackNo } = req.body;
+    const body = trackEditBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { title, trackNo } = body.data;
 
     const updateData: any = {};
     let hasOverrides = false;
 
     // Map user edits to override fields (non-destructive)
     if (title !== undefined) {
-      updateData.displayTitle = textOverride("title", title);
+      updateData.displayTitle = title;
       hasOverrides = true;
     }
     if (trackNo !== undefined) {
-      // Same as displayYear above: null clears the override, anything unparseable or outside the range is the
-      // caller's mistake and gets a 400 rather than a 500.
-      const parsedTrackNo = trackNo === null || trackNo === "" ? null : wholeNumber(trackNo);
-      if (parsedTrackNo !== null && !(parsedTrackNo >= 1 && parsedTrackNo <= 9999)) {
-        return refuseRequest(req, res, "trackNo: a whole number 1-9999");
-      }
-      updateData.displayTrackNo = parsedTrackNo;
+      updateData.displayTrackNo = trackNo;
       hasOverrides = true;
     }
 
@@ -680,7 +706,7 @@ router.put("/tracks/:id/metadata", async (req, res) => {
     }
     res.json(track);
   } catch (error) {
-    answerEditFailure(req, res, error, "track");
+    answerEditFailure(res, error, "track");
   }
 });
 
@@ -851,11 +877,9 @@ router.get("/concurrency", async (_req, res) => {
  */
 router.put("/concurrency", async (req, res) => {
   try {
-    const { concurrency } = req.body;
-
-    if (!concurrency || typeof concurrency !== "number") {
-      return refuseRequest(req, res, "concurrency: a number required");
-    }
+    const body = concurrencyBody.safeParse(req.body);
+    if (!body.success) return invalidRequest(req, res, body.error);
+    const { concurrency } = body.data;
 
     // Clamp concurrency to 1-5
     const clampedConcurrency = Math.max(

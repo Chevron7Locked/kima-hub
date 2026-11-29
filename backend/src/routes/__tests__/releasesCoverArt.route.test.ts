@@ -14,11 +14,9 @@ jest.mock('../../middleware/auth', () => ({
 
 const mockGetCalendar = jest.fn();
 const mockGetMonitoredArtists = jest.fn();
-jest.mock('../../services/lidarr', () => ({
-    lidarrService: {
-        getCalendar: (...a: any[]) => mockGetCalendar(...a),
-        getMonitoredArtists: (...a: any[]) => mockGetMonitoredArtists(...a),
-    },
+jest.mock('../../services/lidarr', () => require('./helpers/discoverMocks').lidarrMock({
+    getCalendar: (...a: any[]) => mockGetCalendar(...a),
+    getMonitoredArtists: (...a: any[]) => mockGetMonitoredArtists(...a),
 }));
 
 // The artwork sources, mocked at the source so the real artwork.ts runs.

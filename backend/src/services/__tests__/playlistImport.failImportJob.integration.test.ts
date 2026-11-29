@@ -125,19 +125,53 @@ it("tells the person once, with the reason, and closes the import's unsettled do
     expect(notifyFailed).toHaveBeenCalledTimes(1);
 });
 
-it("still tells the person and closes the downloads when the page's announcement cannot be read", async () => {
+// Every read of the import after its failure is written is refused, as in a short database fault between two queries.
+const refuseReadsAfterTheWrite = (importJobId: string) => {
+    const realRead = prisma.spotifyImportJob.findUnique.bind(prisma.spotifyImportJob);
+    const realWrite = prisma.spotifyImportJob.updateMany.bind(prisma.spotifyImportJob);
+    let written = false;
+    const write = jest.spyOn(prisma.spotifyImportJob, "updateMany").mockImplementation(((args: any) => {
+        if (args?.where?.id === importJobId && args?.data?.status === "failed") written = true;
+        return realWrite(args);
+    }) as any);
+    const read = jest.spyOn(prisma.spotifyImportJob, "findUnique").mockImplementation(((args: any) =>
+        written ? Promise.reject(new Error("connection lost")) : realRead(args)) as any);
+    return () => {
+        read.mockRestore();
+        write.mockRestore();
+    };
+};
+
+it("tells the person, and closes the downloads, when the import cannot be read once its failure is written", async () => {
     const running = await job("downloading");
     const pending = await downloadJob(running.id, "pending");
     const warned = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const restore = refuseReadsAfterTheWrite(running.id);
+    try {
+        await expect(failImportJob(running.id, "Scan timed out after 30 minutes")).resolves.toBe(true);
+        await downloadJobs.whenIdle();
+    } finally {
+        restore();
+        warned.mockRestore();
+    }
+    expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
+    expect(notifyFailed).toHaveBeenCalledTimes(1);
+    expect(notifyFailed).toHaveBeenCalledWith(USER, running.id, "Today's Top Hits", "Scan timed out after 30 minutes");
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("failed");
+});
+
+it("changes nothing and tells nobody when the import cannot be read before its failure is written", async () => {
+    const running = await job("downloading");
     const read = jest.spyOn(prisma.spotifyImportJob, "findUnique").mockRejectedValueOnce(new Error("connection lost"));
 
-    expect(await failImportJob(running.id, "Scan timed out after 30 minutes")).toBe(true);
-    await downloadJobs.whenIdle();
-
-    read.mockRestore();
-    warned.mockRestore();
-    expect(notifyFailed).toHaveBeenCalledTimes(1);
-    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("failed");
+    try {
+        await expect(failImportJob(running.id, "Scan timed out after 30 minutes")).rejects.toThrow("connection lost");
+    } finally {
+        read.mockRestore();
+    }
+    expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("downloading");
+    expect(notifyFailed).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
 });
 
 it("still fails the import and tells the person when its downloads cannot be cancelled", async () => {
