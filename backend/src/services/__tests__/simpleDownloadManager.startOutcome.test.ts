@@ -1,7 +1,8 @@
 /**
  * `startDownload` says what happened to an album it took: started in Lidarr, held until Lidarr is back, or already
  * owned. Songs a short Soulseek attempt left go on started or already owned and stay with a held job until it resumes.
- * Real database and temp music folder; Lidarr's adapter and MusicBrainz are stubbed.
+ * Real database and temp music folder; MusicBrainz and Lidarr's adapter are stubbed, except that a recorded Lidarr
+ * answers when Kima asks it to stop watching an album a start left watched.
  */
 
 import { prisma } from "../../utils/db";
@@ -16,6 +17,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
+import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelScenario";
+import { queueCleaner } from "../../jobs/queueCleaner";
+import { importQueue } from "../../workers/queues";
+import { closeQueue } from "../../__tests__/helpers/closeQueue";
 
 const USER = "sdm_outcome_user";
 const OTHER = "sdm_outcome_other";
@@ -51,11 +56,14 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+    await downloadJobs.whenIdle();
     jest.restoreAllMocks();
     await prisma.downloadJob.deleteMany({ where: { userId: { in: USERS } } });
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { mbids: { has: MBID } } });
 });
 
 afterAll(async () => {
+    await closeQueue(importQueue);
     await prisma.user.deleteMany({ where: { id: { in: USERS } } });
     await closeEngineConnections();
 });
@@ -238,7 +246,7 @@ it("stops Lidarr watching the album when the started job cannot be written, and 
     await job("sdm_out_unwritten");
     addAlbum().mockResolvedValue({ album: { id: 7, foreignAlbumId: MBID } as any });
     jest.spyOn(downloadJobs, "start").mockRejectedValue(new Error("database went away"));
-    const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+    const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
 
     expect(await start("sdm_out_unwritten")).toMatchObject({ success: false, error: UNEXPECTED_FAILURE });
     expect(unmonitor).toHaveBeenCalledWith(7);
@@ -255,7 +263,7 @@ describe("a start Lidarr took the album for and then failed", () => {
 
     it("stops Lidarr watching the album and fails the job", async () => {
         await job("sdm_took_failed");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         tookThenFailed();
 
         expect(await start("sdm_took_failed")).toMatchObject({ success: false, error: "No releases" });
@@ -266,7 +274,7 @@ describe("a start Lidarr took the album for and then failed", () => {
     it("leaves the album watched when another active job wants it", async () => {
         await job("sdm_took_failed_shared");
         await job("sdm_took_other", { userId: OTHER, targetMbid: null, status: "processing", lidarrAlbumId: 7 });
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         tookThenFailed();
 
         expect(await start("sdm_took_failed_shared")).toMatchObject({ success: false });
@@ -284,7 +292,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
 
     it("stops Lidarr watching the album no other job wants", async () => {
         await job("sdm_add_cancelled");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         cancelledThen("sdm_add_cancelled");
 
         expect(await start("sdm_add_cancelled")).toEqual({ success: false, error: JOB_GONE });
@@ -293,7 +301,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
 
     it("leaves the album watched when another active job wants it", async () => {
         await job("sdm_add_cancelled_shared");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         cancelledThen("sdm_add_cancelled_shared", () =>
             job("sdm_add_other", { userId: OTHER, targetMbid: null, status: "processing", lidarrAlbumId: 7 })
         );
@@ -304,7 +312,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
 
     it("leaves the album watched while another job for it is still being added", async () => {
         await job("sdm_add_cancelled_racing");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         cancelledThen("sdm_add_cancelled_racing", () => job("sdm_add_racing", { userId: OTHER }));
 
         expect(await start("sdm_add_cancelled_racing")).toEqual({ success: false, error: JOB_GONE });
@@ -316,7 +324,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
         ["drops out", AcquisitionErrorType.LIDARR_UNAVAILABLE],
     ])("stops Lidarr watching the album it took when its search then %s", async (_label, type) => {
         await job("sdm_add_cancelled_failed");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         // Paused, so an outage is not retried.
         jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
         addAlbum().mockImplementation(async () => {
@@ -330,7 +338,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
 
     it("stops Lidarr watching the album an earlier try took, when the retry fails before reaching it", async () => {
         await job("sdm_add_cancelled_retry");
-        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+        const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
         jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(false);
         addAlbum()
             .mockImplementationOnce(async () => {
@@ -352,6 +360,137 @@ describe("a job cancelled while Lidarr adds its album", () => {
         cancelledThen("sdm_add_cancelled_down");
 
         expect(await start("sdm_add_cancelled_down")).toEqual({ success: false, error: JOB_GONE });
+    });
+});
+
+describe("an album a start set Lidarr watching, that Lidarr will not stop watching", () => {
+    const { replay, unmonitored } = useLidarrCancelScenario();
+    const owed = () => prisma.lidarrReleaseOwed.findMany({ where: { mbids: { has: MBID } } });
+    const tookAlbum = () => addAlbum().mockResolvedValue({ album: { id: 7, foreignAlbumId: MBID } as any });
+    const tookThenFailed = (before: () => Promise<unknown> = async () => undefined) =>
+        addAlbum().mockImplementation(async () => {
+            await before();
+            throw Object.assign(new AcquisitionError("No releases", AcquisitionErrorType.NO_RELEASES_AVAILABLE, false), {
+                lidarrAlbumId: 7,
+            });
+        });
+
+    const addedWhile = (id: string, meanwhile: (job: downloadJobs.JobRef) => Promise<unknown>) =>
+        addAlbum().mockImplementation(async () => {
+            await meanwhile(await row(id));
+            return { album: { id: 7, foreignAlbumId: MBID } } as any;
+        });
+    const cancelled = async (id: string) => expect(downloadJobs.isCancelled(await row(id))).toBe(true);
+    const gaveUp = (job: downloadJobs.JobRef) => downloadJobs.fallBack([job], { reason: "Lidarr gave up" }, prisma);
+
+    const gone = { success: false };
+    // Each row arranges its fault and answers a check that the start reached it; then what the start answers.
+    it.each<[string, (id: string) => () => Promise<unknown> | void, object?]>([
+        ["the started job cannot be written", () => {
+            tookAlbum();
+            const write = jest.spyOn(downloadJobs, "start").mockRejectedValue(new Error("database went away"));
+            return () => expect(write).toHaveBeenCalled();
+        }],
+        ["the job was cancelled while Lidarr added it", (id) => {
+            addedWhile(id, (j) => downloadJobs.cancel([j]));
+            return () => cancelled(id);
+        }],
+        ["Lidarr gave up on the job while Lidarr added it", (id) => {
+            addedWhile(id, gaveUp);
+            return async () => expect(downloadJobs.lidarrGaveUpOn(await row(id))).toBe(true);
+        }, { success: true, outcome: "carriedOn" }],
+        ["the search then failed", () => {
+            const add = tookThenFailed();
+            return () => expect(add).toHaveBeenCalled();
+        }],
+        ["the job was cancelled before the search failed", (id) => {
+            tookThenFailed(async () => downloadJobs.cancel([await row(id)]));
+            return () => cancelled(id);
+        }],
+    ])("is owed when %s, and let go on the next stuck-work pass", async (_label, arrange, answer = gone) => {
+        await job("sdm_owed_release");
+        replay().refuse("PUT", "/api/v1/album/monitor");
+        const reached = arrange("sdm_owed_release");
+
+        expect(await start("sdm_owed_release")).toMatchObject(answer);
+        await reached();
+        expect(unmonitored()).toEqual([[7]]);
+        expect(await owed()).toEqual([expect.objectContaining({ lidarrAlbumId: 7, lidarrRef: null, mbids: [MBID] })]);
+
+        replay().allow();
+        // Past the minute a record waits before the stuck-work check pays it.
+        await prisma.lidarrReleaseOwed.updateMany({ where: { mbids: { has: MBID } }, data: { createdAt: new Date(Date.now() - 120_000) } });
+        await queueCleaner.recoverStuckWork();
+
+        expect(unmonitored()).toEqual([[7], [7]]);
+        expect(await owed()).toEqual([]);
+    });
+
+    it("is let go at once, answering carried on, when Lidarr gave up on the job while Lidarr added it", async () => {
+        await job("sdm_owed_gave_up");
+        addedWhile("sdm_owed_gave_up", gaveUp);
+
+        expect(await start("sdm_owed_gave_up")).toEqual({ success: true, outcome: "carriedOn" });
+        expect(unmonitored()).toEqual([[7]]);
+        expect(await owed()).toEqual([]);
+        expect(await row("sdm_owed_gave_up")).toMatchObject({ lidarrAlbumId: null, correlationId: null });
+    });
+
+    it.each([
+        ["Lidarr's search then failed", AcquisitionErrorType.NO_RELEASES_AVAILABLE],
+        ["Lidarr then dropped out", AcquisitionErrorType.LIDARR_UNAVAILABLE],
+    ])("leaves Soulseek's job running, answering carried on, when Lidarr gave up on it and %s", async (_label, type) => {
+        await job("sdm_owed_gave_up_failed");
+        // Paused, so an outage is not retried.
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+        addAlbum().mockImplementation(async () => {
+            await gaveUp(await row("sdm_owed_gave_up_failed"));
+            throw Object.assign(new AcquisitionError("Lidarr gave up", type, false), { lidarrAlbumId: 7 });
+        });
+
+        expect(await start("sdm_owed_gave_up_failed")).toEqual({ success: true, outcome: "carriedOn" });
+        expect(unmonitored()).toEqual([[7]]);
+        expect(await row("sdm_owed_gave_up_failed")).toMatchObject({
+            status: "processing",
+            metadata: expect.objectContaining({ currentSource: "soulseek" }),
+        });
+    });
+
+    it("stays on a job held after Lidarr was set watching it, so cancelling the held job lets it go", async () => {
+        await job("sdm_held_watched");
+        // Paused, so an outage is not retried.
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+        addAlbum().mockRejectedValue(
+            Object.assign(new AcquisitionError("Lidarr unavailable", AcquisitionErrorType.LIDARR_UNAVAILABLE, true), {
+                lidarrAlbumId: 7,
+            })
+        );
+
+        expect(await start("sdm_held_watched")).toEqual({ success: true, outcome: "held" });
+        expect(unmonitored()).toEqual([]);
+        expect(await row("sdm_held_watched")).toMatchObject({ status: "pending", lidarrAlbumId: 7 });
+
+        await simpleDownloadManager.stopAtLidarr([await row("sdm_held_watched")], { reason: "Cancelled", remove: false });
+        expect(unmonitored()).toEqual([[7]]);
+        await cancelled("sdm_held_watched");
+    });
+
+    it("lets go of the album a held job kept when its resumed start then fails", async () => {
+        await job("sdm_held_failed", { lidarrAlbumId: 7 });
+        addAlbum().mockRejectedValue(new AcquisitionError("No releases", AcquisitionErrorType.NO_RELEASES_AVAILABLE, false));
+
+        expect(await start("sdm_held_failed")).toMatchObject({ success: false });
+        expect(unmonitored()).toEqual([[7]]);
+        expect(await row("sdm_held_failed")).toMatchObject({ status: "failed" });
+    });
+
+    it("is not owed when Lidarr lets go", async () => {
+        await job("sdm_owed_none");
+        tookThenFailed();
+
+        expect(await start("sdm_owed_none")).toMatchObject({ success: false });
+        expect(unmonitored()).toEqual([[7]]);
+        expect(await owed()).toEqual([]);
     });
 });
 
@@ -556,6 +695,19 @@ describe("resuming held downloads", () => {
 
         expect(await simpleDownloadManager.resumeHeldDownloads()).toBe(0);
         expect(add).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not count a download Soulseek carries on because Lidarr gave up on it meanwhile", async () => {
+        await job("sdm_resume_gave_up", held);
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(false);
+        jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
+        addAlbum().mockImplementation(async () => {
+            await downloadJobs.fallBack([await row("sdm_resume_gave_up")], { reason: "Lidarr gave up" }, prisma);
+            return { album: { id: 7, foreignAlbumId: MBID } } as any;
+        });
+
+        expect(await simpleDownloadManager.resumeHeldDownloads()).toBe(0);
+        expect(downloadJobs.lidarrGaveUpOn(await row("sdm_resume_gave_up"))).toBe(true);
     });
 
     it("counts the downloads Lidarr started", async () => {

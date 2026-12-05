@@ -27,7 +27,7 @@ import { closeEngineConnections } from "../../__tests__/helpers/engineConnection
 const ARTIST = "zz-unknown-albums-artist";
 
 /** Whether Soulseek counts as set up. Its settings are not written: that would start a real slskd connection. */
-const useSoulseek = (on: boolean) => jest.spyOn(soulseekService, "isAvailable").mockResolvedValue(on);
+const useSoulseek = (on: boolean) => jest.spyOn(soulseekService, "isSetUp").mockResolvedValue(on);
 
 beforeAll(() => useLidarr("http://lidarr.invalid"));
 beforeEach(() => useSoulseek(true));

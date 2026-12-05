@@ -49,7 +49,8 @@ class AlbumArrived extends Error {
     }
 }
 
-/** Each Soulseek album download running in this process, by job: a cancel, stall or completion of its job aborts it. */
+/** Each Soulseek album download running in this process, by job: a cancel, stall, timeout (`failAndStop`) or
+ * completion of its job aborts it. */
 const soulseekAlbumStops = new Map<string, AbortController>();
 downloadJobs.onStopped((jobs) => {
     for (const job of jobs) soulseekAlbumStops.get(job.id)?.abort();
@@ -57,6 +58,23 @@ downloadJobs.onStopped((jobs) => {
 downloadJobs.onCompleted((jobs) => {
     for (const job of jobs) soulseekAlbumStops.get(job.id)?.abort(new AlbumArrived());
 });
+
+/**
+ * `queued`'s answer, or a rejection with `signal`'s reason if it aborts before the attempt has its slot. Once it runs,
+ * p-queue rejects on the abort itself; the attempt still runs to its own end, ending its job and removing what landed.
+ */
+function stopWhileWaiting<T>(queued: Promise<T>, started: () => boolean, signal?: AbortSignal): Promise<T> {
+    if (!signal) return queued;
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => { if (!started()) reject(signal.reason); };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+        queued.then(
+            (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+            (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+        );
+    });
+}
 
 /** Why Lidarr gave up on an album, and the label Activity shows for it. */
 type LidarrGaveUp = { reason: string; statusText?: string };
@@ -119,7 +137,7 @@ interface AcquisitionResult {
     correlationId?: string;
     /** Files a Soulseek attempt that fell short left in the music folder. */
     partialFiles?: string[];
-    /** What a Lidarr download `startDownload` took became: started, held for Lidarr or already owned. */
+    /** What a Lidarr download `startDownload` took became: started, held for Lidarr, already owned or carried on. */
     outcome?: StartOutcome;
     /** The attempt ended because the import was stopped or ran out of time, not on a source's answer. */
     stopped?: true;
@@ -159,14 +177,11 @@ class AcquisitionService {
 
     /** Picks the download source from the user's settings and which services are actually available. */
     private async getDownloadBehavior(): Promise<DownloadBehavior> {
-        const settings = await getSystemSettings();
+        const { settings, soulseek: hasSoulseek, lidarr: hasLidarr } = await this.sourcesSetUp();
 
         const downloadSource =
             settings?.downloadSource === "lidarr" ? "lidarr" : "soulseek";
         const primaryFailureFallback = settings?.primaryFailureFallback;
-
-        const hasSoulseek = await soulseekService.isAvailable();
-        const hasLidarr = isLidarrConfigured(settings);
 
         // Case 1: No sources available
         if (!hasSoulseek && !hasLidarr) {
@@ -230,11 +245,16 @@ class AcquisitionService {
         };
     }
 
-    /** Records on the job that Lidarr is trying it, and which attempt this is, with its status text. */
-    private async recordLidarrAttempt(jobId: string, attemptNumber: number): Promise<void> {
+    /**
+     * Records on the job that Lidarr is trying it, and which attempt this is, with its status text. False when the job
+     * has settled (the user cancelled it), and nothing is written.
+     */
+    private async recordLidarrAttempt(jobId: string, attemptNumber: number): Promise<boolean> {
         const statusText = `${downloadJobs.SOURCE_LABEL.lidarr} #${attemptNumber}`;
-        await downloadJobs.mergeMetadata(jobId, { currentSource: "lidarr", lidarrAttempts: attemptNumber, statusText });
+        const patch = { currentSource: "lidarr", lidarrAttempts: attemptNumber, statusText };
+        if (!(await downloadJobs.mergeActiveMetadata(jobId, patch))) return false;
         logger.debug(`[Acquisition] Updated job ${jobId}: ${statusText}`);
+        return true;
     }
 
     /**
@@ -323,8 +343,11 @@ class AcquisitionService {
         await this.updateQueueConcurrency();
 
         // The limit counts from the queue slot, not the wait for one. It aborts the attempt as the caller's stop does.
-        // The queue rejects with the signal's reason on the caller's stop, before the attempt starts or while it runs.
+        // A caller's stop while the album waits for its slot answers at once: p-queue reads the signal only once the
+        // slot comes, and then skips the attempt.
+        let started = false;
         const queued = this.albumQueue.add(async () => {
+            started = true;
             const limit = new AbortController();
             const timer = setTimeout(() => limit.abort(new AcquisitionTimeout(MAX_ACQUISITION_MS)), MAX_ACQUISITION_MS);
             const signal = context.signal ? AbortSignal.any([context.signal, limit.signal]) : limit.signal;
@@ -336,7 +359,7 @@ class AcquisitionService {
         }, context.signal ? { signal: context.signal } : {});
 
         try {
-            return (await queued) as AcquisitionResult;
+            return (await stopWhileWaiting(queued, () => started, context.signal)) as AcquisitionResult;
         } catch (error) {
             if (context.signal?.aborted) await this.stopJob(context.existingJobId);
             throw error;
@@ -390,6 +413,18 @@ class AcquisitionService {
         }
     }
 
+    /** Whether Soulseek or Lidarr is set up to download from. A settings read that fails throws. */
+    async hasDownloadSource(): Promise<boolean> {
+        const { soulseek, lidarr } = await this.sourcesSetUp();
+        return soulseek || lidarr;
+    }
+
+    /** Which download sources are set up, with the settings read. A failed read throws, never answering "none". */
+    private async sourcesSetUp() {
+        const settings = await getSystemSettings();
+        return { settings, soulseek: await soulseekService.isSetUp(), lidarr: isLidarrConfigured(settings) };
+    }
+
     /** Tries each source in order; `albumJob.id` follows the job the attempts carry on. */
     private async acquireFromSources(
         request: AlbumAcquisitionRequest,
@@ -403,9 +438,7 @@ class AcquisitionService {
             `\n[Acquisition] Acquiring album: ${request.artistName} - ${request.albumTitle} (queue: ${this.albumQueue.size} pending, ${this.albumQueue.pending} active)`
         );
 
-        const soulseekAvailable = await soulseekService.isAvailable();
-        const settings = await getSystemSettings();
-        const lidarrAvailable = isLidarrConfigured(settings);
+        const { soulseek: soulseekAvailable, lidarr: lidarrAvailable } = await this.sourcesSetUp();
 
         if (!soulseekAvailable && !lidarrAvailable) {
             throw new ConfigurationError(
@@ -765,7 +798,10 @@ class AcquisitionService {
 
             const jobMetadata = (job.metadata as any) || {};
             const lidarrAttempts = (jobMetadata.lidarrAttempts || 0) + 1;
-            await this.recordLidarrAttempt(job.id, lidarrAttempts);
+            // A job another path settled meanwhile (the user cancelled it) is not sent to Lidarr.
+            if (!(await this.recordLidarrAttempt(job.id, lidarrAttempts))) {
+                return { success: false, downloadJobId: job.id, error: "Download stopped" };
+            }
 
             const isDiscovery = !!context.discoveryBatchId;
             const result = await simpleDownloadManager.startDownload(

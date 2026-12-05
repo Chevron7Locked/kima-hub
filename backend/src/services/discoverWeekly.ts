@@ -3,6 +3,7 @@
  * acquired through Lidarr or Soulseek, and tracks shown only once imported.
  */
 
+import { randomUUID } from "crypto";
 import { logger } from "../utils/logger";
 import { failureReason } from "./downloads/failureReason";
 import { artistNamed, isArtistNamed, isMbid, normalizeArtistName } from "./artistIdentity";
@@ -11,16 +12,18 @@ import { titlesAgree } from "./albumIdentity";
 import { nameWords } from "./nameFold";
 import type { SeedArtist } from "./discovery/discoverySeeding";
 import { prisma } from "../utils/db";
+import { distributedLock } from "../utils/distributedLock";
+import { LockHeldError } from "../utils/lockErrors";
+import { notificationService } from "./notificationService";
+import type { DiscoveryBatch, Prisma } from "@prisma/client";
 import { LIBRARY_LOCATION } from "./libraryFilters";
 import { removeFailedDownload } from "./lidarrRemovals";
-import {
-    getSimilarArtists,
-    type SimilarArtist,
-} from "./artistSimilarity";
+import { findSimilarArtists, type SimilarArtist } from "./artistSimilarity";
+import { IntegrationError } from "../utils/errors";
 import { musicBrainzService } from "./musicbrainz";
-import { failureCause } from "../utils/outcome";
+import { failureCause, type Failure } from "../utils/outcome";
 import { sourcePauseController } from "./sourcePauseController";
-import { updateBatchStatus } from "./discovery/optimisticBatchUpdate";
+import { lockBatch, RUNNING_BATCH_STATUSES, updateBatchStatus } from "./discovery/optimisticBatchUpdate";
 import { removeDiscoverArtists, takeDiscoverArtistsTurn, type ArtistsTurn } from "./discovery/discoverArtistCleanup";
 import { lidarrService } from "./lidarr";
 import { isLidarrConfigured } from "./lidarrClient";
@@ -28,7 +31,11 @@ import { requestScan } from "../workers/scanRequest";
 import { resolveGenerationWeekStart, weekStartKey } from "../lib/discoveryWeek";
 import { getSystemSettings } from "../utils/systemSettings";
 import { discoveryLogger } from "./discoveryLogger";
+import {
+    GenerationRefused, unlessWeeklyJobCancelled, weekMadeBy, weeklyJobCancelled, type Generation,
+} from "./discovery/weeklyJob";
 import { acquisitionService } from "./acquisitionService";
+import { simpleDownloadManager } from "./simpleDownloadManager";
 import {
     discoveryBatchLogger,
     discoveryAlbumLifecycle,
@@ -95,14 +102,96 @@ function discoveryAlbumDetails(
     };
 }
 
-/** Fails a batch's downloads that are still waiting or running, with the reason. */
-async function failBatchDownloads(batchId: string, error: string) {
-    const waiting = await prisma.downloadJob.findMany({
-        where: { discoveryBatchId: batchId, status: { in: downloadJobs.ACTIVE_STATUSES } },
-        select: { id: true },
+/**
+ * A stuck timeout fails a batch's waiting or running downloads with `error`, told as failures, stops their work here,
+ * then asks Lidarr to let go of them. Each is failed owing that stop in the same write, unless it owes one (an earlier
+ * stop, or a person's remove marked after the read, which the stop then carries out). A throw from Lidarr is logged.
+ */
+async function failBatchDownloads(batchId: string, error: string): Promise<void> {
+    const active = await downloadJobs.findActiveInWeeks([batchId]);
+    const notOwing = active.filter((job) => !downloadJobs.stopOwedOf(job));
+    const owed: downloadJobs.StopOwed = { reason: error, remove: false };
+    const settled = await downloadJobs.failAndStop(active, error, owed);
+    // Each row as the fail left it (failed, owing a stop), with the Lidarr ids it was read with.
+    const toStop = notOwing.flatMap((j) => {
+        const row = settled.find((s) => s.id === j.id);
+        return row ? [{ ...j, status: row.status, metadata: row.metadata }] : [];
     });
-    return downloadJobs.fail(waiting, error);
+    if (toStop.length === 0) return;
+    try {
+        await simpleDownloadManager.stopAtLidarr(toStop, owed);
+    } catch (e: any) {
+        logger.error(`[BATCH ${batchId}] The timed-out downloads still owe their stop at Lidarr:`, e.message);
+    }
 }
+
+/** Set on a scanning batch whose scan was re-asked, so it is re-asked at most once. */
+const SCAN_RETRY_MARK = "scan-retry-queued";
+
+/**
+ * The lock a try starting a week's pending downloads holds, renewed while it runs, so a rerun alongside it does not
+ * start them again. Lost only if Redis is out past the TTL; each album then still goes to the one try that claimed
+ * it (`claimWeekPending`).
+ */
+export const weekDownloadsLockKey = (batchId: string) => `discover:week-downloads:${batchId}`;
+const WEEK_DOWNLOADS_LOCK_TTL_MS = 30_000;
+/** Longer than the TTL, so a rerun outlasts the lock of a try that died holding it. */
+const WEEK_DOWNLOADS_LOCK_WAIT_MS = 45_000;
+/** How often a try starting a week's downloads asks whether the week is still running. */
+export const WEEK_END_POLL_MS = 3_000;
+
+/**
+ * Whether a music source the recommender asked (ListenBrainz, Deezer, MusicBrainz) failed in a way asking again could
+ * change, or was paused, so finding nothing proves nothing and the generation is tried again.
+ */
+interface SourcesAsked {
+    unanswered: boolean;
+}
+/** MusicBrainz refusals of Kima itself, not of the question asked: asking again later can still answer it. */
+const REFUSES_KIMA = new Set(["HTTP_401", "HTTP_403"]);
+/** Whether a failed MusicBrainz answer leaves the question unanswered: all but a refusal of the question itself. */
+const leavesUnanswered = (failure: Failure) => failure.kind !== "permanent" || REFUSES_KIMA.has(failure.error.code);
+
+/**
+ * Thrown inside a generation its owner cancelled; the generation answers cancelled. A catch on its way out rethrows
+ * it, or the cancel would read as a source that did not answer.
+ */
+class GenerationCancelled extends Error {}
+/** Throws `GenerationCancelled` once the person has cancelled: at each step and before each artist's lookup. */
+const stopIfCancelled = async (userId: string) => {
+    if (await weeklyJobCancelled(userId)) throw new GenerationCancelled("Cancelled by user");
+};
+/** A lookup that threw left its question unanswered; a cancel thrown through it goes on out. */
+const lookupThrew = (asked: SourcesAsked, error: unknown) => {
+    if (error instanceof GenerationCancelled) throw error;
+    asked.unanswered = true;
+};
+const SOURCES_DOWN = "Discover's music sources (ListenBrainz, Deezer, MusicBrainz) did not answer. Try again later";
+
+/** Why a week's acquisitions abort: the week left running while they were under way. */
+class WeekEnded extends Error {
+    constructor(batchId: string) {
+        super(`Discover week ${batchId} ended`);
+        this.name = "WeekEnded";
+    }
+}
+
+const CANCELLED_GENERATION = { success: false, cancelled: true, batchId: null, downloadsQueued: 0 } as const;
+/** A generation's answer once its week is made: the week, and how many downloads this try started. */
+const madeWeek = (batchId: string, downloadsQueued: number) =>
+    ({ success: true, cancelled: false as const, batchId, downloadsQueued });
+
+/**
+ * What storing a week's playlist answers: its counts, or not stored when the week's ending already ran (no songs, or
+ * it left running first).
+ */
+type StoredPlaylist = { stored: true; albumCount: number; trackCount: number } | { stored: false };
+
+/** A batch as `checkStuckBatches` reads it: the row with its download jobs. */
+type StuckBatch = Prisma.DiscoveryBatchGetPayload<{ include: { jobs: true } }>;
+
+/** Why a failed week ended (`week`, its log and row) and why its running downloads stopped (`downloads`). */
+type FailedWeekReasons = { week: string; downloads: string };
 
 /** The artist a download job is for: its column, else the id its metadata recorded. */
 const jobArtistMbid = (job: { artistMbid: string | null; metadata: unknown }): string | null =>
@@ -181,7 +270,14 @@ class DiscoverWeeklyService {
         return album ? album.tracks.map((t) => ({ ...t, album: { ...album, artist: album.artist } })) : [];
     }
 
-    async generatePlaylist(userId: string) {
+    /**
+     * Makes the person's week and starts its downloads. A rerun of a generation (`generationId`) that made its week
+     * clears and makes nothing, and starts that week's downloads still pending while it is downloading. A refusal
+     * trying again cannot change throws `GenerationRefused`; finding nothing while a music source did not answer is
+     * not one, and neither is a settings read that failed.
+     */
+    async generatePlaylist(generation: Generation) {
+        const { userId, generationId } = generation;
         const logPath = discoveryLogger.start(userId);
         discoveryLogger.info(`Log file: ${logPath}`);
         // Held from the artist removal until the batch records this week's albums: before then nothing marks their
@@ -189,6 +285,17 @@ class DiscoverWeeklyService {
         let artistsTurn: ArtistsTurn | null = null;
 
         try {
+            // Ahead of the configuration check: a week this generation made stands whatever the settings say now.
+            const madeBefore = await weekMadeBy(generation);
+            if (madeBefore) {
+                discoveryLogger.info(`This generation made batch ${madeBefore.id} already; carrying on with it`);
+                return await this.carryOnWeek(madeBefore);
+            }
+
+            // Here and at each step, so a cancelled generation stops within a lookup and its reruns clear nothing;
+            // unlessWeeklyJobCancelled's read is the one that counts.
+            await stopIfCancelled(userId);
+
             discoveryLogger.section("CONFIGURATION CHECK");
 
             const weekStart = resolveGenerationWeekStart(new Date());
@@ -200,7 +307,16 @@ class DiscoverWeeklyService {
             if (!config || !config.enabled) {
                 discoveryLogger.error("Discovery Weekly not enabled for user");
                 discoveryLogger.end(false, "Not enabled");
-                throw new Error("Discovery Weekly not enabled");
+                throw new GenerationRefused("Discover Weekly is turned off in your Discover settings");
+            }
+            // Checked before `processBeforeGeneration` clears last week: with nowhere to download from, every album
+            // would fail. Standing, as `ACQUIRE_REFUSED` is: told once, it holds until an admin sets a source up.
+            if (!(await acquisitionService.hasDownloadSource())) {
+                discoveryLogger.end(false, "No download source");
+                throw new GenerationRefused(
+                    "Discover has nowhere to download albums from: an admin needs to set up Soulseek or Lidarr in settings",
+                    { standing: true },
+                );
             }
 
             const downloadRatio = config.downloadRatio ?? 1.3;
@@ -214,10 +330,12 @@ class DiscoverWeeklyService {
             // Likes from last week decide which albums stay before new ones are picked.
             discoveryLogger.section("PROCESSING PREVIOUS WEEK");
             artistsTurn = await takeDiscoverArtistsTurn();
+            await stopIfCancelled(userId);
             await discoveryAlbumLifecycle.processBeforeGeneration(userId, artistsTurn);
 
             const targetCount = config.playlistSize;
 
+            await stopIfCancelled(userId);
             discoveryLogger.section("STEP 1: SEED ARTISTS");
             const seeds = await discoverySeeding.getSeedArtists(userId);
             if (seeds.length === 0) {
@@ -225,8 +343,8 @@ class DiscoverWeeklyService {
                     "No seed artists found - need listening history"
                 );
                 discoveryLogger.end(false, "No seed artists");
-                throw new Error(
-                    "No seed artists found - need listening history"
+                throw new GenerationRefused(
+                    "Discover needs some listening history to pick from. Play music from your library, then try again"
                 );
             }
             discoveryLogger.success(`Found ${seeds.length} seed artists:`);
@@ -237,7 +355,8 @@ class DiscoverWeeklyService {
             );
 
             discoveryLogger.section("STEP 2: SIMILAR ARTISTS");
-            const similarArtistsMap = await this.prefetchSimilarArtists(seeds);
+            const asked: SourcesAsked = { unanswered: false };
+            const similarArtistsMap = await this.prefetchSimilarArtists(userId, seeds, asked);
             discoveryLogger.success(
                 `Cached ${similarArtistsMap.size} similar artist sets`
             );
@@ -254,6 +373,7 @@ class DiscoverWeeklyService {
             // Request more albums than the target: some downloads fail.
             const albumsToRequest = Math.ceil(targetCount * downloadRatio);
 
+            await stopIfCancelled(userId);
             discoveryLogger.section(
                 "STEP 3: ALBUM RECOMMENDATIONS (Multi-Strategy)"
             );
@@ -265,7 +385,8 @@ class DiscoverWeeklyService {
                 seeds,
                 similarArtistsMap,
                 albumsToRequest, // Request more albums!
-                userId
+                userId,
+                asked
             );
 
             if (recommended.length === 0) {
@@ -273,7 +394,8 @@ class DiscoverWeeklyService {
                     "No recommendations found after filtering"
                 );
                 discoveryLogger.end(false, "No recommendations found");
-                throw new Error("No recommendations found");
+                if (asked.unanswered) throw new IntegrationError(SOURCES_DOWN, "discover", true);
+                throw new GenerationRefused("No new albums were found from your listening history. Try again after more listening");
             }
 
             const minRecommendations = targetCount;
@@ -306,10 +428,19 @@ class DiscoverWeeklyService {
 
             const musicPath = appConfig.music.musicPath;
 
-            const batch = await prisma.$transaction(async (tx) => {
+            // Under the generate lock, so a cancel cannot land between reading its mark and making the week. What ran
+            // before this (last week's clear, the lookups) stays done.
+            const made = await unlessWeeklyJobCancelled(userId, (signal) => prisma.$transaction(async (tx) => {
+                // A run of this generation alongside this one (BullMQ's stall check reruns a job it thinks died) made
+                // the week while this one looked for albums. The generate lock keeps the two makings apart; the
+                // unique generationId refuses a second week should the lock have been lost.
+                const madeAlongside = await weekMadeBy(generation, tx);
+                if (madeAlongside) return { batch: madeAlongside, madeHere: false };
+
                 const newBatch = await tx.discoveryBatch.create({
                     data: {
                         userId,
+                        generationId,
                         weekStart,
                         targetSongCount: targetCount,
                         status: "downloading",
@@ -362,122 +493,33 @@ class DiscoverWeeklyService {
                     });
                 }
 
-                return newBatch;
-            });
+                // A lock lost while the week was written rolls it back: a cancel may already hold the lock.
+                signal.throwIfAborted();
+                return { batch: newBatch, madeHere: true };
+            }));
+            if (made.cancelled) {
+                discoveryLogger.warn("Cancelled by user before the week was made");
+                discoveryLogger.end(false, "Cancelled by user");
+                return CANCELLED_GENERATION;
+            }
             await artistsTurn.release();
             artistsTurn = null;
+            if (!made.value.madeHere) {
+                discoveryLogger.info(`A run of this generation alongside made batch ${made.value.batch.id}`);
+                return await this.carryOnWeek(made.value.batch);
+            }
             discoveryLogger.success(
                 `Created ${recommended.length} download jobs`
             );
-
-            discoveryLogger.section("STEP 5: START DOWNLOADS");
-            let downloadsStarted = 0;
-            let downloadsFailed = 0;
-
-            const jobs = await prisma.downloadJob.findMany({
-                where: { discoveryBatchId: batch.id },
-            });
-
-            // The acquisition service's queue enforces soulseekConcurrentDownloads.
-            discoveryLogger.info(
-                `Processing ${jobs.length} albums (concurrency controlled by acquisition service)`,
-                1
-            );
-
-            const processJob = async (job: any, index: number) => {
-                const metadata = job.metadata as any;
-
-                discoveryLogger.info(
-                    `[${index + 1}/${jobs.length}] Acquiring: ${metadata.artistName} - ${metadata.albumTitle}`,
-                    1
-                );
-
-                try {
-                    const result = await acquisitionService.acquireAlbum(
-                        {
-                            albumTitle: metadata.albumTitle,
-                            artistName: metadata.artistName,
-                            mbid: metadata.albumMbid,
-                        },
-                        {
-                            userId: userId,
-                            discoveryBatchId: batch.id,
-                            existingJobId: job.id,
-                        }
-                    );
-
-                    if (result.success) {
-                        downloadsStarted++;
-                        discoveryLogger.success(
-                            `Acquired via ${result.source}: ${metadata.artistName} - ${metadata.albumTitle}`,
-                            1
-                        );
-
-                        // A Soulseek album arrives complete. A Lidarr album is already running, started by
-                        // acquisition; its download id comes from Lidarr's grab, not from here.
-                        if (result.source === "soulseek") {
-                            await downloadJobs.complete([job]);
-                        }
-                    } else {
-                        downloadsFailed++;
-                        discoveryLogger.error(
-                            `Failed to acquire: ${metadata.albumTitle} - ${result.error}`,
-                            1
-                        );
-
-                        await downloadJobs.fail([job], result.error ?? "Acquisition failed");
-
-                        await discoveryBatchLogger.error(
-                            batch.id,
-                            `Failed to acquire ${metadata.albumTitle}: ${result.error}`
-                        );
-                    }
-                } catch (error: any) {
-                    downloadsFailed++;
-                    const errorMsg = error?.message || String(error);
-                    discoveryLogger.error(
-                        `Exception acquiring ${metadata.albumTitle}: ${errorMsg}`,
-                        1
-                    );
-
-                    await downloadJobs.fail([job], failureReason(error));
-
-                    await discoveryBatchLogger.error(
-                        batch.id,
-                        `Exception acquiring ${metadata.albumTitle}: ${errorMsg}`
-                    );
-                }
-            };
-
-            const promises = jobs.map((job, index) => processJob(job, index));
-            await Promise.allSettled(promises);
-
-            logger.info(`[Discover] Batch complete: ${downloadsStarted} succeeded, ${downloadsFailed} failed`);
-
-            // Every job that completed or failed above told the batch. A batch with no jobs has nothing to tell it.
-            if (jobs.length === 0) await this.checkBatchCompletion(batch.id);
-
-            discoveryLogger.section("GENERATION COMPLETE");
-            discoveryLogger.table({
-                "Downloads Started": downloadsStarted,
-                "Downloads Failed": downloadsFailed,
-                "Total Albums": recommended.length,
-                "Batch ID": batch.id,
-            });
-
-            await discoveryBatchLogger.info(
-                batch.id,
-                `${downloadsStarted} downloads started, waiting for webhooks`
-            );
-
-            discoveryLogger.end(
-                true,
-                `${downloadsStarted}/${recommended.length} downloads queued`
-            );
-
-            // The playlist is built once the downloads land and the scan finishes (checkBatchCompletion).
-            return { success: true, batchId: batch.id, downloadsQueued: downloadsStarted };
+            // The week is made, so an earlier failure's tray notice no longer applies; a failure to clear it throws,
+            // and the rerun's carryOnWeek clears it.
+            await notificationService.resolveDiscoverGenerationFailed(userId);
+            return await this.startWeekDownloads(made.value.batch);
         } catch (error: any) {
+            if (error instanceof GenerationCancelled) {
+                discoveryLogger.end(false, error.message);
+                return CANCELLED_GENERATION;
+            }
             discoveryLogger.error(`Generation failed: ${error.message}`);
             discoveryLogger.end(false, error.message);
             throw error;
@@ -487,27 +529,260 @@ class DiscoverWeeklyService {
     }
 
     /**
+     * A week this generation made already: its downloads still pending start while it is downloading, unless the
+     * generation was cancelled (the cancel ends the week).
+     */
+    private async carryOnWeek(batch: DiscoveryBatch) {
+        await stopIfCancelled(batch.userId); // the cancel ends the week
+        await notificationService.resolveDiscoverGenerationFailed(batch.userId); // as for a week just made
+        if (batch.status !== "downloading") {
+            discoveryLogger.end(true, `Batch ${batch.id} is ${batch.status}; nothing to start`);
+            return madeWeek(batch.id, 0);
+        }
+        return this.startWeekDownloads(batch);
+    }
+
+    /**
+     * Starts the week's downloads still pending, once the week is made. Held under the week's downloads lock: a rerun
+     * alongside a try still starting them waits until it has, and finds only what it left pending. A lock still held
+     * past its wait is renewed by a try that is alive, so they are left to it. A try that lost the lock keeps going,
+     * so each album is claimed by the one try that hands it over (`claimWeekPending`).
+     */
+    private async startWeekDownloads(batch: DiscoveryBatch) {
+        let lockTaken = false;
+        try {
+            return await distributedLock.withLock(
+                weekDownloadsLockKey(batch.id),
+                WEEK_DOWNLOADS_LOCK_TTL_MS,
+                () => {
+                    lockTaken = true;
+                    return this.startPendingDownloads(batch);
+                },
+                { waitMs: WEEK_DOWNLOADS_LOCK_WAIT_MS },
+            );
+        } catch (error) {
+            // Only this lock's own refusal; a held lock met inside the work is that work's failure.
+            if (lockTaken || !(error instanceof LockHeldError)) throw error;
+            discoveryLogger.end(true, `Another try is starting batch ${batch.id}'s downloads; left to it`);
+            return madeWeek(batch.id, 0);
+        }
+    }
+
+    private async startPendingDownloads(batch: DiscoveryBatch) {
+        discoveryLogger.section("STEP 5: START DOWNLOADS");
+
+        // A try that lost the week's downloads lock may still be running beside this one: each pending album goes to
+        // the try that claims it, and a week album's tray retry replacement is made claimed (`retryAlbum`). A claim
+        // whose reply is lost leaves its albums pending for the stuck-week timeout.
+        const claimToken = randomUUID();
+        const jobs = await downloadJobs.claimWeekPending(batch.id, claimToken);
+        // A week that stops reading running meanwhile (ended or gone) aborts the albums waiting or being acquired.
+        const weekWatch = this.watchWeekEnding(batch.id);
+        try {
+            return await this.acquireWeekAlbums(batch, jobs, claimToken, weekWatch.signal);
+        } finally {
+            weekWatch.stop();
+        }
+    }
+
+    /**
+     * Aborts `signal` once the week no longer reads running (or is gone), asking every `WEEK_END_POLL_MS` until
+     * `stop`. A read that throws is not an ending: the next one asks again.
+     */
+    private watchWeekEnding(batchId: string): { signal: AbortSignal; stop: () => void } {
+        const ending = new AbortController();
+        let stopped = false;
+        let timer: NodeJS.Timeout | undefined;
+        const ask = async () => {
+            try {
+                const status = await this.weekStatus(batchId);
+                if (stopped) return;
+                if (!status || !RUNNING_BATCH_STATUSES.includes(status)) {
+                    ending.abort(new WeekEnded(batchId));
+                    return;
+                }
+            } catch (error: any) {
+                logger.warn(`[BATCH ${batchId}] Could not read whether the week is still running: ${error?.message ?? error}`);
+            }
+            if (!stopped) timer = setTimeout(ask, WEEK_END_POLL_MS);
+        };
+        timer = setTimeout(ask, WEEK_END_POLL_MS);
+        return {
+            signal: ending.signal,
+            stop: () => {
+                stopped = true;
+                clearTimeout(timer);
+            },
+        };
+    }
+
+    // Acquires the albums this try claimed; `weekEnded` aborts them once the week ends.
+    private async acquireWeekAlbums(
+        batch: DiscoveryBatch,
+        jobs: Awaited<ReturnType<typeof downloadJobs.claimWeekPending>>,
+        claimToken: string,
+        weekEnded: AbortSignal
+    ) {
+        const userId = batch.userId;
+        let downloadsStarted = 0;
+        let downloadsFailed = 0;
+
+        // The acquisition service's queue enforces soulseekConcurrentDownloads.
+        discoveryLogger.info(
+            `Processing ${jobs.length} albums (concurrency controlled by acquisition service)`,
+            1
+        );
+
+        const processJob = async (job: (typeof jobs)[number], index: number) => {
+            const metadata = job.metadata as any;
+
+            discoveryLogger.info(
+                `[${index + 1}/${jobs.length}] Acquiring: ${metadata.artistName} - ${metadata.albumTitle}`,
+                1
+            );
+
+            try {
+                const result = await acquisitionService.acquireAlbum(
+                    {
+                        albumTitle: metadata.albumTitle,
+                        artistName: metadata.artistName,
+                        mbid: metadata.albumMbid,
+                    },
+                    {
+                        userId: userId,
+                        discoveryBatchId: batch.id,
+                        existingJobId: job.id,
+                        signal: weekEnded,
+                        // Asked once the album has its turn: a cancel (the week's, or this one's) ends the job.
+                        stillOpen: () => downloadJobs.stillActive(job.id),
+                    }
+                );
+
+                if (result.stopped) {
+                    // Acquisition has already ended the job, with its reason.
+                    discoveryLogger.info(`Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`, 1);
+                } else if (result.success) {
+                    downloadsStarted++;
+                    const via = result.outcome === "carriedOn" ? "soulseek, as Lidarr gave up" : result.source;
+                    discoveryLogger.success(
+                        `Acquired via ${via}: ${metadata.artistName} - ${metadata.albumTitle}`,
+                        1
+                    );
+
+                    // A Soulseek album arrives complete. A Lidarr album is already running, started by
+                    // acquisition; its download id comes from Lidarr's grab, not from here.
+                    if (result.source === "soulseek") {
+                        await downloadJobs.complete([job]);
+                    }
+                } else {
+                    downloadsFailed++;
+                    discoveryLogger.error(
+                        `Failed to acquire: ${metadata.albumTitle} - ${result.error}`,
+                        1
+                    );
+
+                    await downloadJobs.fail([job], result.error ?? "Acquisition failed");
+
+                    await discoveryBatchLogger.error(
+                        batch.id,
+                        `Failed to acquire ${metadata.albumTitle}: ${result.error}`
+                    );
+                }
+            } catch (error: any) {
+                if (weekEnded.aborted && error === weekEnded.reason) {
+                    // The album's stop: `acquireAlbum`'s `stopJob` failed its job as cancelled, or `failBatch` stopped
+                    // it with the week. It neither started nor failed; any other throw is the album's own failure.
+                    discoveryLogger.info(`Stopped (week ended): ${metadata.artistName} - ${metadata.albumTitle}`, 1);
+                    return;
+                }
+                downloadsFailed++;
+                const errorMsg = error?.message || String(error);
+                discoveryLogger.error(
+                    `Exception acquiring ${metadata.albumTitle}: ${errorMsg}`,
+                    1
+                );
+
+                await downloadJobs.fail([job], failureReason(error));
+
+                await discoveryBatchLogger.error(
+                    batch.id,
+                    `Exception acquiring ${metadata.albumTitle}: ${errorMsg}`
+                );
+            }
+        };
+
+        const promises = jobs.map((job, index) =>
+            processJob(job, index).catch(async (error: unknown) => {
+                // A job whose failure could not be written is still pending: its claim is dropped and the throw
+                // reaches BullMQ, whose rerun starts it. A claim left in place leaves it to the stuck-week timeout.
+                await downloadJobs.dropWeekClaim(job.id, claimToken).catch((dropError) =>
+                    logger.error(`[Discover] Could not drop job ${job.id}'s claim for a rerun:`, dropError));
+                throw error;
+            })
+        );
+        const settled = await Promise.allSettled(promises);
+        const firstRejected = settled.find((outcome) => outcome.status === "rejected");
+        if (firstRejected) throw firstRejected.reason;
+
+        logger.info(`[Discover] Batch complete: ${downloadsStarted} succeeded, ${downloadsFailed} failed`);
+
+        // Every job that completed or failed above told the batch. A batch with no jobs has nothing to tell it.
+        if (jobs.length === 0 && (await prisma.downloadJob.count({ where: { discoveryBatchId: batch.id } })) === 0) {
+            await this.checkBatchCompletion(batch.id);
+        }
+
+        discoveryLogger.section("GENERATION COMPLETE");
+        discoveryLogger.table({
+            "Downloads Started": downloadsStarted,
+            "Downloads Failed": downloadsFailed,
+            "Total Albums": batch.totalAlbums,
+            "Batch ID": batch.id,
+        });
+
+        await discoveryBatchLogger.info(
+            batch.id,
+            weekEnded.aborted
+                ? `Week ended while its downloads were starting; ${downloadsStarted} had started`
+                : `${downloadsStarted} downloads started, waiting for webhooks`
+        );
+
+        discoveryLogger.end(
+            true,
+            weekEnded.aborted
+                ? `Week ended; ${downloadsStarted}/${batch.totalAlbums} downloads had started`
+                : `${downloadsStarted}/${batch.totalAlbums} downloads queued`
+        );
+
+        // The playlist is built once the downloads land and the scan finishes (checkBatchCompletion).
+        return madeWeek(batch.id, downloadsStarted);
+    }
+
+    /**
      * Similar artists for every seed, fetched in small parallel batches.
      */
     private async prefetchSimilarArtists(
-        seeds: SeedArtist[]
+        userId: string,
+        seeds: SeedArtist[],
+        asked: SourcesAsked
     ): Promise<Map<string, any[]>> {
         const cache = new Map<string, any[]>();
 
-        // artistSimilarity never throws; it returns [] when it has nothing, and the
-        // seed falls through to the next strategy. While ListenBrainz is paused even
-        // the local-first call is skipped until the pause lifts.
+        // While ListenBrainz is paused every seed is skipped until the pause lifts, and counts as unanswered.
         const fetchSimilar = async (
             seed: SeedArtist
         ): Promise<SimilarArtist[]> => {
             if (await sourcePauseController.isPaused("listenbrainz")) {
+                asked.unanswered = true;
                 return [];
             }
-            return getSimilarArtists(seed.mbid || "", seed.name, 20);
+            const { artists, failed } = await findSimilarArtists(seed.mbid || "", seed.name, 20);
+            if (failed) asked.unanswered = true;
+            return artists;
         };
 
         const batchSize = 3;
         for (let i = 0; i < seeds.length; i += batchSize) {
+            await stopIfCancelled(userId);
             const seedBatch = seeds.slice(i, i + batchSize);
 
             const results = await Promise.all(
@@ -531,12 +806,6 @@ class DiscoverWeeklyService {
 
     /** Fails batches stuck in "downloading" or "scanning" for too long; the queue cleaner calls it. */
     async checkStuckBatches(): Promise<number> {
-        const BATCH_TIMEOUT_WITH_COMPLETIONS = 30 * 60 * 1000; // 30 minutes
-        const BATCH_TIMEOUT_NO_COMPLETIONS = 60 * 60 * 1000; // 60 minutes
-        const ABSOLUTE_MAX_TIMEOUT = 2 * 60 * 60 * 1000; // 2 hours - force fail any batch older than this
-        const SCANNING_RETRY_TIMEOUT = 10 * 60 * 1000; // 10 minutes - retry scan
-        const SCANNING_FAIL_TIMEOUT = 30 * 60 * 1000; // 30 minutes - force fail scanning batch
-
         const stuckBatches = await prisma.discoveryBatch.findMany({
             where: {
                 status: { in: ["downloading", "scanning"] },
@@ -546,103 +815,129 @@ class DiscoverWeeklyService {
 
         let forcedCount = 0;
 
+        // Each batch on its own, so one that throws does not hold back the batches after it.
         for (const batch of stuckBatches) {
-            const batchAge = Date.now() - batch.createdAt.getTime();
-            const completedJobs = batch.jobs.filter(
-                (j) => downloadJobs.isCompleted(j.status)
-            );
-            const pendingJobs = batch.jobs.filter(
-                (j) => downloadJobs.isActive(j.status)
+            try {
+                if (await this.checkStuckBatch(batch)) forcedCount++;
+            } catch (error) {
+                logger.error(`[Discover] Could not check stuck batch ${batch.id} (${batch.status}):`, error);
+            }
+        }
+
+        return forcedCount;
+    }
+
+    /** One batch's turn of `checkStuckBatches`: true when it forced the batch on (failed it, its downloads, or re-asked
+     * its scan). */
+    private async checkStuckBatch(batch: StuckBatch): Promise<boolean> {
+        const BATCH_TIMEOUT_WITH_COMPLETIONS = 30 * 60 * 1000; // 30 minutes
+        const BATCH_TIMEOUT_NO_COMPLETIONS = 60 * 60 * 1000; // 60 minutes
+        const ABSOLUTE_MAX_TIMEOUT = 2 * 60 * 60 * 1000; // 2 hours - force fail any batch older than this
+        const SCANNING_RETRY_TIMEOUT = 10 * 60 * 1000; // 10 minutes - retry scan
+        const SCANNING_FAIL_TIMEOUT = 30 * 60 * 1000; // 30 minutes - force fail scanning batch
+
+        const batchAge = Date.now() - batch.createdAt.getTime();
+        const completedJobs = batch.jobs.filter(
+            (j) => downloadJobs.isCompleted(j.status)
+        );
+        const pendingJobs = batch.jobs.filter(
+            (j) => downloadJobs.isActive(j.status)
+        );
+        // The BATCH_TIMEOUT_WITH_COMPLETIONS and BATCH_TIMEOUT_NO_COMPLETIONS check ages from the most recent sign of
+        // download work (`lastWorkAt`). The ABSOLUTE_MAX_TIMEOUT check keeps ageing from the batch's creation, so
+        // fresh jobs alone cannot hold a week.
+        const downloadingAge = Date.now() - downloadJobs.lastWorkAt(pendingJobs);
+
+        if (batchAge > ABSOLUTE_MAX_TIMEOUT) {
+            logger.debug(
+                `\n[BATCH FORCE FAIL] Batch ${batch.id} is ${Math.round(
+                    batchAge / 3600000
+                )}h old - force failing`
             );
 
-            if (batchAge > ABSOLUTE_MAX_TIMEOUT) {
+            // The downloads fail first, so a throw leaves the week running for the next check. `failBatchDownloads`
+            // starts checkBatchCompletion: an ending it wrote first stands. What the timeout still wins is the race
+            // with that move to `scanning`, which stays in `from` (ticket 64's ruling).
+            await failBatchDownloads(batch.id, "Batch force-failed due to timeout");
+
+            return this.failBatch(batch.id, "Batch timed out after 2 hours");
+        }
+
+        if (batch.status === "scanning") {
+            // Timed from the move to scanning; a batch with no `scanStartedAt` counts from creation.
+            const scanAge = Date.now() - (batch.scanStartedAt ?? batch.createdAt).getTime();
+            if (scanAge > SCANNING_FAIL_TIMEOUT) {
                 logger.debug(
-                    `\n[BATCH FORCE FAIL] Batch ${batch.id} is ${Math.round(
-                        batchAge / 3600000
-                    )}h old - force failing`
+                    `\n[BATCH SCAN FAIL] Batch ${batch.id} stuck in scanning for ${Math.round(scanAge / 60000)}min - force failing`
                 );
 
-                await updateBatchStatus(batch.id, {
-                    status: "failed",
-                    errorMessage: "Batch timed out after 2 hours",
-                    completedAt: new Date(),
+                return this.failBatch(batch.id, "Scan timed out after 30 minutes");
+            } else if (scanAge > SCANNING_RETRY_TIMEOUT) {
+                logger.debug(
+                    `\n[BATCH SCAN RETRY] Batch ${batch.id} stuck in scanning for ${Math.round(scanAge / 60000)}min - re-queuing scan`
+                );
+
+                if (batch.errorMessage === SCAN_RETRY_MARK) {
+                    return false;
+                }
+
+                // Marked before the ask, so a fault between them errs towards not asking twice. The mark lands only
+                // on a batch still scanning: one another writer ended keeps its ending and is not asked.
+                const marked = await updateBatchStatus(batch.id, {
+                    expectedStatus: "scanning",
+                    errorMessage: SCAN_RETRY_MARK,
                 });
+                if (!marked.success) return false;
 
-                await failBatchDownloads(batch.id, "Batch force-failed due to timeout");
-
-                forcedCount++;
-                continue;
-            }
-
-            if (batch.status === "scanning") {
-                if (batchAge > SCANNING_FAIL_TIMEOUT) {
-                    logger.debug(
-                        `\n[BATCH SCAN FAIL] Batch ${batch.id} stuck in scanning for ${Math.round(batchAge / 60000)}min - force failing`
-                    );
-
-                    await updateBatchStatus(batch.id, {
-                        status: "failed",
-                        errorMessage: "Scan timed out after 30 minutes",
-                        completedAt: new Date(),
-                    });
-
-                    forcedCount++;
-                } else if (batchAge > SCANNING_RETRY_TIMEOUT) {
-                    logger.debug(
-                        `\n[BATCH SCAN RETRY] Batch ${batch.id} stuck in scanning for ${Math.round(batchAge / 60000)}min - re-queuing scan`
-                    );
-
-                    if (batch.errorMessage === "scan-retry-queued") {
-                        continue;
-                    }
-
+                try {
                     await requestScan({
                         userId: batch.userId,
                         source: "discover-weekly-completion",
                         discoveryBatchId: batch.id,
                     });
-
-                    // Marked, so the next check (every 2 minutes) does not queue the scan again.
-                    await prisma.discoveryBatch.update({
-                        where: { id: batch.id },
-                        data: { errorMessage: "scan-retry-queued" },
-                    });
-
-                    forcedCount++;
+                } catch (error) {
+                    // A failed ask must not cost the week its one retry: the mark comes off so the next check asks.
+                    const cleared = await updateBatchStatus(batch.id, { expectedStatus: "scanning", errorMessage: null });
+                    if (!cleared.success) {
+                        logger.error(`[Discover] Could not clear the scan retry mark on batch ${batch.id}:`, cleared.error);
+                    }
+                    throw error;
                 }
-                continue;
+
+                return true;
             }
-
-            const hasCompletions = completedJobs.length > 0;
-            const timeout = hasCompletions
-                ? BATCH_TIMEOUT_WITH_COMPLETIONS
-                : BATCH_TIMEOUT_NO_COMPLETIONS;
-
-            if (batchAge > timeout && pendingJobs.length > 0) {
-                logger.debug(
-                    `\n[BATCH TIMEOUT] Batch ${
-                        batch.id
-                    } stuck for ${Math.round(batchAge / 60000)}min`
-                );
-                logger.debug(
-                    `   Completed: ${completedJobs.length}, Pending: ${pendingJobs.length}`
-                );
-
-                // Failing the jobs tells the batch, which moves on with what finished.
-                await failBatchDownloads(batch.id, "Batch timeout - download took too long");
-
-                logger.debug(
-                    `   Marked ${pendingJobs.length} pending jobs as failed`
-                );
-
-                forcedCount++;
-            } else if (pendingJobs.length === 0) {
-                // Every job has settled but the batch has not moved on: its check after the last one failed.
-                await downloadJobs.tellOwner("discoverBatch", batch.id);
-            }
+            return false;
         }
 
-        return forcedCount;
+        const hasCompletions = completedJobs.length > 0;
+        const timeout = hasCompletions
+            ? BATCH_TIMEOUT_WITH_COMPLETIONS
+            : BATCH_TIMEOUT_NO_COMPLETIONS;
+
+        if (downloadingAge > timeout && pendingJobs.length > 0) {
+            logger.debug(
+                `\n[BATCH TIMEOUT] Batch ${
+                    batch.id
+                } stuck for ${Math.round(downloadingAge / 60000)}min`
+            );
+            logger.debug(
+                `   Completed: ${completedJobs.length}, Pending: ${pendingJobs.length}`
+            );
+
+            // Failing the jobs tells the batch, which moves on with what finished.
+            await failBatchDownloads(batch.id, "Batch timeout - download took too long");
+
+            logger.debug(
+                `   Marked ${pendingJobs.length} pending jobs as failed`
+            );
+
+            return true;
+        }
+        if (pendingJobs.length === 0) {
+            // Every job has settled but the batch has not moved on: its check after the last one failed.
+            await downloadJobs.tellOwner("discoverBatch", batch.id);
+        }
+        return false;
     }
 
     async checkBatchCompletion(batchId: string) {
@@ -669,33 +964,42 @@ class DiscoverWeeklyService {
             return;
         }
 
-        const completedJobs = batch.jobs.filter(
-            (j) => downloadJobs.isCompleted(j.status)
-        );
-        const settledAsFailed = batch.jobs.filter(
-            (j) => downloadJobs.isFailed(j.status)
-        );
         // A job the user cancelled is not a failed album: it is never recorded as unavailable
-        // and does not count toward "All downloads failed".
-        const cancelledJobs = settledAsFailed.filter(downloadJobs.isCancelled);
-        const failedJobs = settledAsFailed.filter((j) => !downloadJobs.isCancelled(j));
+        // and does not count toward "All downloads failed". A job dismissed from the tray, or the cleared
+        // predecessor a retry left behind, is off the person's list and out of the counts.
+        const classifyJobs = <T extends { status: string; cleared: boolean; metadata: Prisma.JsonValue }>(jobs: T[]) => {
+            const live = jobs.filter((j) => !j.cleared);
+            const settledAsFailed = live.filter((j) => downloadJobs.isFailed(j.status));
+            const cancelled = settledAsFailed.filter(downloadJobs.isCancelled);
+            const failed = settledAsFailed.filter((j) => !downloadJobs.isCancelled(j));
+            return {
+                completed: live.filter((j) => downloadJobs.isCompleted(j.status)).length,
+                failed: failed.length,
+                cancelled: cancelled.length,
+                total: live.length,
+                failedJobs: failed,
+            };
+        };
+        const firstReadCounts = classifyJobs(batch.jobs);
         const pendingJobs = batch.jobs.filter(
             (j) => downloadJobs.isActive(j.status)
         );
 
-        const completed = completedJobs.length;
-        const failed = failedJobs.length;
-        const cancelled = cancelledJobs.length;
-        const total = batch.jobs.length;
-
-        eventBus.emit({
-            type: "discover:progress",
-            userId: batch.userId,
-            payload: { batchId, status: "downloading", completed, failed, total, progress: total > 0 ? Math.round(((completed + failed + cancelled) / total) * 100) : 100 },
-        });
+        // Counted and sent holding the week's row lock, only while it is still downloading: every write moving it on
+        // waits for that lock, so this never follows its scanning progress or its ending (ticket 86), and checks send
+        // in turn, each counting no fewer finished downloads. Progress only: a fault is logged and the check goes on.
+        await prisma.$transaction(async (tx) => {
+            if ((await lockBatch(tx, batchId)) !== "downloading") return;
+            const recounted = classifyJobs(await tx.downloadJob.findMany({ where: { discoveryBatchId: batchId } }));
+            eventBus.emit({
+                type: "discover:progress",
+                userId: batch.userId,
+                payload: { batchId, status: "downloading", completed: recounted.completed, failed: recounted.failed, total: recounted.total, progress: recounted.total > 0 ? Math.round(((recounted.completed + recounted.failed + recounted.cancelled) / recounted.total) * 100) : 100 },
+            });
+        }).catch((error) => logger.warn(`[BATCH ${batchId}] Downloading progress not sent:`, error));
 
         logger.debug(
-            `[BATCH ${batchId}] Status: ${completed} completed, ${failed} failed, ${cancelled} cancelled, ${pendingJobs.length} pending (total: ${total})`
+            `[BATCH ${batchId}] Status: ${firstReadCounts.completed} completed, ${firstReadCounts.failed} failed, ${firstReadCounts.cancelled} cancelled, ${pendingJobs.length} pending (total: ${firstReadCounts.total})`
         );
 
         if (pendingJobs.length > 0) {
@@ -714,81 +1018,119 @@ class DiscoverWeeklyService {
             logger.debug(`[BATCH ${batchId}] All jobs done via Soulseek, no Lidarr wait needed`);
         }
 
-        // Another caller may have finished the batch while this one waited
-        const freshBatch = await prisma.discoveryBatch.findUnique({
-            where: { id: batchId },
-            select: { status: true },
-        });
-        if (!freshBatch || freshBatch.status !== "downloading") {
-            logger.debug(
-                `\n[BATCH ${batchId}] Status changed to ${freshBatch?.status} during wait, aborting (handled by other caller)`
-            );
-            return;
-        }
+        // The batch and its jobs are re-read inside the move's transaction: a caller that ended the batch, or a
+        // tray retry that reopened one of its jobs, during the wait decides the outcome. The counts, the
+        // unavailable albums and the "all cancelled" choice come from that re-read alone. updateBatchStatus's
+        // expectedStatus guard refuses a move started after another writer ended the batch.
+        const lostTheBatch = Symbol("lostTheBatch");
+        const activeJobReturned = Symbol("activeJobReturned");
+        let refusal: string | undefined;
+        const settledCounts = await prisma
+            .$transaction(async (tx) => {
+                // Hold the batch row's lock across the re-read and the move. A retry racing this transaction takes
+                // the same lock (jobs.retryOnce), so its write is ordered wholly before the re-read or wholly after
+                // the move: no undecided retry sits between reading a job and committing the move.
+                await lockBatch(tx, batchId);
+                const freshBatch = await tx.discoveryBatch.findUnique({
+                    where: { id: batchId },
+                    include: { jobs: true },
+                });
+                if (!freshBatch || freshBatch.status !== "downloading") {
+                    // Another writer ended the batch during the wait; its ending stands.
+                    logger.debug(`[BATCH ${batchId}] Status changed to ${freshBatch?.status ?? "gone"} during wait, aborting`);
+                    return null;
+                }
+
+                // A job the person retried from the download tray is pending again on this batch. It stays open;
+                // that job's own settle (downloadJobs.tellOwner) asks the batch again.
+                if (freshBatch.jobs.some((j) => downloadJobs.isActive(j.status))) {
+                    logger.debug(
+                        `[BATCH ${batchId}] A job is active again (retried?) - standing down, its settle will tell the batch`
+                    );
+                    throw activeJobReturned;
+                }
+
+                const counts = classifyJobs(freshBatch.jobs);
+                const allCancelled = counts.completed === 0 && counts.failed === 0 && counts.cancelled > 0;
+
+                // The batch's own move goes first. A refusal rolls the transaction back and stands the check down. It
+                // stays on `updateBatchStatus`, not `failBatch`: this failed write is part of the transaction whose
+                // row lock also covers the unavailable-album upserts below, and `failBatch`'s write is its own
+                // statement, so moving it would split that transaction in two.
+                const moved = await updateBatchStatus(
+                    batchId,
+                    counts.completed === 0
+                        ? {
+                              status: "failed",
+                              expectedStatus: "downloading",
+                              completedAlbums: 0,
+                              failedAlbums: counts.failed,
+                              errorMessage: allCancelled ? "All downloads cancelled" : "All downloads failed",
+                              completedAt: new Date(),
+                          }
+                        : {
+                              status: "scanning",
+                              expectedStatus: "downloading",
+                              completedAlbums: counts.completed,
+                              failedAlbums: counts.failed,
+                              scanStartedAt: new Date(),
+                          },
+                    {},
+                    tx
+                );
+                if (!moved.success) {
+                    refusal = moved.error;
+                    throw lostTheBatch;
+                }
+
+                for (const job of counts.failedJobs.filter((j) => j.targetMbid)) {
+                    const metadata = job.metadata as any;
+                    await tx.unavailableAlbum.upsert({
+                        where: {
+                            userId_weekStartDate_albumMbid: {
+                                userId: batch.userId,
+                                weekStartDate: batch.weekStart,
+                                albumMbid: job.targetMbid!,
+                            },
+                        },
+                        create: {
+                            userId: batch.userId,
+                            albumMbid: job.targetMbid!,
+                            artistName: metadata?.artistName || "Unknown",
+                            albumTitle: metadata?.albumTitle || "Unknown",
+                            similarity: metadata?.similarity || 0.5,
+                            tier:
+                                metadata?.tier ||
+                                getTierFromSimilarity(
+                                    metadata?.similarity || 0.5
+                                ),
+                            attemptNumber: 1,
+                            weekStartDate: batch.weekStart,
+                        },
+                        update: {
+                            attemptNumber: { increment: 1 },
+                        },
+                    });
+                }
+
+                return {
+                    completed: counts.completed,
+                    failed: counts.failed,
+                    cancelled: counts.cancelled,
+                    total: counts.total,
+                    allCancelled,
+                };
+            })
+            .catch((error) => {
+                if (error === activeJobReturned) return null;
+                if (error !== lostTheBatch) throw error;
+                logger.debug(`[BATCH ${batchId}] Move refused (${refusal}): standing down`);
+                return null;
+            });
+        if (!settledCounts) return;
+        const { completed, failed, total, allCancelled } = settledCounts;
 
         logger.debug(`[BATCH ${batchId}] Transitioning to scan phase...`);
-
-        const allCancelled = completed === 0 && failed === 0 && cancelled > 0;
-
-        await prisma.$transaction(async (tx) => {
-            for (const job of failedJobs.filter((j) => j.targetMbid)) {
-                const metadata = job.metadata as any;
-                await tx.unavailableAlbum.upsert({
-                    where: {
-                        userId_weekStartDate_albumMbid: {
-                            userId: batch.userId,
-                            weekStartDate: batch.weekStart,
-                            albumMbid: job.targetMbid!,
-                        },
-                    },
-                    create: {
-                        userId: batch.userId,
-                        albumMbid: job.targetMbid!,
-                        artistName: metadata?.artistName || "Unknown",
-                        albumTitle: metadata?.albumTitle || "Unknown",
-                        similarity: metadata?.similarity || 0.5,
-                        tier:
-                            metadata?.tier ||
-                            getTierFromSimilarity(
-                                metadata?.similarity || 0.5
-                            ),
-                        attemptNumber: 1,
-                        weekStartDate: batch.weekStart,
-                    },
-                    update: {
-                        attemptNumber: { increment: 1 },
-                    },
-                });
-            }
-
-            if (completed === 0) {
-                await updateBatchStatus(
-                    batchId,
-                    {
-                        status: "failed",
-                        expectedStatus: "downloading",
-                        completedAlbums: 0,
-                        failedAlbums: failed,
-                        errorMessage: allCancelled ? "All downloads cancelled" : "All downloads failed",
-                        completedAt: new Date(),
-                    },
-                    {},
-                    tx
-                );
-            } else {
-                await updateBatchStatus(
-                    batchId,
-                    {
-                        status: "scanning",
-                        expectedStatus: "downloading",
-                        completedAlbums: completed,
-                        failedAlbums: failed,
-                    },
-                    {},
-                    tx
-                );
-            }
-        });
 
         if (completed === 0) {
             const ending = allCancelled ? "All downloads cancelled" : "All downloads failed";
@@ -796,13 +1138,27 @@ class DiscoverWeeklyService {
             if (allCancelled) await discoveryBatchLogger.info(batchId, ending);
             else await discoveryBatchLogger.error(batchId, ending);
 
-            await this.endFailedBatch(batch.userId, batchId);
+            await this.endWeek(batch.userId, batchId, "failed");
+            return;
+        }
+
+        // `failBatch` can take the week in the moment after the move, and that ending has already told the owner. This
+        // claim is conditional on the same row, so an ending committed before it is always seen: no claim, no scan
+        // asked for and no scanning progress. It holds nothing on: an ending landing after this claim still gets its
+        // scan (ticket 86).
+        const claimed = await prisma.discoveryBatch.updateMany({
+            where: { id: batchId, status: "scanning" },
+            data: { version: { increment: 1 } },
+        });
+        if (claimed.count !== 1) {
+            logger.debug(`[BATCH ${batchId}] The week left scanning after the move - no scan`);
             return;
         }
 
         logger.debug(
             `   ${completed} albums ready for playlist. Triggering scan...`
         );
+
         await discoveryBatchLogger.info(
             batchId,
             `${completed} completed, ${failed} failed. All successful downloads will be in playlist.`
@@ -842,6 +1198,47 @@ class DiscoverWeeklyService {
             return;
         }
 
+        // A throw from the reads, the no-songs `failBatch`, the transaction or its completed write fails the week,
+        // unless it left running first. A week a build's store completed (its commit reply lost) ends completed.
+        let ending: "completed" | "failed" = "completed";
+        let storedPlaylist: Extract<StoredPlaylist, { stored: true }> | null = null; // null: no counts to log
+        try {
+            const playlist = await this.pickAndStorePlaylist(batch);
+            if (!playlist.stored) return;
+            storedPlaylist = playlist;
+        } catch (error: any) {
+            logger.error(`   ERROR: Playlist build failed:`, error.message);
+            logger.error(`   Stack:`, error.stack);
+            // Not `failBatch`: the build ends the week itself after this catch (`endWeek`, then the queue cleanup) for
+            // both outcomes, so the move would tell the owner and clear the artists twice. It shares the move's write.
+            const reason = `Playlist build failed: ${error.message}`;
+            if (await this.writeFailedWeek(batchId, reason)) {
+                ending = "failed";
+                await discoveryBatchLogger.error(batchId, reason);
+            } else if ((await this.weekStatus(batchId)) !== "completed") {
+                // Only a build's store writes `completed`: this one, its commit reply lost, or a second build of the
+                // week, so this build tells the owner (a second build repeating it is accepted, ticket 102). Any
+                // other ending was told where it ran.
+                return;
+            }
+        }
+
+        if (storedPlaylist) {
+            const summary = `Playlist complete: ${storedPlaylist.trackCount} tracks from ${storedPlaylist.albumCount} albums`;
+            logger.debug(`   ${summary}`);
+            await discoveryBatchLogger.info(batchId, summary);
+        }
+
+        await this.endWeek(batch.userId, batchId, ending);
+        await this.cleanupOrphanedLidarrQueue(batchId);
+    }
+
+    // Picks one song per downloaded album and stores the playlist, completing the week (no songs: `failBatch`). The
+    // store takes `lockBatch` first, and every failed-week write (the cancel, the stale cleanup's `failIdleWeek`, the
+    // 2 h and scan timeouts, the retry crash handler) waits on it and re-checks: one that landed first stands and
+    // nothing is stored; one landing after finds the week completed (ticket 83).
+    private async pickAndStorePlaylist(batch: DiscoveryBatch): Promise<StoredPlaylist> {
+        const batchId = batch.id;
         const completedJobs = await prisma.downloadJob.findMany({
             where: {
                 discoveryBatchId: batchId,
@@ -903,17 +1300,8 @@ class DiscoverWeeklyService {
             logger.debug(
                 `   No tracks found after scan - albums may not have imported yet`
             );
-            await updateBatchStatus(batchId, {
-                status: "failed",
-                errorMessage: "No tracks found after scan",
-                completedAt: new Date(),
-            });
-            await discoveryBatchLogger.error(
-                batchId,
-                "No tracks found after scan"
-            );
-            await this.endFailedBatch(batch.userId, batchId);
-            return;
+            await this.failBatch(batchId, "No tracks found after scan");
+            return { stored: false };
         }
 
         // One random track per album
@@ -965,188 +1353,151 @@ class DiscoverWeeklyService {
         });
         const exclusionMonths = userConfig?.exclusionMonths ?? 6;
 
-        let result: { albumCount: number; trackCount: number } | null = null;
-        try {
-            result = await prisma.$transaction(async (tx) => {
-                const createdAlbums = new Map<string, string>();
-                let trackCount = 0;
+        return prisma.$transaction(async (tx) => {
+            const status = await lockBatch(tx, batchId);
+            if (!status || !RUNNING_BATCH_STATUSES.includes(status)) {
+                logger.debug(`   [BATCH ${batchId}] The week ended while its playlist was built - its ending stands`);
+                return { stored: false };
+            }
+            const createdAlbums = new Map<string, string>();
+            let trackCount = 0;
 
-                for (const track of selected) {
-                    // Use album ID as the key for deduplication (not MBID)
-                    const albumKey = track.album.id;
-                    let discoveryAlbumId = createdAlbums.get(albumKey);
+            for (const track of selected) {
+                // Use album ID as the key for deduplication (not MBID)
+                const albumKey = track.album.id;
+                let discoveryAlbumId = createdAlbums.get(albumKey);
 
-                    if (!discoveryAlbumId) {
-                        // By sameArtist and sameName: Lidarr's names keep accents and typographic marks the scanned
-                        // names may not, and a namesake's job (another real MusicBrainz id) is not this artist's.
-                        const job = completedJobs.find((j) => {
-                            const metadata = j.metadata as any;
-                            return (
-                                sameArtist(
-                                    { artistMbid: jobArtistMbid(j), artistName: metadata?.artistName },
-                                    { artistMbid: track.album.artist.mbid, artistName: track.album.artist.name },
-                                ) && sameName(metadata?.albumTitle, track.album.title)
-                            );
-                        });
+                if (!discoveryAlbumId) {
+                    // By sameArtist and sameName: Lidarr's names keep accents and typographic marks the scanned
+                    // names may not, and a namesake's job (another real MusicBrainz id) is not this artist's.
+                    const job = completedJobs.find((j) => {
+                        const metadata = j.metadata as any;
+                        return (
+                            sameArtist(
+                                { artistMbid: jobArtistMbid(j), artistName: metadata?.artistName },
+                                { artistMbid: track.album.artist.mbid, artistName: track.album.artist.name },
+                            ) && sameName(metadata?.albumTitle, track.album.title)
+                        );
+                    });
 
-                        const metadata = job?.metadata as any;
+                    const metadata = job?.metadata as any;
 
-                        // Keep the tier chosen at selection time; recomputing it from similarity would
-                        // turn wildcards back into whatever tier their score falls in.
-                        const storedTier =
-                            metadata?.tier ||
-                            getTierFromSimilarity(metadata?.similarity || 0.5);
-                        const storedSimilarity = metadata?.similarity || 0.5;
+                    // Keep the tier chosen at selection time; recomputing it from similarity would
+                    // turn wildcards back into whatever tier their score falls in.
+                    const storedTier =
+                        metadata?.tier ||
+                        getTierFromSimilarity(metadata?.similarity || 0.5);
+                    const storedSimilarity = metadata?.similarity || 0.5;
 
-                        if (!job) {
-                            logger.debug(
-                                `   [WARN] No job match for: ${track.album.artist.name} - ${track.album.title}`
-                            );
-                            logger.debug(
-                                `     Available jobs: ${completedJobs
-                                    .map(
-                                        (j) =>
-                                            `${
-                                                (j.metadata as any)?.artistName
-                                            } - ${
-                                                (j.metadata as any)?.albumTitle
-                                            }`
-                                    )
-                                    .slice(0, 5)
-                                    .join(", ")}...`
-                            );
-                        } else {
-                            logger.debug(
-                                `   ✓ Job matched: ${
-                                    track.album.artist.name
-                                } - ${
-                                    track.album.title
-                                } (tier: ${storedTier}, similarity: ${(
-                                    storedSimilarity * 100
-                                ).toFixed(0)}%)`
-                            );
-                        }
+                    if (!job) {
+                        logger.debug(
+                            `   [WARN] No job match for: ${track.album.artist.name} - ${track.album.title}`
+                        );
+                        logger.debug(
+                            `     Available jobs: ${completedJobs
+                                .map(
+                                    (j) =>
+                                        `${
+                                            (j.metadata as any)?.artistName
+                                        } - ${
+                                            (j.metadata as any)?.albumTitle
+                                        }`
+                                )
+                                .slice(0, 5)
+                                .join(", ")}...`
+                        );
+                    } else {
+                        logger.debug(
+                            `   ✓ Job matched: ${
+                                track.album.artist.name
+                            } - ${
+                                track.album.title
+                            } (tier: ${storedTier}, similarity: ${(
+                                storedSimilarity * 100
+                            ).toFixed(0)}%)`
+                        );
+                    }
 
-                        const discoveryAlbum = await tx.discoveryAlbum.upsert({
+                    const discoveryAlbum = await tx.discoveryAlbum.upsert({
+                        where: {
+                            userId_weekStartDate_rgMbid: {
+                                userId: batch.userId,
+                                weekStartDate: batch.weekStart,
+                                rgMbid: track.album.rgMbid,
+                            },
+                        },
+                        create: {
+                            userId: batch.userId,
+                            rgMbid: track.album.rgMbid,
+                            ...discoveryAlbumDetails(track.album, job?.lidarrAlbumId, storedSimilarity, storedTier),
+                            weekStartDate: batch.weekStart,
+                            downloadedAt: new Date(),
+                            status: "ACTIVE",
+                        },
+                        update: {
+                            ...discoveryAlbumDetails(track.album, job?.lidarrAlbumId, storedSimilarity, storedTier),
+                            downloadedAt: new Date(),
+                        },
+                    });
+
+                    discoveryAlbumId = discoveryAlbum.id;
+                    createdAlbums.set(albumKey, discoveryAlbumId);
+
+                    if (exclusionMonths > 0) {
+                        const expiresAt = new Date();
+                        expiresAt.setMonth(
+                            expiresAt.getMonth() + exclusionMonths
+                        );
+
+                        await tx.discoverExclusion.upsert({
                             where: {
-                                userId_weekStartDate_rgMbid: {
+                                userId_albumMbid: {
                                     userId: batch.userId,
-                                    weekStartDate: batch.weekStart,
-                                    rgMbid: track.album.rgMbid,
+                                    albumMbid: track.album.rgMbid,
                                 },
                             },
                             create: {
                                 userId: batch.userId,
-                                rgMbid: track.album.rgMbid,
-                                ...discoveryAlbumDetails(track.album, job?.lidarrAlbumId, storedSimilarity, storedTier),
-                                weekStartDate: batch.weekStart,
-                                downloadedAt: new Date(),
-                                status: "ACTIVE",
+                                albumMbid: track.album.rgMbid,
+                                artistName: track.album.artist.name,
+                                albumTitle: track.album.title,
+                                expiresAt,
                             },
                             update: {
-                                ...discoveryAlbumDetails(track.album, job?.lidarrAlbumId, storedSimilarity, storedTier),
-                                downloadedAt: new Date(),
+                                lastSuggestedAt: new Date(),
+                                expiresAt,
                             },
                         });
-
-                        discoveryAlbumId = discoveryAlbum.id;
-                        createdAlbums.set(albumKey, discoveryAlbumId);
-
-                        if (exclusionMonths > 0) {
-                            const expiresAt = new Date();
-                            expiresAt.setMonth(
-                                expiresAt.getMonth() + exclusionMonths
-                            );
-
-                            await tx.discoverExclusion.upsert({
-                                where: {
-                                    userId_albumMbid: {
-                                        userId: batch.userId,
-                                        albumMbid: track.album.rgMbid,
-                                    },
-                                },
-                                create: {
-                                    userId: batch.userId,
-                                    albumMbid: track.album.rgMbid,
-                                    artistName: track.album.artist.name,
-                                    albumTitle: track.album.title,
-                                    expiresAt,
-                                },
-                                update: {
-                                    lastSuggestedAt: new Date(),
-                                    expiresAt,
-                                },
-                            });
-                        }
                     }
-
-                    await tx.discoveryTrack.create({
-                        data: {
-                            discoveryAlbumId,
-                            trackId: track.id,
-                            fileName: track.filePath.split("/").pop() || "",
-                            filePath: track.filePath,
-                        },
-                    });
-
-                    trackCount++;
                 }
 
-                await updateBatchStatus(
-                    batchId,
-                    {
-                        status: "completed",
-                        finalSongCount: trackCount,
-                        completedAt: new Date(),
+                await tx.discoveryTrack.create({
+                    data: {
+                        discoveryAlbumId,
+                        trackId: track.id,
+                        fileName: track.filePath.split("/").pop() || "",
+                        filePath: track.filePath,
                     },
-                    {},
-                    tx
-                );
+                });
 
-                return { albumCount: createdAlbums.size, trackCount };
-            });
-        } catch (txError: any) {
-            logger.error(`   ERROR: Transaction failed:`, txError.message);
-            logger.error(`   Stack:`, txError.stack);
-            await discoveryBatchLogger.error(
-                batchId,
-                `Transaction failed: ${txError.message}`
-            );
-            await updateBatchStatus(batchId, {
-                status: "failed",
-                errorMessage: `Playlist build failed: ${txError.message}`,
-                completedAt: new Date(),
-            });
-        }
+                trackCount++;
+            }
 
-        if (result) {
-            logger.debug(
-                `   Playlist complete: ${result.trackCount} tracks from ${result.albumCount} albums`
-            );
-            await discoveryBatchLogger.info(
+            const completedWrite = await updateBatchStatus(
                 batchId,
-                `Playlist complete: ${result.trackCount} tracks from ${result.albumCount} albums`
+                {
+                    status: "completed",
+                    finalSongCount: trackCount,
+                    completedAt: new Date(),
+                    errorMessage: null,
+                },
+                {},
+                tx
             );
-        } else {
-            logger.error(
-                `   ERROR: Transaction returned null - no records created`
-            );
-            await discoveryBatchLogger.error(
-                batchId,
-                "Transaction failed - no records created"
-            );
-        }
+            if (!completedWrite.success) throw new Error(`The completed write did not land: ${completedWrite.error}`);
 
-        eventBus.emit({
-            type: "discover:complete",
-            userId: batch.userId,
-            payload: { batchId, status: result ? "completed" : "failed" },
+            return { stored: true, albumCount: createdAlbums.size, trackCount };
         });
-
-        // Runs even when the playlist could not be built.
-        await this.cleanupFailedArtists(batchId);
-
-        await this.cleanupOrphanedLidarrQueue(batchId);
     }
 
     /**
@@ -1327,7 +1678,7 @@ class DiscoverWeeklyService {
         };
     }
 
-    /** Remove this batch's Lidarr queue items whose albums did not make the final playlist. */
+    /** Remove this batch's Lidarr queue items that are stuck: warning, failed, or an import failed or blocked. */
     private async cleanupOrphanedLidarrQueue(batchId: string): Promise<void> {
         logger.debug(`[CLEANUP] Checking for orphaned Lidarr queue items...`);
 
@@ -1388,10 +1739,145 @@ class DiscoverWeeklyService {
         }
     }
 
-    /** The end of a failed batch: tells its owner, then removes the artists nothing keeps. */
-    private async endFailedBatch(userId: string, batchId: string): Promise<void> {
-        eventBus.emit({ type: "discover:complete", userId, payload: { batchId, status: "failed" } });
-        await this.cleanupFailedArtists(batchId);
+    /**
+     * The one failed-week ending: writes `reason` and `completedAt` while the week is running (or in `from`), and
+     * answers whether that write took the week; only then does it stop the week's running downloads with `reason`,
+     * tell its owner and clear its artists. The write waits for the row lock `lockBatch` takes, so it lands whole
+     * either side of `checkBatchCompletion`'s move, a tray retry (`retryOnce`) or the playlist build, never across it.
+     */
+    async failBatch(
+        batchId: string,
+        reason: string,
+        { from = RUNNING_BATCH_STATUSES }: { from?: readonly string[] } = {}
+    ): Promise<boolean> {
+        const batch = await prisma.discoveryBatch.findUnique({
+            where: { id: batchId },
+            select: { userId: true },
+        });
+        if (!batch) return false;
+
+        if (!(await this.writeFailedWeek(batchId, reason, from))) return false;
+
+        await this.endFailedWeek(batch.userId, batchId, { week: reason, downloads: reason });
+        return true;
+    }
+
+    /**
+     * The stale cleanup's ending (ticket 108): under the row lock it re-reads the week's last work (creation, scan
+     * start, an active download's `lastWorkAt`, a download's settling) and writes `reasons.week` only on a running
+     * week idle for `idleForMs`, answering whether it took it; then the tail stops its downloads with
+     * `reasons.downloads`. A throw from the lock, re-read or write takes nothing.
+     */
+    async failIdleWeek(
+        batchId: string,
+        idleForMs: number,
+        reasons: FailedWeekReasons
+    ): Promise<boolean> {
+        const userId = await prisma.$transaction(async (tx) => {
+            const status = await lockBatch(tx, batchId);
+            if (!status || !RUNNING_BATCH_STATUSES.includes(status)) return null;
+            const week = await tx.discoveryBatch.findUniqueOrThrow({
+                where: { id: batchId },
+                select: {
+                    userId: true, createdAt: true, scanStartedAt: true,
+                    jobs: { where: { status: { in: downloadJobs.ACTIVE_STATUSES } }, select: { startedAt: true, createdAt: true } },
+                },
+            });
+            // A download that settled is work too: its completion check may be in its 60 s Lidarr wait.
+            const settled = await tx.downloadJob.aggregate({
+                where: { discoveryBatchId: batchId }, _max: { completedAt: true },
+            });
+            const lastWork = Math.max(
+                week.createdAt.getTime(), week.scanStartedAt?.getTime() ?? 0, downloadJobs.lastWorkAt(week.jobs),
+                settled._max.completedAt?.getTime() ?? 0
+            );
+            if (lastWork >= Date.now() - idleForMs) return null;
+            return (await this.writeFailedWeek(batchId, reasons.week, RUNNING_BATCH_STATUSES, tx)) ? week.userId : null;
+        });
+        if (!userId) return false;
+
+        await this.endFailedWeek(userId, batchId, reasons);
+        return true;
+    }
+
+    // The tail of a week a failed write took: stop its running downloads with their reason, log the week's, then end
+    // it, skipping the artist pass when a database fault broke the stop. Nothing in it throws.
+    private async endFailedWeek(
+        userId: string,
+        batchId: string,
+        reasons: FailedWeekReasons
+    ): Promise<void> {
+        const stopped = await this.stopWeekDownloads(batchId, reasons.downloads);
+        await discoveryBatchLogger.error(batchId, reasons.week);
+        await this.endWeek(userId, batchId, "failed", { removeArtists: stopped });
+    }
+
+    /**
+     * `failBatch` for a caller that reports what it ended: answers whether the week now reads failed, by this write or
+     * by an ending that landed first (most often `checkBatchCompletion`, told by the caller's own download stop). A
+     * week the playlist build completed, or one gone, answers false. The re-read runs only after a false.
+     */
+    async failBatchLeftFailed(batchId: string, reason: string): Promise<boolean> {
+        if (await this.failBatch(batchId, reason)) return true;
+        return (await this.weekStatus(batchId)) === "failed";
+    }
+
+    // The week's status as it reads now; undefined for a week that is gone.
+    private async weekStatus(batchId: string): Promise<string | undefined> {
+        const week = await prisma.discoveryBatch.findUnique({ where: { id: batchId }, select: { status: true } });
+        return week?.status;
+    }
+
+    // The failed write of a week still in `from`, answering whether it took the week; a week that left first keeps
+    // its own ending. `failBatch`, `failIdleWeek` (inside its lock) and the playlist build's failure share it.
+    private async writeFailedWeek(
+        batchId: string,
+        reason: string,
+        from: readonly string[] = RUNNING_BATCH_STATUSES,
+        client: Prisma.TransactionClient = prisma
+    ): Promise<boolean> {
+        const { count } = await client.discoveryBatch.updateMany({
+            where: { id: batchId, status: { in: [...from] } },
+            data: { status: "failed", errorMessage: reason, completedAt: new Date(), version: { increment: 1 } },
+        });
+        if (count !== 1) logger.debug(`[BATCH ${batchId}] The week left ${from.join("/")} first - its ending stands`);
+        return count === 1;
+    }
+
+    // A week a failed write took stops its running downloads with `reason`, `remove: false`; one owing a stop keeps
+    // that debt. This catches a tray retry committed before the write; one after reads the week ended (`retryOnce`).
+    // Lidarr holding a job marks it owing, not a throw; a database fault answers false, skipping the artist pass.
+    private async stopWeekDownloads(batchId: string, reason: string): Promise<boolean> {
+        try {
+            const running = (await downloadJobs.findActiveInWeeks([batchId])).filter((j) => !downloadJobs.stopOwedOf(j));
+            if (running.length > 0) await simpleDownloadManager.stopAtLidarr(running, { reason, remove: false });
+            return true;
+        } catch (error: any) {
+            logger.error(`[BATCH ${batchId}] The failed week's downloads could not be stopped:`, error.message);
+            return false;
+        }
+    }
+
+    /**
+     * The end of a week whose ending write landed: tells its owner how it ended, then removes the artists nothing
+     * keeps unless `removeArtists` is false. Its callers: `endFailedWeek`, `checkBatchCompletion`'s own failed ending
+     * (written in its transaction) and the playlist build, which also clears the week's Lidarr queue after it.
+     */
+    private async endWeek(
+        userId: string,
+        batchId: string,
+        status: "completed" | "failed",
+        { removeArtists = true }: { removeArtists?: boolean } = {}
+    ): Promise<void> {
+        eventBus.emit({ type: "discover:complete", userId, payload: { batchId, status } });
+        if (!removeArtists) return;
+        // The week is ended and its owner told, so a pass that cannot take its lock is not the caller's to fix: it
+        // would only turn a cancel, the stale cleanup or a stored playlist into a failure no one can do anything about.
+        try {
+            await this.cleanupFailedArtists(batchId);
+        } catch (error: any) {
+            logger.error(`[BATCH ${batchId}] The week's artist pass did not run:`, error.message);
+        }
     }
 
     // Remove from Lidarr the Discover-tagged artists nothing keeps, sparing the ones this batch downloaded. It is the
@@ -1540,12 +2026,14 @@ class DiscoverWeeklyService {
     private async findValidAlbumForArtist(
         artist: any,
         userId: string,
-        seenAlbums: Set<string>
+        seenAlbums: Set<string>,
+        asked: SourcesAsked
     ): Promise<RecommendedAlbum | null> {
         const MIN_TRACK_COUNT = 7; // Filter out EPs
         const RECENT_YEARS = 5; // Prefer albums from last 5 years
         const currentYear = new Date().getFullYear();
 
+        await stopIfCancelled(userId);
         try {
             // Albums from MusicBrainz release groups, browsed by MBID; no MBID, no albums.
             let topAlbums: Array<{ name: string; mbid: string }> = [];
@@ -1561,6 +2049,7 @@ class DiscoverWeeklyService {
                         mbid: rg.id,
                     }));
                 } else if (rgs.kind !== "absent") {
+                    if (leavesUnanswered(rgs)) asked.unanswered = true;
                     logger.debug(
                         `      [SKIP] ${artist.name}: ${failureCause(rgs)}`
                     );
@@ -1588,6 +2077,7 @@ class DiscoverWeeklyService {
                     // lookup is logged with its cause. Both skip this
                     // album — the next one gets asked.
                     if (details.kind !== "absent") {
+                        if (leavesUnanswered(details)) asked.unanswered = true;
                         logger.debug(
                             `      [SKIP] ${album.name}: ${failureCause(details)}`
                         );
@@ -1620,6 +2110,8 @@ class DiscoverWeeklyService {
                     album.name,
                     artist.mbid
                 );
+                // A check that could not read the library leaves the album unanswered, like a source that did not.
+                if (candidate.reason === "error") asked.unanswered = true;
                 if (!candidate.valid) continue;
 
                 let score = 0;
@@ -1658,6 +2150,7 @@ class DiscoverWeeklyService {
                 similarity: artist.avgMatch || artist.match || 0.5,
             };
         } catch (error: any) {
+            lookupThrew(asked, error);
             logger.warn(
                 `   Failed to get albums for ${artist.name}: ${error.message}`
             );
@@ -1701,7 +2194,8 @@ class DiscoverWeeklyService {
         seeds: SeedArtist[],
         targetCount: number,
         seenAlbums: Set<string>,
-        userId: string
+        userId: string,
+        asked: SourcesAsked
     ): Promise<RecommendedAlbum[]> {
         logger.debug(`[STRATEGY] Deep Cuts - finding adjacent artists from seeds`);
 
@@ -1712,11 +2206,12 @@ class DiscoverWeeklyService {
             if (recommendations.length >= targetCount) break;
 
             try {
-                const similar = await getSimilarArtists(
+                const { artists: similar, failed } = await findSimilarArtists(
                     seed.mbid || '',
                     seed.name,
                     50 // Fetch more to find low-similarity matches
                 );
+                if (failed) asked.unanswered = true;
 
                 const deepCuts = similar.filter(
                     (a) => (a.match || 0) >= TIER_THRESHOLDS.deepCutMin && (a.match || 0) <= TIER_THRESHOLDS.deepCutMax
@@ -1733,7 +2228,7 @@ class DiscoverWeeklyService {
                     const inLibrary = await this.isArtistInLibrary(artist.name, artist.mbid);
                     if (inLibrary) continue;
 
-                    const pick = await this.findValidAlbumForArtist(artist, userId, seenAlbums);
+                    const pick = await this.findValidAlbumForArtist(artist, userId, seenAlbums, asked);
 
                     if (pick) {
                         seenArtists.add(key);
@@ -1745,6 +2240,7 @@ class DiscoverWeeklyService {
                     }
                 }
             } catch (error: any) {
+                lookupThrew(asked, error);
                 logger.error(`   Failed to get deep cuts for ${seed.name}: ${error.message}`);
             }
 
@@ -1882,7 +2378,8 @@ class DiscoverWeeklyService {
         seeds: SeedArtist[],
         similarCache: Map<string, any[]>,
         targetCount: number,
-        userId: string
+        userId: string,
+        asked: SourcesAsked
     ): Promise<RecommendedAlbum[]> {
         const seenAlbums = new Set<string>();
         const seenArtists = new Set<string>();
@@ -1950,7 +2447,7 @@ class DiscoverWeeklyService {
 
         /** The artist's album to recommend, marked with its tier (from its score unless given), or null. */
         const albumFrom = async (artist: any, label: string, tier?: RecommendedAlbum["tier"]) => {
-            const pick = await this.findValidAlbumForArtist(artist, userId, seenAlbums);
+            const pick = await this.findValidAlbumForArtist(artist, userId, seenAlbums, asked);
             if (!pick) return null;
             seenArtists.add(artist.name.toLowerCase());
             pick.similarity = artist.avgMatch || pick.similarity;
@@ -2059,7 +2556,8 @@ class DiscoverWeeklyService {
             seeds,
             wildcardCount,
             seenAlbums,
-            userId
+            userId,
+            asked
         );
         for (const wc of wildcards) {
             wc.tier = "wildcard";

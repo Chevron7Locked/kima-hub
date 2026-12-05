@@ -13,32 +13,24 @@ export class DiscoveryBatchLogger {
     private readonly MAX_LOG_ENTRIES = 100;
 
     /**
-     * Add a log entry to a discovery batch
+     * Appends one entry to the week's log in a single statement, so overlapping writers all land; the log keeps
+     * its newest 100 entries, oldest first. A missing week is a no-op, and a failed write is logged, never thrown.
      */
     async addLog(
         batchId: string,
         level: 'info' | 'warn' | 'error',
         message: string
     ): Promise<void> {
+        const timestamp = new Date().toISOString();
         try {
-            const batch = await prisma.discoveryBatch.findUnique({
-                where: { id: batchId },
-                select: { logs: true },
-            });
-
-            const logs = (batch?.logs as unknown as BatchLogEntry[]) || [];
-            logs.push({
-                timestamp: new Date().toISOString(),
-                level,
-                message,
-            });
-
-            const trimmedLogs = logs.slice(-this.MAX_LOG_ENTRIES);
-
-            await prisma.discoveryBatch.update({
-                where: { id: batchId },
-                data: { logs: trimmedLogs as any },
-            });
+            // Lax jsonpath clamps the slice's start to the first entry on a shorter log (Postgres 16, suite DB).
+            await prisma.$executeRaw`
+                UPDATE "DiscoveryBatch"
+                SET logs = jsonb_path_query_array(
+                    coalesce(logs, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+                        'timestamp', ${timestamp}::text, 'level', ${level}::text, 'message', ${message}::text)),
+                    ${`$[last-${this.MAX_LOG_ENTRIES - 1} to last]`}::jsonpath)
+                WHERE id = ${batchId}`;
         } catch (error) {
             logger.error('Failed to add batch log:', error);
         }

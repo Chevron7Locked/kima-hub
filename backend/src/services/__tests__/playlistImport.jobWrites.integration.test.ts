@@ -15,7 +15,7 @@ import { prisma } from "../../utils/db";
 import { redisClient, waitForRedisReady } from "../../utils/redis";
 import { artistIdentityKey } from "../artistIdentity";
 import { playlistImportService, getImportJob, failImportJob, recordAlbumProgress } from "../playlistImport";
-import { updateImportJobFields, publishImportJob } from "../playlistImport/jobState";
+import { updateImportJobFields, publishImportJob, saveImportJob } from "../playlistImport/jobState";
 import { deezerService } from "../deezer";
 import { distributedLock } from "../../utils/distributedLock";
 import { LockLostError } from "../../utils/lockErrors";
@@ -342,6 +342,68 @@ describe("a write whose read-back fails", () => {
         expect(await updateImportJobFields(JOB, { status: "cancelled" })).toBe(true);
 
         expect((await row()).status).toBe("cancelled");
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`clear the cached import ${JOB}`), expect.any(Error));
+    });
+});
+
+describe("a write whose cache write fails", () => {
+    const KEY = `import:job:${JOB}`;
+    /** A running import, cached as the page last saw it. */
+    const cachedRunning = async () => {
+        await prisma.spotifyImportJob.create({
+            data: { id: JOB, userId: USER, spotifyPlaylistId: "pl", playlistName: `${P} list`, status: "downloading", progress: 40, albumsTotal: 4, albumsCompleted: 1, tracksTotal: 1, pendingTracks: [matched()] as any },
+        });
+        expect((await getImportJob(JOB))!.status).toBe("downloading");
+        expect(await redisClient.get(KEY)).not.toBeNull();
+    };
+    /** Redis refuses the next write of the import's cache entry, and only that one. */
+    const refuseCacheWrite = () => {
+        const realSetex = redisClient.setex.bind(redisClient);
+        jest.spyOn(redisClient, "setex").mockImplementationOnce((async (key: string, ...rest: any[]) => {
+            if (key === KEY) throw new Error("OOM command not allowed when used memory > 'maxmemory'");
+            return (realSetex as any)(key, ...rest);
+        }) as any);
+    };
+
+    it("shows a failed import as failed, not the cached copy from before", async () => {
+        await cachedRunning();
+        refuseCacheWrite();
+        jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+        expect(await failImportJob(JOB, "Scan timed out after 30 minutes")).toBe(true);
+
+        expect(await row()).toMatchObject({ status: "failed", error: "Scan timed out after 30 minutes" });
+        expect(await getImportJob(JOB)).toMatchObject({ status: "failed", error: "Scan timed out after 30 minutes" });
+    });
+
+    it("shows a saved import as saved, not the cached copy from before", async () => {
+        await cachedRunning();
+        refuseCacheWrite();
+        jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+        await saveImportJob({ ...importJob([matched()]), status: "scanning", progress: 80 } as never);
+
+        expect(await getImportJob(JOB)).toMatchObject({ status: "scanning", progress: 80 });
+    });
+
+    it("still answers that the write was made and tells the page when the cache cannot be cleared either", async () => {
+        await cachedRunning();
+        refuseCacheWrite();
+        const realDel = redisClient.del.bind(redisClient);
+        jest.spyOn(redisClient, "del").mockImplementation((async (...keys: any[]) => {
+            if (keys[0] === KEY) throw new Error("Redis down");
+            return (realDel as any)(...keys);
+        }) as any);
+        const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+        const heard: SSEEvent[] = [];
+        const stop = eventBus.subscribe(USER, { send: (event) => (heard.push(event), true) });
+        try {
+            expect(await failImportJob(JOB, "Scan timed out after 30 minutes")).toBe(true);
+        } finally {
+            stop();
+        }
+
+        expect(heard.filter((e) => e.type === "import:progress").map((e) => e.payload.status)).toEqual(["failed"]);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining(`clear the cached import ${JOB}`), expect.any(Error));
     });
 });

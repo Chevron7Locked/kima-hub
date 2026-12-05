@@ -11,19 +11,26 @@
  * holds its download for a person, and tells the user once. A job's attempt count is kept through a retry: start sets
  * it to 1 only for a job that has none. Create opens a job (pending, or processing for a download already under way),
  * in the caller's transaction when it has one. Grab gives the jobs waiting for an album the Lidarr download that took
- * it, hold puts a job back to pending while Lidarr is away, and resume claims a held job for its next start. Fall back
- * takes a job Lidarr gave up on away from Lidarr, once, for Soulseek to carry on in this process. Three
- * writes leave the status alone and still belong here, because they change what the job holds: `countFailedRelease` and
- * `releaseDownload` (a job's download and the releases it has used) and `noteArtist`.
+ * it, hold puts a job back to pending while Lidarr is away (keeping the album Lidarr was set watching, so a stop lets
+ * it go), and resume claims a held job for its next start. Fall back takes a job Lidarr gave up on away from Lidarr,
+ * once and for good (start, grab and hold pass it by), for Soulseek to carry on in this process. Writes that leave the
+ * status alone still belong here, because they change what the job holds: `countFailedRelease` and `releaseDownload`
+ * (a job's download and the releases it has used), `noteArtist`, the stop a job owes at Lidarr (`markStopOwed`,
+ * `clearStopOwed`, `revokeStopOwed`, `clearStopOwedUnlessRemove`; `findOwingRemove` reads it), and `mergeMetadata` for
+ * a writer with nothing of its own. A Discover week's start claims its pending jobs, each for one try
+ * (`claimWeekPending`, `dropWeekClaim`). `cancelUnlessRemoveOwed` is the cancel a stop at Lidarr ends with: a job
+ * owing a person's remove is left for the caller to remove.
  *
  * A move answers once the rows and the user's notice are written, and returns the jobs it settled with their metadata
  * as it now is. The Discover batch's and the import's completion checks run after it, detached (a batch check can wait
  * 60 s for Lidarr), one at a time per batch and per import, with a failure logged. This module imports neither: each
  * owner registers its check through `onOwnerSettled` at start (`owners.ts`). `whenIdle` waits for them, and for any
  * move that tells (park, complete, fail, cancel) still writing or telling, for tests and shutdown.
- * `withoutFailureMarks` is the metadata of a job with what a failure left on it removed, for a retry or a re-queue.
- * `onStopped` and `onCompleted` tell work running in this process (a Soulseek download) which jobs a cancel, a stall or
- * a completion settled.
+ * `withoutFailureMarks` is the metadata of a job with what a failure left on it, and its week claim, removed, for a
+ * retry or a re-queue.
+ * `failAndStop` is `fail` for downloads a timeout ends while they run, each owing the stop unless it owes one.
+ * `onStopped` and `onCompleted` tell work running in this process (a Soulseek download) which jobs a cancel, a stall,
+ * a `failAndStop` or a completion settled.
  *
  * Around the moves: `findActive` is the one dedupe lookup, asking what the active-job unique indexes enforce (person,
  * kind, album, song or peer-file key and Discover batch, a dismissed job included; albums, pending-song retries and
@@ -31,10 +38,12 @@
  * `createOnce` opens a job unless that lookup finds one running; `retryOnce` clears a failed job and makes its
  * replacement in one transaction, or answers the job already running, or that another retry was here first; `dismiss`
  * and `dismissAllSettled` take settled jobs off the list and leave running ones; `remove` cancels running ones and
- * deletes the rows once the checks that read them have.
+ * deletes the rows once the checks that read them have, and `removeUnlessOwingStop` does so except where a row owes a
+ * stop at Lidarr, read in each write's own statement.
  * `failInterrupted` runs once at start and fails the active jobs whose work ran in the process that stopped;
  * `failStalled` fails those still processing after `STALLED_AFTER_MS`, and `findStale` is the admin cleanup's wider
- * stale rule on the same clock. `stillActive` reads whether one job is running;
+ * stale rule on the same clock. Retention deletes go through `deleteSettledBefore` (jobs) and `deleteIdleWeeksBefore`
+ * (Discover weeks), both sparing what still holds an album at Lidarr. `stillActive` reads whether one job is running;
  * `findHeld` and `isHeldForLidarr` are the one test of a job held for Lidarr.
  *
  * Whether a job is tried again is answered here, apart from the replacement of a retried pending song, which the retry
@@ -56,6 +65,7 @@ import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { whenDrained, yieldToEventLoop } from "../../utils/async";
 import { eventBus } from "../eventBus";
+import { lockBatch, RUNNING_BATCH_STATUSES } from "../discovery/optimisticBatchUpdate";
 import { notificationService } from "../notificationService";
 import { notificationPolicyService } from "../notificationPolicyService";
 import { ACTIVE_STATUSES, FAILED_STATUSES, SETTLED_STATUSES, isActive } from "./jobStatuses";
@@ -128,7 +138,7 @@ export function manualFileOf(job: { type: string; metadata: Prisma.JsonValue }):
 const SEARCH_AGAIN = "search Soulseek for the file again";
 
 /** A job's metadata as a record; empty when it holds none. */
-function metadataOf(job: { metadata: Prisma.JsonValue }): Prisma.JsonObject {
+function metadataOf(job: { metadata?: Prisma.JsonValue }): Prisma.JsonObject {
     const metadata = job.metadata;
     return metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
 }
@@ -137,6 +147,36 @@ function metadataOf(job: { metadata: Prisma.JsonValue }): Prisma.JsonObject {
 export function isCancelled(job: { metadata: Prisma.JsonValue }): boolean {
     return metadataOf(job).cancelled === true;
 }
+
+/** The newest sign of download work among active jobs, in ms: a job's start, or its join to the week while still
+ * pending (a tray or manager retry). 0 for none. Both Discover week clocks, the sweep's and the stale cleanup's. */
+export function lastWorkAt(activeJobs: { startedAt: Date | null; createdAt: Date }[]): number {
+    return activeJobs.reduce((latest, j) => Math.max(latest, (j.startedAt ?? j.createdAt).getTime()), 0);
+}
+
+/** Why a stop is owed at Lidarr: the reason it was asked for, and whether the job comes off the list (`remove`). */
+export type StopOwed = { reason: string; remove: boolean };
+
+/** The stop a job owes Lidarr because it could not let go: why the stop was asked for, and whether the job
+ * comes off the list when it lands (`remove`) or is cancelled instead. Null when the job owes nothing. */
+export function stopOwedOf(job: { metadata?: Prisma.JsonValue }): StopOwed | null {
+    const owed = metadataOf(job).stopOwed as { reason?: unknown; remove?: unknown } | undefined;
+    if (!owed || typeof owed.reason !== "string") return null;
+    return { reason: owed.reason, remove: owed.remove === true };
+}
+
+/** SQL test for the mark `stopOwedOf` reads; the two agree: a stop is owed once its reason (a string) is there. */
+const OWES_STOP = Prisma.sql`coalesce(jsonb_typeof(metadata -> 'stopOwed' -> 'reason') = 'string', false)`;
+
+/** SQL test for a stop owed whose `remove` is `stopOwedOf`'s: the mark is there and its flag is the boolean true. */
+const OWES_REMOVE = Prisma.sql`(${OWES_STOP} AND coalesce(metadata -> 'stopOwed' -> 'remove' = 'true'::jsonb, false))`;
+
+/** SQL test for a job Lidarr gave up on (`fallBack`; `lidarrGaveUpOn` in TS): its mark is an object. Its `start`,
+ *  `grab` and `hold` pass it by. */
+const LIDARR_GAVE_UP = Prisma.sql`coalesce(jsonb_typeof(metadata -> 'lidarrGaveUp') = 'object', false)`;
+
+/** SQL test for a job that still holds its album at Lidarr, whatever its week: it is active or owes a stop. */
+const HOLDS_ALBUM = Prisma.sql`(status = ANY(${ACTIVE_STATUSES}::text[]) OR ${OWES_STOP})`;
 
 export type CreateInput = {
     userId: string;
@@ -239,12 +279,14 @@ export async function dismissAllSettled(userId: string): Promise<number> {
 
 /**
  * What a retry made: the job already downloading the album, `alreadyRetried` when another retry cleared the failed job
- * first and nothing is running now (nothing to start or report), or the replacement.
+ * first and nothing is running now (nothing to start or report), the replacement, or `refused` (`WEEK_ENDED`) when
+ * the job's Discover week had ended by the claim, with nothing cleared or made.
  */
 export type RetryOutcome<T> =
     | { running: NonNullable<Awaited<ReturnType<typeof findActive>>> }
     | { alreadyRetried: true }
-    | { replacement: T };
+    | { replacement: T }
+    | { refused: string };
 
 // Retries a failed download once: in one transaction the failed job leaves the list (the first to clear it wins),
 // then the replacement is made or nothing is. `sameAlbum`: its kind and album id (null: none). Losing the claim with
@@ -258,6 +300,14 @@ export async function retryOnce<T>(
     const key = sameAlbum && { userId: failedJob.userId, discoveryBatchId: failedJob.discoveryBatchId, ...sameAlbum };
     try {
         return await prisma.$transaction(async (tx): Promise<RetryOutcome<T>> => {
+            // The week's batch-row lock, before the claim, puts this transaction before checkBatchCompletion's jobs
+            // re-read or after its move; after the move or any committed ending it refuses. A replacement committed
+            // before `failBatch`'s write is stopped by it (ticket 88, "A tray retry landing between a failed week's
+            // download stop and its ending runs into the ended week"). P2002 recovery creates no job.
+            if (failedJob.discoveryBatchId) {
+                const week = await lockBatch(tx, failedJob.discoveryBatchId);
+                if (week !== WEEK_TAKING_RETRIES) return { refused: WEEK_ENDED };
+            }
             // The claim comes before anything is created: a second retry waits here for the first to commit, then finds
             // the job cleared.
             const claimed = await tx.downloadJob.updateMany({ where: { id: failedJob.id, cleared: false }, data: { cleared: true } });
@@ -288,8 +338,18 @@ export const NO_ALBUM_ID = "retry_";
 
 /** A failed job of the person's that a retry may start from, or null: it is not theirs, not failed, or not there. */
 export function findRetryable(userId: string, id: string) {
-    return prisma.downloadJob.findFirst({ where: { id, userId, status: { in: FAILED_STATUSES } } });
+    return prisma.downloadJob.findFirst({
+        where: { id, userId, status: { in: FAILED_STATUSES } },
+        include: { discoveryBatch: { select: { status: true } } },
+    });
 }
+
+/** The one status a Discover week takes a retry of its job in: after it, the week no longer reads its jobs. */
+const WEEK_TAKING_RETRIES = "downloading";
+
+/** The reason a retry of a Discover job is refused once its week has ended, naming the week's own way back. */
+export const WEEK_ENDED =
+    "Cannot retry: this Discover week has ended. Retry its unavailable albums from the Discover page.";
 
 /** What trying a failed job again means, or why it cannot be tried. `refused` is the reason to give the person. */
 export type RetryPlan =
@@ -303,16 +363,19 @@ export type RetryPlan =
     | { kind: "manual"; file: ManualFile }
     | { refused: string };
 
-// Reads a failed job and says what a retry of it is. A pending song needs the song; a Spotify import album needs its
-// names; a library album needs its album id, and takes its artist and title from its own record, else from its "Artist
-// - Album" subject split at the first " - " (a job from before the record was kept). A manual Soulseek file needs the
-// peer file it kept; one made before it was kept is refused.
+// Says what a retry of a failed job is. A pending song needs the song; a Spotify import album its names; a library
+// album its album id, with artist and title from its record, else its "Artist - Album" subject split at the first " - "
+// A manual Soulseek file needs the peer file it kept, else is refused. A job of a Discover week is refused once the
+// week has left downloading (`discoveryBatch`, as `findRetryable` reads it).
 export function planRetry(job: {
     type: string;
     subject: string;
     targetMbid: string | null;
     metadata: Prisma.JsonValue;
+    discoveryBatchId: string | null;
+    discoveryBatch: { status: string } | null;
 }): RetryPlan {
+    if (job.discoveryBatchId && job.discoveryBatch?.status !== WEEK_TAKING_RETRIES) return { refused: WEEK_ENDED };
     if (job.type === MANUAL_SOULSEEK_TYPE) {
         const file = manualFileOf(job);
         return file ? { kind: "manual", file } : { refused: `Cannot retry: ${SEARCH_AGAIN}` };
@@ -348,7 +411,8 @@ export function planRetry(job: {
 
 // Retries a failed album job once (`retryOnce`), making its replacement from the plan. A library copy waits pending for
 // the download manager to start it; a Spotify import copy is already running, because the caller searches Soulseek at
-// once, so Soulseek holds it. Either keeps the failed job's metadata less the marks of its failure.
+// once, so Soulseek holds it. Either keeps the failed job's metadata less the marks of its failure. A Discover week's
+// replacement is made claimed with a token of its own (`claimWeekPending`), so the caller starts it, not a rerun.
 export function retryAlbum(
     failed: {
         id: string;
@@ -363,7 +427,10 @@ export function retryAlbum(
     plan: Extract<RetryPlan, { kind: "import" | "album" }>
 ): Promise<RetryOutcome<Awaited<ReturnType<typeof create>>>> {
     const base = { userId: failed.userId, artistMbid: failed.artistMbid, discoveryBatchId: failed.discoveryBatchId };
-    const metadata = withoutFailureMarks(failed.metadata) as Prisma.InputJsonObject;
+    const metadata = {
+        ...withoutFailureMarks(failed.metadata),
+        ...(failed.discoveryBatchId && { [WEEK_CLAIM]: randomUUID() }),
+    } as Prisma.InputJsonObject;
     if (plan.kind === "import") {
         return retryOnce(failed, plan.targetMbid ? { type: "album", targetMbid: plan.targetMbid } : null, (tx) =>
             create(
@@ -414,11 +481,41 @@ async function attemptLimit(userId: string): Promise<number> {
     return config?.maxRetryAttempts ?? DEFAULT_MAX_ATTEMPTS;
 }
 
-/** The metadata column with `patch` merged in: a null value clears its field, an undefined one is ignored. */
-function mergedMetadata(patch: Record<string, unknown>, extra: Prisma.Sql = Prisma.empty): Prisma.Sql {
+/** The metadata column with `patch` merged in: a null value clears its field, an undefined one is ignored. `extra`,
+ * a jsonb expression over the stored row, is merged in last. */
+function mergedMetadata(patch: Record<string, unknown>, extra?: Prisma.Sql): Prisma.Sql {
     const nulls = Object.keys(patch).filter((k) => patch[k] === null);
     const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== null && v !== undefined));
-    return Prisma.sql`((CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) - ${nulls}::text[]) || ${JSON.stringify(set)}::jsonb${extra}`;
+    const merged = Prisma.sql`((CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) - ${nulls}::text[]) || ${JSON.stringify(set)}::jsonb`;
+    return extra ? Prisma.sql`${merged} || ${extra}` : merged;
+}
+
+/** The metadata field naming the try that handed a Discover week's pending job to acquisition. */
+const WEEK_CLAIM = "weekClaim";
+
+/**
+ * Claims, for one try of a week's start (`token`), the week's pending jobs no try has claimed, in one statement:
+ * a second try claiming at once finds them taken. The status stays pending (the album queue's wait). A claimed job
+ * `hold` puts back to pending keeps its claim: `resume` starts it, not a rerun of the week's start.
+ */
+export function claimWeekPending(batchId: string, token: string): Promise<{ id: string; metadata: Prisma.JsonValue }[]> {
+    return prisma.$queryRaw`
+        WITH claimed AS (
+            UPDATE "DownloadJob" SET metadata = ${mergedMetadata({ [WEEK_CLAIM]: token })}
+            WHERE "discoveryBatchId" = ${batchId} AND status = 'pending'
+              AND NOT coalesce(jsonb_typeof(metadata) = 'object' AND metadata ? ${WEEK_CLAIM}, false)
+            RETURNING id, metadata, "createdAt"
+        )
+        SELECT id, metadata FROM claimed ORDER BY "createdAt", id
+    `;
+}
+
+/** Drops a job's week claim, only while `token`'s try still holds it, so a rerun of the week's start claims it. */
+export async function dropWeekClaim(id: string, token: string): Promise<void> {
+    await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata({ [WEEK_CLAIM]: null })}
+        WHERE id = ${id} AND metadata -> ${WEEK_CLAIM} = ${JSON.stringify(token)}::jsonb
+    `;
 }
 
 /** Merges fields into a job's metadata in the database. A null value clears the field. */
@@ -426,27 +523,88 @@ export async function mergeMetadata(id: string, patch: Record<string, unknown>):
     await prisma.$executeRaw`UPDATE "DownloadJob" SET metadata = ${mergedMetadata(patch)} WHERE id = ${id}`;
 }
 
-/** Moves the jobs that are in one of the `from` states, in one statement, and returns the ones it moved. */
+/** Merges fields into an active job's metadata, as `mergeMetadata` does; false when the job has settled. */
+export async function mergeActiveMetadata(id: string, patch: Record<string, unknown>): Promise<boolean> {
+    const count = await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata(patch)}
+        WHERE id = ${id} AND status = ANY(${ACTIVE_STATUSES}::text[])
+    `;
+    return count > 0;
+}
+
+/**
+ * Records the stop these jobs owe at Lidarr, active or settled, in one statement; a settled job keeps its outcome.
+ * A remove replaces any stop already owed; a cancel never does, so a person's earlier remove stands.
+ */
+export async function markStopOwed(ids: string[], owed: StopOwed): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata({ stopOwed: owed })}
+        WHERE id = ANY(${ids}::text[]) AND (${owed.remove} OR NOT ${OWES_STOP})
+    `;
+}
+
+/** Forgets the stop a job owes at Lidarr, whether it owed one or not. */
+export function clearStopOwed(id: string): Promise<void> {
+    return mergeMetadata(id, { stopOwed: null });
+}
+
+/** Forgets the stop each of these jobs owes, in one statement, unless it is a remove: what a cancel Lidarr let go of
+ * forgets, so a person's remove marked while the cancel was asked stands. */
+export async function clearStopOwedUnlessRemove(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata({ stopOwed: null })}
+        WHERE id = ANY(${ids}::text[]) AND ${OWES_STOP} AND NOT ${OWES_REMOVE}
+    `;
+}
+
+/** Which of these jobs owe a remove at Lidarr, read now. */
+export async function findOwingRemove(ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await prisma.$queryRaw<JobRef[]>`
+        SELECT id FROM "DownloadJob" WHERE id = ANY(${ids}::text[]) AND ${OWES_REMOVE}
+    `;
+    return rows.map((row) => row.id);
+}
+
+/** Forgets the stop this job owed as read, if it owed one; a mark changed since (a remove made meanwhile) stands.
+ * `retry` forgets the mark a different way: `FAILURE_MARKS` clears it with the rest. */
+export async function revokeStopOwed(job: { id: string; metadata?: Prisma.JsonValue }): Promise<void> {
+    if (!stopOwedOf(job)) return;
+    await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata({ stopOwed: null })}
+        WHERE id = ${job.id} AND metadata -> 'stopOwed' = ${JSON.stringify(metadataOf(job).stopOwed)}::jsonb
+    `;
+}
+
+/** What every move returns of a job (`SettledJob`). */
+const SETTLED_COLUMNS = Prisma.sql`id, "userId", type, subject, "discoveryBatchId", status, error, metadata`;
+
+/** Moves the jobs that are in one of the `from` states, in one statement, and returns the ones it moved. `also` narrows
+ * the rows; `extra` joins the merged metadata (`mergedMetadata`'s own `extra`). */
 async function settle(
     jobs: JobRef[],
     from: string[],
     columns: Prisma.Sql,
     patch: Record<string, unknown>,
-    also: Prisma.Sql = Prisma.empty
+    also: Prisma.Sql = Prisma.empty,
+    extra?: Prisma.Sql
 ): Promise<SettledJob[]> {
     const ids = [...new Set(jobs.map((j) => j.id))];
     if (ids.length === 0) return [];
     return prisma.$queryRaw<SettledJob[]>`
         UPDATE "DownloadJob"
-        SET ${columns}, metadata = ${mergedMetadata(patch)}
+        SET ${columns}, metadata = ${mergedMetadata(patch, extra)}
         WHERE id = ANY(${ids}::text[]) AND status = ANY(${from}::text[]) ${also}
-        RETURNING id, "userId", type, subject, "discoveryBatchId", status, error, metadata
+        RETURNING ${SETTLED_COLUMNS}
     `;
 }
 
 /**
  * The job starts: it was pending or already running, and now holds an album in Lidarr. A job counts as a library
- * download unless it already says otherwise. Returns false when the job was not in a state to start.
+ * download unless it already says otherwise. Returns false when the job was not in a state to start, or Lidarr gave
+ * up on it (`fallBack`).
  */
 export async function start(id: string, started: StartInput):Promise<boolean> {
     const now = new Date();
@@ -462,9 +620,9 @@ export async function start(id: string, started: StartInput):Promise<boolean> {
             attempts = greatest(attempts, 1),
             metadata = ${mergedMetadata(
                 patch,
-                Prisma.sql` || jsonb_build_object('downloadType', coalesce(nullif(metadata->>'downloadType', ''), 'library'))`
+                Prisma.sql`jsonb_build_object('downloadType', coalesce(nullif(metadata->>'downloadType', ''), 'library'))`
             )}
-        WHERE id = ${id} AND status = ANY(${ACTIVE_STATUSES}::text[])
+        WHERE id = ${id} AND status = ANY(${ACTIVE_STATUSES}::text[]) AND NOT ${LIDARR_GAVE_UP}
     `;
     return count > 0;
 }
@@ -509,14 +667,16 @@ const HELD_FOR_LIDARR = Prisma.sql`coalesce(metadata @> '{"waitingForLidarr": tr
 
 /**
  * Lidarr is down or unhealthy: the jobs wait as pending until the health monitor resumes them. `patch` joins their
- * metadata. A job already settled is left alone. Nobody is told: nothing has happened to the download.
+ * metadata; `watched`, an album Lidarr was set watching before it failed, is kept so a stop lets it go. A job already
+ * settled, or one Lidarr gave up on, is left alone. Nobody is told: nothing has happened to the download.
  */
-export async function hold(jobs: JobRef[], patch: Record<string, unknown> = {}): Promise<SettledJob[]> {
-    return settle(jobs, ACTIVE_STATUSES, Prisma.sql`status = 'pending'`, {
+export async function hold(jobs: JobRef[], patch: Record<string, unknown> = {}, watched?: number): Promise<SettledJob[]> {
+    const columns = Prisma.sql`status = 'pending', "lidarrAlbumId" = coalesce(${watched ?? null}::int, "lidarrAlbumId")`;
+    return settle(jobs, ACTIVE_STATUSES, columns, {
         statusText: "Waiting for Lidarr",
         ...patch,
         waitingForLidarr: true,
-    });
+    }, Prisma.sql`AND NOT ${LIDARR_GAVE_UP}`);
 }
 
 /**
@@ -533,30 +693,51 @@ export async function resume(jobs: JobRef[]): Promise<SettledJob[]> {
     );
 }
 
+/** A job `fallBack` took, with the album it asks for and the download and album Lidarr held of it when taken. */
+export type FallenBackJob = SettledJob & { targetMbid: string | null; heldRef: string | null; heldAlbumId: number | null };
+
 /**
- * Lidarr gave up on the jobs' album: each leaves Lidarr, once, and runs in this process for Soulseek to carry on.
- * `lidarr` is why Lidarr gave up, kept for the failure when Soulseek fails too. Nobody is told: the download goes on.
+ * Each job leaves Lidarr once, for Soulseek to carry on in this process; `lidarr` (why) is kept for a double failure.
+ * Nobody is told. Each comes back with what Lidarr held of it, read under the row's lock: a `start` or `grab` committed
+ * before the lock is in it, and one after passes the job by (`LIDARR_GAVE_UP`). `db` owes it in the same transaction.
  */
-export async function fallBack(jobs: JobRef[], lidarr: { reason: string; statusText?: string }): Promise<SettledJob[]> {
-    return settle(
-        jobs,
-        ACTIVE_STATUSES,
-        Prisma.sql`status = 'processing', "startedAt" = ${new Date()}, "lidarrRef" = NULL, "lidarrAlbumId" = NULL`,
-        {
-            currentSource: "soulseek",
-            lidarrGaveUp: lidarr,
-            waitingForLidarr: null,
-            parked: null,
-            searchCommandId: null,
-            statusText: "Trying Soulseek",
-        },
-        Prisma.sql`AND NOT (coalesce(metadata, '{}'::jsonb) ? 'lidarrGaveUp')`
-    );
+export async function fallBack(
+    jobs: JobRef[],
+    lidarr: { reason: string; statusText?: string },
+    db: Pick<Prisma.TransactionClient, "$queryRaw">
+): Promise<FallenBackJob[]> {
+    const ids = [...new Set(jobs.map((j) => j.id))];
+    if (ids.length === 0) return [];
+    const patch = {
+        currentSource: "soulseek",
+        lidarrGaveUp: lidarr,
+        waitingForLidarr: null,
+        parked: null,
+        searchCommandId: null,
+        statusText: "Trying Soulseek",
+    };
+    return db.$queryRaw<FallenBackJob[]>`
+        UPDATE "DownloadJob"
+        SET status = 'processing', "startedAt" = ${new Date()}, "lidarrRef" = NULL, "lidarrAlbumId" = NULL,
+            metadata = ${mergedMetadata(patch)}
+        FROM (
+            SELECT id AS "heldId", "lidarrRef" AS "heldRef", "lidarrAlbumId" AS "heldAlbumId"
+            FROM "DownloadJob" WHERE id = ANY(${ids}::text[]) FOR UPDATE
+        ) held
+        WHERE id = held."heldId" AND status = ANY(${ACTIVE_STATUSES}::text[]) AND NOT ${LIDARR_GAVE_UP}
+        RETURNING ${SETTLED_COLUMNS}, "targetMbid", held."heldRef", held."heldAlbumId"
+    `;
 }
 
 /** Whether the job waits as pending for Lidarr to come back (`hold`). */
 export function isHeldForLidarr(job: { metadata: Prisma.JsonValue }): boolean {
     return metadataOf(job).waitingForLidarr === true;
+}
+
+/** Whether `fallBack` took the job from Lidarr (`LIDARR_GAVE_UP` in TypeScript): its mark is an object. */
+export function lidarrGaveUpOn(job: { metadata: Prisma.JsonValue }): boolean {
+    const mark = metadataOf(job).lidarrGaveUp;
+    return !!mark && typeof mark === "object" && !Array.isArray(mark);
 }
 
 /** Whether Soulseek is downloading the job (`fallBack`, or Soulseek first), so Lidarr's events are not its own. */
@@ -599,9 +780,9 @@ export async function stillActive(id: string): Promise<boolean> {
     return !!job && isActive(job.status);
 }
 
-// Lidarr grabbed a release: the jobs still waiting for its album take the download. A settled job, or one that already
-// has a download, is left alone, so two grabs of one album do not both claim it. A job waiting for missing tracks
-// follows the new download instead (its park and status text go), and a bundle, once seen, stays on record.
+// Lidarr grabbed a release: the jobs still waiting for its album take the download. A settled job, one that already
+// has a download, or one Lidarr gave up on is left alone, so two grabs of one album do not both claim it. A job
+// waiting for missing tracks follows the new download (its park and status text go); a bundle, once seen, stays.
 export async function grab(
     jobs: JobRef[],
     grabbed: { downloadId: string; lidarrAlbumId: number; albumMbid: string; bundle: boolean }
@@ -623,7 +804,7 @@ export async function grab(
             grabbedAsBundle: bundle,
             ...(bundle ? { hadBundle: true } : {}),
         },
-        Prisma.sql`AND "lidarrRef" IS NULL`
+        Prisma.sql`AND "lidarrRef" IS NULL AND NOT ${LIDARR_GAVE_UP}`
     );
 }
 
@@ -657,7 +838,7 @@ export async function countFailedRelease(
             attempts = ${attempts},
             metadata = ${mergedMetadata(
                 { parked: null, lastError: reason },
-                Prisma.sql` || jsonb_build_object(
+                Prisma.sql`jsonb_build_object(
                     'previousDownloadIds', coalesce(j.metadata->'previousDownloadIds', '[]'::jsonb) || to_jsonb(${downloadId}::text),
                     'statusText', ${SOURCE_LABEL.lidarr}::text || ' #' || (${attempts})
                 ) || (CASE WHEN ${spent} THEN '{}'::jsonb ELSE jsonb_build_object('startedAt', ${new Date().toISOString()}::text) END)`
@@ -723,12 +904,21 @@ export function complete(jobs: JobRef[], extra: Record<string, unknown> = {}): P
  * `patch` joins the jobs' metadata; its statusText replaces the default, which is the error.
  */
 export function fail(jobs: JobRef[], error: string, patch: Record<string, unknown> = {}): Promise<SettledJob[]> {
+    return failMerging(jobs, error, patch);
+}
+
+/** `fail` with `extra` joined to the merged metadata (`mergedMetadata`'s). */
+function failMerging(
+    jobs: JobRef[], error: string, patch: Record<string, unknown>, extra?: Prisma.Sql
+): Promise<SettledJob[]> {
     return moving(async () => {
         const settled = await settle(
             jobs,
             ACTIVE_STATUSES,
             Prisma.sql`status = 'failed', error = ${error}, "completedAt" = now()`,
-            { statusText: error, ...patch, failedAt: new Date().toISOString() }
+            { statusText: error, ...patch, failedAt: new Date().toISOString() },
+            Prisma.empty,
+            extra
         );
         await tell(settled, "failed", error);
         return settled;
@@ -756,8 +946,8 @@ function tellListeners(listeners: Set<SettledListener>, settled: SettledJob[], m
 }
 
 /**
- * Registers work in this process to be told, at once, of the jobs each `cancel` (and so each `remove`) or
- * `failStalled` settled, so it can stop their downloads. Returns a remover.
+ * Registers work in this process to be told, at once, of the jobs each `cancel` (and so each `remove`), `failAndStop`
+ * or `failStalled` settled, so it can stop their downloads. Returns a remover.
  */
 export function onStopped(listener: SettledListener): () => void {
     return addListener(stopListeners, listener);
@@ -768,22 +958,50 @@ export function onCompleted(listener: SettledListener): () => void {
     return addListener(completeListeners, listener);
 }
 
+const CANCELLED_BY_USER = "Cancelled by user";
+
 // The user (or a cleanup on their behalf) stops the jobs. They end as failed with the reason, marked cancelled in their
-// metadata. The user is not told: the notification policy keeps quiet for a cancel. Work in this process that
-// registered through `onStopped` is told of the jobs it settled. The caller does the Lidarr side (the download
-// manager's cancelJobs).
-export function cancel(jobs: JobRef[], reason = "Cancelled by user"): Promise<SettledJob[]> {
+// metadata, plus any `patch` (a caller settling a debt passes one to clear it). The user is not told: the
+// notification policy keeps quiet for a cancel. Work in this process that registered through `onStopped` is told of
+// the jobs it settled. The caller does the Lidarr side (the download manager's stopAtLidarr).
+export function cancel(jobs: JobRef[], reason = CANCELLED_BY_USER, patch: Record<string, unknown> = {}): Promise<SettledJob[]> {
+    return cancelWhere(jobs, reason, patch);
+}
+
+/** `cancel` for the jobs a cancel at Lidarr let go of, forgetting the stop they owed, except a job owing a remove when
+ * this lands: a person's remove marked while Lidarr was asked is the caller's to settle (`findOwingRemove`). */
+export function cancelUnlessRemoveOwed(jobs: JobRef[], reason: string): Promise<SettledJob[]> {
+    return cancelWhere(jobs, reason, { stopOwed: null }, Prisma.sql`AND NOT ${OWES_REMOVE}`);
+}
+
+/** `cancel` of only the jobs `also` lets through. */
+function cancelWhere(
+    jobs: JobRef[], reason: string, patch: Record<string, unknown>, also = Prisma.empty
+): Promise<SettledJob[]> {
     return moving(async () => {
         const settled = await settle(
             jobs,
             ACTIVE_STATUSES,
             Prisma.sql`status = 'failed', error = ${reason}, "completedAt" = now()`,
-            { statusText: "Cancelled", cancelled: true, failedAt: new Date().toISOString() }
+            { statusText: "Cancelled", cancelled: true, failedAt: new Date().toISOString(), ...patch },
+            also
         );
         tellListeners(stopListeners, settled, "cancel");
         await tell(settled, "cancel", reason);
         return settled;
     });
+}
+
+/** `fail`, told as a failure, for jobs whose downloads should stop: work registered through `onStopped` is told of the
+ * jobs it settled. Each job owing no stop owes `owed`, in the same write: like `markStopOwed`'s cancel, it never
+ * replaces a stop already owed, so a remove marked since the caller read the jobs stands. The caller does the Lidarr
+ * side. */
+export async function failAndStop(jobs: JobRef[], error: string, owed: StopOwed): Promise<SettledJob[]> {
+    const oweUnlessOwing = Prisma.sql`CASE WHEN ${OWES_STOP} THEN '{}'::jsonb
+        ELSE jsonb_build_object('stopOwed', ${JSON.stringify(owed)}::jsonb) END`;
+    const settled = await failMerging(jobs, error, {}, oweUnlessOwing);
+    tellListeners(stopListeners, settled, "failAndStop");
+    return settled;
 }
 
 /** Why `failInterrupted` failed a job, worded for the person who started it. */
@@ -831,34 +1049,115 @@ export async function failStalled(): Promise<SettledJob[]> {
     return settled;
 }
 
-/** What a cancel needs to know of a job to let Lidarr go of its download and album. */
+/** What a cancel needs to know of a job to let Lidarr go of its download and album. Metadata when the caller has
+ * it: a settled job can still owe a stop from the outage that outlasted it. */
 export type CancellableJob = JobRef & {
     status: string; lidarrRef: string | null; lidarrAlbumId: number | null; targetMbid: string | null;
+    metadata?: Prisma.JsonValue;
 };
+
+/** The shape the stop moves take their rows in: a `CancellableJob` with the metadata read, so a stop the row
+ * already owes is visible to the ask. A `select` that leaves `metadata` out fails to fill this at the call;
+ * `CANCELLABLE_COLUMNS` is the raw shape that carries it, kept honest by the held-row tests. */
+export type StoppableJob = CancellableJob & { metadata: Prisma.JsonValue };
+
+/** A row in the shape the stop moves take: what it takes to let Lidarr go, and the metadata to see an owed stop. */
+const CANCELLABLE_COLUMNS = Prisma.sql`id, status, "lidarrRef", "lidarrAlbumId", "targetMbid", metadata`;
 
 // The active jobs the admin's stale cleanup stops: on `failStalled`'s clock, but pending or processing, Lidarr's jobs
 // included. A manual Soulseek download waiting its turn is never stale.
-export function findStale(): Promise<CancellableJob[]> {
-    return prisma.$queryRaw<CancellableJob[]>`
-        SELECT id, status, "lidarrRef", "lidarrAlbumId", "targetMbid" FROM "DownloadJob"
+export function findStale(): Promise<StoppableJob[]> {
+    return prisma.$queryRaw<StoppableJob[]>`
+        SELECT ${CANCELLABLE_COLUMNS} FROM "DownloadJob"
         WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${startedBeforeStallCutoff()}
           AND NOT (status = 'pending' AND type = ${MANUAL_SOULSEEK_TYPE})
     `;
 }
 
-// Removes jobs for good: running ones are cancelled first (`cancel`, which tells their batch or import), then the rows
-// go off the person's list at once and are deleted. A batch or import check reads its jobs when it starts, so a row
-// that belongs to one is deleted in that lane after the checks already queued there have read it; the caller does not
-// wait. Returns how many rows it took off the list. The caller stops the Lidarr side first.
-export async function remove(jobs: JobRef[]): Promise<number> {
+/** The active jobs of these Discover weeks, in the shape `stopAtLidarr` takes. */
+export function findActiveInWeeks(batchIds: string[]): Promise<StoppableJob[]> {
+    return prisma.downloadJob.findMany({
+        where: { discoveryBatchId: { in: batchIds }, status: { in: ACTIVE_STATUSES } },
+        select: { id: true, status: true, lidarrRef: true, lidarrAlbumId: true, targetMbid: true, metadata: true },
+    });
+}
+
+/** The rows that owe a stop at Lidarr, active or settled, in the shape `stopAtLidarr` takes. */
+export function findOwingStop(): Promise<StoppableJob[]> {
+    return prisma.$queryRaw<StoppableJob[]>`
+        SELECT ${CANCELLABLE_COLUMNS} FROM "DownloadJob" WHERE ${OWES_STOP}
+    `;
+}
+
+/** What a Discover download that still holds its album says of that album and artist. */
+export interface DiscoverHold {
+    targetMbid: string | null;
+    artistMbid: string | null;
+    metadata: Prisma.JsonValue;
+}
+
+/**
+ * The Discover downloads that still hold their album and artist: of a week still running, still active after their
+ * week ended, or settled but owing a stop at Lidarr, which then still holds the album.
+ */
+export function findHoldingDiscoverAlbums(): Promise<DiscoverHold[]> {
+    return prisma.$queryRaw`
+        SELECT "targetMbid", "artistMbid", metadata FROM "DownloadJob"
+        WHERE "discoveryBatchId" IS NOT NULL AND (
+            "discoveryBatchId" IN (SELECT id FROM "DiscoveryBatch" WHERE status = ANY(${RUNNING_BATCH_STATUSES}::text[]))
+            OR ${HOLDS_ALBUM}
+        )
+    `;
+}
+
+/** Retention: deletes settled jobs that settled before `cutoff`, except one still owing a stop at Lidarr. */
+export function deleteSettledBefore(cutoff: Date): Promise<number> {
+    return prisma.$executeRaw`
+        DELETE FROM "DownloadJob"
+        WHERE status = ANY(${SETTLED_STATUSES}::text[]) AND "completedAt" < ${cutoff} AND NOT ${OWES_STOP}
+    `;
+}
+
+/**
+ * Retention: deletes completed Discover weeks that completed before `cutoff`, keeping one whose job still holds its
+ * album, which needs its week to count (`findHoldingDiscoverAlbums`). A job settled since `cutoff` keeps it too: a stop
+ * marks a row it read active once Lidarr answers. That needs seconds; keeping such a week a while longer costs nothing.
+ */
+export function deleteIdleWeeksBefore(cutoff: Date): Promise<number> {
+    return prisma.$executeRaw`
+        DELETE FROM "DiscoveryBatch" b
+        WHERE b.status = 'completed' AND b."completedAt" < ${cutoff} AND NOT EXISTS (
+            SELECT 1 FROM "DownloadJob" WHERE "discoveryBatchId" = b.id
+            AND (${HOLDS_ALBUM} OR "completedAt" >= ${cutoff})
+        )
+    `;
+}
+
+/**
+ * `remove` for settled rows a clear no longer needs, except one owing a stop at Lidarr: Lidarr still holds its album,
+ * and the row is how the stuck-work check runs the stop. A mark landing after the hide keeps the row, hidden.
+ */
+export function removeUnlessOwingStop(jobs: JobRef[]): Promise<number> {
+    return remove(jobs, { unlessOwingStop: true });
+}
+
+// Removes jobs for good: running ones are cancelled first (`cancel`'s move, which tells their batch or import), then
+// the rows go off the person's list at once and are deleted, a row in a batch or import in that lane after the checks
+// queued there have read it; the caller does not wait. Returns how many rows it took off the list. The caller stops
+// the Lidarr side first. `unlessOwingStop`: the cancel, hide and delete each skip a row owing a stop, in one statement.
+export async function remove(jobs: JobRef[], { unlessOwingStop = false } = {}): Promise<number> {
     const ids = jobs.map((job) => job.id);
     if (ids.length === 0) return 0;
-    await cancel(jobs);
-    const { count } = await prisma.downloadJob.updateMany({ where: { id: { in: ids } }, data: { cleared: true } });
-    const rows = await prisma.downloadJob.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, discoveryBatchId: true, metadata: true },
-    });
+    const free = unlessOwingStop ? Prisma.sql`NOT ${OWES_STOP}` : Prisma.sql`true`;
+    await cancelWhere(jobs, CANCELLED_BY_USER, {}, Prisma.sql`AND ${free}`);
+    const deleteFree = (rowIds: string[]) => prisma.$executeRaw`
+        DELETE FROM "DownloadJob" WHERE id = ANY(${rowIds}::text[]) AND ${free}
+    `;
+    const rows = await prisma.$queryRaw<{ id: string; discoveryBatchId: string | null; metadata: Prisma.JsonValue }[]>`
+        UPDATE "DownloadJob" SET cleared = true, "updatedAt" = now()
+        WHERE id = ANY(${ids}::text[]) AND ${free}
+        RETURNING id, "discoveryBatchId", metadata
+    `;
 
     const deleteAtOnce: string[] = [];
     const deletionsInLanes: Promise<void>[] = [];
@@ -873,7 +1172,7 @@ export async function remove(jobs: JobRef[]): Promise<number> {
         }
         const deleteRow = async () => {
             try {
-                await prisma.downloadJob.deleteMany({ where: { id: row.id } });
+                await deleteFree([row.id]);
             } catch (error) {
                 logger.error(`Could not delete download job ${row.id} after its checks:`, error);
             }
@@ -881,18 +1180,19 @@ export async function remove(jobs: JobRef[]): Promise<number> {
         // A job in both a batch and an import waits for both lanes: reduceRight nests the first lane outermost.
         deletionsInLanes.push(lanes.reduceRight<() => Promise<void>>((task, key) => () => inLane(key, task), deleteRow)());
     }
-    if (deleteAtOnce.length > 0) await prisma.downloadJob.deleteMany({ where: { id: { in: deleteAtOnce } } });
     if (deletionsInLanes.length > 0) {
         const run = Promise.all(deletionsInLanes).then(() => undefined);
         inFlight.add(run);
         void run.finally(() => inFlight.delete(run));
     }
-    return count;
+    if (deleteAtOnce.length > 0) await deleteFree(deleteAtOnce);
+    return rows.length;
 }
 
 /**
  * A failed job goes back to pending to be run again. Its metadata stays, less the marks of its failure, so its next
- * outcome tells the user afresh. Starting it again is the caller's (startDownload, or a Soulseek search).
+ * outcome tells the user afresh. Starting it again is the caller's (startDownload, or a Soulseek search): a week
+ * claim it held stays, so no rerun of the week's start takes it (`claimWeekPending`).
  */
 export async function retry(jobs: JobRef[], patch: Record<string, unknown> = {}): Promise<SettledJob[]> {
     return settle(
@@ -908,19 +1208,24 @@ export async function retry(jobs: JobRef[], patch: Record<string, unknown> = {})
 }
 
 /**
- * What a failure, Lidarr giving up, each source's tries and the source last holding a job leave on it. A retry
- * clears it, so the retry starts afresh: its next outcome is new, and every source can be tried again.
+ * What a finished stretch of a job leaves on it: a failure, Lidarr giving up, each source's tries, the source
+ * last holding it, and a stop still owed at Lidarr. A retry clears them, so it starts afresh: its next outcome
+ * is new, every source can be tried again, and an owed stop is revoked (the person asked for the download again).
  */
 export const FAILURE_MARKS = [
     "notificationSent", "failedAt", "cancelled", "parked", "lidarrGaveUp", "soulseekAttempts", "lidarrAttempts", "currentSource",
-    "statusText",
+    "statusText", "stopOwed",
 ] as const;
 
-/** A failed job's metadata without the marks of its failure: what a retry or a copy of the job starts from. */
+/**
+ * A job's metadata without the marks a fresh start clears: what a retry or a copy of the job starts from. A copy is
+ * a new job, so it carries no week claim either (`claimWeekPending`).
+ */
 export function withoutFailureMarks(metadata: unknown): Record<string, unknown> {
     const kept: Record<string, unknown> =
         metadata && typeof metadata === "object" && !Array.isArray(metadata) ? { ...(metadata as Record<string, unknown>) } : {};
     for (const mark of FAILURE_MARKS) delete kept[mark];
+    delete kept[WEEK_CLAIM];
     return kept;
 }
 

@@ -24,6 +24,9 @@ import { redisClient } from "../../utils/redis";
 import { closeClient } from "../../utils/closeRedisClient";
 import { mountAsServer } from "./helpers/serverMount";
 import { artistIdentityKey } from "../../services/artistIdentity";
+import { discoverQueue } from "../../workers/queues";
+import { weeklyJobId } from "../../services/discovery/weeklyJob";
+import { closeQueue } from "../../__tests__/helpers/closeQueue";
 
 const MARK = "zz-curfall";
 let listener: string;
@@ -47,6 +50,7 @@ const NEXT_WEEK = addWeeks(THIS_WEEK, 1);
 
 afterAll(async () => {
     await cleanup();
+    await closeQueue(discoverQueue);
     await prisma.$disconnect();
     // The router pulls in services/listenBrainz, which opens the shared Redis
     // client at import. Left open, Jest finishes the suite and outlives the
@@ -379,6 +383,18 @@ describe("GET /discover/batch-status -- reports the latest finished batch when n
         expect(res.status).toBe(200);
         expect(res.body.lastBatchId).toBe(latest.id);
         expect(res.body.lastBatchStatus).toBe("failed");
+    });
+
+    it("says whether a generation is under way, so a client knows one that failed before making its week is over", async () => {
+        expect((await request(app).get("/discover/batch-status")).body).toHaveProperty("generating", false);
+
+        const job = await discoverQueue.add("discover-weekly", { userId: listener }, { jobId: weeklyJobId(listener) });
+        try {
+            const res = await request(app).get("/discover/batch-status");
+            expect(res.body).toMatchObject({ active: false, generating: true });
+        } finally {
+            await job.remove();
+        }
     });
 
     it("counts only in-flight batches as active", async () => {

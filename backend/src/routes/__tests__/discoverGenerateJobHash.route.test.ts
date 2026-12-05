@@ -65,6 +65,7 @@ function fakeJob(state: string) {
         getState: jest.fn().mockResolvedValue(state),
         remove: jest.fn().mockResolvedValue(undefined),
         retry: jest.fn().mockResolvedValue(undefined),
+        updateData: jest.fn().mockResolvedValue(undefined),
     };
 }
 
@@ -137,9 +138,18 @@ describe('POST /discover/generate -- drop stale job hash before re-enqueue', () 
         expect(queued.remove).not.toHaveBeenCalled();
     });
 
+    it.each(['waiting', 'active', 'delayed'])('answers 409 and queues nothing while a %s generation is under way', async (state) => {
+        (discoverQueue.getJob as jest.Mock).mockResolvedValue(fakeJob(state));
+
+        const res = await request(app).post('/discover/generate');
+
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({ error: 'Generation already in progress' });
+        expect(discoverQueue.add).not.toHaveBeenCalled();
+    });
+
     it('looks the job up by the same id it enqueues', async () => {
-        const stale = fakeJob('waiting');
-        (discoverQueue.getJob as jest.Mock).mockResolvedValue(stale);
+        (discoverQueue.getJob as jest.Mock).mockResolvedValue(null);
 
         const res = await request(app).post('/discover/generate');
 

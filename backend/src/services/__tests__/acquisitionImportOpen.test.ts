@@ -4,7 +4,10 @@
  * Real database; Soulseek, Lidarr and MusicBrainz are stubbed.
  */
 jest.mock("../soulseek", () => ({
-    soulseekService: { searchAndDownloadAlbum: jest.fn(), searchAndDownloadBatch: jest.fn(), isAvailable: jest.fn().mockResolvedValue(true) },
+    soulseekService: {
+        searchAndDownloadAlbum: jest.fn(), searchAndDownloadBatch: jest.fn(),
+        isAvailable: jest.fn().mockResolvedValue(true), isSetUp: jest.fn().mockResolvedValue(true),
+    },
 }));
 jest.mock("../simpleDownloadManager", () => ({ simpleDownloadManager: { startDownload: jest.fn() } }));
 

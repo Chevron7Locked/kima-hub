@@ -10,6 +10,7 @@ import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { config } from "../../config";
 import { lidarrService } from "../lidarr";
+import { LidarrSettingsUnreadable } from "../../utils/errors";
 import * as downloadJobs from "../downloads/jobs";
 import { artistNamed, isMbid } from "../artistIdentity";
 import { updateArtistCounts } from "../artistCountsService";
@@ -221,7 +222,8 @@ export async function recordedLidarrAlbumId(ref: AlbumRef, rgMbids: string[]): P
 
 /**
  * Whether Lidarr holds the album: the id Kima was given or recorded, else Lidarr asked by release-group id. An album
- * Kima cannot rule out as Lidarr's, because Lidarr is on but does not answer, is reported.
+ * Kima cannot rule out as Lidarr's, because Lidarr is on but does not answer or its settings cannot be read, is
+ * reported.
  */
 async function lidarrHolding(
     target: ClearTarget,
@@ -229,7 +231,12 @@ async function lidarrHolding(
 ): Promise<{ lidarrAlbumId: number | null; rgMbid: string } | LidarrUnknown> {
     const known = target.lidarrAlbumId ?? (await recordedLidarrAlbumId(target, rgMbids));
     if (known) return { lidarrAlbumId: known, rgMbid: target.rgMbid };
-    if (!(await lidarrService.isEnabled())) return { lidarrAlbumId: null, rgMbid: target.rgMbid };
+    try {
+        if (!(await lidarrService.isEnabled())) return { lidarrAlbumId: null, rgMbid: target.rgMbid };
+    } catch (error) {
+        if (error instanceof LidarrSettingsUnreadable) return { unknown: error.message };
+        throw error;
+    }
     return (await heldByReleaseGroup(rgMbids)) ?? { lidarrAlbumId: null, rgMbid: target.rgMbid };
 }
 
@@ -306,7 +313,7 @@ async function forgetDiscoverDownloads(ref: AlbumRef, rgMbids: string[]): Promis
     const naming = jobs.filter((j) =>
         j.targetMbid !== null ? rgMbids.includes(j.targetMbid) : jobNamesRecord(j, ref) || metadataNamesRecord(j, ref),
     );
-    await downloadJobs.remove(naming);
+    await downloadJobs.removeUnlessOwingStop(naming);
 }
 
 /** One Discover album to clear: its names, the Lidarr album id if known, and the listener's suggestion rows of it. */
@@ -484,6 +491,8 @@ export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFa
 
     const failures: ClearFailure[] = [];
     for (const job of jobs) {
+        // Lidarr still holds an album whose stop is owed; the stuck-work check lets it go first.
+        if (downloadJobs.stopOwedOf(job)) continue;
         const metadata = job.metadata as JobMetadata;
         // A record with no title is named by its subject ("artist - album"); one with no artist name is not named at
         // all.
@@ -526,12 +535,9 @@ async function discoverAlbumIsCovered(
     return (await prisma.ownedAlbum.findFirst({ where: { rgMbid: album.rgMbid }, select: { rgMbid: true } })) !== null;
 }
 
-/** The albums of Discover downloads whose batch is still running, which no suggestion names yet. */
-async function albumsInRunningBatches() {
-    const jobs = await prisma.downloadJob.findMany({
-        where: { discoveryBatch: { status: { in: RUNNING_BATCH } } },
-        select: { targetMbid: true, artistMbid: true, metadata: true },
-    });
+/** The albums Discover downloads still hold (`findHoldingDiscoverAlbums`), which no suggestion may name yet. */
+async function albumsHeldByDiscoverDownloads() {
+    const jobs = await downloadJobs.findHoldingDiscoverAlbums();
     const ids = new Set<string>();
     const names = new NameIndex();
     for (const job of jobs) {
@@ -599,13 +605,13 @@ async function returnToLibrary(albumId: string): Promise<boolean> {
 
 // DISCOVER albums no suggestion covers (failed downloads or playlist builds) are cleared like any other: Lidarr's are
 // deleted by Lidarr or kept and reported, the rest lose files and rows. One no Discover record names goes back to the
-// library undeleted; one whose batch is still downloading is left alone.
+// library undeleted; one a Discover download still holds (`findHoldingDiscoverAlbums`) is left alone.
 export async function clearOrphanedDiscoverAlbums(): Promise<{ cleared: number; returned: number; failures: OrphanFailure[] }> {
     const albums = await prisma.album.findMany({
         where: { location: "DISCOVER" },
         select: { id: true, rgMbid: true, title: true, artist: { select: { name: true, mbid: true } } },
     });
-    const running = await albumsInRunningBatches();
+    const held = await albumsHeldByDiscoverDownloads();
     const records = await prisma.discoveryAlbum.findMany({
         where: { status: { in: ["ACTIVE", "LIKED", "MOVED"] } },
         select: { rgMbid: true, artistName: true, artistMbid: true, albumTitle: true },
@@ -617,7 +623,7 @@ export async function clearOrphanedDiscoverAlbums(): Promise<{ cleared: number; 
     let returned = 0;
     const failures: OrphanFailure[] = [];
     for (const album of albums) {
-        if (running.ids.has(album.rgMbid) || running.names.has(album.artist.name, album.artist.mbid, album.title)) continue;
+        if (held.ids.has(album.rgMbid) || held.names.has(album.artist.name, album.artist.mbid, album.title)) continue;
         if (await discoverAlbumIsCovered(album, suggested)) continue;
         const ref = { rgMbid: album.rgMbid, artistName: album.artist.name, albumTitle: album.title, artistMbid: album.artist.mbid };
         if (!(await discoverRecordNames(ref))) {

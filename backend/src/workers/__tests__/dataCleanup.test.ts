@@ -4,7 +4,9 @@
  */
 
 import { runDataCleanup } from "../dataCleanup";
+import * as downloadJobs from "../../services/downloads/jobs";
 import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
 
 const P = "zz-dataCleanup-";
 const USER = `${P}user`;
@@ -69,6 +71,21 @@ describe("Data Cleanup", () => {
         expect(await jobsLeft()).toEqual(["job-old-pending", "job-old-processing", "job-recent"]);
     });
 
+    it("keeps an old download that still owes its stop at Lidarr", async () => {
+        await job("old-done", "completed", 31);
+        await prisma.downloadJob.create({
+            data: {
+                id: `${P}job-old-owing`, userId: USER, subject: "owing", type: "album", status: "failed",
+                completedAt: daysAgo(31), metadata: { stopOwed: { reason: "Removed", remove: true } },
+            },
+        });
+
+        const result = await runDataCleanup();
+
+        expect(result.downloadJobs).toBe(1);
+        expect(await jobsLeft()).toEqual(["job-old-owing"]);
+    });
+
     it("should clean up old webhook events", async () => {
         await webhook("old-done", true, 31);
         await webhook("recent", true, 29);
@@ -93,6 +110,68 @@ describe("Data Cleanup", () => {
         expect(await batchesLeft()).toEqual(["batch-old-failed", "batch-recent"]);
     });
 
+    describe("an old week whose downloads still hold their album", () => {
+        const weekJob = (n: string, week: string, status: string, metadata: object = {}, settledDaysAgo = 61) =>
+            prisma.downloadJob.create({
+                data: {
+                    id: `${P}job-${n}`, userId: USER, subject: n, type: "album", status,
+                    discoveryBatchId: `${P}batch-${week}`, targetMbid: `${P}mbid-${n}`, metadata,
+                    completedAt: status === "completed" || status === "failed" ? daysAgo(settledDaysAgo) : null,
+                },
+            });
+        const held = async () => (await downloadJobs.findHoldingDiscoverAlbums())
+            .map((h) => h.targetMbid).filter((m) => m?.startsWith(P)).map((m) => m!.slice(P.length)).sort();
+
+        it("keeps a week with a download still owing its stop at Lidarr, and its album stays held", async () => {
+            await batch("owing", "completed", 61);
+            await weekJob("owing", "owing", "failed", { stopOwed: { reason: "Removed", remove: true } });
+
+            const result = await runDataCleanup();
+
+            expect(result.discoveryBatches).toBe(0);
+            expect(await batchesLeft()).toEqual(["batch-owing"]);
+            const row = await prisma.downloadJob.findUnique({ where: { id: `${P}job-owing` } });
+            expect(row?.discoveryBatchId).toBe(`${P}batch-owing`);
+            expect(await held()).toEqual(["mbid-owing"]);
+        });
+
+        it("keeps a week with a download still running", async () => {
+            await batch("active", "completed", 61);
+            await weekJob("active", "active", "processing");
+
+            const result = await runDataCleanup();
+
+            expect(result.discoveryBatches).toBe(0);
+            expect(await batchesLeft()).toEqual(["batch-active"]);
+            expect(await held()).toEqual(["mbid-active"]);
+        });
+
+        // A stop marks a row it read active once Lidarr answers, so a job settling in between keeps its week.
+        it("keeps a week with a download that settled since the cut-off", async () => {
+            await batch("late", "completed", 61);
+            await weekJob("late", "late", "completed", {}, 0);
+
+            const result = await runDataCleanup();
+
+            expect(result.discoveryBatches).toBe(0);
+            expect(await batchesLeft()).toEqual(["batch-late"]);
+        });
+
+        it("deletes old weeks whose downloads owe nothing, and leaves young and unfinished ones", async () => {
+            await batch("idle", "completed", 61);
+            await batch("settled", "completed", 62);
+            await weekJob("settled", "settled", "completed"); // goes with the 30-day job delete, then its week goes
+            await batch("young", "completed", 59);
+            await weekJob("young", "young", "processing");
+            await batch("failed", "failed", 61);
+
+            const result = await runDataCleanup();
+
+            expect(result.discoveryBatches).toBe(2);
+            expect(await batchesLeft()).toEqual(["batch-failed", "batch-young"]);
+        });
+    });
+
     it("should clean up all types in one run", async () => {
         await job("a", "completed", 40);
         await job("b", "failed", 40);
@@ -107,6 +186,29 @@ describe("Data Cleanup", () => {
         expect(result.webhookEvents).toBe(3);
         expect(result.discoveryBatches).toBe(1);
         expect(result.total).toBe(6);
+    });
+
+    it("runs the later deletes when an earlier one fails, and logs which failed", async () => {
+        await job("old-done", "completed", 31);
+        await webhook("old-done", true, 31);
+        await batch("old-done", "completed", 61);
+        const deleteJobs = jest.spyOn(downloadJobs, "deleteSettledBefore").mockRejectedValueOnce(new Error("db down"));
+        const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
+        try {
+            const result = await runDataCleanup();
+
+            expect(deleteJobs).toHaveBeenCalledTimes(1);
+            expect(deleteJobs.mock.calls[0][0]).toBeInstanceOf(Date);
+            expect(result).toEqual({ downloadJobs: 0, webhookEvents: 1, discoveryBatches: 1, total: 2 });
+            expect(await jobsLeft()).toEqual(["job-old-done"]);
+            expect(await eventsLeft()).toEqual([]);
+            expect(await batchesLeft()).toEqual([]);
+            expect(logged).toHaveBeenCalledTimes(1);
+            expect(logged).toHaveBeenCalledWith(expect.stringContaining("download jobs"), expect.any(Error));
+        } finally {
+            deleteJobs.mockRestore();
+            logged.mockRestore();
+        }
     });
 
     it("should use correct retention periods", async () => {

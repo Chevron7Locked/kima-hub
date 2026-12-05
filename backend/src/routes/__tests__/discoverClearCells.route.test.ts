@@ -21,7 +21,7 @@ jest.mock("../../workers/scanRequest", () => ({
     requestScan: jest.fn().mockResolvedValue({ queued: true, jobId: "test-scan" }),
 }));
 jest.mock("../../workers/queues", () => ({
-    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getWaiting: jest.fn().mockResolvedValue([]) },
+    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getJobs: jest.fn().mockResolvedValue([]) },
     scanQueue: { add: jest.fn().mockResolvedValue({ id: "test-scan" }) },
 }));
 jest.mock("../../workers/unifiedEnrichment", () => ({

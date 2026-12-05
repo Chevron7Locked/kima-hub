@@ -21,8 +21,7 @@ import {
 } from './discoverClearing';
 import { removeDiscoverArtists, type ArtistsTurn } from './discoverArtistCleanup';
 import { albumHasPlaylistTrack, discoverEvidence, loadDiscoverRecords } from './discoverEvidence';
-import { distributedLock } from '../../utils/distributedLock';
-import { LockHeldError } from '../../utils/lockErrors';
+import { distributedLock, type LockWait } from '../../utils/distributedLock';
 import * as downloadJobs from '../downloads/jobs';
 
 /** The lock one clear of a person's Discover holds, so two clears never work on the same albums at once. */
@@ -35,8 +34,8 @@ const GENERATION_CLEAR_WAIT_MS = 15 * 60_000;
 // Runs `work` in the person's clear turn, so it never runs during a clear of their Discover (an unlike in the middle of
 // a clear could leave its album in Discover with no suggestion to show it). A running clear makes it throw
 // LockHeldError. `work` gets a signal that aborts if the turn is lost; long work checks it between steps.
-export function inClearTurn<T>(userId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    return distributedLock.withLock(clearTurnKey(userId), CLEAR_TURN_TTL_MS, work);
+export function inClearTurn<T>(userId: string, work: (signal: AbortSignal) => Promise<T>, wait?: LockWait): Promise<T> {
+    return distributedLock.withLock(clearTurnKey(userId), CLEAR_TURN_TTL_MS, work, wait);
 }
 
 type ClearSummary = {
@@ -82,15 +81,10 @@ class DiscoveryAlbumLifecycle {
     async clearDiscover(userId: string, options: { waitMs?: number } = {}): Promise<ClearSummary> {
         // One clear per person at a time. Without `waitMs` a running clear makes this one throw LockHeldError; with it,
         // this one waits that long for its turn (the weekly generation does, so it never fails over a clear).
-        const deadline = Date.now() + (options.waitMs ?? 0);
-        for (;;) {
-            try {
-                return await inClearTurn(userId, (signal) => this.clearUnlocked(userId, signal));
-            } catch (error) {
-                if (!(error instanceof LockHeldError) || Date.now() >= deadline) throw error;
-                await new Promise((resolve) => setTimeout(resolve, CLEAR_TURN_POLL_MS));
-            }
-        }
+        return inClearTurn(userId, (signal) => this.clearUnlocked(userId, signal), {
+            waitMs: options.waitMs,
+            pollMs: CLEAR_TURN_POLL_MS,
+        });
     }
 
     // A lost turn (Redis could not renew it) stops the clear at its next step, so a second clear never overlaps it.
@@ -144,7 +138,7 @@ class DiscoveryAlbumLifecycle {
         // download records go: they are what shows such an album is Discover's.
         signal.throwIfAborted();
         const orphans = await clearOrphanedDiscoverAlbums();
-        await downloadJobs.remove(
+        await downloadJobs.removeUnlessOwingStop(
             await prisma.downloadJob.findMany({
                 where: { userId, discoveryBatchId: { not: null }, status: 'failed' },
                 select: { id: true },

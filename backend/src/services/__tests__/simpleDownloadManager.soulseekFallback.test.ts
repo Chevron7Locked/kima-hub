@@ -18,6 +18,8 @@ const ARTIST = "Brad Sucks";
 const OUT_OF_IT = { mbid: "16f30346-886a-3144-9377-cbfceb32fd34", title: "Out of It" };
 const NATURALLY = { mbid: "75947e63-09d5-4652-b6c7-55cebf2b5fee", title: "Naturally" };
 const FALLBACK = { downloadSource: "lidarr", primaryFailureFallback: "soulseek" };
+// The owed releases this file writes, by its albums, so another file's records are never read or deleted here.
+const OURS = { mbids: { hasSome: [OUT_OF_IT.mbid, NATURALLY.mbid] } };
 const TRACKS = [{ title: "Making Me Nervous", position: 1 }, { title: "Out of It", position: 2 }];
 
 let mb: ReplayServer;
@@ -38,7 +40,7 @@ beforeAll(async () => {
     (await import("../downloads/owners")).connectJobOwners();
     const { soulseekService } = await import("../soulseek");
     const { musicBrainzService } = await import("../musicbrainz");
-    jest.spyOn(soulseekService, "isAvailable").mockResolvedValue(true);
+    jest.spyOn(soulseekService, "isSetUp").mockResolvedValue(true);
     soulseekDownload = jest.spyOn(soulseekService, "searchAndDownloadAlbum");
     jest.spyOn(musicBrainzService, "getAlbumCatalogue").mockResolvedValue({
         kind: "answered",
@@ -57,6 +59,7 @@ afterEach(async () => {
     await redisClient.del(`mb:rg:${OUT_OF_IT.mbid}`, `mb:rg:${NATURALLY.mbid}`);
     await downloadJobs.whenIdle();
     await clearDownloads(USER);
+    await prisma.lidarrReleaseOwed.deleteMany({ where: OURS });
 });
 
 afterAll(async () => {
@@ -173,6 +176,79 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
         expect(unmonitored(283)).toBe(true);
     });
 
+    it("an album Lidarr will not stop watching is owed, and the next stuck-work pass lets it go, leaving Soulseek's job running", async () => {
+        await scenario("nothing-found");
+        const soulseek: { finish?: () => void } = {};
+        soulseekDownload.mockReset().mockImplementation(() => new Promise((resolve) => {
+            soulseek.finish = () => resolve({ successful: TRACKS.length, failed: 0, files: ["a.flac", "b.flac"] });
+        }));
+        lidarr!.refuse("PUT", "/api/v1/album/monitor");
+        const searched = await job(NATURALLY, { lidarrAlbumId: 283 }, { searchCommandId: 951 });
+
+        await manager.checkWaitingJobs(emptySnapshot());
+
+        expect(await prisma.lidarrReleaseOwed.findMany({ where: OURS })).toEqual([
+            expect.objectContaining({ lidarrAlbumId: 283, lidarrRef: null, mbids: [NATURALLY.mbid] }),
+        ]);
+        while (!soulseek.finish) await new Promise((resolve) => setTimeout(resolve, 25));
+        // This recording holds no unmonitor answer, so the retry's is stubbed.
+        const letGo = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
+        const { queueCleaner } = await import("../../jobs/queueCleaner");
+        // Past the minute a record waits before the stuck-work check pays it.
+        await prisma.lidarrReleaseOwed.updateMany({ where: OURS, data: { createdAt: new Date(Date.now() - 120_000) } });
+
+        await queueCleaner.recoverStuckWork();
+
+        expect(letGo).toHaveBeenCalledWith(283);
+        letGo.mockRestore();
+        expect(await prisma.lidarrReleaseOwed.count({ where: OURS })).toBe(0);
+        expect(await row(searched.id)).toMatchObject({ status: "processing", metadata: expect.objectContaining({ currentSource: "soulseek" }) });
+        soulseek.finish();
+        expect(await settled(searched.id)).toMatchObject({ status: "completed" });
+    });
+
+    it("leaves a job with Lidarr when what Lidarr holds of it cannot be owed", async () => {
+        await scenario("nothing-found");
+        const searched = await job(NATURALLY, { lidarrAlbumId: 283 }, { searchCommandId: 951 });
+        const transaction = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        const record = jest.fn(() => Promise.reject(new Error("could not extend file")));
+        const noRecords = (tx: any) => new Proxy(tx, {
+            get: (target, key) => key === "lidarrReleaseOwed" ? { createManyAndReturn: record } : target[key],
+        });
+        const transactions = jest.spyOn(prisma, "$transaction").mockImplementation(((run: unknown, options: unknown) =>
+            typeof run === "function" ? transaction((tx: any) => run(noRecords(tx)), options) : transaction(run, options)) as any);
+        try {
+            await manager.checkWaitingJobs(emptySnapshot());
+        } finally {
+            transactions.mockRestore();
+        }
+
+        expect(record).toHaveBeenCalled();
+        expect(soulseekDownload).not.toHaveBeenCalled();
+        expect(await row(searched.id)).toMatchObject({
+            lidarrAlbumId: 283,
+            metadata: expect.not.objectContaining({ currentSource: "soulseek" }),
+        });
+    });
+
+    it("owes the download of a grab that landed after the cycle read the job, and leaves Lidarr's queue a minute to list it", async () => {
+        await scenario("nothing-found");
+        const searched = await job(NATURALLY, { lidarrAlbumId: 283 }, { searchCommandId: 951 });
+        lidarr!.whileAsked("GET", "/api/v1/command/951", async () => {
+            const grabbed = { downloadId: "GRAB-LATE", lidarrAlbumId: 283, albumMbid: NATURALLY.mbid, bundle: false };
+            expect(await downloadJobs.grab([searched], grabbed)).toHaveLength(1);
+        });
+
+        await manager.checkWaitingJobs(emptySnapshot());
+
+        expect(await prisma.lidarrReleaseOwed.findMany({ where: OURS })).toEqual([
+            expect.objectContaining({ lidarrRef: "GRAB-LATE", lidarrAlbumId: 283, mbids: [NATURALLY.mbid] }),
+        ]);
+        // Not yet in the queue would count as let go: the stuck-work check asks once the minute is up.
+        expect(lidarr!.asked.some((a) => a.path.startsWith("/api/v1/queue"))).toBe(false);
+        expect(await settled(searched.id)).toMatchObject({ status: "completed", lidarrRef: null });
+    });
+
     it("no grab in the wait after Lidarr's last search goes on to Soulseek", async () => {
         await scenario("junk-removed");
         const longAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -223,6 +299,31 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
         expect(lidarr!.asked.some((a) => a.path.startsWith("/api/v1/history/failed/"))).toBe(false);
     });
 
+    it("jobs of two users Lidarr gave up on together owe the album it still watches in one record", async () => {
+        const OTHER = `${USER}_other`;
+        await prisma.user.create({ data: { id: OTHER, username: OTHER, passwordHash: "x", role: "user", tokenVersion: 0 } });
+        try {
+            const recorded = await scenario("junk-removed", { ...FALLBACK, lidarrRemoveJunk: false });
+            const watcher = recorded.exchanges.find((e) => e.path.startsWith("/api/v1/queue") || e.path.startsWith("/api/v1/history"))!;
+            lidarr!.replay(watcher.seq - 1);
+            const requested = await job(OUT_OF_IT, { status: "pending", attempts: 0 });
+            const alsoWanted = await job(OUT_OF_IT, { userId: OTHER, status: "pending", attempts: 0 });
+            await manager.startDownload(requested.id, ARTIST, OUT_OF_IT.title, OUT_OF_IT.mbid);
+            await dispatch("Grab", recorded.webhooks.find((w) => w.eventType === "Grab")!.payload);
+            lidarr!.at(Math.max(...recorded.exchanges.map((e) => e.seq)));
+            lidarr!.refuse("PUT", "/api/v1/album/monitor");
+            for (const imported of recorded.webhooks.filter((w) => w.eventType === "Download")) await dispatch("Download", imported.payload);
+
+            expect(await settled(requested.id)).toMatchObject({ status: "completed" });
+            expect(await settled(alsoWanted.id)).toMatchObject({ status: "completed" });
+            expect(lidarr!.asked).toContainEqual(expect.objectContaining({ method: "PUT", path: "/api/v1/album/monitor" }));
+            expect(await prisma.lidarrReleaseOwed.findMany({ where: OURS })).toEqual([expect.objectContaining({ mbids: [OUT_OF_IT.mbid] })]);
+        } finally {
+            await prisma.downloadJob.deleteMany({ where: { userId: OTHER } });
+            await prisma.user.delete({ where: { id: OTHER } });
+        }
+    });
+
     it("an import's album carried on by Soulseek fetches only the songs the import asked for", async () => {
         await scenario("junk-removed");
         const wanted = [{ title: "Out of It" }];
@@ -242,6 +343,40 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
 
         expect(await settled(held.id)).toMatchObject({ status: "completed" });
         expect(soulseekDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it("Soulseek still carries on the held downloads it took when failing the others throws", async () => {
+        await scenario("junk-removed");
+        const held = { waitingForLidarr: true, statusText: "Waiting for Lidarr" };
+        const taken = await job(OUT_OF_IT, { status: "pending", attempts: 0 }, held);
+        const tried = await job(NATURALLY, { status: "pending", attempts: 0 }, { ...held, soulseekAttempts: 1 });
+        await (await import("../../__tests__/helpers/lidarrSettings")).useNoLidarr();
+        const failing = jest.spyOn(downloadJobs, "fail").mockRejectedValueOnce(new Error("could not extend file"));
+        try {
+            await expect(manager.failHeldDownloads()).rejects.toThrow("could not extend file");
+            expect(failing).toHaveBeenCalledWith([expect.objectContaining({ id: tried.id })], "Lidarr is turned off", {});
+        } finally {
+            failing.mockRestore();
+        }
+
+        expect(await settled(taken.id)).toMatchObject({ status: "completed" });
+        expect(soulseekDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it("Soulseek still carries on a job it took when paying what Lidarr held of it throws", async () => {
+        await scenario("nothing-found");
+        const searched = await job(NATURALLY, { lidarrAlbumId: 283 }, { searchCommandId: 951 });
+        const broken = jest.spyOn(lidarrService, "isEnabled").mockRejectedValue(new Error("connection reset"));
+        try {
+            await manager.checkWaitingJobs(emptySnapshot());
+            // Paying is the cycle's one ask whether Lidarr is on.
+            expect(broken).toHaveBeenCalledTimes(1);
+        } finally {
+            broken.mockRestore();
+        }
+
+        expect(await settled(searched.id)).toMatchObject({ status: "completed" });
+        expect(await prisma.lidarrReleaseOwed.findMany({ where: OURS })).toEqual([expect.objectContaining({ lidarrAlbumId: 283 })]);
     });
 
     it("fails once with each source's reason when Soulseek fails too", async () => {

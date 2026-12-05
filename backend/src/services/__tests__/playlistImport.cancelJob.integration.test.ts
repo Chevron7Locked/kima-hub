@@ -140,28 +140,31 @@ it.each(["failed", "cancelled"])("stops the unfinished downloads of an import al
     expect(await downloadRows(closed.id)).toBe(0);
 });
 
-it("still cancels the import when Lidarr cannot be asked", async () => {
+it("keeps the cancelled import and its download rows when the stop in Lidarr throws", async () => {
     const running = await importRow("downloading");
     await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
     const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockRejectedValueOnce(new Error("lidarr down"));
     const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
+    const warned = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
 
     await playlistImportService.cancelJob(running.id);
 
     expect(stop).toHaveBeenCalledTimes(1);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(running.id), expect.any(Error));
-    expect(await downloadRows(running.id)).toBe(0);
-    expect(await prisma.spotifyImportJob.count({ where: { id: running.id } })).toBe(0);
+    expect(await downloadRows(running.id)).toBe(1);
+    expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("cancelled");
     stop.mockRestore();
     logged.mockRestore();
+    warned.mockRestore();
 });
 
-it("still cancels the import when Lidarr answers every request with an error", async () => {
+it("keeps the cancelled import and its download rows open when Lidarr answers every request with an error", async () => {
     replay().at(0);
     const warned = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
     const errored = jest.spyOn(logger, "error").mockImplementation(() => undefined);
     const running = await importRow("downloading");
-    await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+    const processing = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+    const noLidarr = await downloadJob(running.id, "pending");
 
     await playlistImportService.cancelJob(running.id);
 
@@ -170,6 +173,9 @@ it("still cancels the import when Lidarr answers every request with an error", a
     // Lidarr was asked, and refused: nothing was removed from its queue.
     expect(replay().asked.length).toBeGreaterThan(0);
     expect(removedFromQueue()).toEqual([]);
-    expect(await downloadRows(running.id)).toBe(0);
-    expect(await prisma.spotifyImportJob.count({ where: { id: running.id } })).toBe(0);
+    expect(await downloadRows(running.id)).toBe(2);
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("processing");
+    // A download Lidarr has no part in is closed as before.
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: noLidarr.id } })).status).toBe("failed");
+    expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("cancelled");
 });

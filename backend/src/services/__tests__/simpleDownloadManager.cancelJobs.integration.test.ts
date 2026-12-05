@@ -102,3 +102,16 @@ it("stops watching the next album when one cannot be unmonitored", async () => {
     expect(unmonitored()).toEqual([[LIDARR_ALBUM]]);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining("400"), expect.any(Error));
 });
+
+it("counts a download another caller claimed as let go only once it has left Lidarr's queue", async () => {
+    jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+    await prisma.handledDownload.create({ data: { downloadId: LIDARR_DOWNLOAD, reason: "Cancelled" } });
+    const mine = await job("processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+
+    expect(await simpleDownloadManager.cancelJobs([mine])).toEqual([mine.id]);
+    expect(removedFromQueue()).toEqual([]);
+
+    // The claim outlives a removal that worked, so the download leaving the queue is what counts.
+    jest.spyOn(lidarrService, "getQueueItems").mockResolvedValue([]);
+    expect(await simpleDownloadManager.cancelJobs([mine])).toEqual([]);
+});

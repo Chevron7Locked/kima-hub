@@ -400,6 +400,43 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
     });
 });
 
+describe("a retry of a Discover download", () => {
+    const weekIn = (status: string) =>
+        prisma.discoveryBatch.create({
+            data: { userId: USER, weekStart: new Date("2026-10-12T00:00:00.000Z"), targetSongCount: 1, totalAlbums: 1, status },
+        });
+    const discoverJob = (week: string) =>
+        failedJob({ discoveryBatchId: week, metadata: { downloadType: "discovery", artistName: "Low", albumTitle: "Things We Lost in the Fire" } });
+
+    it.each(["failed", "completed"])("is refused once its week is %s, leaving the failed row and making nothing", async (status) => {
+        const old = await discoverJob((await weekIn(status)).id);
+
+        const res = await retry(old.id).expect(400);
+
+        expect(res.body).toEqual({
+            error: "Cannot retry: this Discover week has ended. Retry its unavailable albums from the Discover page.",
+        });
+        expect(await prisma.downloadJob.findMany({ where: { userId: USER } })).toMatchObject([
+            { id: old.id, status: "failed", cleared: false },
+        ]);
+        expect(mockAcquireAlbum).not.toHaveBeenCalled();
+    });
+
+    it("retries as before while its week is downloading", async () => {
+        mockAcquireAlbum.mockResolvedValue({ success: true });
+        const week = await weekIn("downloading");
+        const old = await discoverJob(week.id);
+
+        const res = await retry(old.id).expect(200);
+
+        expect(res.body).toEqual({ success: true, newJobId: expect.any(String) });
+        expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "pending", discoveryBatchId: week.id });
+        expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
+            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id,
+        });
+    });
+});
+
 describe("retrying the same failed download twice", () => {
     const replacementsOf = (oldId: string) => prisma.downloadJob.findMany({ where: { userId: USER, id: { not: oldId } } });
     const kinds: [string, () => ReturnType<typeof failedJob>][] = [

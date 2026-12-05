@@ -8,9 +8,10 @@ import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelSce
 import { simpleDownloadManager } from "../simpleDownloadManager";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
-const { unmonitored } = useLidarrCancelScenario();
+const { unmonitored, replay } = useLidarrCancelScenario();
 
 const USER = "sdm_fail_user";
+const OTHER = "sdm_fail_other";
 
 const job = (id: string, data: Record<string, unknown> = {}) =>
     prisma.downloadJob.create({
@@ -21,20 +22,21 @@ const meta = async (id: string) =>
     ((await prisma.downloadJob.findUniqueOrThrow({ where: { id } })).metadata as any) ?? {};
 
 beforeAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
-    await prisma.user.create({
-        data: { id: USER, username: USER, passwordHash: "x", role: "user", tokenVersion: 0 },
-    });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });
+    for (const id of [USER, OTHER]) {
+        await prisma.user.create({ data: { id, username: id, passwordHash: "x", role: "user", tokenVersion: 0 } });
+    }
 });
 
 afterEach(async () => {
-    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+    await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
     await prisma.userDiscoverConfig.deleteMany({ where: { userId: USER } });
     await prisma.handledDownload.deleteMany({ where: { downloadId: "dl-1" } });
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrAlbumId: 42 } });
 });
 
 afterAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });
     await closeEngineConnections();
 });
 
@@ -104,6 +106,30 @@ describe("onImportFailed", () => {
         const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } });
         expect(row.status).toBe("failed");
         expect(row.attempts).toBe(3);
+    });
+
+    it("owes the album's release when Lidarr will not stop watching it at the limit", async () => {
+        replay().refuse("PUT", "/api/v1/album/monitor");
+        await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 42, targetMbid: "sdm-mbid-42" });
+
+        await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+        expect(unmonitored()).toEqual([[42]]);
+        expect(await prisma.lidarrReleaseOwed.findMany({ where: { lidarrAlbumId: 42 } })).toEqual([
+            expect.objectContaining({ lidarrRef: null, mbids: ["sdm-mbid-42"], reason: "Every release failed: Import failed" }),
+        ]);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("failed");
+    });
+
+    it("leaves the album watched at the limit while another download still wants it", async () => {
+        await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 42, targetMbid: "sdm-mbid-42" });
+        await job("sdm_b", { userId: OTHER, status: "pending", attempts: 0, targetMbid: "sdm-mbid-42" });
+
+        await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+        expect(unmonitored()).toEqual([]);
+        expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: 42 } })).toBe(0);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("failed");
     });
 
     it("names only the albums still under their limit, among the jobs it was told about", async () => {

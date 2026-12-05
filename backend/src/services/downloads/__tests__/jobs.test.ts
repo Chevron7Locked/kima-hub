@@ -6,7 +6,7 @@
  * Spotify import.
  */
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../../utils/db";
 import * as downloadJobs from "../jobs";
 import { connectJobOwners } from "../owners";
@@ -477,6 +477,17 @@ describe("hold and resume", () => {
         expect(await meta(done.id)).not.toHaveProperty("waitingForLidarr");
     });
 
+    it("keeps the album Lidarr was set watching on the held job, and an album it already had when none is given", async () => {
+        const watched = await job("dl_hold_watched");
+        const had = await job("dl_hold_had", { lidarrAlbumId: 41 });
+
+        await downloadJobs.hold([watched], {}, 42);
+        await downloadJobs.hold([had]);
+
+        expect(await row(watched.id)).toMatchObject({ status: "pending", lidarrAlbumId: 42 });
+        expect(await row(had.id)).toMatchObject({ status: "pending", lidarrAlbumId: 41 });
+    });
+
     it("resumes a held job once however many paths reach it, and a job that is not held not at all", async () => {
         const held = await job("dl_resume", { status: "pending", metadata: { waitingForLidarr: true, artistName: "Brad Sucks", keep: "me" } });
         const plain = await job("dl_resume_plain", { status: "pending" });
@@ -545,6 +556,217 @@ describe("held for Lidarr", () => {
     });
 });
 
+describe("a stop owed at Lidarr", () => {
+    it.each([
+        ["a reason and remove flag", { reason: "Removed", remove: true }, true],
+        ["a reason alone", { reason: "Cancelled" }, true],
+        ["the text of a stop", "Removed", false],
+        ["a list of stops", [{ reason: "Removed" }], false],
+        ["null", null, false],
+        ["no mark at all", undefined, false],
+    ])("counts a job whose stopOwed is %s as owing one (%p) in its query and its predicate alike", async (_n, mark, owed) => {
+        const marked = await job("dl_owe_mark", { status: "processing", metadata: { stopOwed: mark } });
+        const found = (await downloadJobs.findOwingStop()).some((j) => j.id === marked.id);
+        expect(found).toBe(owed);
+        expect(!!downloadJobs.stopOwedOf(await row(marked.id))).toBe(owed);
+    });
+
+    it("does not count a job with no metadata as owing one", async () => {
+        const bare = await job("dl_owe_bare", { status: "processing", metadata: undefined });
+        expect((await downloadJobs.findOwingStop()).some((j) => j.id === bare.id)).toBe(false);
+        expect(downloadJobs.stopOwedOf(await row(bare.id))).toBeNull();
+    });
+
+    it("answers a marked job and then nothing, through the pair of moves", async () => {
+        const marked = await job("dl_owe_moves", { status: "processing" });
+        await downloadJobs.markStopOwed([marked.id], { reason: "Removed", remove: true });
+        expect((await downloadJobs.findOwingStop()).some((j) => j.id === marked.id)).toBe(true);
+        expect(downloadJobs.stopOwedOf(await row(marked.id))).toEqual({ reason: "Removed", remove: true });
+
+        await downloadJobs.clearStopOwed(marked.id);
+        expect((await downloadJobs.findOwingStop()).some((j) => j.id === marked.id)).toBe(false);
+        expect(downloadJobs.stopOwedOf(await row(marked.id))).toBeNull();
+    });
+});
+
+describe("markStopOwed over a stop already owed", () => {
+    it("lets a remove replace an owed cancel, and never a cancel an owed remove", async () => {
+        const cancelled = await job("dl_owe_over_cancel", { metadata: { stopOwed: { reason: "Cancelled", remove: false } } });
+        const removed = await job("dl_owe_over_remove", { metadata: { stopOwed: { reason: "Removed", remove: true } } });
+
+        await downloadJobs.markStopOwed([cancelled.id], { reason: "Removed", remove: true });
+        await downloadJobs.markStopOwed([removed.id], { reason: "Cancelled", remove: false });
+
+        expect(downloadJobs.stopOwedOf(await row(cancelled.id))).toEqual({ reason: "Removed", remove: true });
+        expect(downloadJobs.stopOwedOf(await row(removed.id))).toEqual({ reason: "Removed", remove: true });
+    });
+});
+
+describe("a remove owed at Lidarr", () => {
+    it.each([
+        ["a reason and the remove flag", { reason: "Removed", remove: true }, true],
+        ["a cancel", { reason: "Cancelled", remove: false }, false],
+        ["a reason alone", { reason: "Cancelled" }, false],
+        ["the flag as text", { reason: "Removed", remove: "true" }, false],
+        ["the flag as a number", { reason: "Removed", remove: 1 }, false],
+        ["the flag with no reason", { remove: true }, false],
+        ["null", null, false],
+        ["no mark at all", undefined, false],
+    ])("counts a job whose stopOwed is %s as owing a remove (%p) in its query and its predicate alike", async (_n, mark, owed) => {
+        const marked = await job("dl_owe_remove", { metadata: { stopOwed: mark } });
+        expect(await downloadJobs.findOwingRemove([marked.id])).toEqual(owed ? [marked.id] : []);
+        expect(downloadJobs.stopOwedOf(await row(marked.id))?.remove === true).toBe(owed);
+    });
+
+    it("does not count a job with no metadata as owing one", async () => {
+        const bare = await job("dl_owe_remove_bare", { metadata: undefined });
+        expect(await downloadJobs.findOwingRemove([bare.id])).toEqual([]);
+    });
+
+    it("clears an owed cancel and keeps an owed remove when told to forget all but a remove", async () => {
+        const cancelled = await job("dl_unless_cancel", { metadata: { stopOwed: { reason: "Cancelled", remove: false } } });
+        const removed = await job("dl_unless_remove", { metadata: { stopOwed: { reason: "Removed", remove: true } } });
+
+        await downloadJobs.clearStopOwedUnlessRemove([cancelled.id, removed.id]);
+
+        expect(downloadJobs.stopOwedOf(await row(cancelled.id))).toBeNull();
+        expect(downloadJobs.stopOwedOf(await row(removed.id))).toEqual({ reason: "Removed", remove: true });
+    });
+
+    it("cancels a job owing no remove, and leaves one owing a remove running", async () => {
+        const plain = await job("dl_cancel_plain", { metadata: { stopOwed: { reason: "Cancelled" } } });
+        const removed = await job("dl_cancel_removed", { metadata: { stopOwed: { reason: "Removed", remove: true } } });
+
+        const settled = await downloadJobs.cancelUnlessRemoveOwed([plain, removed], "Cancelled by user");
+
+        expect(settled.map((j) => j.id)).toEqual([plain.id]);
+        expect(downloadJobs.stopOwedOf(await row(plain.id))).toBeNull();
+        expect(await row(removed.id)).toMatchObject({ status: "processing" });
+    });
+});
+
+describe("revokeStopOwed", () => {
+    it("forgets the stop the job owed as read, and keeps a remove marked since that read", async () => {
+        const cancel = { reason: "Cancelled", remove: false };
+        const kept = await job("dl_revoke_kept", { metadata: { stopOwed: cancel } });
+        const changed = await job("dl_revoke_changed", { metadata: { stopOwed: cancel } });
+        await downloadJobs.markStopOwed([changed.id], { reason: "Removed", remove: true });
+
+        await downloadJobs.revokeStopOwed(kept);
+        await downloadJobs.revokeStopOwed(changed);
+
+        expect(downloadJobs.stopOwedOf(await row(kept.id))).toBeNull();
+        expect(downloadJobs.stopOwedOf(await row(changed.id))).toEqual({ reason: "Removed", remove: true });
+    });
+});
+
+describe("failAndStop with a stop owed", () => {
+    it("owes the stop where none is owed, and never replaces one already owed", async () => {
+        const bare = await job("dl_fail_owe_bare");
+        const removed = await job("dl_fail_owe_remove", { metadata: { stopOwed: { reason: "Removed", remove: true } } });
+        const owed = { reason: "Discover timed out", remove: false };
+
+        await downloadJobs.failAndStop([bare, removed], owed.reason, owed);
+
+        expect(await row(bare.id)).toMatchObject({ status: "failed", error: owed.reason });
+        expect(downloadJobs.stopOwedOf(await row(bare.id))).toEqual(owed);
+        expect(await row(removed.id)).toMatchObject({ status: "failed" });
+        expect(downloadJobs.stopOwedOf(await row(removed.id))).toEqual({ reason: "Removed", remove: true });
+    });
+});
+
+describe("removeUnlessOwingStop", () => {
+    it("deletes settled records a clear no longer needs, but neither cancels, hides nor deletes one owing a stop", async () => {
+        const owing = await job("dl_forget_owing", { status: "failed", metadata: { stopOwed: { reason: "Cancelled" } } });
+        const done = await job("dl_forget_done", { status: "failed" });
+        const running = await job("dl_forget_running", { metadata: { stopOwed: { reason: "Removed", remove: true } } });
+
+        expect(await downloadJobs.removeUnlessOwingStop([owing, done, running])).toBe(1);
+
+        expect(await prisma.downloadJob.findUnique({ where: { id: done.id } })).toBeNull();
+        expect(downloadJobs.stopOwedOf(await row(owing.id))).toEqual({ reason: "Cancelled", remove: false });
+        expect((await row(owing.id)).cleared).toBe(false);
+        expect(await row(running.id)).toMatchObject({ status: "processing", cleared: false });
+    });
+
+    it("keeps a row whose stop is marked while its delete waits in the week's lane, hidden but still owing", async () => {
+        const { discoverWeeklyService } = await import("../../discoverWeekly");
+        let release!: () => void;
+        const checking = new Promise<void>((resolve) => (release = resolve));
+        jest.spyOn(discoverWeeklyService, "checkBatchCompletion").mockReturnValue(checking);
+        const batch = await batchOf(3);
+        const running = await job("dl_forget_lane_running", { discoveryBatchId: batch.id });
+        const marked = await job("dl_forget_lane_marked", { status: "failed", discoveryBatchId: batch.id });
+        const free = await job("dl_forget_lane_free", { status: "failed", discoveryBatchId: batch.id });
+        await downloadJobs.fail([running], "gone");
+
+        expect(await downloadJobs.removeUnlessOwingStop([marked, free])).toBe(2);
+        await downloadJobs.markStopOwed([marked.id], { reason: "Cancelled", remove: false });
+        release();
+        await downloadJobs.whenIdle();
+
+        expect(await prisma.downloadJob.findUnique({ where: { id: free.id } })).toBeNull();
+        expect(await row(marked.id)).toMatchObject({ cleared: true, status: "failed" });
+        expect(downloadJobs.stopOwedOf(await row(marked.id))).toEqual({ reason: "Cancelled", remove: false });
+        expect((await downloadJobs.findOwingStop()).map((j) => j.id)).toContain(marked.id);
+        expect((await downloadJobs.findHoldingDiscoverAlbums()).map((h) => h.targetMbid)).toContain(marked.targetMbid);
+    });
+});
+
+describe("remove", () => {
+    it("deletes a row whose stop is marked while its delete waits in the week's lane: a stop's remove pays that debt", async () => {
+        const { discoverWeeklyService } = await import("../../discoverWeekly");
+        let release!: () => void;
+        const checking = new Promise<void>((resolve) => (release = resolve));
+        jest.spyOn(discoverWeeklyService, "checkBatchCompletion").mockReturnValue(checking);
+        const batch = await batchOf(2);
+        const running = await job("dl_remove_lane_running", { discoveryBatchId: batch.id });
+        const removed = await job("dl_remove_lane_removed", { status: "failed", discoveryBatchId: batch.id });
+        await downloadJobs.fail([running], "gone");
+
+        expect(await downloadJobs.remove([removed])).toBe(1);
+        await downloadJobs.markStopOwed([removed.id], { reason: "Cancelled", remove: false });
+        release();
+        await downloadJobs.whenIdle();
+
+        expect(await prisma.downloadJob.findUnique({ where: { id: removed.id } })).toBeNull();
+    });
+
+    it("keeps its lane deletes in whenIdle when the delete of the rows outside any lane throws", async () => {
+        const { discoverWeeklyService } = await import("../../discoverWeekly");
+        let release!: () => void;
+        const checking = new Promise<void>((resolve) => (release = resolve));
+        jest.spyOn(discoverWeeklyService, "checkBatchCompletion").mockReturnValue(checking);
+        const batch = await batchOf(2);
+        const running = await job("dl_remove_throw_running", { discoveryBatchId: batch.id });
+        const inLane = await job("dl_remove_throw_lane", { status: "failed", discoveryBatchId: batch.id });
+        const atOnce = await job("dl_remove_throw_once", { status: "failed" });
+        await downloadJobs.fail([running], "gone");
+        const executeRaw = prisma.$executeRaw.bind(prisma);
+        let letDelete!: () => void;
+        const deleting = new Promise<void>((resolve) => (letDelete = resolve));
+        const raw = jest.spyOn(prisma, "$executeRaw")
+            .mockRejectedValueOnce(new Error("database went away"))
+            .mockImplementationOnce((async (...args: Parameters<typeof executeRaw>) => {
+                await deleting;
+                return executeRaw(...args);
+            }) as typeof executeRaw);
+
+        await expect(downloadJobs.remove([inLane, atOnce])).rejects.toThrow("database went away");
+        expect(raw.mock.calls.map((call) => call[1])).toEqual([[atOnce.id]]);
+        release();
+        let idle = false;
+        const waiting = downloadJobs.whenIdle().then(() => (idle = true));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(idle).toBe(false);
+        expect(raw.mock.calls.map((call) => call[1])).toEqual([[atOnce.id], [inLane.id]]);
+        letDelete();
+        await waiting;
+
+        expect(await prisma.downloadJob.findUnique({ where: { id: inLane.id } })).toBeNull();
+    });
+});
+
 describe("stillActive", () => {
     it("is true for a pending or processing job, false for a settled or deleted one", async () => {
         const pending = await job("dl_still_pending", { status: "pending" });
@@ -608,6 +830,40 @@ describe("grab", () => {
         expect(await downloadJobs.grab([j], grab)).toHaveLength(0);
         expect(await meta(j.id)).toMatchObject({ cancelled: true });
         expect((await row(j.id)).status).toBe("failed");
+    });
+});
+
+describe("fallBack", () => {
+    it("takes a job from Lidarr once, answering what Lidarr held of it, and Lidarr's start, grab and hold pass it by", async () => {
+        const j = await job("dl_fallback", { lidarrRef: "DL-1", lidarrAlbumId: 42, metadata: { keep: "me" } });
+
+        expect(await downloadJobs.fallBack([j], { reason: "Lidarr gave up" }, prisma)).toEqual([
+            expect.objectContaining({ id: j.id, heldRef: "DL-1", heldAlbumId: 42 }),
+        ]);
+        expect(await downloadJobs.fallBack([j], { reason: "again" }, prisma)).toEqual([]);
+        expect(await downloadJobs.grab([j], { downloadId: "DL-2", lidarrAlbumId: 43, albumMbid: "rg-x", bundle: false })).toHaveLength(0);
+        expect(await downloadJobs.start(j.id, { correlationId: "corr-late", lidarrAlbumId: 44, metadata: {} })).toBe(false);
+        expect(await downloadJobs.hold([j], {}, 45)).toEqual([]);
+
+        expect(await row(j.id)).toMatchObject({ status: "processing", lidarrRef: null, lidarrAlbumId: null, correlationId: null });
+        expect(await meta(j.id)).toMatchObject({ keep: "me", currentSource: "soulseek", lidarrGaveUp: { reason: "Lidarr gave up" } });
+    });
+});
+
+describe("a job Lidarr gave up on", () => {
+    it.each([
+        ["the mark fallBack writes", { lidarrGaveUp: { reason: "Lidarr gave up" } }, true],
+        ["the mark as text", { lidarrGaveUp: "Lidarr gave up" }, false],
+        ["a list of marks", { lidarrGaveUp: [{ reason: "Lidarr gave up" }] }, false],
+        ["a null mark", { lidarrGaveUp: null }, false],
+        ["no mark at all", {}, false],
+        ["metadata as a list", [{ lidarrGaveUp: { reason: "x" } }], false],
+        ["metadata as text", "lidarrGaveUp", false],
+        ["no metadata", undefined, false],
+    ])("counts a job with %s as given up (%p) in its start and its predicate alike", async (_n, metadata, gaveUp) => {
+        const j = await job("dl_gave_up_mark", { metadata });
+        expect(downloadJobs.lidarrGaveUpOn(await row(j.id))).toBe(gaveUp);
+        expect(await downloadJobs.start(j.id, { correlationId: "corr-g", lidarrAlbumId: 7, metadata: {} })).toBe(!gaveUp);
     });
 });
 
@@ -808,8 +1064,10 @@ describe("findRetryable", () => {
 });
 
 describe("planRetry", () => {
-    const plan = (data: { type?: string; subject?: string; targetMbid?: string | null; metadata?: Prisma.JsonObject | null }) =>
-        downloadJobs.planRetry({ type: "album", subject: "Low - Sunflower", targetMbid: "rg-1", metadata: null, ...data });
+    const plan = (data: Partial<Parameters<typeof downloadJobs.planRetry>[0]>) =>
+        downloadJobs.planRetry({
+            type: "album", subject: "Low - Sunflower", targetMbid: "rg-1", metadata: null, discoveryBatchId: null, discoveryBatch: null, ...data,
+        });
 
     it("sends a retry of a playlist's pending song back to that song", () => {
         expect(plan({ metadata: { downloadType: "pending-track-retry", playlistId: "pl", pendingTrackId: "pt" } })).toEqual({
@@ -865,11 +1123,40 @@ describe("planRetry", () => {
         expect(plan({ targetMbid: null })).toEqual({ refused: "Cannot retry: missing album MBID" });
         expect(plan({ targetMbid: "" })).toEqual({ refused: "Cannot retry: missing album MBID" });
     });
+
+    describe("a job of a Discover week", () => {
+        const ENDED = {
+            refused: "Cannot retry: this Discover week has ended. Retry its unavailable albums from the Discover page.",
+        };
+        const manualFile = { username: "peer", fullPath: "share\\Low\\03.flac", filename: "03.flac", size: 0, artist: "Low", album: "Things" };
+        const kinds: [string, Parameters<typeof plan>[0], string][] = [
+            ["album", { metadata: { downloadType: "discovery" } }, "album"],
+            ["Spotify import album", { metadata: { downloadType: "spotify_import", artistName: "Low", albumTitle: "Secret Name" } }, "import"],
+            ["pending song", { metadata: { downloadType: "pending-track-retry", playlistId: "pl", pendingTrackId: "pt" } }, "pending-track"],
+            ["manual Soulseek file", { type: "soulseek-search", targetMbid: "soulseek:abc", metadata: { manualFile } }, "manual"],
+        ];
+
+        it.each(kinds.flatMap(([name, data]) => ["failed", "completed", "scanning"].map((status) => [name, status, data] as const)))(
+            "refuses a %s retry once its week is %s",
+            (_name, status, data) => {
+                expect(plan({ ...data, discoveryBatchId: "week", discoveryBatch: { status } })).toEqual(ENDED);
+            }
+        );
+
+        it.each(kinds)("refuses a %s retry whose week is no longer there", (_name, data) => {
+            expect(plan({ ...data, discoveryBatchId: "week", discoveryBatch: null })).toEqual(ENDED);
+        });
+
+        it.each(kinds)("plans a %s retry as before while its week is downloading", (_name, data, kind) => {
+            expect(plan({ ...data, discoveryBatchId: "week", discoveryBatch: { status: "downloading" } })).toMatchObject({ kind });
+        });
+    });
 });
 
 describe("retryAlbum", () => {
-    const albumPlanOf = (failed: Parameters<typeof downloadJobs.planRetry>[0]) => {
-        const plan = downloadJobs.planRetry(failed);
+    // These jobs belong to no Discover week.
+    const albumPlanOf = (failed: Omit<Parameters<typeof downloadJobs.planRetry>[0], "discoveryBatch">) => {
+        const plan = downloadJobs.planRetry({ ...failed, discoveryBatch: null });
         if (!("kind" in plan) || plan.kind === "pending-track" || plan.kind === "manual") throw new Error("expected an album plan");
         return plan;
     };
@@ -946,12 +1233,94 @@ describe("retryAlbum", () => {
         ["Spotify import album", "dl_ra_rollback_imp", { downloadType: "spotify_import", artistName: "Low", albumTitle: "Secret Name" }],
     ])("leaves the failed %s job on the list when its replacement cannot be created", async (_name, id, metadata) => {
         const failed = await job(id, { status: "failed", targetMbid: `rg-${id}`, metadata });
-        // A batch that does not exist makes the replacement's insert fail.
-        const broken = { ...failed, discoveryBatchId: "no-such-batch" };
+        // A person who does not exist makes the replacement's insert fail, after the claim.
+        const broken = { ...failed, userId: "no-such-user" };
 
         await expect(downloadJobs.retryAlbum(broken, albumPlanOf(failed))).rejects.toThrow();
 
         expect(await prisma.downloadJob.findMany({ where: { userId: USER } })).toMatchObject([{ id, status: "failed", cleared: false }]);
+    });
+});
+
+describe("claiming a Discover week's pending jobs", () => {
+    const claimOf = async (id: string) => (await meta(id)).weekClaim;
+
+    it("hands each pending job to exactly one of two tries claiming at once, and leaves it pending", async () => {
+        const week = await batchOf(6);
+        const other = await batchOf(1);
+        const pending = ["dl_claim_1", "dl_claim_2", "dl_claim_3", "dl_claim_4"];
+        for (const id of pending) await job(id, { status: "pending", discoveryBatchId: week.id });
+        await job("dl_claim_running", { status: "processing", discoveryBatchId: week.id });
+        await job("dl_claim_taken", { status: "pending", discoveryBatchId: week.id, metadata: { weekClaim: "earlier" } });
+        await job("dl_claim_other_week", { status: "pending", discoveryBatchId: other.id });
+        await job("dl_claim_no_week", { status: "pending" });
+
+        const [a, b] = await Promise.all([
+            downloadJobs.claimWeekPending(week.id, "try-a"),
+            downloadJobs.claimWeekPending(week.id, "try-b"),
+        ]);
+
+        expect([...a, ...b].map((claimed) => claimed.id).sort()).toEqual(pending);
+        for (const [claimed, token] of [[a, "try-a"], [b, "try-b"]] as const) {
+            for (const { id, metadata } of claimed) {
+                expect(await claimOf(id)).toBe(token);
+                expect(metadata).toMatchObject({ weekClaim: token, artistName: "Brad Sucks" });
+                expect((await row(id)).status).toBe("pending");
+            }
+        }
+        expect(await claimOf("dl_claim_taken")).toBe("earlier");
+        expect(await claimOf("dl_claim_running")).toBeUndefined();
+        expect(await claimOf("dl_claim_other_week")).toBeUndefined();
+        expect(await claimOf("dl_claim_no_week")).toBeUndefined();
+    });
+
+    it("claims a pending job whose metadata is not an object", async () => {
+        const week = await batchOf(1);
+        await job("dl_claim_null_meta", { status: "pending", discoveryBatchId: week.id, metadata: Prisma.DbNull });
+
+        expect((await downloadJobs.claimWeekPending(week.id, "try-a")).map((claimed) => claimed.id)).toEqual(["dl_claim_null_meta"]);
+        expect(await claimOf("dl_claim_null_meta")).toBe("try-a");
+    });
+
+    it("drops a claim only for the try that holds it, so the next try claims the job", async () => {
+        const week = await batchOf(1);
+        await job("dl_claim_drop", { status: "pending", discoveryBatchId: week.id });
+        await downloadJobs.claimWeekPending(week.id, "try-a");
+
+        await downloadJobs.dropWeekClaim("dl_claim_drop", "try-b");
+        expect(await claimOf("dl_claim_drop")).toBe("try-a");
+
+        await downloadJobs.dropWeekClaim("dl_claim_drop", "try-a");
+        expect(await meta("dl_claim_drop")).not.toHaveProperty("weekClaim");
+        expect((await downloadJobs.claimWeekPending(week.id, "try-c")).map((claimed) => claimed.id)).toEqual(["dl_claim_drop"]);
+    });
+
+    it("makes a week album's tray retry replacement already claimed, with a claim of its own, so no week start takes it", async () => {
+        const week = await batchOf(1);
+        const failed = await job("dl_claim_retried", {
+            status: "failed", discoveryBatchId: week.id, metadata: { downloadType: "discovery", weekClaim: "first-try" },
+        });
+        const plan = downloadJobs.planRetry({ ...failed, discoveryBatch: { status: "downloading" } });
+        if (!("kind" in plan) || plan.kind !== "album") throw new Error("expected an album plan");
+
+        const outcome = await downloadJobs.retryAlbum(failed, plan);
+
+        const made = (outcome as { replacement: { id: string } }).replacement;
+        expect((await row(made.id)).status).toBe("pending");
+        const claim = await claimOf(made.id);
+        expect(typeof claim).toBe("string");
+        expect(claim).not.toBe("first-try");
+        expect(await downloadJobs.claimWeekPending(week.id, "rerun")).toEqual([]);
+    });
+
+    it("carries no claim into the retry of a job outside any week", async () => {
+        const failed = await job("dl_claim_library", { status: "failed", metadata: { downloadType: "library", weekClaim: "stray" } });
+        const plan = downloadJobs.planRetry({ ...failed, discoveryBatch: null });
+        if (!("kind" in plan) || plan.kind !== "album") throw new Error("expected an album plan");
+
+        const outcome = await downloadJobs.retryAlbum(failed, plan);
+
+        expect(await meta((outcome as { replacement: { id: string } }).replacement.id)).not.toHaveProperty("weekClaim");
     });
 });
 
@@ -1327,6 +1696,18 @@ describe("retryOnce", () => {
         expect(outcome).toHaveProperty("replacement");
         const made = (outcome as { replacement: { discoveryBatchId: string | null } }).replacement;
         expect(made.discoveryBatchId).toBe(week.id);
+    });
+
+    // The week ended after the retry was planned: the lock reads it as it is at the claim.
+    it.each(["failed", "completed", "scanning"])("refuses, clearing and making nothing, once the job's week is %s", async (status) => {
+        const week = await batchOf(1);
+        const failed = await job(`dl_ro_ended_${status}`, { status: "failed", targetMbid: "rg-retry", discoveryBatchId: week.id });
+        await prisma.discoveryBatch.update({ where: { id: week.id }, data: { status } });
+        const make = jest.fn();
+
+        expect(await downloadJobs.retryOnce(failed, album, make)).toEqual({ refused: downloadJobs.WEEK_ENDED });
+        expect(make).not.toHaveBeenCalled();
+        expect((await row(failed.id)).cleared).toBe(false);
     });
 
     it("answers already retried, and makes nothing, when another retry cleared the failed job and nothing is running", async () => {

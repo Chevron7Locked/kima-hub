@@ -6,12 +6,20 @@ import { PlayDisc } from "@/components/ui/MediaActionBar";
 import { useSourcePlay } from "@/hooks/useSourcePlay";
 import { queueSource } from "@/lib/queue-source";
 import type { DiscoverPlaylist } from "../types";
+import type { CancelState } from "../hooks/useCancelDiscoverGeneration";
+
+const CANCEL_LABEL: Record<CancelState, string> = {
+    idle: "cancel",
+    cancelling: "cancelling…",
+    failed: "couldn't cancel, try again",
+};
 
 interface DiscoverActionBarProps {
     playlist: DiscoverPlaylist | null;
     onPlayAll: () => void;
     isGenerating: boolean;
     onCancelGeneration?: () => void;
+    cancelState?: CancelState;
 }
 
 export function DiscoverActionBar({
@@ -19,6 +27,7 @@ export function DiscoverActionBar({
     onPlayAll,
     isGenerating,
     onCancelGeneration,
+    cancelState = "idle",
 }: DiscoverActionBarProps) {
     // Current only while the loaded queue came from this playlist's play button.
     const play = useSourcePlay(queueSource.discover, onPlayAll, "play discover weekly");
@@ -38,9 +47,14 @@ export function DiscoverActionBar({
             )}
 
             {canCancel && (
-                <Button variant="secondary" onClick={onCancelGeneration} className="h-12">
+                <Button
+                    variant="secondary"
+                    onClick={onCancelGeneration}
+                    disabled={cancelState === "cancelling"}
+                    className="h-12"
+                >
                     <X className="w-4 h-4" />
-                    Cancel
+                    {CANCEL_LABEL[cancelState]}
                 </Button>
             )}
         </div>

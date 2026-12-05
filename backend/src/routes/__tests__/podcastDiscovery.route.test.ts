@@ -15,6 +15,10 @@ import { loadRecording, startReplayServer, type ReplayServer } from "../../__tes
 import { setEnv } from "../../__tests__/helpers/env";
 import { mountAsServer } from "./helpers/serverMount";
 
+// Apple calls keep the real limit of one per 3 s, so a test making two takes close to Jest's 5 s default; past it, its
+// lookup outlived the replay env and reached Apple itself.
+jest.setTimeout(30_000);
+
 const recording = loadRecording("apple", "catalog");
 const app = express();
 app.use(express.json());

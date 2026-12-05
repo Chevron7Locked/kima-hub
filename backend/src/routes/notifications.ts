@@ -321,6 +321,7 @@ router.post(
                 );
                 if ("running" in outcome) return res.json(deduplicated(outcome.running));
                 if ("alreadyRetried" in outcome) return res.status(409).json({ error: ALREADY_RETRIED });
+                if ("refused" in outcome) return res.status(400).json({ error: outcome.refused });
                 const job = outcome.replacement;
                 const retry = await startPendingRetry(job, pendingTrack, "retry-pending-track");
                 if ("refused" in retry) {
@@ -337,6 +338,7 @@ router.post(
                 const outcome = await downloadJobs.retryAlbum(failedJob, plan);
                 if ("running" in outcome) return res.json(deduplicated(outcome.running));
                 if ("alreadyRetried" in outcome) return res.status(409).json({ error: ALREADY_RETRIED });
+                if ("refused" in outcome) return res.status(400).json({ error: outcome.refused });
                 const newJobRecord = outcome.replacement;
 
                 try {
@@ -445,6 +447,7 @@ router.post(
             const outcome = await downloadJobs.retryAlbum(failedJob, plan);
             if ("running" in outcome) return res.json(deduplicated(outcome.running));
             if ("alreadyRetried" in outcome) return res.status(409).json({ error: ALREADY_RETRIED });
+            if ("refused" in outcome) return res.status(400).json({ error: outcome.refused });
             const newJobRecord = outcome.replacement;
 
             // Every source in the user's order gets the album, as a first download does; the job shows how it goes.

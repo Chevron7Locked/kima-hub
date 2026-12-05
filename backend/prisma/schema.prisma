@@ -237,6 +237,8 @@ model DiscoveryBatch {
   errorMessage    String?
   createdAt       DateTime      @default(now())
   completedAt     DateTime?
+  scanStartedAt   DateTime?
+  generationId    String?       @unique
   version         Int           @default(0)
   jobs            DownloadJob[]
   user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -953,6 +955,16 @@ model HandledDownload {
   downloadId String   @id
   reason     String
   createdAt  DateTime @default(now())
+}
+
+/// A queue download or album Lidarr would not let go of with no job left to owe it; the stuck-work check retries it.
+model LidarrReleaseOwed {
+  id            String   @id @default(cuid())
+  lidarrRef     String?
+  lidarrAlbumId Int?
+  mbids         String[]
+  reason        String
+  createdAt     DateTime @default(now())
 }
 
 model WebhookEvent {

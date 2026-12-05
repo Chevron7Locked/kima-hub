@@ -161,6 +161,17 @@ describe("forgetDiscoverDownloads (clearing an album that is the library's)", ()
         await downloadJobs.whenIdle();
         expect(await prisma.downloadJob.findUnique({ where: { id: own.id } })).toBeNull();
     });
+
+    it("keeps a Discover download record that still owes a stop at Lidarr", async () => {
+        await scannedAlbum(ARTIST, "LIBRARY");
+        const s = await suggestion(ARTIST);
+        const owing = await discoverJob(ARTIST);
+        await downloadJobs.markStopOwed([owing.id], { reason: "Cancelled by user", remove: false });
+
+        expect(await clearSuggestion(row(s))).toEqual({ outcome: "cleared" });
+        await downloadJobs.whenIdle();
+        expect(await prisma.downloadJob.findUnique({ where: { id: owing.id } })).not.toBeNull();
+    });
 });
 
 describe("isKnownSoulseekAlbum (clearing a Discover album Lidarr does not hold)", () => {
@@ -211,6 +222,14 @@ describe("clearUnsuggestedDownloads", () => {
         await suggestion(id, { rgMbid: "temp-another-suggestion" });
 
         await clearUnsuggestedDownloads(USER);
+        expect(removeDiscoveryAlbum).not.toHaveBeenCalled();
+    });
+
+    it("leaves the Lidarr copy of a download that still owes a stop at Lidarr", async () => {
+        const owing = await lidarrCopy(ARTIST);
+        await downloadJobs.markStopOwed([owing.id], { reason: "Cancelled by user", remove: false });
+
+        expect(await clearUnsuggestedDownloads(USER)).toEqual([]);
         expect(removeDiscoveryAlbum).not.toHaveBeenCalled();
     });
 
@@ -330,7 +349,7 @@ describe("clearOrphanedDiscoverAlbums' two coverage checks", () => {
         expect(await clearOrphanedDiscoverAlbums()).toEqual({ cleared: 0, returned: 0, failures: [] });
     });
 
-    it("is not held back by a namesake's download in a running batch (albumsInRunningBatches)", async () => {
+    it("is not held back by a namesake's download in a running batch (albumsHeldByDiscoverDownloads)", async () => {
         await scannedAlbum(ARTIST);
         await discoverJob(NAMESAKE, { batchStatus: "downloading" });
 
@@ -342,6 +361,33 @@ describe("clearOrphanedDiscoverAlbums' two coverage checks", () => {
         await discoverJob(NAMESAKE, { batchStatus: "downloading" });
 
         expect(await clearOrphanedDiscoverAlbums()).toEqual({ cleared: 0, returned: 0, failures: [] });
+    });
+
+    // A download Lidarr would not let go of outlives its week, so its album waits for the stuck-work check.
+    it.each([
+        ["still running, owing its stop", "processing", true],
+        ["running with nothing owed", "processing", false],
+        ["failed, still owing its stop", "failed", true],
+    ])("is held back by a download of an ended week %s", async (_case, status, owes) => {
+        await scannedAlbum(ARTIST);
+        const job = await discoverJob(ARTIST, { batchStatus: "failed" });
+        await prisma.downloadJob.update({
+            where: { id: job.id },
+            data: {
+                status,
+                metadata: { ...(job.metadata as object), ...(owes ? { stopOwed: { reason: "Cancelled by user", remove: false } } : {}) },
+            },
+        });
+
+        expect(await clearOrphanedDiscoverAlbums()).toEqual({ cleared: 0, returned: 0, failures: [] });
+    });
+
+    it("is no longer held back by a settled download of an ended week that owes nothing", async () => {
+        await scannedAlbum(ARTIST);
+        await discoverJob(ARTIST, { batchStatus: "failed" });
+
+        // Its own finished Soulseek download names it, so the sweep clears it as for any ended week.
+        expect(await clearOrphanedDiscoverAlbums()).toEqual({ cleared: 1, returned: 0, failures: [] });
     });
 
     it.each(SAME_OR_NONE)("is held back by a download in a running batch under artist id %s", async (id) => {

@@ -40,6 +40,7 @@ jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.f
 import express from "express";
 import request from "supertest";
 import downloadsRouter from "../downloads";
+import * as downloadJobs from "../../services/downloads/jobs";
 import { UserFacingError } from "../../utils/errors";
 import { prisma } from "../../utils/db";
 import { config } from "../../config";
@@ -186,6 +187,43 @@ describe("POST /downloads", () => {
         expect(res.body).toMatchObject({ id: queued.id, status: "processing", duplicate: true });
         expect(await jobsOf()).toHaveLength(1);
         expect(mockStartDownload).not.toHaveBeenCalled();
+    });
+
+    it("revokes an owed stop when the person asks for the album again", async () => {
+        mockGetReleaseGroup.mockResolvedValue({ kind: "answered", value: {} });
+        const held = await prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: "low - Things", type: "album", targetMbid: RG, status: "processing",
+                metadata: { stopOwed: { reason: "Removed", remove: true } },
+            },
+        });
+
+        const res = await post(RG).expect(200);
+
+        expect(res.body).toMatchObject({ id: held.id, duplicate: true });
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: held.id } });
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+    });
+
+    it("revokes an owed stop even when the fresh ask loses the insert to that same row", async () => {
+        mockGetReleaseGroup.mockResolvedValue({ kind: "answered", value: {} });
+        // Two requests saw no row; this one's insert loses to a row that already owes its remove.
+        const spy = jest.spyOn(downloadJobs, "create").mockImplementationOnce((async () => {
+            await prisma.downloadJob.create({
+                data: {
+                    userId: USER, subject: "low - Things", type: "album", targetMbid: RG, status: "processing",
+                    metadata: { stopOwed: { reason: "Removed", remove: true } },
+                },
+            });
+            throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }) as never);
+
+        const res = await post(RG).expect(200);
+        spy.mockRestore();
+
+        expect(res.body).toMatchObject({ duplicate: true });
+        const [row] = await jobsOf();
+        expect(row.metadata).not.toHaveProperty("stopOwed");
     });
 
     it("makes an album job beside a track job that shares the album id", async () => {

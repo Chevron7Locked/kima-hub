@@ -49,6 +49,12 @@ export interface LidarrReplay {
     replay: (upTo: number) => void;
     /** Answer with Lidarr's state at exchange `seq`. */
     at: (seq: number) => void;
+    /** Answer 500 to every request with this method whose path starts with `path`, until `allow()`. */
+    refuse: (method: string, path: string) => void;
+    allow: () => void;
+    /** Runs `act` before answering each request with this method whose path starts with `path`: what happens
+     * while Kima waits for Lidarr's answer. Kept for this replay's life: `allow()` does not clear it. */
+    whileAsked: (method: string, path: string, act: () => Promise<unknown>) => void;
     close: () => Promise<void>;
 }
 
@@ -63,6 +69,8 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
     }
     let cursor = Infinity;
     let inOrder = false;
+    let refused: { method: string; path: string }[] = [];
+    const meanwhile: { method: string; path: string; act: () => Promise<unknown> }[] = [];
     const served = new Map<string, number>();
 
     const pick = (k: string): Exchange | undefined => {
@@ -85,6 +93,15 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
             cursor = seq;
             inOrder = false;
         },
+        refuse: (method, path) => {
+            refused.push({ method, path });
+        },
+        allow: () => {
+            refused = [];
+        },
+        whileAsked: (method, path, act) => {
+            meanwhile.push({ method, path, act });
+        },
         close: async () => undefined,
     };
     const server = http.createServer(async (req, res) => {
@@ -94,7 +111,13 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
         const url = req.url ?? "";
         const body = text ? JSON.parse(text) : null;
         lidarr.asked.push({ method: req.method ?? "", path: url, body });
+        for (const hook of meanwhile.filter((m) => m.method === req.method && url.startsWith(m.path))) await hook.act();
 
+        if (refused.some((r) => r.method === req.method && url.startsWith(r.path))) {
+            res.writeHead(500, { "content-type": "application/json" });
+            res.end(JSON.stringify({ message: "refused by the test" }));
+            return;
+        }
         const reply = pick(key(req.method ?? "", url));
         if (!reply) {
             res.writeHead(599, { "content-type": "text/plain" });

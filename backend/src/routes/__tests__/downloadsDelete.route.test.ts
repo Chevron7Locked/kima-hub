@@ -2,6 +2,7 @@
  * DELETE /downloads/:id and /downloads/clear-all stop the unfinished jobs through the
  * download-job module before removing the rows, so the Discover batch that waits on them
  * is told (once per batch) and a job already settled is not settled or told again.
+ * A running download Lidarr will not let go of stays on the list, owing the stop.
  * Real database and router; Lidarr and the batch's completion flow are stood in for.
  */
 
@@ -14,7 +15,11 @@ jest.mock("../../middleware/auth", () => ({
     requireAdmin: (_req: any, _res: any, next: any) => next(),
 }));
 jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.fn() }));
-jest.mock("../../services/lidarrRemovals", () => ({ removeFailedDownload: jest.fn() }));
+const mockLetGo = jest.fn();
+jest.mock("../../services/lidarrRemovals", () => ({
+    removeFailedDownload: jest.fn(),
+    letGoOfDownload: (...a: unknown[]) => mockLetGo(...a),
+}));
 const mockCheckBatchCompletion = jest.fn();
 jest.mock("../../services/discoverWeekly", () => ({
     discoverWeeklyService: { checkBatchCompletion: (...a: unknown[]) => mockCheckBatchCompletion(...a) },
@@ -49,6 +54,8 @@ beforeAll(async () => {
 beforeEach(async () => {
     jest.spyOn(lidarrService, "isEnabled").mockResolvedValue(true);
     jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(undefined as any);
+    // Lidarr holds every download by default; a test that has it let go says so.
+    mockLetGo.mockReset().mockResolvedValue(false);
     mockCheckBatchCompletion.mockReset().mockResolvedValue(undefined);
     batchId = (await prisma.discoveryBatch.create({
         data: { userId: USER, weekStart: WEEK, targetSongCount: 2, totalAlbums: 2, status: "downloading" },
@@ -101,6 +108,48 @@ describe("DELETE /downloads/:id", () => {
         await prisma.downloadJob.deleteMany({ where: { userId: other.id } });
         await prisma.user.deleteMany({ where: { id: other.id } });
     });
+
+    it("answers deleted:false and keeps the row, owing the stop, when Lidarr will not let go", async () => {
+        await job("dld_hold", "processing", { lidarrRef: "dld_ref" });
+        jest.spyOn(lidarrService, "getQueueItems").mockResolvedValue([{ downloadId: "dld_ref", id: 5 } as never]);
+        jest.spyOn(lidarrService, "removeQueueItem").mockRejectedValue(new Error("Lidarr is down"));
+
+        const res = await request(app).delete("/downloads/dld_hold");
+
+        expect(res.body).toEqual({ success: true, deleted: false });
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "dld_hold" } });
+        expect(row.status).toBe("processing");
+        expect(row.metadata).toMatchObject({ stopOwed: { reason: "Removed", remove: true } });
+    });
+
+    it("answers deleted:false for a row already taken off the list, awaiting its lane's delete", async () => {
+        await job("dld_off", "completed", { cleared: true });
+
+        const res = await request(app).delete("/downloads/dld_off");
+
+        expect(res.body).toEqual({ success: true, deleted: false });
+        expect(await prisma.downloadJob.count({ where: { id: "dld_off" } })).toBe(1);
+    });
+
+    it("owes nothing more the moment Lidarr lets go, even while the lane still holds the row", async () => {
+        await job("dld_owed", "processing", {
+            lidarrRef: "dld_ref", lidarrAlbumId: 7, discoveryBatchId: batchId,
+            metadata: { stopOwed: { reason: "Removed", remove: true } },
+        });
+        let release!: () => void;
+        mockCheckBatchCompletion.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+        mockLetGo.mockResolvedValue(true);
+        jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true as any);
+
+        const res = await request(app).delete("/downloads/dld_owed");
+
+        expect(res.body).toEqual({ success: true, deleted: true });
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "dld_owed" } });
+        expect(row.cleared).toBe(true);
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+        release();
+        await downloadJobs.whenIdle();
+    }, 15_000);
 });
 
 describe("DELETE /downloads/clear-all", () => {
@@ -177,4 +226,40 @@ describe("DELETE /downloads/clear-all", () => {
         expect(res.body).toEqual({ success: true, deleted: 1 });
         expect(await prisma.downloadJob.findMany({ where: { userId: USER }, select: { id: true } })).toEqual([{ id: "dld_new" }]);
     });
+
+    it("counts only the rows that came off when Lidarr holds one of them", async () => {
+        await job("dld_hold", "processing", { lidarrRef: "dld_ref" });
+        await job("dld_done", "completed");
+        jest.spyOn(lidarrService, "getQueueItems").mockResolvedValue([{ downloadId: "dld_ref", id: 5 } as never]);
+        jest.spyOn(lidarrService, "removeQueueItem").mockRejectedValue(new Error("Lidarr is down"));
+
+        const res = await request(app).delete("/downloads/clear-all");
+
+        expect(res.body).toEqual({ success: true, deleted: 1 });
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "dld_hold" } })).status).toBe("processing");
+        expect(await prisma.downloadJob.count({ where: { id: "dld_done" } })).toBe(0);
+    });
+
+    it("counts a row still waiting in its owner's lane no second time, and asks nothing more", async () => {
+        // Lidarr lets go of this one, so a row asked again would show as a second call.
+        await job("dld_lane", "processing", { discoveryBatchId: batchId, lidarrRef: "dld_lane_ref" });
+        mockLetGo.mockResolvedValue(true);
+        let release!: () => void;
+        // The remove settles the row, and the batch's slow check it queues holds the cleared row in its lane.
+        mockCheckBatchCompletion.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+
+        const first = await request(app).delete("/downloads/clear-all");
+        expect(mockLetGo).toHaveBeenCalledTimes(1);
+        expect(first.body).toEqual({ success: true, deleted: 1 });
+        expect(await prisma.downloadJob.count({ where: { userId: USER, cleared: true } })).toBe(1);
+
+        const second = await request(app).delete("/downloads/clear-all");
+        expect(second.body).toEqual({ success: true, deleted: 0 });
+        expect(mockCheckBatchCompletion).toHaveBeenCalledTimes(1);
+        expect(mockLetGo).toHaveBeenCalledTimes(1);
+
+        release();
+        await downloadJobs.whenIdle();
+        expect(await prisma.downloadJob.count({ where: { userId: USER } })).toBe(0);
+    }, 15_000);
 });

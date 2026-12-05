@@ -1,8 +1,10 @@
 import { useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAudio } from "@/lib/audio-context";
 import { notify } from "@/lib/notify";
 import { api } from "@/lib/api";
 import { queueSource } from "@/lib/queue-source";
+import { showGenerationUnderWay } from "@/lib/discover-status";
 import { DiscoverTrack, DiscoverPlaylist } from "../types";
 
 export function useDiscoverActions(
@@ -11,10 +13,10 @@ export function useDiscoverActions(
     isGenerating?: boolean,
     refreshBatchStatus?: () => Promise<unknown>,
     setPendingGeneration?: (pending: boolean) => void,
-    markGenerationStart?: () => void,
     updateTrackLiked?: (albumId: string, isLiked: boolean) => void
 ) {
     const { playTracks } = useAudio();
+    const queryClient = useQueryClient();
 
     const handleGenerate = useCallback(async () => {
         if (isGenerating) {
@@ -23,21 +25,23 @@ export function useDiscoverActions(
 
         // Set optimistic state immediately to prevent double-clicks
         setPendingGeneration?.(true);
-        markGenerationStart?.();
 
         try {
             await api.generateDiscoverWeekly();
+            showGenerationUnderWay(queryClient);
 
-            // Immediately refresh batch status to start polling
+            // The status read after the server took the request says whether it is generating, so pending ends there.
             if (refreshBatchStatus) {
                 await refreshBatchStatus();
             }
+            setPendingGeneration?.(false);
         } catch (error: unknown) {
             console.error("Generation failed:", error);
             setPendingGeneration?.(false);
             const err = error as Error & { status?: number };
             if (err.status === 409) {
                 notify.info("a discover playlist is already being generated");
+                showGenerationUnderWay(queryClient);
                 // Refresh status in case UI is out of sync
                 if (refreshBatchStatus) {
                     await refreshBatchStatus();
@@ -49,7 +53,7 @@ export function useDiscoverActions(
                 notify.error("failed to generate discover playlist", { message });
             }
         }
-    }, [isGenerating, refreshBatchStatus, setPendingGeneration, markGenerationStart]);
+    }, [isGenerating, refreshBatchStatus, setPendingGeneration, queryClient]);
 
     const handleLike = useCallback(
         async (track: DiscoverTrack) => {

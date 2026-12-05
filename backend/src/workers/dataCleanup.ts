@@ -1,6 +1,7 @@
 /**
- * Daily at 2 AM: delete completed or failed download jobs and processed webhook
- * events after 30 days, completed discovery batches after 60.
+ * Daily at 2 AM: delete completed or failed download jobs (unless one still owes a stop at Lidarr) and
+ * processed webhook events after 30 days, completed discovery batches after 60 (unless a job of one is still active,
+ * owes a stop or settled within those 60 days). A delete that fails is logged and counts none; the others still run.
  */
 
 import { logger } from "../utils/logger";
@@ -20,16 +21,7 @@ async function cleanupDownloadJobs(): Promise<number> {
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - RETENTION_DAYS.downloadJobs);
 
-    const result = await prisma.downloadJob.deleteMany({
-        where: {
-            status: { in: downloadJobs.SETTLED_STATUSES },
-            completedAt: {
-                lt: cutoffDate,
-            },
-        },
-    });
-
-    return result.count;
+    return downloadJobs.deleteSettledBefore(cutoffDate);
 }
 
 async function cleanupWebhookEvents(): Promise<number> {
@@ -52,16 +44,7 @@ async function cleanupDiscoveryBatches(): Promise<number> {
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - RETENTION_DAYS.discoveryBatches);
 
-    const result = await prisma.discoveryBatch.deleteMany({
-        where: {
-            status: "completed",
-            completedAt: {
-                lt: cutoffDate,
-            },
-        },
-    });
-
-    return result.count;
+    return downloadJobs.deleteIdleWeeksBefore(cutoffDate);
 }
 
 export function startDataCleanupCron() {
@@ -107,6 +90,16 @@ export function stopDataCleanupCron() {
     }
 }
 
+/** One delete, on its own: a failure is logged and counts none, so the deletes after it still run. */
+async function runStep(rows: string, step: () => Promise<number>): Promise<number> {
+    try {
+        return await step();
+    } catch (error) {
+        logger.error(`[DataCleanup] Deleting old ${rows} failed:`, error);
+        return 0;
+    }
+}
+
 /** Delete every expired row from the three tables and report how many went from each. */
 export async function runDataCleanup(): Promise<{
     downloadJobs: number;
@@ -114,9 +107,9 @@ export async function runDataCleanup(): Promise<{
     discoveryBatches: number;
     total: number;
 }> {
-    const jobsDeleted = await cleanupDownloadJobs();
-    const eventsDeleted = await cleanupWebhookEvents();
-    const batchesDeleted = await cleanupDiscoveryBatches();
+    const jobsDeleted = await runStep("download jobs", cleanupDownloadJobs);
+    const eventsDeleted = await runStep("webhook events", cleanupWebhookEvents);
+    const batchesDeleted = await runStep("discovery batches", cleanupDiscoveryBatches);
 
     return {
         downloadJobs: jobsDeleted,

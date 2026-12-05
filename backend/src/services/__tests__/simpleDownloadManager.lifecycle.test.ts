@@ -7,7 +7,7 @@
 
 import { prisma } from "../../utils/db";
 import { simpleDownloadManager } from "../simpleDownloadManager";
-import { MANUAL_SOULSEEK_TYPE } from "../downloads/jobs";
+import { MANUAL_SOULSEEK_TYPE, stopOwedOf } from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "sdm_life_user";
@@ -70,6 +70,16 @@ it("fails a job that never started after ten minutes, unless it is held for Lida
     expect(await status("sdm_life_stale")).toBe("failed");
     expect(await status("sdm_life_held")).toBe("pending");
     expect(await status("sdm_life_new")).toBe("pending");
+});
+
+it("fails a job that never started holding a Lidarr album owing its stop, so the stuck-work check lets the album go", async () => {
+    await job("sdm_life_stale_album", { status: "pending", createdAt: new Date(Date.now() - 11 * 60_000), lidarrAlbumId: 7 });
+
+    expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(1);
+
+    const stale = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_stale_album" } });
+    expect(stale.status).toBe("failed");
+    expect(stopOwedOf(stale)).toEqual({ reason: "Download never started - timed out", remove: false });
 });
 
 it("leaves a manual Soulseek download waiting its turn, however long it has waited", async () => {

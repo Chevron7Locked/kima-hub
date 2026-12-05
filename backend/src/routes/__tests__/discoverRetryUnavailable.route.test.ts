@@ -2,8 +2,9 @@
  * POST /discover/retry-unavailable downloads the albums, saves the counts, then
  * hands the batch to checkBatchCompletion, which waits for Lidarr imports. It
  * never marks the batch completed itself, and any crash in the background work
- * marks it failed ("Retry processing crashed"). Real database and router; the
- * download and the completion flow are stood in for, since they talk to Lidarr.
+ * ends the week through the one failed-week move ("Retry processing crashed").
+ * Real database and router; the download and the completion flow are stood in
+ * for, since they talk to Lidarr, as is the ending's own artist pass.
  */
 
 // Sign-in is passed through; the app below sets the user.
@@ -17,15 +18,13 @@ jest.mock("../../middleware/auth", () => ({
 // The queues are only here to see that no scan is asked for.
 jest.mock("../../workers/queues", () => require("./helpers/discoverMocks").discoverQueuesMock());
 
-// The two services the background job imports: acquireAlbum drives the loop,
-// checkBatchCompletion is where the batch is handed off.
+// The two services the background job needs: acquireAlbum drives the loop,
+// checkBatchCompletion is where the batch is handed off. Only the handoff is
+// stood in for below: a crash ends the week through the real failed-week move.
 const mockAcquireAlbum = jest.fn();
 const mockCheckBatchCompletion = jest.fn();
 jest.mock("../../services/acquisitionService", () => ({
     acquisitionService: { acquireAlbum: mockAcquireAlbum },
-}));
-jest.mock("../../services/discoverWeekly", () => ({
-    discoverWeeklyService: { checkBatchCompletion: mockCheckBatchCompletion },
 }));
 
 import express from "express";
@@ -34,12 +33,18 @@ import { addWeeks, startOfWeek } from "date-fns";
 import discoverRoutes from "../discover";
 import { prisma } from "../../utils/db";
 import { WEEK_STARTS_ON } from "../../lib/discoveryWeek";
+import * as discoverArtistCleanup from "../../services/discovery/discoverArtistCleanup";
+import { eventBus } from "../../services/eventBus";
+import { discoverWeeklyService } from "../../services/discoverWeekly";
 import { useMidWeekClock } from "./helpers/midWeekClock";
 import { scanQueue } from "../../workers/queues";
 import { logger } from "../../utils/logger";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 import { UNEXPECTED_FAILURE } from "../../services/downloads/failureReason";
+import { distributedLock } from "../../utils/distributedLock";
+import { LockUnavailableError } from "../../utils/lockErrors";
+import { generateLockKey, weekMadeBy } from "../../services/discovery/weeklyJob";
 
 const MARK = "zz-retry";
 let listener: string;
@@ -75,6 +80,7 @@ const handedOff = () => mockCheckBatchCompletion.mock.calls.length > 0;
 // before its cleanup deletes the user and the batch, so no background write lands on a deleted batch.
 let started: string | undefined;
 let infoLog: jest.SpyInstance;
+let artistPass: jest.SpyInstance;
 
 /** Posts the retry, checks the answer, and remembers the batch whose background work the case must outlast. */
 async function retry() {
@@ -131,6 +137,9 @@ beforeEach(async () => {
     listener = (await prisma.user.create({ data: { username: `${MARK}-listener`, passwordHash: "x" } })).id;
     mockAcquireAlbum.mockReset();
     mockCheckBatchCompletion.mockReset();
+    jest.spyOn(discoverWeeklyService, "checkBatchCompletion").mockImplementation(mockCheckBatchCompletion);
+    // The real ending asks Lidarr to remove what nothing keeps; only its answer is stood in for.
+    artistPass = jest.spyOn(discoverArtistCleanup, "removeDiscoverArtists").mockResolvedValue({ removed: 0, kept: 0, failed: [] });
     (scanQueue.add as jest.Mock).mockClear();
     infoLog = jest.spyOn(logger, "info"); // not silenced: it is how the case sees the background work end
     started = undefined;
@@ -141,6 +150,7 @@ afterEach(async () => {
         if (started) await waitFor(() => backgroundFinished(started!), "background work finished");
     } finally {
         infoLog.mockRestore();
+        jest.restoreAllMocks();
     }
 });
 
@@ -150,14 +160,31 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         await seed(ONE);
         mockAcquireAlbum.mockResolvedValue({ success: true });
         mockCheckBatchCompletion.mockRejectedValue(new Error("reconcile exploded"));
+        const emitted = jest.spyOn(eventBus, "emit");
 
         const res = await retry();
 
-        await waitFor(async () => (await batchRow(res.body.batchId)).status === "failed", "batch marked failed");
+        // The week is failed, then its owner is told and its artists asked: wait for the whole ending, not the write.
+        await waitFor(
+            async () =>
+                artistPass.mock.calls.length > 0 &&
+                (await batchRow(res.body.batchId)).status === "failed",
+            "batch marked failed"
+        );
 
         const batch = await batchRow(res.body.batchId);
         expect(batch.errorMessage).toBe("Retry processing crashed");
         expect(batch.completedAt).toBeInstanceOf(Date);
+        // The crash ends the week through the one failed-week move: told once, artists asked once.
+        expect(
+            emitted.mock.calls.filter(
+                ([event]) =>
+                    event.type === "discover:complete" &&
+                    event.payload?.batchId === res.body.batchId &&
+                    event.payload?.status === "failed"
+            )
+        ).toHaveLength(1);
+        expect(artistPass).toHaveBeenCalledTimes(1);
         expect(logged).toHaveBeenCalledWith(expect.stringContaining("Background processing crashed"), expect.any(Error));
     });
 
@@ -201,6 +228,19 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         // The module told the batch, and so did the route's own handoff.
         expect(mockCheckBatchCompletion).toHaveBeenCalledWith(res.body.batchId);
         expect(errorLog).toHaveBeenCalled();
+    });
+
+    it("makes a week no generation queued before generations had ids takes as its own", async () => {
+        await seed(ONE);
+        mockAcquireAlbum.mockResolvedValue({ success: true });
+        mockCheckBatchCompletion.mockResolvedValue(undefined);
+        const queuedAt = Date.now() - 60_000;
+        // Last week's, made before the generation was queued.
+        await prisma.discoveryBatch.updateMany({ where: { userId: listener }, data: { createdAt: new Date(queuedAt - 1) } });
+
+        await retry();
+
+        expect(await weekMadeBy({ userId: listener, queuedAt })).toBeNull();
     });
 
     it("never sets the batch completed itself, since checkBatchCompletion owns that", async () => {
@@ -367,5 +407,36 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         expect(await prisma.discoveryBatch.count({ where: { userId: listener } })).toBe(1);
         expect(await prisma.unavailableAlbum.count({ where: { userId: listener } })).toBe(1);
         expect(mockAcquireAlbum).not.toHaveBeenCalled();
+    });
+});
+
+describe("POST /discover/retry-unavailable -- under the generate lock", () => {
+    const weeks = () => prisma.discoveryBatch.count({ where: { userId: listener } });
+
+    it("answers 409 and makes no week while a cancel or generate holds the lock", async () => {
+        await seed(ONE);
+        const taken = await distributedLock.acquire(generateLockKey(listener), 30_000);
+        if (taken.outcome !== "acquired") throw new Error("lock not taken");
+        try {
+            const res = await request(app).post("/discover/retry-unavailable");
+
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe("LOCK_CONFLICT");
+            expect(await weeks()).toBe(1);
+            expect(mockAcquireAlbum).not.toHaveBeenCalled();
+        } finally {
+            await taken.lease.release();
+        }
+    });
+
+    it("answers 503 and makes no week when the lock cannot be taken", async () => {
+        await seed(ONE);
+        jest.spyOn(distributedLock, "withLock").mockRejectedValueOnce(new LockUnavailableError("redis down"));
+
+        const res = await request(app).post("/discover/retry-unavailable");
+
+        expect(res.status).toBe(503);
+        expect(res.body.code).toBe("LOCK_UNAVAILABLE");
+        expect(await weeks()).toBe(1);
     });
 });

@@ -8,10 +8,11 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { lidarrService } from "../lidarr";
+import { LidarrSettingsUnreadable } from "../../utils/errors";
 import * as downloadJobs from "../downloads/jobs";
 import { LIBRARY_LOCATION } from "../libraryFilters";
 import { artistNamed } from "../artistIdentity";
-import { RUNNING_BATCH, couldBeArtist, sameArtist, sameName } from "./discoverEvidence";
+import { couldBeArtist, sameArtist, sameName } from "./discoverEvidence";
 import type { LidarrAlbum, LidarrArtist } from "../../types/lidarr";
 
 /**
@@ -184,6 +185,7 @@ export async function removeDiscoveryAlbum(
     } catch (error: any) {
         const message = error?.message || "Lidarr gave no message";
         logger.warn(`[Discover] Lidarr album ${lidarrAlbumId} not removed: ${message}`);
+        if (error instanceof LidarrSettingsUnreadable) return { removed: false, reason: message };
         return {
             removed: false,
             reason: `Lidarr could not be reached or answered with an error: ${message}`,
@@ -302,10 +304,7 @@ export async function discoveryArtistVerdict(
             where: { status: "ACTIVE" },
             select: { artistMbid: true, rgMbid: true, artistName: true },
         }),
-        prisma.downloadJob.findMany({
-            where: { discoveryBatch: { status: { in: RUNNING_BATCH } } },
-            select: { artistMbid: true, targetMbid: true, metadata: true },
-        }),
+        downloadJobs.findHoldingDiscoverAlbums(),
     ]);
     const names = (artistMbid: string | null, album: string | null, name: unknown) =>
         sameArtist({ artistMbid, artistName: typeof name === "string" ? name : null }, { artistMbid: mbid, artistName: artist.artistName }) ||

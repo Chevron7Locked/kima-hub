@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "check:doc-refs": "node scripts/check-doc-refs.mjs",
+    "check:comments": "node scripts/check-comment-height.mjs",
     "check:cycles": "node scripts/check-import-cycles.mjs",
     "create:testuser": "tsx scripts/create-test-user.ts",
     "gen:pg-text-rules": "tsx scripts/gen-pg-text-rules.ts"

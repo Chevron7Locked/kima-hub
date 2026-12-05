@@ -1314,6 +1314,9 @@ class ApiClient {
             completed?: number;
             failed?: number;
             total?: number;
+            lastBatchId?: string | null;
+            /** Only with no running week: a generation is still waiting, running or due a retry. */
+            generating?: boolean;
         }>("/discover/batch-status");
     }
 
@@ -1324,6 +1327,8 @@ class ApiClient {
             batchId?: string;
         }>("/discover/batch", {
             method: "DELETE",
+            // 409: a generate holds the lock; 503: the lock cannot be taken. Both mean try again.
+            expectedStatuses: [409, 503],
         });
     }
 

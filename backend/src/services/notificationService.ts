@@ -33,6 +33,9 @@ const sameData = (stored: unknown, next: CreateNotificationParams["metadata"]) =
 /** The one key a playlist import's failure notice is stored under, per user. */
 export const importFailedGroupKey = (importJobId: string) => `import-failed:${importJobId}`;
 
+/** The one key a person's failed Discover Weekly generation is stored under; their next made week resolves it. */
+const DISCOVER_GENERATION_FAILED_GROUP_KEY = "discover-generation-failed";
+
 class NotificationService {
     async create(params: CreateNotificationParams) {
         const { userId, type, title, message, metadata, groupKey, renotify } = params;
@@ -274,6 +277,27 @@ class NotificationService {
             metadata: { href },
             groupKey: importFailedGroupKey(importJobId),
         });
+    }
+
+    /**
+     * A person's Discover Weekly generation failed for good; `reason` is written for them. Each failure re-tells,
+     * unless `renotify` is false: then the same reason, already told, is not brought back to the tray.
+     */
+    async notifyDiscoverGenerationFailed(userId: string, reason: string, renotify = true) {
+        return this.create({
+            userId,
+            type: "error",
+            title: "Discover Weekly was not made",
+            message: reason,
+            metadata: { href: "/discover" },
+            groupKey: DISCOVER_GENERATION_FAILED_GROUP_KEY,
+            renotify,
+        });
+    }
+
+    /** A later generation made its week: the person's failed-generation notice no longer applies. */
+    async resolveDiscoverGenerationFailed(userId: string) {
+        return this.resolveFor(userId, DISCOVER_GENERATION_FAILED_GROUP_KEY);
     }
 }
 

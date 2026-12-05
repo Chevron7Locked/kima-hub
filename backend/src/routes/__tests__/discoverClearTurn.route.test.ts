@@ -14,7 +14,7 @@ jest.mock("../../workers/scanRequest", () => ({
     requestScan: jest.fn().mockResolvedValue({ queued: true, jobId: "test-scan" }),
 }));
 jest.mock("../../workers/queues", () => ({
-    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getWaiting: jest.fn().mockResolvedValue([]) },
+    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getJobs: jest.fn().mockResolvedValue([]) },
     scanQueue: { add: jest.fn().mockResolvedValue({ id: "test-scan" }) },
     discoverArtistsQueue: { getJobs: jest.fn().mockResolvedValue([]), add: jest.fn().mockResolvedValue({ id: "test-artists" }) },
 }));
@@ -28,6 +28,7 @@ import { discoveryAlbumLifecycle } from "../../services/discovery/discoveryAlbum
 import { clearTurnKey } from "../../services/discovery/discoveryAlbumLifecycle";
 import { discoverApp } from "./helpers/discoverClear";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
+import * as downloadJobs from "../../services/downloads/jobs";
 
 jest.setTimeout(60_000);
 
@@ -105,4 +106,26 @@ it("an unlike during a clear answers 409 and leaves the like as it was", async (
     expect((await request(discoverApp()).delete("/discover/unlike").send({ albumId: "dturn-rg" })).status).toBe(200);
     expect((await prisma.discoveryAlbum.findFirstOrThrow({ where: { userId: USER, rgMbid: "dturn-rg" } })).status).toBe("ACTIVE");
     await prisma.discoveryAlbum.deleteMany({ where: { userId: USER } });
+});
+
+it("keeps a failed Discover download that still owes a stop at Lidarr, and forgets the other failed ones", async () => {
+    const batch = await prisma.discoveryBatch.create({
+        data: { userId: USER, weekStart: new Date("2026-11-02"), targetSongCount: 10, status: "failed" },
+    });
+    const failed = (id: string, metadata: object) =>
+        prisma.downloadJob.create({
+            data: { id, userId: USER, subject: "Ed O’Brien - Blue Morpho", type: "album", status: "failed", discoveryBatchId: batch.id, metadata },
+        });
+    const owing = await failed("dturn_owing", { stopOwed: { reason: "Cancelled by user", remove: false } });
+    const done = await failed("dturn_done", {});
+    try {
+        await discoveryAlbumLifecycle.clearDiscover(USER);
+        await downloadJobs.whenIdle();
+
+        expect(await prisma.downloadJob.findUnique({ where: { id: done.id } })).toBeNull();
+        expect(await prisma.downloadJob.findUnique({ where: { id: owing.id } })).not.toBeNull();
+    } finally {
+        await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+        await prisma.discoveryBatch.deleteMany({ where: { userId: USER } });
+    }
 });

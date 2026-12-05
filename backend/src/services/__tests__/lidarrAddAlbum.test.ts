@@ -7,6 +7,7 @@
  */
 
 import { AcquisitionErrorType, lidarrService } from "../lidarr";
+import { sourcePauseController } from "../sourcePauseController";
 
 // Lidarr's module never imports the removal module (which imports it): the caller hands the tag check in.
 const ensureTag = jest.fn();
@@ -35,6 +36,8 @@ beforeEach(() => {
         if (url === "/api/v1/album/7") return { data: catalog[0] };
         if (url.startsWith("/api/v1/command/")) return { data: { status: "completed", message: searchMessage } };
         if (url === "/api/v1/release") return { data: releases };
+        if (url === "/api/v1/tag") return { data: [{ label: "lidify-discovery", id: TAG }] };
+        if (url === "/api/v1/artist/5") return { data: artist([TAG]) };
         return { data: [] };
     });
     client.put.mockImplementation(async (_url: string, body: unknown) => ({ data: body }));
@@ -42,9 +45,10 @@ beforeEach(() => {
     jest.spyOn(service, "ensureInitialized").mockResolvedValue(undefined);
     service.enabled = true;
     service.client = client;
-    jest.spyOn(service, "getOrCreateDiscoveryTag").mockResolvedValue(TAG);
     ensureTag.mockReset().mockResolvedValue("not Discover's");
 });
+
+const untagged = () => client.put.mock.calls.some(([url, body]) => url === "/api/v1/artist/5" && body.tags.length === 0);
 
 const addForDiscover = (rgMbid: string, title: string) =>
     lidarrService.addAlbum(rgMbid, "Interpol", title, "/music", ARTIST_MBID, { restoreTag: ensureTag });
@@ -118,22 +122,46 @@ it("lets Lidarr import whichever edition the download matches", async () => {
 
 it("takes the Discover tag off an artist the user asks for an album by", async () => {
     jest.spyOn(service, "getArtistList").mockResolvedValue([artist([TAG])]);
-    const untag = jest.spyOn(service, "removeTagsFromArtist").mockResolvedValue(true);
     catalog = [album("rg-asked", "Antics")];
 
     await lidarrService.addAlbum("rg-asked", "Interpol", "Antics", "/music", ARTIST_MBID);
 
-    expect(untag).toHaveBeenCalledWith(5, [TAG]);
+    expect(untagged()).toBe(true);
 });
 
 it("leaves the Discover tag on for Discover's own requests", async () => {
     jest.spyOn(service, "getArtistList").mockResolvedValue([artist([TAG])]);
-    const untag = jest.spyOn(service, "removeTagsFromArtist").mockResolvedValue(true);
     catalog = [album("rg-asked", "Antics")];
 
     await addForDiscover("rg-asked", "Antics");
 
-    expect(untag).not.toHaveBeenCalled();
+    expect(untagged()).toBe(false);
+});
+
+it("adds the artist again on the Lidarr saved since another request began adding it", async () => {
+    jest.spyOn(service, "getArtistList").mockResolvedValue([]);
+    catalog = [album("rg-asked", "Antics")];
+    let finishOld!: (added: unknown) => void;
+    const adds = jest.spyOn(service, "addArtistWith")
+        .mockImplementationOnce(() => new Promise((resolve) => (finishOld = resolve)))
+        .mockResolvedValueOnce(artist([]));
+    jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(false);
+    const added = async (calls: number) => {
+        for (let i = 0; i < 50 && adds.mock.calls.length < calls; i++) await new Promise((r) => setImmediate(r));
+    };
+
+    const before = lidarrService.addAlbum("rg-asked", "Interpol", "Antics", "/music", ARTIST_MBID);
+    await added(1);
+    // A settings save: the next request reads a new client.
+    const saved = { ...client };
+    service.client = saved;
+    const after = lidarrService.addAlbum("rg-asked", "Interpol", "Antics", "/music", ARTIST_MBID);
+    const both = Promise.allSettled([before, after]);
+    await added(2);
+    finishOld(artist([]));
+    await both;
+
+    expect(adds.mock.calls.map(([used]) => used)).toEqual([client, saved]);
 });
 
 it("reports an album Lidarr holds in full as owned without searching", async () => {

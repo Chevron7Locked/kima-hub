@@ -13,7 +13,7 @@ jest.mock("../../middleware/auth", () => {
     return { requireAuthOrToken: signIn, requireAuth: signIn, requireAdmin: signIn, requireAcquirePermission: signIn };
 });
 jest.mock("../../workers/queues", () => ({
-    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getWaiting: jest.fn().mockResolvedValue([]) },
+    discoverQueue: { getJob: jest.fn(), add: jest.fn(), getActive: jest.fn().mockResolvedValue([]), getJobs: jest.fn().mockResolvedValue([]) },
     scanQueue: { add: jest.fn() },
     discoverArtistsQueue: { getJobs: jest.fn(), add: jest.fn() },
 }));
@@ -25,6 +25,8 @@ import { closeEngineConnections } from "../../__tests__/helpers/engineConnection
 import { useLidarr, useNoLidarr } from "../../__tests__/helpers/lidarrSettings";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { deadPort, discoverApp } from "./helpers/discoverClear";
+import * as systemSettings from "../../utils/systemSettings";
+import { lidarrService } from "../../services/lidarr";
 
 const queue = discoverArtistsQueue as unknown as { getJobs: jest.Mock; add: jest.Mock };
 const app = discoverApp();
@@ -61,6 +63,23 @@ describe("POST /discover/cleanup-lidarr", () => {
         expect(res.body.error).toMatch(/^Discover's artists could not be read from Lidarr: .*ECONNREFUSED/);
         expect(res.body.removed).toBeUndefined();
         expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it("answers a dry run whose Lidarr settings could not be read with that reason, never Lidarr not configured", async () => {
+        expectLog("warn");
+        expectLog("error");
+        lidarrService.reinitialize();
+        const realRead = systemSettings.getSystemSettings;
+        const read = jest.spyOn(systemSettings, "getSystemSettings");
+        // The route's own check reads; Lidarr's settings read after it is the one that fails.
+        read.mockImplementationOnce(realRead);
+        read.mockRejectedValueOnce(new Error("Can't reach database server"));
+
+        const res = await request(app).post("/discover/cleanup-lidarr");
+        read.mockRestore();
+
+        expect(res.status).toBe(502);
+        expect(res.body.error).toBe("Discover's artists could not be read from Lidarr: Lidarr's settings could not be read");
     });
 
     it("refuses both kinds when Lidarr is not set up", async () => {

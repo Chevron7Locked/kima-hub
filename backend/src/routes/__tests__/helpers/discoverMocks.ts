@@ -8,7 +8,10 @@ export const discoverQueuesMock = () => ({
         getJob: jest.fn(),
         add: jest.fn(),
         getActive: jest.fn().mockResolvedValue([]),
-        getWaiting: jest.fn().mockResolvedValue([]),
+        getJobs: jest.fn().mockResolvedValue([]),
+        // A finished job queued again has its stall count cleared on its hash.
+        toKey: (type: string) => `bull:discover-weekly-v2:${type}`,
+        getBackend: () => ({ client: Promise.resolve({ hdel: jest.fn().mockResolvedValue(1) }) }),
     },
     scanQueue: { add: jest.fn().mockResolvedValue(undefined) },
 });

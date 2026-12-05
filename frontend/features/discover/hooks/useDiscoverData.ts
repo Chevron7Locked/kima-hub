@@ -1,37 +1,32 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { DISCOVER_STATUS_KEY, readDiscoverStatus, type DiscoverBatchStatus as BatchStatus } from '@/lib/discover-status';
 import type { DiscoverPlaylist, DiscoverConfig } from '../types';
 
-interface BatchStatus {
-  active: boolean;
-  status: "downloading" | "scanning" | null;
-  batchId?: string;
-  progress?: number;
-  completed?: number;
-  failed?: number;
-  total?: number;
-}
+const RUNNING_WEEK_READ_MS = 30_000;
+const GENERATION_READ_MS = 10_000;
 
 export function useDiscoverData() {
+  const queryClient = useQueryClient();
   const [playlist, setPlaylist] = useState<DiscoverPlaylist | null>(null);
   const [config, setConfig] = useState<DiscoverConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [pendingGeneration, setPendingGeneration] = useState(false);
   const [wasActive, setWasActive] = useState(false);
-  const [generationStartedAt, setGenerationStartedAt] = useState<number | null>(null);
   const [reloadRequest, setReloadRequest] = useState(0);
   const [syncedBatchStatus, setSyncedBatchStatus] = useState<BatchStatus | null>(null);
   const [syncedPending, setSyncedPending] = useState(false);
 
-  // The server's batch status. SSE events update it as they arrive; while a batch
-  // runs it is also read again every 30 s, so a missed event cannot leave the
-  // page showing "generating" after the batch has ended.
-  const { data: batchStatus = null, dataUpdatedAt, refetch: refetchBatchStatus } = useQuery<BatchStatus | null>({
-    queryKey: ["discover-batch-status"],
-    queryFn: () => api.getDiscoverBatchStatus(),
-    refetchInterval: (query) => (query.state.data?.active ? 30_000 : false),
+  // The server's batch status. SSE events update it as they arrive; while a week runs it is read again every 30 s,
+  // so a missed event cannot leave the page showing "generating" after the week has ended. A generation not yet
+  // making its week sends no events, so it is read every 10 s. A read older than what was heard since stays unshown.
+  const { data: batchStatus = null, refetch: refetchBatchStatus } = useQuery<BatchStatus | null>({
+    queryKey: DISCOVER_STATUS_KEY,
+    queryFn: () => readDiscoverStatus(queryClient),
+    refetchInterval: (query) =>
+      query.state.data?.active ? RUNNING_WEEK_READ_MS : query.state.data?.generating ? GENERATION_READ_MS : false,
   });
 
   const loadData = useCallback(() => {
@@ -71,27 +66,12 @@ export function useDiscoverData() {
       // Clear pending state once batch is confirmed active
       if (batchStatus.active) {
         setPendingGeneration(false);
-        setGenerationStartedAt(null);
-      }
-
-      // Clear pending state if batch is not active (handles immediate failures)
-      // But only after 5 seconds to allow backend time to create the batch
-      if (!batchStatus.active && pendingGeneration) {
-        const timeSinceStart = generationStartedAt !== null
-          ? dataUpdatedAt - generationStartedAt
-          : Infinity;
-
-        if (timeSinceStart > 5000) {
-          setPendingGeneration(false);
-          setGenerationStartedAt(null);
-        }
       }
 
       // If batch was active and now isn't, reload data
       if (wasActive && !batchStatus.active) {
         setWasActive(false);
         setPendingGeneration(false);
-        setGenerationStartedAt(null);
         setLoadError(false);
         setReloadRequest((n) => n + 1);
       }
@@ -105,10 +85,6 @@ export function useDiscoverData() {
   useEffect(() => {
     if (reloadRequest > 0) loadData();
   }, [reloadRequest, loadData]);
-
-  const markGenerationStart = useCallback(() => {
-    setGenerationStartedAt(Date.now());
-  }, []);
 
   const updateTrackLiked = useCallback((albumId: string, isLiked: boolean) => {
     setPlaylist(prev => {
@@ -134,8 +110,7 @@ export function useDiscoverData() {
     batchStatus,
     refreshBatchStatus,
     setPendingGeneration,
-    markGenerationStart,
     updateTrackLiked,
-    isGenerating: pendingGeneration || batchStatus?.active || false,
+    isGenerating: pendingGeneration || batchStatus?.active || batchStatus?.generating || false,
   };
 }

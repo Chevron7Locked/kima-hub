@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { notify } from "@/lib/notify";
 import { cn } from "@/lib/cn";
@@ -9,6 +8,7 @@ import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useCurrentMedia } from "@/lib/audio-context";
 import { useDiscoverData } from "@/features/discover/hooks/useDiscoverData";
 import { useDiscoverActions } from "@/features/discover/hooks/useDiscoverActions";
+import { useCancelDiscoverGeneration } from "@/features/discover/hooks/useCancelDiscoverGeneration";
 import { usePreview } from "@/hooks/usePreview";
 import { usePublicConfig } from "@/hooks/useQueries";
 import { ACQUIRE_LOCKED } from "@/lib/acquire";
@@ -29,17 +29,17 @@ export default function DiscoverWeeklyPage() {
     // Use split hooks to avoid re-renders from currentTime updates
     const { currentTrack } = useCurrentMedia();
     const { setSettingsContent, settingsOwner } = useActivityPanelSettings();
-    const queryClient = useQueryClient();
     const { canAcquire } = usePublicConfig();
 
-    const { playlist, config, setConfig, loading, loadError, reloadData, batchStatus, refreshBatchStatus, setPendingGeneration, markGenerationStart, updateTrackLiked, isGenerating } = useDiscoverData();
+    const { playlist, config, setConfig, loading, loadError, reloadData, batchStatus, refreshBatchStatus, setPendingGeneration, updateTrackLiked, isGenerating } = useDiscoverData();
     const {
         handleGenerate,
         handleLike,
         handlePlayPlaylist,
         handlePlayTrack,
-    } = useDiscoverActions(playlist, reloadData, isGenerating, refreshBatchStatus, setPendingGeneration, markGenerationStart, updateTrackLiked);
+    } = useDiscoverActions(playlist, reloadData, isGenerating, refreshBatchStatus, setPendingGeneration, updateTrackLiked);
     const preview = usePreview();
+    const cancelGeneration = useCancelDiscoverGeneration(isGenerating, setPendingGeneration);
     const [retryingUnavailable, setRetryingUnavailable] = useState(false);
 
     const handleRetryUnavailable = async () => {
@@ -112,22 +112,6 @@ export default function DiscoverWeeklyPage() {
         openActivityPanel("settings");
     };
 
-    // Handle cancel generation - cancels stuck backend batch and clears frontend state
-    const handleCancelGeneration = async () => {
-        setPendingGeneration(false);
-        queryClient.setQueryData(["discover-batch-status"], {
-            active: false,
-            status: null,
-            batchId: null
-        });
-
-        try {
-            await api.cancelDiscoverBatch();
-        } catch (error) {
-            console.error('Backend cancel failed:', error);
-        }
-    };
-
     // Map real backend status values to human-readable phase labels
     const getProgressLabel = () => {
         if (!batchStatus?.active) return null;
@@ -180,7 +164,8 @@ export default function DiscoverWeeklyPage() {
                     playlist={playlist}
                     onPlayAll={handlePlayPlaylist}
                     isGenerating={isGenerating}
-                    onCancelGeneration={handleCancelGeneration}
+                    onCancelGeneration={cancelGeneration.cancel}
+                    cancelState={cancelGeneration.state}
                 />
 
                 <div className="page-shell page-end">

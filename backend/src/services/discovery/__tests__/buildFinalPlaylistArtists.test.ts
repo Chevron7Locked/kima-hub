@@ -18,6 +18,8 @@ jest.mock("../../discovery", () => ({
     discoveryAlbumLifecycle: { processBeforeGeneration: jest.fn() },
 }));
 jest.mock("../../lidarr", () => ({
+    // simpleDownloadManager reads Lidarr's failure labels when it loads, so the real exports stay.
+    ...jest.requireActual("../../lidarr"),
     lidarrService: {
         readDiscoveryTaggedArtists: jest.fn(),
         getOrCreateDiscoveryTag: jest.fn(),

@@ -1114,10 +1114,17 @@ class PlaylistImportService {
 
   /**
    * Remove all DB and Redis artifacts for an import job; downloaded files stay (they join the library). Downloads still
-   * pending or processing are stopped at Lidarr first (`stopImportDownloadsAtSource`).
+   * pending or processing are stopped at Lidarr first (`stopImportDownloadsAtSource`). While Lidarr still holds one,
+   * those it let go of are cancelled and nothing is removed: the import stays closed (cancelled or failed) for the
+   * stuck-work check to try again.
    */
-  private async cleanupImportArtifacts(jobId: string): Promise<void> {
-    await stopImportDownloadsAtSource(jobId);
+  private async cleanupImportArtifacts(jobId: string, reason?: string): Promise<void> {
+    const { letGo, held } = await stopImportDownloadsAtSource(jobId);
+    if (held.length > 0) {
+      await jobMoves.cancel(letGo, reason);
+      jobLoggers.delete(jobId);
+      return;
+    }
 
     // The import is closed by now (cancelled or failed): the rows go first, through the download module's own removal,
     // in this import's lane after the completion checks already queued for it have read them. A completion check that
@@ -1180,7 +1187,7 @@ class PlaylistImportService {
 
     // If already cancelled or failed, just ensure cleanup
     if (stored?.status === "cancelled" || stored?.status === "failed") {
-      await this.cleanupImportArtifacts(jobId);
+      await this.cleanupImportArtifacts(jobId, stored.status === "failed" ? "Import failed" : undefined);
       return { playlistCreated: false, playlistId: null, tracksMatched: 0 };
     }
 
@@ -1710,7 +1717,8 @@ class PlaylistImportService {
 
   /**
    * Mark an import job as failed (the BullMQ worker's failed handler) and tell the user. A job that matched nothing is
-   * removed; one that matched some tracks is kept so the user can see what happened.
+   * removed, unless Lidarr still holds one of its downloads: then it stays failed and shown, and the stuck-work check
+   * closes the download later. One that matched some tracks is kept so the user can see what happened.
    */
   async markJobFailed(importJobId: string, errorMessage: string): Promise<void> {
     try {
@@ -1756,7 +1764,7 @@ class PlaylistImportService {
           },
         });
 
-        await this.cleanupImportArtifacts(importJobId);
+        await this.cleanupImportArtifacts(importJobId, "Import failed");
         return;
       }
 

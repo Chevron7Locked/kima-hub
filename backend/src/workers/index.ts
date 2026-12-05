@@ -14,10 +14,12 @@ import { redisClient } from "../utils/redis";
 import { SCAN_AGAIN_KEY } from "../services/stages/stageRecords";
 import { processRefile } from "./processors/refileProcessor";
 import { processDiscoverWeekly } from "./processors/discoverProcessor";
+import { weeklyJobFailed } from "../services/discovery/weeklyJob";
 import { processImportJob } from "./processors/importProcessor";
 import { runDiscoverArtistCleanup } from "../services/discovery/discoverArtistCleanup";
 import { createWorkerConnection } from "./enrichmentQueues";
 import { withTimeout } from "../utils/timeout";
+import { guardedTurn } from "./guardedTurn";
 import { playlistImportService } from "../services/playlistImport";
 import {
     startUnifiedEnrichmentWorker,
@@ -139,6 +141,7 @@ discoverWorker.on("completed", (job, result) => {
 
 discoverWorker.on("failed", (job, err) => {
     logger.error(`Discover job ${job?.id} failed:`, err.message);
+    void weeklyJobFailed(job, err);
 });
 
 discoverWorker.on("active", (job) => {
@@ -267,9 +270,11 @@ async function runReconciliationCycle() {
 schedule("reconciliation", runReconciliationCycle, 2 * 60 * 1000);
 logger.debug("Download reconciliation scheduled (every 2 minutes, self-rescheduling)");
 
+const stuckWorkTurn = guardedTurn("stuck work recovery", () => queueCleaner.recoverStuckWork(), 120000);
+
 async function runStuckWorkCycle() {
     try {
-        await withTimeout(queueCleaner.recoverStuckWork(), 120000, "stuck work recovery timed out");
+        await stuckWorkTurn();
     } catch (err) {
         logger.error("Stuck work recovery failed:", err);
     } finally {

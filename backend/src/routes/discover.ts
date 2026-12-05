@@ -1,17 +1,18 @@
-import { Router } from "express";
+import { randomUUID } from "crypto";
+import { Router, type Response } from "express";
 import { logger } from "../utils/logger";
 import { requireAcquirePermission } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { listenBrainzService } from "../services/listenBrainz";
 import { startOfWeek, endOfWeek } from "date-fns";
 import { resolveViewWeek, weekBoundaryIso, WEEK_STARTS_ON } from "../lib/discoveryWeek";
-import { queueWeeklyJob } from "../services/discovery/weeklyJob";
+import { cancelWeeklyJob, queueWeeklyJob, weeklyJobGenerating, withGenerateLock } from "../services/discovery/weeklyJob";
 import { isLidarrConfigured } from "../services/lidarrClient";
 
-import { discoverQueue } from "../workers/queues";
 import { requestScan } from "../workers/scanRequest";
 import { getSystemSettings } from "../utils/systemSettings";
 import { lidarrService } from "../services/lidarr";
+import { discoverWeeklyService } from "../services/discoverWeekly";
 import { otherSuggestionNeedsTag } from "../services/discovery/lidarrRemoval";
 import { previewDiscoverArtists, requestDiscoverArtistCleanup } from "../services/discovery/discoverArtistCleanup";
 import { createDiscoveryDownloadJob } from "../services/discovery/discoveryDownloadJob";
@@ -19,7 +20,6 @@ import { discoveryAlbumLifecycle, inClearTurn, returnToDiscover, takeIntoLibrary
 import { findDiscoverAlbum, findScannedAlbum, recordedLidarrAlbumId, reportLidarrFailures, takeAlbumClaimTurn } from "../services/discovery/discoverClearing";
 import { NameIndex, hasRealArtistId, relocateDiscoverAlbums, sameArtist, sameName } from "../services/discovery/discoverEvidence";
 import { artistNamed, isArtistNamed } from "../services/artistIdentity";
-import { distributedLock } from '../utils/distributedLock';
 import { LockHeldError, LockLostError, LockUnavailableError } from '../utils/lockErrors';
 import { withArtistArtwork } from "../services/artwork";
 import { limitField } from "./library/paging";
@@ -76,12 +76,19 @@ router.get("/batch-status", async (req, res) => {
                 orderBy: [{ completedAt: "desc" }, { createdAt: "desc" }],
                 select: { id: true, status: true },
             });
+            // A generation still making its week has none yet. A queue that cannot be read says none is under way: a
+            // client then stops waiting, and the week's own progress shows it if one starts.
+            const generating = await weeklyJobGenerating(userId).catch((error) => {
+                logger.warn(`[Batch Status] User ${userId}: could not read the generation queue:`, error);
+                return false;
+            });
             return res.json({
                 active: false,
                 status: null,
                 progress: null,
                 lastBatchId: latestTerminal?.id ?? null,
                 lastBatchStatus: latestTerminal?.status ?? null,
+                generating,
             });
         }
 
@@ -116,22 +123,99 @@ router.get("/batch-status", async (req, res) => {
     }
 });
 
-router.delete("/batch", async (req, res) => {
-    try {
-        const userId = req.user!.id;
+/**
+ * Answers the lock errors of a route that runs under the person's generate lock: held 409, lost or unavailable 503,
+ * each with its code. Answers false for any other error, which the route answers itself.
+ */
+function answerLockError(
+    res: Response,
+    error: unknown,
+    what: string,
+    messages: { held: string; unavailable: string },
+): boolean {
+    if (error instanceof LockHeldError) {
+        res.status(409).json({ error: messages.held, code: "LOCK_CONFLICT" });
+        return true;
+    }
+    // The lock expired or was taken over mid-request, so the check made under it may be stale: ask to try again.
+    if (error instanceof LockLostError) {
+        logger.warn(`${what} lost its lock:`, error);
+        res.status(503).json({ error: messages.unavailable, code: "LOCK_LOST" });
+        return true;
+    }
+    // Redis down says nothing about another request: it is a failure, not a conflict.
+    if (error instanceof LockUnavailableError) {
+        logger.error(`${what} could not take its lock:`, error);
+        res.status(503).json({ error: messages.unavailable, code: "LOCK_UNAVAILABLE" });
+        return true;
+    }
+    return false;
+}
 
-        const activeBatches = await prisma.discoveryBatch.findMany({
-            where: {
-                userId,
-                status: { in: ["downloading", "scanning"] },
-            },
-            include: {
-                jobs: true,
-            },
-            orderBy: { createdAt: "desc" },
+// Under the generate lock, so a generate cannot land between the cancel's reads and its sweeps: it would clear the
+// cancel mark and queue the week just cancelled.
+router.delete("/batch", async (req, res) => {
+    const userId = req.user!.id;
+    try {
+        const result = await withGenerateLock(userId, async (signal) => {
+            // First, and with no active week too: a generation still being put together has made none yet, and one
+            // waiting on this lock reads the mark even if a database write below (stopAtLidarr's settle, failBatch's
+            // week) throws. A queue fault is logged there and the reply says what the sweep reached.
+            const { removed, running } = await cancelWeeklyJob(userId, signal);
+
+            const activeBatches = await prisma.discoveryBatch.findMany({
+                where: {
+                    userId,
+                    status: { in: ["downloading", "scanning"] },
+                },
+                include: {
+                    jobs: true,
+                },
+                orderBy: { createdAt: "desc" },
+            });
+
+            const cancelledIds: string[] = [];
+            let downloadJobsCancelled = 0;
+
+            for (const batch of activeBatches) {
+                signal.throwIfAborted();
+                logger.debug(`[Discover Cancel] Processing batch ${batch.id}, status: ${batch.status}`);
+
+                // A download already owing a stop keeps that debt, so a person's earlier remove stands. Filtered so
+                // it is neither counted nor asked of Lidarr; `markStopOwed` covers a remove landing during the ask.
+                const unfinished = batch.jobs.filter(
+                    (j) => downloadJobs.isActive(j.status) && !downloadJobs.stopOwedOf(j)
+                );
+                // The downloads end first: if the settle write throws, the week stays active so pressing cancel
+                // again finishes it. checkBatchCompletion may end the week meanwhile; the guarded write keeps
+                // that ending. What Lidarr will not let go of stays open owing the stop, for the stuck-work check.
+                const { letGo } = await simpleDownloadManager.stopAtLidarr(unfinished, {
+                    reason: "Cancelled by user",
+                    remove: false,
+                });
+                downloadJobsCancelled += letGo.length;
+                logger.debug(`[Discover Cancel] Cancelled ${letGo.length} download jobs for batch ${batch.id}`);
+
+                // A cancelled week produced no playlist -- it must not read as a successful empty week to /current.
+                // Counted only when it now reads failed: a week the playlist build completed first stands, uncounted.
+                if (await discoverWeeklyService.failBatchLeftFailed(batch.id, "Cancelled by user")) {
+                    cancelledIds.push(batch.id);
+                    logger.debug(`[Discover Cancel] Batch ${batch.id} ended failed`);
+                } else {
+                    logger.debug(`[Discover Cancel] Batch ${batch.id} ended before the cancel reached it`);
+                }
+            }
+
+            return {
+                batchesCancelled: cancelledIds.length,
+                jobsCancelled: removed + running,
+                downloadJobsCancelled,
+                batchIds: cancelledIds,
+            };
         });
 
-        if (activeBatches.length === 0) {
+        // Only when the cancel stopped nothing: downloads let go in a week the build completed first are reported.
+        if (result.batchesCancelled === 0 && result.jobsCancelled === 0 && result.downloadJobsCancelled === 0) {
             return res.json({
                 success: true,
                 message: "No active batch to cancel",
@@ -139,77 +223,14 @@ router.delete("/batch", async (req, res) => {
             });
         }
 
-        let batchesCancelled = 0;
-        let jobsCancelled = 0;
-        let downloadJobsCancelled = 0;
+        logger.info(`[Discover Cancel] Complete: ${result.batchesCancelled} batches, ${result.jobsCancelled} Bull jobs, ${result.downloadJobsCancelled} download jobs`);
 
-        for (const batch of activeBatches) {
-            logger.debug(`[Discover Cancel] Processing batch ${batch.id}, status: ${batch.status}`);
-
-            // The batch is marked failed first: cancelling its jobs tells it, and a batch
-            // that is already over takes no further completion work.
-            // A cancelled batch produced no playlist -- it must not read as a
-            // successful empty week to the /current fallback.
-            await prisma.discoveryBatch.update({
-                where: { id: batch.id },
-                data: {
-                    status: "failed",
-                    completedAt: new Date(),
-                    errorMessage: "Cancelled by user",
-                },
-            });
-
-            const unfinished = batch.jobs.filter((j) => downloadJobs.isActive(j.status));
-            try {
-                await simpleDownloadManager.cancelJobs(unfinished);
-            } catch (lidarrError) {
-                logger.warn(`[Discover Cancel] Could not stop the Lidarr side for batch ${batch.id}:`, lidarrError);
-            }
-            const cancelled = await downloadJobs.cancel(unfinished);
-            downloadJobsCancelled += cancelled.length;
-            logger.debug(`[Discover Cancel] Cancelled ${cancelled.length} download jobs for batch ${batch.id}`);
-
-            batchesCancelled++;
-            logger.debug(`[Discover Cancel] Marked batch ${batch.id} as failed`);
-        }
-
-        const activeJobs = await discoverQueue.getActive();
-        for (const job of activeJobs) {
-            if (job.data.userId === userId) {
-                try {
-                    await job.moveToFailed(new Error("Cancelled by user"), "");
-                    jobsCancelled++;
-                    logger.debug(`[Discover Cancel] Cancelled Bull job ${job.id}`);
-                } catch (jobError) {
-                    logger.warn(`[Discover Cancel] Failed to cancel job ${job.id}:`, jobError);
-                }
-            }
-        }
-
-        const waitingJobs = await discoverQueue.getWaiting();
-        for (const job of waitingJobs) {
-            if (job.data.userId === userId) {
-                try {
-                    await job.remove();
-                    jobsCancelled++;
-                    logger.debug(`[Discover Cancel] Removed waiting job ${job.id}`);
-                } catch (jobError) {
-                    logger.warn(`[Discover Cancel] Failed to remove job ${job.id}:`, jobError);
-                }
-            }
-        }
-
-        logger.info(`[Discover Cancel] Complete: ${batchesCancelled} batches, ${jobsCancelled} Bull jobs, ${downloadJobsCancelled} download jobs`);
-
-        res.json({
-            success: true,
-            message: "Batch cancelled",
-            batchesCancelled,
-            jobsCancelled,
-            downloadJobsCancelled,
-            batchIds: activeBatches.map(b => b.id),
-        });
+        res.json({ success: true, message: "Batch cancelled", ...result });
     } catch (error) {
+        if (answerLockError(res, error, "[Discover Cancel]", {
+            held: "Discover is busy with another request",
+            unavailable: "Cancel is temporarily unavailable",
+        })) return;
         logger.error("[Discover Cancel] Error:", error);
         res.status(500).json({ error: "Failed to cancel batch" });
     }
@@ -220,9 +241,8 @@ router.post("/generate", requireAcquirePermission, async (req, res) => {
         const userId = req.user!.id;
 
         // Use distributed lock to prevent race condition between check and queue
-        const result = await distributedLock.withLock(
-            `discover:generate:${userId}`,
-            30000,
+        const result = await withGenerateLock(
+            userId,
             async (signal) => {
                 const existingBatch = await prisma.discoveryBatch.findFirst({
                     where: {
@@ -244,7 +264,7 @@ router.post("/generate", requireAcquirePermission, async (req, res) => {
                 // The batch check above is only good while the lock is: past a lost one, another request may have
                 // queued.
                 signal.throwIfAborted();
-                return { conflict: false as const, jobId: await queueWeeklyJob(userId, signal) };
+                return { conflict: false as const, ...(await queueWeeklyJob(userId, signal)) };
             },
         );
 
@@ -255,35 +275,18 @@ router.post("/generate", requireAcquirePermission, async (req, res) => {
                 status: result.status,
             });
         }
+        // A generation still waiting or running, perhaps one a cancel is stopping: a new one waits for it to end.
+        if (result.underWay) return res.status(409).json({ error: "Generation already in progress" });
 
         res.json({
             message: "Discover Weekly generation started",
             jobId: result.jobId,
         });
     } catch (error) {
-        // A held lock means another request is already processing
-        if (error instanceof LockHeldError) {
-            return res.status(409).json({
-                error: "Generation already in progress",
-                code: 'LOCK_CONFLICT',
-            });
-        }
-        // The lock expired or was taken over mid-request, so the check made under it may be stale: ask to try again
-        if (error instanceof LockLostError) {
-            logger.warn('Discover generation lost its lock before queuing:', error);
-            return res.status(503).json({
-                error: 'Generation is temporarily unavailable',
-                code: 'LOCK_LOST',
-            });
-        }
-        // Redis down says nothing about another request: it is a failure, not a conflict
-        if (error instanceof LockUnavailableError) {
-            logger.error('Discover generation could not take its lock:', error);
-            return res.status(503).json({
-                error: 'Generation is temporarily unavailable',
-                code: 'LOCK_UNAVAILABLE',
-            });
-        }
+        if (answerLockError(res, error, "Discover generation", {
+            held: "Generation already in progress",
+            unavailable: "Generation is temporarily unavailable",
+        })) return;
 
         logger.error('Unexpected error in discovery generation:', error);
         return res.status(500).json({
@@ -704,104 +707,116 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
     try {
         const userId = req.user!.id;
 
-        const weekStart = (await viewWeekFor(userId)).weekStart;
+        // Under the generate lock, so a cancel or a generate cannot land between the active-week check and the
+        // week this makes.
+        const outcome = await withGenerateLock(userId, async (signal) => {
+            const weekStart = (await viewWeekFor(userId)).weekStart;
 
-        const activeBatch = await prisma.discoveryBatch.findFirst({
-            where: {
-                userId,
-                status: { in: ["downloading", "scanning"] },
-            },
-        });
-
-        if (activeBatch) {
-            return res.status(409).json({
-                error: "A discovery batch is already in progress",
-                batchId: activeBatch.id,
-            });
-        }
-
-        const unavailableAlbums = await prisma.unavailableAlbum.findMany({
-            where: {
-                userId,
-                weekStartDate: weekStart,
-            },
-        });
-
-        if (unavailableAlbums.length === 0) {
-            return res.json({ success: true, queued: 0, message: "No unavailable albums to retry" });
-        }
-
-        // Albums that turned up since are deleted, not downloaded again (a duplicate import); one a download is
-        // already working on, from any batch, is left alone.
-        const inFlight = new Set(
-            (await prisma.downloadJob.findMany({
-                where: { targetMbid: { in: unavailableAlbums.map((a) => a.albumMbid) }, status: { in: downloadJobs.ACTIVE_STATUSES } },
-                select: { targetMbid: true },
-            })).map((j) => j.targetMbid)
-        );
-        const { missing, turnedUp } = await unavailableStillMissing(
-            userId,
-            unavailableAlbums.filter((album) => !inFlight.has(album.albumMbid)),
-        );
-        const retriableAlbums = missing;
-        const staleIds = turnedUp.map((album) => album.id);
-
-        // Delete stale UnavailableAlbum records so they don't reappear next retry
-        if (staleIds.length > 0) {
-            await prisma.unavailableAlbum.deleteMany({ where: { id: { in: staleIds } } });
-            logger.info(`[Discover Retry] Cleared ${staleIds.length} stale unavailable records (already in library)`);
-        }
-
-        if (retriableAlbums.length === 0) {
-            const message = inFlight.size > 0
-                ? "The unavailable albums are already downloading"
-                : "All unavailable albums are already in your library";
-            return res.json({ success: true, queued: 0, message });
-        }
-
-        const musicPath = config.music.musicPath;
-
-        const batch = await prisma.$transaction(async (tx) => {
-            const newBatch = await tx.discoveryBatch.create({
-                data: {
+            const activeBatch = await prisma.discoveryBatch.findFirst({
+                where: {
                     userId,
-                    weekStart,
-                    targetSongCount: retriableAlbums.length,
-                    status: "downloading",
-                    totalAlbums: retriableAlbums.length,
-                    completedAlbums: 0,
-                    failedAlbums: 0,
-                    logs: [
-                        {
-                            timestamp: new Date().toISOString(),
-                            level: "info",
-                            message: `Retry: ${retriableAlbums.length} unavailable albums`,
-                        },
-                    ] as any,
+                    status: { in: ["downloading", "scanning"] },
                 },
             });
 
-            for (const album of retriableAlbums) {
-                await createDiscoveryDownloadJob(tx, {
-                    userId,
-                    batchId: newBatch.id,
-                    musicPath,
-                    album,
-                    similarity: album.similarity,
-                    extraMetadata: { retryOfUnavailable: true },
-                });
+            if (activeBatch) {
+                const body = { error: "A discovery batch is already in progress", batchId: activeBatch.id };
+                return { kind: "reply" as const, reply: { status: 409, body } };
             }
 
-            // Delete unavailable records so they don't block re-evaluation
-            await tx.unavailableAlbum.deleteMany({
+            const unavailableAlbums = await prisma.unavailableAlbum.findMany({
                 where: {
                     userId,
                     weekStartDate: weekStart,
                 },
             });
 
-            return newBatch;
+            if (unavailableAlbums.length === 0) {
+                const body = { success: true, queued: 0, message: "No unavailable albums to retry" };
+                return { kind: "reply" as const, reply: { status: 200, body } };
+            }
+
+            // Albums that turned up since are deleted, not downloaded again (a duplicate import); one a download is
+            // already working on, from any batch, is left alone.
+            const inFlight = new Set(
+                (await prisma.downloadJob.findMany({
+                    where: { targetMbid: { in: unavailableAlbums.map((a) => a.albumMbid) }, status: { in: downloadJobs.ACTIVE_STATUSES } },
+                    select: { targetMbid: true },
+                })).map((j) => j.targetMbid)
+            );
+            const { missing, turnedUp } = await unavailableStillMissing(
+                userId,
+                unavailableAlbums.filter((album) => !inFlight.has(album.albumMbid)),
+            );
+            const retriableAlbums = missing;
+            const staleIds = turnedUp.map((album) => album.id);
+
+            // Delete stale UnavailableAlbum records so they don't reappear next retry
+            if (staleIds.length > 0) {
+                await prisma.unavailableAlbum.deleteMany({ where: { id: { in: staleIds } } });
+                logger.info(`[Discover Retry] Cleared ${staleIds.length} stale unavailable records (already in library)`);
+            }
+
+            if (retriableAlbums.length === 0) {
+                const message = inFlight.size > 0
+                    ? "The unavailable albums are already downloading"
+                    : "All unavailable albums are already in your library";
+                return { kind: "reply" as const, reply: { status: 200, body: { success: true, queued: 0, message } } };
+            }
+
+            const musicPath = config.music.musicPath;
+
+            signal.throwIfAborted();
+            const batch = await prisma.$transaction(async (tx) => {
+                const newBatch = await tx.discoveryBatch.create({
+                    data: {
+                        userId,
+                        // An id of its own, so no generation queued before ids takes this week as the one it
+                        // made. Can go with weekMadeBy's branch for those generations.
+                        generationId: randomUUID(),
+                        weekStart,
+                        targetSongCount: retriableAlbums.length,
+                        status: "downloading",
+                        totalAlbums: retriableAlbums.length,
+                        completedAlbums: 0,
+                        failedAlbums: 0,
+                        logs: [
+                            {
+                                timestamp: new Date().toISOString(),
+                                level: "info",
+                                message: `Retry: ${retriableAlbums.length} unavailable albums`,
+                            },
+                        ] as any,
+                    },
+                });
+
+                for (const album of retriableAlbums) {
+                    await createDiscoveryDownloadJob(tx, {
+                        userId,
+                        batchId: newBatch.id,
+                        musicPath,
+                        album,
+                        similarity: album.similarity,
+                        extraMetadata: { retryOfUnavailable: true },
+                    });
+                }
+
+                // Delete unavailable records so they don't block re-evaluation
+                await tx.unavailableAlbum.deleteMany({
+                    where: {
+                        userId,
+                        weekStartDate: weekStart,
+                    },
+                });
+
+                // A lock lost while the week was written rolls it back: a cancel may already hold the lock.
+                signal.throwIfAborted();
+                return newBatch;
+            });
+            return { kind: "made" as const, batch, retriableAlbums };
         });
+        if (outcome.kind === "reply") return res.status(outcome.reply.status).json(outcome.reply.body);
+        const { batch, retriableAlbums } = outcome;
 
         logger.info(`[Discover Retry] Created batch ${batch.id} with ${retriableAlbums.length} albums`);
 
@@ -862,7 +877,6 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
             // checkBatchCompletion owns the rest: the Lidarr import wait, the completion
             // scan, buildFinalPlaylist, reconcile and the final status. If a job is still
             // pending, the batch waits for the webhook, scan or the 30-min stuck sweep.
-            const { discoverWeeklyService } = await import("../services/discoverWeekly");
             await prisma.discoveryBatch.update({
                 where: { id: batch.id },
                 data: { completedAlbums: completed, failedAlbums: failed },
@@ -871,12 +885,15 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
             logger.info(`[Discover Retry] Batch ${batch.id} handed to completion flow: ${completed} ok, ${failed} failed`);
         })().catch(async (bgError) => {
             logger.error(`[Discover Retry] Background processing crashed for batch ${batch.id}:`, bgError);
-            await prisma.discoveryBatch.update({
-                where: { id: batch.id },
-                data: { status: "failed", errorMessage: "Retry processing crashed", completedAt: new Date() },
-            }).catch(() => {});
+            await discoverWeeklyService
+                .failBatch(batch.id, "Retry processing crashed")
+                .catch(() => {});
         });
     } catch (error) {
+        if (answerLockError(res, error, "[Discover Retry]", {
+            held: "A discovery batch is already in progress",
+            unavailable: "Retry is temporarily unavailable",
+        })) return;
         logger.error("Retry unavailable albums error:", error);
         res.status(500).json({ error: "Failed to retry unavailable albums" });
     }

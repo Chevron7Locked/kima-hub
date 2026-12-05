@@ -145,6 +145,28 @@ describe("distributedLock.withLock", () => {
         await held.lease.release();
     });
 
+    it("told to wait, runs the callback once the holder lets go", async () => {
+        const held = await distributedLock.acquire(KEY, 5000);
+        if (held.outcome !== "acquired") throw new Error("expected the lock");
+        setTimeout(() => void held.lease.release(), 300);
+
+        expect(await distributedLock.withLock(KEY, 5000, async () => "done", { waitMs: 3000, pollMs: 50 })).toBe("done");
+    });
+
+    it("told to wait, throws LockHeldError once the wait is over and the lock is still held", async () => {
+        const held = await distributedLock.acquire(KEY, 5000);
+        if (held.outcome !== "acquired") throw new Error("expected the lock");
+        const run = jest.fn();
+        const started = Date.now();
+
+        await expect(distributedLock.withLock(KEY, 5000, run, { waitMs: 300, pollMs: 50 }))
+            .rejects.toBeInstanceOf(LockHeldError);
+
+        expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+        expect(run).not.toHaveBeenCalled();
+        await held.lease.release();
+    });
+
     it("throws LockUnavailableError when Redis cannot be reached", async () => {
         const { lock, close } = downLock();
         try {

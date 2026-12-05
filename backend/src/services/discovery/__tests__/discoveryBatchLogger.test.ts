@@ -44,6 +44,16 @@ describe('DiscoveryBatchLogger', () => {
             expect(Number.isNaN(Date.parse(logs[1].timestamp))).toBe(false);
         });
 
+        it('keeps every entry when 20 land on one week at once', async () => {
+            await seedBatch(null);
+
+            const logger = new DiscoveryBatchLogger();
+            await Promise.all(Array.from({ length: 20 }, (_, i) => logger.info(BATCH, `Entry ${i}`)));
+
+            const messages = (await storedLogs())!.map((l) => l.message).sort();
+            expect(messages).toEqual(Array.from({ length: 20 }, (_, i) => `Entry ${i}`).sort());
+        });
+
         it('should trim logs to 100 entries max', async () => {
             await seedBatch(
                 Array.from({ length: 100 }, (_, i) => ({
@@ -61,6 +71,16 @@ describe('DiscoveryBatchLogger', () => {
             // the oldest entry went, the new one is last
             expect(logs[0].message).toBe('Log 1');
             expect(logs[99].message).toBe('New log');
+        });
+
+        it('keeps the newest 100 of 105 entries, oldest first', async () => {
+            await seedBatch(null);
+
+            const logger = new DiscoveryBatchLogger();
+            for (let i = 0; i < 105; i++) await logger.info(BATCH, `Entry ${i}`);
+
+            const messages = (await storedLogs())!.map((l) => l.message);
+            expect(messages).toEqual(Array.from({ length: 100 }, (_, i) => `Entry ${i + 5}`));
         });
 
         it('should start the log when the batch has none yet', async () => {
@@ -83,7 +103,7 @@ describe('DiscoveryBatchLogger', () => {
 
         it('should not throw when database operation fails', async () => {
             await seedBatch([]);
-            jest.spyOn(prisma.discoveryBatch, 'findUnique').mockRejectedValueOnce(new Error('Database error'));
+            jest.spyOn(prisma, '$executeRaw').mockRejectedValueOnce(new Error('Database error'));
 
             const logger = new DiscoveryBatchLogger();
             await expect(logger.addLog(BATCH, 'error', 'Test')).resolves.toBeUndefined();

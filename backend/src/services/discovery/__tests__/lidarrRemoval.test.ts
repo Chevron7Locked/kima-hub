@@ -474,6 +474,37 @@ describe("removeDiscoveryArtist", () => {
         expect(lidarr.removeDiscoveryTagByMbid).not.toHaveBeenCalled();
     });
 
+    // A download Lidarr would not let go of outlives its week: its artist waits until the stuck-work check lets it go.
+    it.each([
+        ["still running, owing its stop", "processing", { stopOwed: { reason: "Cancelled by user", remove: false } }],
+        ["running with nothing owed", "processing", {}],
+        ["failed, still owing its stop", "failed", { stopOwed: { reason: "Cancelled by user", remove: false } }],
+    ])("holds an artist in use for a download of an ended week %s", async (_case, status, metadata) => {
+        await discovered("rg-1", "DELETED");
+        const batch = await prisma.discoveryBatch.create({
+            data: { userId: USER, weekStart: new Date("2026-10-26"), targetSongCount: 10, status: "failed" },
+        });
+        await prisma.downloadJob.create({
+            data: { userId: USER, subject: "Interpol - Next", type: "album", status, targetMbid: "rg-next", artistMbid: "artist-mbid", metadata, discoveryBatchId: batch.id },
+        });
+        lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-1")]);
+
+        expect(await discoveryArtistVerdict(lidarrArtist([TAG]))).toBe("in use");
+    });
+
+    it("no longer holds an artist for a settled download of an ended week that owes nothing", async () => {
+        await discovered("rg-1", "DELETED");
+        const batch = await prisma.discoveryBatch.create({
+            data: { userId: USER, weekStart: new Date("2026-10-26"), targetSongCount: 10, status: "failed" },
+        });
+        await prisma.downloadJob.create({
+            data: { userId: USER, subject: "Interpol - Next", type: "album", status: "failed", targetMbid: "rg-next", artistMbid: "artist-mbid", discoveryBatchId: batch.id },
+        });
+        lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-1")]);
+
+        expect(await discoveryArtistVerdict(lidarrArtist([TAG]))).toBe("delete");
+    });
+
     it("leaves an artist alone while a current suggestion names it only by name, its album not yet in Lidarr", async () => {
         await discovered("rg-1", "DELETED");
         await prisma.discoveryAlbum.create({

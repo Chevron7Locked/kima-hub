@@ -9,7 +9,7 @@ import { simpleDownloadManager } from "../services/simpleDownloadManager";
 import * as downloadJobs from "../services/downloads/jobs";
 import { sweepFailedDownloads } from "../services/lidarrFailures";
 import crypto from "crypto";
-import { invalidRequest, safeError, UserFacingError } from "../utils/errors";
+import { invalidRequest, LidarrSettingsUnreadable, safeError, UserFacingError } from "../utils/errors";
 import { z } from "zod";
 import { failureCause } from "../utils/outcome";
 import { isMbid } from "../services/artistIdentity";
@@ -33,7 +33,13 @@ router.post("/", requireAcquirePermission, async (req, res) => {
     try {
         const userId = req.user!.id;
 
-        const lidarrEnabled = await lidarrService.isEnabled();
+        const lidarrEnabled = await lidarrService.isEnabled().catch((error) => {
+            if (error instanceof LidarrSettingsUnreadable) return null;
+            throw error;
+        });
+        if (lidarrEnabled === null) {
+            return res.status(503).json({ error: "Lidarr's settings could not be read; try again shortly." });
+        }
         if (!lidarrEnabled) {
             return res.status(400).json({
                 error: "Lidarr not configured. Please add albums manually to your library.",
@@ -104,6 +110,7 @@ router.post("/", requireAcquirePermission, async (req, res) => {
         });
 
         if (jobResult.duplicate) {
+            await downloadJobs.revokeStopOwed(jobResult.job);
             return res.json({
                 id: jobResult.job.id,
                 status: jobResult.job.status,
@@ -145,6 +152,7 @@ router.post("/", requireAcquirePermission, async (req, res) => {
         if (error.code === "P2002") {
             const existingJob = await downloadJobs.findActive({ userId: req.user!.id, type: "album", targetMbid: mbid });
             if (existingJob) {
+                await downloadJobs.revokeStopOwed(existingJob);
                 return res.json({
                     id: existingJob.id,
                     status: existingJob.status,
@@ -334,7 +342,10 @@ router.delete("/clear-all", async (req, res) => {
         if (!query.success) return invalidRequest(req, res, query.error);
         const { status } = query.data;
 
-        const where: { userId: string; status?: string } = status ? { userId, status } : { userId };
+        // Rows cleared by an earlier clear-all wait only for their lane's delete: they are off the list.
+        const where: { userId: string; status?: string; cleared: boolean } = status
+            ? { userId, status, cleared: false }
+            : { userId, cleared: false };
 
         const deleted = await simpleDownloadManager.removeJobs(await prisma.downloadJob.findMany({ where }));
 
@@ -402,7 +413,7 @@ router.delete("/:id", async (req, res) => {
         const { id } = req.params;
         const userId = req.user!.id;
 
-        const jobs = await prisma.downloadJob.findMany({ where: { id, userId } });
+        const jobs = await prisma.downloadJob.findMany({ where: { id, userId, cleared: false } });
         const deleted = await simpleDownloadManager.removeJobs(jobs);
 
         res.json({ success: true, deleted: deleted > 0 });

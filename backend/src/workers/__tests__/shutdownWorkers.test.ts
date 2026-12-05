@@ -15,6 +15,7 @@ const mockClose = jest.fn(async () => {});
 const mockIntegrity = jest.fn();
 
 jest.mock("bullmq", () => ({
+    ...jest.requireActual("bullmq"),
     Worker: class {
         on() {
             return this;

@@ -3,8 +3,7 @@
 import { logger } from "../utils/logger";
 import cron, { ScheduledTask } from "node-cron";
 import { prisma } from "../utils/db";
-import { queueWeeklyJob } from "../services/discovery/weeklyJob";
-import { distributedLock } from "../utils/distributedLock";
+import { queueWeeklyJob, withGenerateLock, type Queued } from "../services/discovery/weeklyJob";
 import { LockUnavailableError } from "../utils/lockErrors";
 
 let cronTask: ScheduledTask | null = null;
@@ -41,17 +40,18 @@ export function startDiscoverWeeklyCron() {
                 // Past a lost lock another enqueue may have run; this one is skipped, as a held lock skips it.
                 const enqueue = (signal?: AbortSignal) => queueWeeklyJob(config.userId, signal);
                 try {
+                    let answer: Queued;
                     try {
-                        await distributedLock.withLock(`discover:generate:${config.userId}`, 30000, enqueue);
+                        answer = await withGenerateLock(config.userId, enqueue);
                     } catch (e) {
                         if (!(e instanceof LockUnavailableError)) throw e;
                         // Nobody can be asked who holds the lock. The job id is the same for this user and week, so the
                         // queue ignores a second add: queueing without the lock cannot double the job, and skipping
                         // would leave the user with no Discover this week.
                         logger.warn(`[DiscoverCron] no lock for ${config.userId} (${e.message}), enqueuing without it`);
-                        await enqueue();
+                        answer = await enqueue();
                     }
-                    queued++;
+                    if (!answer.underWay) queued++;
                 } catch (e) {
                     logger.warn(
                         `[DiscoverCron] enqueue skipped for ${config.userId}: ${(e as Error).message}`,

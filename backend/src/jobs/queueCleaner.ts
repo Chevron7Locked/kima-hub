@@ -2,13 +2,10 @@ import type { SpotifyImportJob } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { requestScan } from "../workers/scanRequest";
-import { importQueue } from "../workers/queues";
+import { importStillQueued } from "../workers/queues";
 import * as downloadJobs from "../services/downloads/jobs";
 import { artistIdentityKey } from "../services/artistIdentity";
 import { editionlessKey } from "../services/albumIdentity";
-
-/** What the import queue calls a job that is still to run: waiting its turn, running, or held back. */
-const QUEUED_JOB_STATES = ["waiting", "active", "delayed", "prioritized", "waiting-children"];
 
 /** Imports the stuck-work check looks at: three that can stall, and a cancelled one whose clean-up stopped part-way. */
 const WATCHED_IMPORT_STATES = ["pending", "scanning", "downloading", "cancelled"];
@@ -43,7 +40,8 @@ class QueueCleanerService {
 
     /** Moves on Discover batches and Spotify imports that stopped making progress: past their
      * deadline a batch is completed or failed and an import re-scanned or failed. It also sends a
-     * failed import's notice when a stop lost it. Runs on a schedule whatever the download source. */
+     * failed import's notice when a stop lost it, and retries a download's stop, or a release no job
+     * owes, that Lidarr could not take. Runs on a schedule whatever the download source. */
     async recoverStuckWork(): Promise<void> {
         // First, and on its own: a check below that throws, or eats the cycle's time, must not keep a lost notice back.
         try {
@@ -72,6 +70,48 @@ class QueueCleanerService {
         } catch (error) {
             logger.error("Could not check stuck Spotify imports:", error);
         }
+        try {
+            const stopped = await this.retryStopsOwedAtLidarr();
+            if (stopped > 0) logger.debug(`Lidarr let go of ${stopped} download(s) a person had removed or cancelled`);
+        } catch (error) {
+            logger.error("Could not retry the stops owed to Lidarr:", error);
+        }
+        try {
+            const { simpleDownloadManager } = await import("../services/simpleDownloadManager");
+            const dropped = await simpleDownloadManager.retryReleasesOwed();
+            if (dropped > 0) logger.debug(`${dropped} release(s) owed to Lidarr with no job left to owe them are dropped`);
+        } catch (error) {
+            logger.error("Could not retry the releases owed to Lidarr:", error);
+        }
+    }
+
+    /**
+     * Downloads a stop asked for while Lidarr was down left open, owing it: runs each one's stop again, in
+     * the mode it owes (off the list, or cancelled), until Lidarr lets go — the job may have settled while
+     * Lidarr was down, and its stop is owed just the same. Returns how many it settled.
+     */
+    private async retryStopsOwedAtLidarr(): Promise<number> {
+        const owed = await downloadJobs.findOwingStop();
+        if (owed.length === 0) return 0;
+
+        // One stopAtLidarr call per mode and reason, so jobs whose stop asks the same thing run together.
+        const groups = new Map<string, downloadJobs.StopOwed & { jobs: downloadJobs.StoppableJob[] }>();
+        for (const job of owed) {
+            // findOwingStop returned this row: its query and `stopOwedOf` are tested to agree, so the stop is there.
+            const stop = downloadJobs.stopOwedOf(job)!;
+            const key = `${stop.remove}|${stop.reason}`;
+            const group = groups.get(key) ?? { ...stop, jobs: [] };
+            group.jobs.push(job);
+            groups.set(key, group);
+        }
+
+        const { simpleDownloadManager } = await import("../services/simpleDownloadManager");
+        let stopped = 0;
+        for (const { reason, remove, jobs } of groups.values()) {
+            const { letGo } = await simpleDownloadManager.stopAtLidarr(jobs, { reason, remove });
+            stopped += letGo.length;
+        }
+        return stopped;
     }
 
     /** Fails an import that never started, re-asks a stuck scan, forces a stuck download's completion check, and
@@ -144,10 +184,7 @@ class QueueCleanerService {
 
         if (job.status === "pending") {
             if (jobAge <= PENDING_TIMEOUT) return false;
-            // One import runs at a time, so one queued behind a long import waits with its row untouched: it is
-            // failed only when the queue no longer holds it.
-            const queued = await importQueue.getJob(job.id);
-            if (queued && QUEUED_JOB_STATES.includes(await queued.getState())) return false;
+            if (await importStillQueued(job.id)) return false;
             logger.debug(
                 `[IMPORT STUCK] Job ${job.id} pending for ${Math.round(jobAge / 60000)}min - it never started, failing`
             );
@@ -209,12 +246,12 @@ class QueueCleanerService {
      * Covers albums that arrived some other way and requests for an album already owned. */
     async reconcileWithLocalLibrary(): Promise<{ reconciled: number }> {
         // A job Lidarr is fetching is settled by what Lidarr says about its album, and one Soulseek is downloading
-        // settles when its download ends: songs it already fetched can be in the library meanwhile.
+        // settles when its download ends: songs it already fetched can be in the library meanwhile. A job held for
+        // Lidarr is checked even with the album Lidarr was set watching, which is let go once the job completes.
         const wanted = (
-            await prisma.downloadJob.findMany({
-                where: { status: { in: downloadJobs.ACTIVE_STATUSES }, lidarrAlbumId: null },
-            })
+            await prisma.downloadJob.findMany({ where: { status: { in: downloadJobs.ACTIVE_STATUSES } } })
         ).filter((job) => {
+            if (job.lidarrAlbumId !== null && !downloadJobs.isHeldForLidarr(job)) return false;
             if (downloadJobs.isCarriedBySoulseek(job)) return false;
             const meta = (job.metadata as any) ?? {};
             return job.targetMbid || (meta.artistName && meta.albumTitle);
@@ -247,7 +284,10 @@ class QueueCleanerService {
                 (!!meta.artistName && !!meta.albumTitle && owned.has(`${artistKey(meta.artistName)}|${editionlessKey(meta.albumTitle)}`))
             );
         });
-        const reconciled = (await downloadJobs.complete(found)).length;
+        const completed = new Set((await downloadJobs.complete(found)).map((job) => job.id));
+        const reconciled = completed.size;
+        const { simpleDownloadManager } = await import("../services/simpleDownloadManager");
+        await simpleDownloadManager.releaseKeptAlbums(found.filter((job) => completed.has(job.id)), "Already in library");
         if (reconciled > 0) {
             logger.debug(`[LOCAL-RECONCILE] ${reconciled} job(s) found in the library`);
         }

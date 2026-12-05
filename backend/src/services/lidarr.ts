@@ -5,7 +5,7 @@ import { getSystemSettings } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
 import { createLidarrClient } from "./lidarrClient";
 import { sourcePauseController } from "./sourcePauseController";
-import { IntegrationError, UserFacingError } from "../utils/errors";
+import { IntegrationError, LidarrSettingsUnreadable, UserFacingError } from "../utils/errors";
 import type {
     LidarrAlbum,
     LidarrArtist,
@@ -73,6 +73,18 @@ const NOTHING_GRABBED = /\b0 reports downloaded/;
 // Lidarr's rejections for a release no better than the files it already has.
 const EXISTING_FILES = /^Existing files\b/i;
 
+/** Whether a finished search grabbed nothing; throws for a search that did not complete. */
+function nothingGrabbed(search: SearchCommand, albumTitle: string): boolean {
+    if (search.status !== "completed") {
+        throw new AcquisitionError(
+            `Lidarr's search for "${albumTitle}" ${search.status}${search.message ? `: ${search.message}` : ""}`,
+            AcquisitionErrorType.NO_RELEASES_AVAILABLE,
+            true
+        );
+    }
+    return NOTHING_GRABBED.test(search.message);
+}
+
 /** A multi-album release: Lidarr's discography flag, or a title advertising N releases. */
 export function looksLikeBundle(r: { discography?: boolean; title?: string }): boolean {
     return r.discography === true || /\(\s*\d+\s+releases?\b/i.test(r.title ?? "");
@@ -131,6 +143,8 @@ class LidarrService {
     private client: AxiosInstance | null = null;
     private enabled: boolean;
     private initialized: boolean = false;
+    /** Bumped by `reinitialize`, so a settings read that a save overtook is redone. */
+    private settingsGeneration = 0;
     private qualityProfileId: number | null = null;
     private metadataProfileId: number | null = null;
 
@@ -145,10 +159,12 @@ class LidarrService {
     private readonly REFRESH_POLL_MS = 2000;
     private readonly REFRESH_WAIT_LIMIT_MS = 120_000;
 
-    private artistCache: { data: LidarrArtist[]; fetchedAt: number } | null = null;
+    // Kept with the client that read it, so a list from the Lidarr before a settings save is never served after it.
+    private artistCache: { client: AxiosInstance; data: LidarrArtist[]; fetchedAt: number } | null = null;
     private readonly ARTIST_CACHE_TTL = 30_000; // 30 seconds
 
-    private artistAddInFlight = new Map<string, Promise<LidarrArtist | null>>();
+    // An add is joined only by a request on the same client: one begun before a settings save is not this Lidarr's.
+    private artistAddInFlight = new Map<string, { client: AxiosInstance; add: Promise<LidarrArtist | null> }>();
 
     private readonly ARTIST_ADD_SETTLE_MS = 2000;
 
@@ -180,11 +196,17 @@ class LidarrService {
         return client;
     }
 
-    private async ensureInitialized() {
-        if (this.initialized) return;
+    /**
+     * Loads the settings once; answers the read's fault when they could not be read, which is never stored. A read a
+     * settings save overtook (`reinitialize` ran while it waited) is redone, so the saved settings are the ones kept.
+     */
+    private async ensureInitialized(): Promise<LidarrSettingsUnreadable | null> {
+        if (this.initialized) return null;
 
         try {
+            const generation = this.settingsGeneration;
             const settings = await getSystemSettings();
+            if (generation !== this.settingsGeneration) return this.ensureInitialized();
             this.qualityProfileId = settings?.lidarrQualityProfileId ?? null;
             this.metadataProfileId = settings?.lidarrMetadataProfileId ?? null;
 
@@ -202,44 +224,74 @@ class LidarrService {
                 }
             } else if (config.lidarr) {
                 logger.debug("Lidarr configured from .env");
+                this.client = this.createClient(config.lidarr.url, config.lidarr.apiKey);
                 this.enabled = true;
             } else {
                 logger.debug("  Lidarr not enabled");
                 this.enabled = false;
             }
+            this.initialized = true;
+            return null;
         } catch (error) {
+            // Not settled: the next use reads the settings again rather than taking Lidarr as off until a restart.
             logger.error("Failed to load Lidarr settings:", error);
+            return new LidarrSettingsUnreadable(error);
         }
-
-        this.initialized = true;
     }
 
+    /**
+     * The client, or a throw: Lidarr off is an `IntegrationError`; settings that could not be read are Lidarr not
+     * answering (a recoverable `LIDARR_UNAVAILABLE`), so an acquisition holds its job rather than failing it.
+     */
     private async requireClient(): Promise<AxiosInstance> {
-        await this.ensureInitialized();
+        const unreadable = await this.ensureInitialized();
+        if (unreadable) {
+            throw new AcquisitionError(unreadable.message, AcquisitionErrorType.LIDARR_UNAVAILABLE, true, unreadable);
+        }
         if (!this.enabled || !this.client) throw new IntegrationError("Lidarr not enabled", "lidarr");
         return this.client;
     }
 
+    /** Whether Lidarr is on; throws `LidarrSettingsUnreadable` when its settings could not be read. */
     async isEnabled(): Promise<boolean> {
-        await this.ensureInitialized();
+        await this.requireSettings();
         return this.enabled;
     }
 
+    /** Loads the settings, throwing `LidarrSettingsUnreadable` when they could not be read. */
+    private async requireSettings(): Promise<void> {
+        const unreadable = await this.ensureInitialized();
+        if (unreadable) throw unreadable;
+    }
+
+    /** The client, or null when Lidarr is off or its settings could not be read. */
+    private async clientIfOn(): Promise<AxiosInstance | null> {
+        await this.ensureInitialized();
+        return this.enabled ? this.client : null;
+    }
+
+    /** The client, or null when Lidarr is off; throws `LidarrSettingsUnreadable` when its settings can't be read. */
+    private async clientOrOff(): Promise<AxiosInstance | null> {
+        await this.requireSettings();
+        return this.enabled ? this.client : null;
+    }
+
     reinitialize(): void {
+        this.settingsGeneration++;
         this.initialized = false;
         this.client = null;
         this.enabled = false;
+        this.invalidateArtistCache();
     }
 
     /** The full artist list, cached for 30 s so an import fetches it a few times rather than once per album. */
-    private async getArtistList(): Promise<LidarrArtist[]> {
-        if (this.artistCache && (Date.now() - this.artistCache.fetchedAt) < this.ARTIST_CACHE_TTL) {
+    private async getArtistList(client: AxiosInstance): Promise<LidarrArtist[]> {
+        if (this.artistCache?.client === client && (Date.now() - this.artistCache.fetchedAt) < this.ARTIST_CACHE_TTL) {
             return this.artistCache.data;
         }
-        if (!this.client) throw new IntegrationError("Lidarr client not initialized", "lidarr");
-        const response = await this.client.get("/api/v1/artist");
-        this.artistCache = { data: response.data, fetchedAt: Date.now() };
-        return this.artistCache.data;
+        const response = await client.get("/api/v1/artist");
+        this.artistCache = { client, data: response.data, fetchedAt: Date.now() };
+        return response.data;
     }
 
     private invalidateArtistCache(): void {
@@ -250,12 +302,12 @@ class LidarrService {
      * Where and how Lidarr files a new artist: the asked music folder (or Lidarr's
      * first), with the profiles chosen in Kima or else that folder's defaults.
      */
-    private async newArtistTarget(requestedPath: string): Promise<{
+    private async newArtistTarget(client: AxiosInstance, requestedPath: string): Promise<{
         rootFolderPath: string;
         qualityProfileId: number;
         metadataProfileId: number;
     }> {
-        const folders: LidarrRootFolder[] = (await this.client!.get("/api/v1/rootfolder")).data ?? [];
+        const folders: LidarrRootFolder[] = (await client.get("/api/v1/rootfolder")).data ?? [];
         const folder = folders.find((f) => f.path === requestedPath) ?? folders[0];
         if (!folder) {
             throw new UserFacingError("Add a music folder in Lidarr before downloading", 409);
@@ -281,10 +333,19 @@ class LidarrService {
         rootFolderPath: string,
         isDiscovery: boolean = false
     ): Promise<LidarrArtist | null> {
-        const client = await this.requireClient();
-        const existing = (await this.getArtistList()).find((a) => a.foreignArtistId === mbid);
+        return this.addArtistWith(await this.requireClient(), mbid, artistName, rootFolderPath, isDiscovery);
+    }
+
+    private async addArtistWith(
+        client: AxiosInstance,
+        mbid: string,
+        artistName: string,
+        rootFolderPath: string,
+        isDiscovery: boolean
+    ): Promise<LidarrArtist | null> {
+        const existing = (await this.getArtistList(client)).find((a) => a.foreignArtistId === mbid);
         if (existing) return existing;
-        const target = await this.newArtistTarget(rootFolderPath);
+        const target = await this.newArtistTarget(client, rootFolderPath);
 
         const lookup = await client.get<LidarrArtist[]>("/api/v1/artist/lookup", {
             params: { term: `lidarr:${mbid}` },
@@ -295,7 +356,7 @@ class LidarrService {
             return null;
         }
 
-        const discoveryTagId = isDiscovery ? await this.getOrCreateDiscoveryTag() : null;
+        const discoveryTagId = isDiscovery ? await this.discoveryTagWith(client) : null;
         const artistPayload: LidarrAddArtistRequest = {
             foreignArtistId: artistData.foreignArtistId,
             artistName: artistData.artistName,
@@ -313,7 +374,7 @@ class LidarrService {
             const errorMsg = postError.response?.data?.[0]?.errorMessage || postError.message || "";
             if (errorMsg.includes("already exists") || errorMsg.includes("UNIQUE constraint failed")) {
                 this.invalidateArtistCache();
-                const raced = (await this.getArtistList()).find((a) => a.foreignArtistId === mbid);
+                const raced = (await this.getArtistList(client)).find((a) => a.foreignArtistId === mbid);
                 if (raced) return raced;
             }
             throw postError;
@@ -332,6 +393,7 @@ class LidarrService {
 
     /** Poll a Lidarr command every 2 s for up to 30 s by default; one still going then is reported as running. */
     private async waitForCommand(
+        client: AxiosInstance,
         commandId: number,
         timeoutMs: number = this.COMMAND_POLL_TIMEOUT_DEFAULT,
         pollIntervalMs: number = this.COMMAND_POLL_INTERVAL
@@ -339,9 +401,7 @@ class LidarrService {
         const startTime = Date.now();
 
         while (Date.now() - startTime < timeoutMs) {
-            const response = await this.client!.get(
-                `/api/v1/command/${commandId}`
-            );
+            const response = await client.get(`/api/v1/command/${commandId}`);
             const { status, message, body } = response.data;
 
             if (status !== "started" && status !== "queued") {
@@ -389,7 +449,7 @@ class LidarrService {
             logger.debug(`   Album MBID: ${rgMbid}`);
             logger.debug(`   Artist MBID: ${artistMbid || "none"}`);
 
-            const existingArtistList = await this.getArtistList();
+            const existingArtistList = await this.getArtistList(client);
             let artist = existingArtistList.find(
                 (a: LidarrArtist) =>
                     artistMbid && a.foreignArtistId === artistMbid
@@ -401,18 +461,21 @@ class LidarrService {
                 logger.debug(`   Adding artist first: ${artistName}`);
 
                 const inFlight = this.artistAddInFlight.get(artistMbid);
-                if (inFlight) {
+                if (inFlight?.client === client) {
                     logger.debug(`   Artist ${artistMbid} add already in-flight, waiting...`);
-                    const result = await inFlight;
+                    const result = await inFlight.add;
                     artist = result ?? undefined;
                 } else {
-                    const addPromise = this.addArtist(
+                    const addPromise = this.addArtistWith(
+                        client,
                         artistMbid,
                         artistName,
                         rootFolderPath,
                         isDiscovery
-                    ).finally(() => this.artistAddInFlight.delete(artistMbid));
-                    this.artistAddInFlight.set(artistMbid, addPromise);
+                    ).finally(() => {
+                        if (this.artistAddInFlight.get(artistMbid)?.add === addPromise) this.artistAddInFlight.delete(artistMbid);
+                    });
+                    this.artistAddInFlight.set(artistMbid, { client, add: addPromise });
                     const addedArtist = await addPromise;
                     artist = addedArtist ?? undefined;
                 }
@@ -440,7 +503,7 @@ class LidarrService {
 
             // Discover manages only artists it added, which carry its tag; a library
             // request takes the tag off, so Discover's cleanup leaves the artist alone.
-            const discoveryTagId = await this.getOrCreateDiscoveryTag();
+            const discoveryTagId = await this.discoveryTagWith(client);
             let discoveryOwned = !!discoveryTagId && !!artist.tags?.includes(discoveryTagId);
             if (isDiscovery && !discoveryOwned && discoveryTagId) {
                 // An earlier cleanup could take the tag off an artist that is Discover's by Kima's records; put it
@@ -454,7 +517,7 @@ class LidarrService {
                 );
                 return null;
             }
-            if (!isDiscovery && discoveryOwned && !(await this.removeTagsFromArtist(artist.id, [discoveryTagId!]))) {
+            if (!isDiscovery && discoveryOwned && !(await this.untagArtist(client, artist.id, [discoveryTagId!]))) {
                 logger.warn(`   [Lidarr] ${artist.artistName} keeps the Discover tag; its weekly cleanup may remove it`);
             }
 
@@ -503,7 +566,7 @@ class LidarrService {
                     `   Artist exists but has 0 albums - refreshing metadata...`
                 );
                 try {
-                    await this.refreshArtistAndWait(artist.id);
+                    await this.refreshArtistAndWait(client, artist.id);
 
                     const retryResponse = await client.get(
                         `/api/v1/album?artistId=${artist.id}`
@@ -522,7 +585,7 @@ class LidarrService {
             // profile leaves the type out, or it was removed) is added by its id.
             const albumData =
                 artistAlbums.find((a: LidarrAlbum) => a.foreignAlbumId === rgMbid) ??
-                (await this.addAlbumById(artist, rgMbid));
+                (await this.addAlbumById(client, artist, rgMbid));
             if (!albumData) {
                 throw new AcquisitionError(
                     `Lidarr doesn't know "${albumTitle}" (${rgMbid})`,
@@ -577,19 +640,21 @@ class LidarrService {
 
             if ((updatedAlbum.releases?.length || 0) === 0) {
                 logger.warn(`Album has 0 releases - refreshing artist metadata from MusicBrainz...`);
-                await this.refreshArtistAndWait(artist.id);
+                await this.refreshArtistAndWait(client, artist.id);
                 const refreshed = (await client.get(`/api/v1/album/${updatedAlbum.id}`)).data;
                 if ((refreshed.releases?.length || 0) === 0) {
                     logger.warn(`   Still no releases after refresh; the search may find nothing`);
                 }
             }
 
-            const search = await this.runAlbumSearch(updatedAlbum.id);
+            const search = await this.runAlbumSearch(client, updatedAlbum.id);
             if (search.status === "running") {
                 logger.debug(`   Lidarr is still searching for "${updatedAlbum.title}"`);
                 return { album: updatedAlbum, searchCommandId: search.commandId };
             }
-            await this.finishSearch(search, updatedAlbum.id, albumTitle, !isDiscovery);
+            if (nothingGrabbed(search, albumTitle)) {
+                await this.afterNothingGrabbed(client, updatedAlbum.id, albumTitle, !isDiscovery);
+            }
             logger.debug(`   Album download started: ${updatedAlbum.title}`);
             return { album: updatedAlbum };
         } catch (error: any) {
@@ -612,15 +677,18 @@ class LidarrService {
 
     /** Ask Lidarr to search for one album again; the watcher follows the search by its command id. */
     async startAlbumSearch(albumId: number): Promise<number> {
-        const client = await this.requireClient();
+        return this.startSearchWith(await this.requireClient(), albumId);
+    }
+
+    private async startSearchWith(client: AxiosInstance, albumId: number): Promise<number> {
         const command = await client.post("/api/v1/command", { name: "AlbumSearch", albumIds: [albumId] });
         return command.data.id;
     }
 
     /** Start Lidarr's search for one album and wait for it, up to 30 s; a longer search is reported as running. */
-    private async runAlbumSearch(albumId: number): Promise<SearchCommand> {
-        const commandId = await this.startAlbumSearch(albumId);
-        return { commandId, ...(await this.waitForCommand(commandId)) };
+    private async runAlbumSearch(client: AxiosInstance, albumId: number): Promise<SearchCommand> {
+        const commandId = await this.startSearchWith(client, albumId);
+        return { commandId, ...(await this.waitForCommand(client, commandId)) };
     }
 
     /**
@@ -650,25 +718,29 @@ class LidarrService {
         allowBundle: boolean,
         after?: string
     ): Promise<void> {
-        if (search.status !== "completed") {
-            throw new AcquisitionError(
-                `Lidarr's search for "${albumTitle}" ${search.status}${search.message ? `: ${search.message}` : ""}`,
-                AcquisitionErrorType.NO_RELEASES_AVAILABLE,
-                true
-            );
-        }
-        if (!NOTHING_GRABBED.test(search.message)) return;
+        if (!nothingGrabbed(search, albumTitle)) return;
+        await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
+    }
+
+    private async afterNothingGrabbed(
+        client: AxiosInstance,
+        albumId: number,
+        albumTitle: string,
+        allowBundle: boolean,
+        after?: string
+    ): Promise<void> {
         // Discover stays album-scoped (a bundle would import the artist's whole
         // discography off one discovery request), and a job a bundle already
         // failed is not given another.
         if (allowBundle) {
-            const album = (await this.client!.get<LidarrAlbum>(`/api/v1/album/${albumId}`)).data;
-            if (await this.tryBundleGrab(album.artistId, { id: albumId, title: albumTitle, releaseDate: album.releaseDate })) {
+            const album = (await client.get<LidarrAlbum>(`/api/v1/album/${albumId}`)).data;
+            const wanted = { id: albumId, title: albumTitle, releaseDate: album.releaseDate };
+            if (await this.tryBundleGrab(client, album.artistId, wanted)) {
                 logger.debug(`   Bundle grab started for "${albumTitle}"`);
                 return;
             }
         }
-        throw await this.nothingGrabbedError(albumId, albumTitle, after);
+        throw await this.nothingGrabbedError(client, albumId, albumTitle, after);
     }
 
     /**
@@ -686,8 +758,8 @@ class LidarrService {
         }
     }
 
-    private async grabHistory(downloadId: string): Promise<{ id: number; albumId: number }[]> {
-        const { data } = await this.client!.get<{ records: { id: number; albumId: number }[] }>("/api/v1/history", {
+    private async grabHistory(client: AxiosInstance, downloadId: string): Promise<{ id: number; albumId: number }[]> {
+        const { data } = await client.get<{ records: { id: number; albumId: number }[] }>("/api/v1/history", {
             params: { page: 1, pageSize: 100, eventType: 1, downloadId },
         });
         return data.records ?? [];
@@ -695,35 +767,42 @@ class LidarrService {
 
     /**
      * Marks an imported single-album grab failed as Lidarr's own "mark as failed" does: the release is blocklisted and,
-     * with "redownload failed" on, Lidarr searches again. False for a bundle or a download with no grab.
+     * with "redownload failed" on, Lidarr searches again. False for a bundle or a download with no grab; throws when
+     * Lidarr's settings could not be read.
      */
     async markDownloadFailed(downloadId: string): Promise<boolean> {
-        await this.ensureInitialized();
-        if (!this.enabled || !this.client) return false;
-        const grabs = await this.grabHistory(downloadId);
+        const client = await this.clientOrOff();
+        if (!client) return false;
+        const grabs = await this.grabHistory(client, downloadId);
         if (grabs.length === 0 || new Set(grabs.map((g) => g.albumId)).size > 1) return false;
-        await this.client.post(`/api/v1/history/failed/${grabs[0].id}`);
+        await client.post(`/api/v1/history/failed/${grabs[0].id}`);
         return true;
     }
 
-    /** The albums Lidarr has a search queued or running for, its own after a failed download included. */
+    /**
+     * The albums Lidarr has a search queued or running for, its own after a failed download included. Throws when
+     * Lidarr's settings could not be read, so an unknown is never read as "none".
+     */
     async albumsBeingSearched(): Promise<Set<number>> {
-        await this.ensureInitialized();
-        if (!this.enabled || !this.client) return new Set();
-        return new Set((await this.activeCommands("AlbumSearch")).flatMap((c) => c.body?.albumIds ?? []));
+        const client = await this.clientOrOff();
+        if (!client) return new Set();
+        return new Set((await this.activeCommands(client, "AlbumSearch")).flatMap((c) => c.body?.albumIds ?? []));
     }
 
     /** Lidarr's commands of one kind that are queued or running. */
-    private async activeCommands(name: string): Promise<{ body?: { albumIds?: number[]; artistIds?: number[] } }[]> {
-        const { data } = await this.client!.get<{ name: string; status: string; body?: { albumIds?: number[]; artistIds?: number[] } }[]>(
+    private async activeCommands(
+        client: AxiosInstance,
+        name: string
+    ): Promise<{ body?: { albumIds?: number[]; artistIds?: number[] } }[]> {
+        const { data } = await client.get<{ name: string; status: string; body?: { albumIds?: number[]; artistIds?: number[] } }[]>(
             "/api/v1/command",
             { timeout: this.API_TIMEOUT_DEFAULT }
         );
         return data.filter((c) => c.name === name && (c.status === "queued" || c.status === "started"));
     }
 
-    private async refreshArtistAndWait(artistId: number): Promise<void> {
-        await this.client!.post("/api/v1/command", { name: "RefreshArtist", artistId });
+    private async refreshArtistAndWait(client: AxiosInstance, artistId: number): Promise<void> {
+        await client.post("/api/v1/command", { name: "RefreshArtist", artistId });
         await new Promise((resolve) => setTimeout(resolve, this.ARTIST_REFRESH_WAIT_MS));
     }
 
@@ -731,14 +810,14 @@ class LidarrService {
      * Adds exactly this album to an artist already in Lidarr, by its MusicBrainz id; null when Lidarr's metadata does
      * not know it.
      */
-    private async addAlbumById(artist: LidarrArtist, rgMbid: string): Promise<LidarrAlbum | null> {
-        const { data: found } = await this.client!.get<LidarrAlbum[]>("/api/v1/album/lookup", {
+    private async addAlbumById(client: AxiosInstance, artist: LidarrArtist, rgMbid: string): Promise<LidarrAlbum | null> {
+        const { data: found } = await client.get<LidarrAlbum[]>("/api/v1/album/lookup", {
             params: { term: `lidarr:${rgMbid}` },
         });
         const album = found.find((a) => a.foreignAlbumId === rgMbid);
         if (!album) return null;
         logger.debug(`   Adding "${album.title}" to ${artist.artistName} in Lidarr by its id`);
-        const { data } = await this.client!.post<LidarrAlbum>("/api/v1/album", {
+        const { data } = await client.post<LidarrAlbum>("/api/v1/album", {
             ...album,
             artist,
             artistId: artist.id,
@@ -752,11 +831,15 @@ class LidarrService {
     // Grabs a multi-album bundle covering the album, as Lidarr's "download anyway" does, when Lidarr has no objection
     // or refused only because other albums in it are owned. An album search never lists a bundle, so the artist's
     // releases are searched. Any other rejection leaves it alone. True when the grab started.
-    private async tryBundleGrab(artistId: number, album: { title: string; releaseDate?: string; id: number }): Promise<boolean> {
+    private async tryBundleGrab(
+        client: AxiosInstance,
+        artistId: number,
+        album: { title: string; releaseDate?: string; id: number }
+    ): Promise<boolean> {
         let releases: any[] = [];
         try {
             releases = (
-                await this.client!.get("/api/v1/release", {
+                await client.get("/api/v1/release", {
                     params: { artistId },
                     timeout: RELEASE_SEARCH_TIMEOUT_MS,
                 })
@@ -783,7 +866,7 @@ class LidarrService {
         const pick = candidates[0];
 
         try {
-            await this.client!.post("/api/v1/release", {
+            await client.post("/api/v1/release", {
                 guid: pick.guid,
                 indexerId: pick.indexerId,
             });
@@ -796,11 +879,16 @@ class LidarrService {
     }
 
     /** `after`: the failed release a retry follows, which the message leads with. */
-    private async nothingGrabbedError(albumId: number, albumTitle: string, after?: string): Promise<AcquisitionError> {
+    private async nothingGrabbedError(
+        client: AxiosInstance,
+        albumId: number,
+        albumTitle: string,
+        after?: string
+    ): Promise<AcquisitionError> {
         let releases: { rejections?: string[] }[] = [];
         try {
             releases = (
-                await this.client!.get("/api/v1/release", {
+                await client.get("/api/v1/release", {
                     params: { albumId },
                     timeout: RELEASE_SEARCH_TIMEOUT_MS,
                 })
@@ -837,14 +925,14 @@ class LidarrService {
     }
 
     async getArtists(): Promise<LidarrArtist[]> {
-        await this.ensureInitialized();
+        const client = await this.clientIfOn();
+        return client ? this.artistsWith(client) : [];
+    }
 
-        if (!this.enabled || !this.client) {
-            return [];
-        }
-
+    /** The artist list, or none when Lidarr does not answer. */
+    private async artistsWith(client: AxiosInstance): Promise<LidarrArtist[]> {
         try {
-            return await this.getArtistList();
+            return await this.getArtistList(client);
         } catch (error) {
             logger.error("Lidarr get artists error:", error);
             return [];
@@ -856,9 +944,10 @@ class LidarrService {
         mbid: string,
         deleteFiles: boolean = true
     ): Promise<{ success: boolean; message: string }> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
+        const unreadable = await this.ensureInitialized();
+        if (unreadable) return { success: false, message: unreadable.message };
+        const client = this.enabled ? this.client : null;
+        if (!client) {
             return {
                 success: false,
                 message: "Lidarr not enabled or configured",
@@ -872,7 +961,7 @@ class LidarrService {
         try {
             // A fresh list: an id from the cached one may be of an artist Lidarr has since added back under a new id.
             this.invalidateArtistCache();
-            const artists = await this.getArtistList();
+            const artists = await this.getArtistList(client);
             const lidarrArtist = artists.find(
                 (a) => a.foreignArtistId === mbid
             );
@@ -892,7 +981,7 @@ class LidarrService {
                 `[LIDARR] Deleting artist: ${lidarrArtist.artistName} (ID: ${lidarrArtist.id})`
             );
 
-            const removed = await this.removeArtist(lidarrArtist.id, deleteFiles);
+            const removed = await this.removeArtist(client, lidarrArtist.id, deleteFiles);
             if (!removed.success || removed.message === ARTIST_ALREADY_REMOVED) return removed;
             logger.debug(
                 `[LIDARR] Successfully deleted artist: ${lidarrArtist.artistName}`
@@ -1024,14 +1113,13 @@ class LidarrService {
     async getMissingTracksByAlbumMbid(
         albumMbid: string
     ): Promise<Array<{ title: string; trackNumber: number | null }>> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client || !albumMbid) {
+        const client = await this.clientIfOn();
+        if (!client || !albumMbid) {
             return [];
         }
 
         try {
-            const albumResponse = await this.client.get<LidarrAlbum[]>(
+            const albumResponse = await client.get<LidarrAlbum[]>(
                 "/api/v1/album",
                 {
                     params: { foreignAlbumId: albumMbid },
@@ -1046,7 +1134,7 @@ class LidarrService {
                 return [];
             }
 
-            const tracksResponse = await this.client.get<LidarrTrack[]>(
+            const tracksResponse = await client.get<LidarrTrack[]>(
                 "/api/v1/track",
                 {
                     params: { albumId: lidarrAlbum.id },
@@ -1121,15 +1209,9 @@ class LidarrService {
         }
     }
 
-    private async getTags(): Promise<LidarrTag[]> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return [];
-        }
-
+    private async getTags(client: AxiosInstance): Promise<LidarrTag[]> {
         try {
-            const response = await this.client.get("/api/v1/tag");
+            const response = await client.get("/api/v1/tag");
             return response.data || [];
         } catch (error: any) {
             logger.error("[LIDARR] Failed to get tags:", error.message);
@@ -1137,15 +1219,9 @@ class LidarrService {
         }
     }
 
-    private async createTag(label: string): Promise<LidarrTag | null> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return null;
-        }
-
+    private async createTag(client: AxiosInstance, label: string): Promise<LidarrTag | null> {
         try {
-            const response = await this.client.post("/api/v1/tag", { label });
+            const response = await client.post("/api/v1/tag", { label });
             logger.debug(
                 `[LIDARR] Created tag: ${label} (ID: ${response.data.id})`
             );
@@ -1161,14 +1237,13 @@ class LidarrService {
      * remembered id outlives the tag when someone deletes it in Lidarr.
      */
     async getOrCreateDiscoveryTag(): Promise<number | null> {
-        await this.ensureInitialized();
+        const client = await this.clientIfOn();
+        return client ? this.discoveryTagWith(client) : null;
+    }
 
-        if (!this.enabled || !this.client) {
-            return null;
-        }
-
+    private async discoveryTagWith(client: AxiosInstance): Promise<number | null> {
         try {
-            const tags = await this.getTags();
+            const tags = await this.getTags(client);
             const existingTag = tags.find(
                 (t) => t.label === DISCOVERY_TAG_LABEL
             );
@@ -1180,7 +1255,7 @@ class LidarrService {
                 return existingTag.id;
             }
 
-            const newTag = await this.createTag(DISCOVERY_TAG_LABEL);
+            const newTag = await this.createTag(client, DISCOVERY_TAG_LABEL);
             if (newTag) {
                 return newTag.id;
             }
@@ -1197,26 +1272,31 @@ class LidarrService {
 
     /** Adds tags to an artist, keeping the ones it has: false when Lidarr is off or refuses. */
     async addTagsToArtist(artistId: number, tagIds: number[]): Promise<boolean> {
-        return this.changeArtistTags(artistId, "add", (tags) => [...new Set([...tags, ...tagIds])]);
+        const client = await this.clientIfOn();
+        return !!client && this.changeArtistTags(client, artistId, "add", (tags) => [...new Set([...tags, ...tagIds])]);
     }
 
     /** Takes tags off an artist, keeping the rest: false when Lidarr is off or refuses. */
     async removeTagsFromArtist(artistId: number, tagIds: number[]): Promise<boolean> {
-        return this.changeArtistTags(artistId, "remove", (tags) => tags.filter((t) => !tagIds.includes(t)));
+        const client = await this.clientIfOn();
+        return !!client && this.untagArtist(client, artistId, tagIds);
+    }
+
+    private untagArtist(client: AxiosInstance, artistId: number, tagIds: number[]): Promise<boolean> {
+        return this.changeArtistTags(client, artistId, "remove", (tags) => tags.filter((t) => !tagIds.includes(t)));
     }
 
     /** Reads the artist, writes it back with its tags changed, and drops the cached artist list so the change shows. */
     private async changeArtistTags(
+        client: AxiosInstance,
         artistId: number,
         verb: "add" | "remove",
         change: (tags: number[]) => number[],
     ): Promise<boolean> {
-        await this.ensureInitialized();
-        if (!this.enabled || !this.client) return false;
         try {
-            const artist = (await this.client.get(`/api/v1/artist/${artistId}`)).data;
+            const artist = (await client.get(`/api/v1/artist/${artistId}`)).data;
             const tags = change(artist.tags || []);
-            await this.client.put(`/api/v1/artist/${artistId}`, { ...artist, tags });
+            await client.put(`/api/v1/artist/${artistId}`, { ...artist, tags });
             this.invalidateArtistCache();
             logger.debug(`[LIDARR] Artist ${artist.artistName} now has tags [${tags}]`);
             return true;
@@ -1228,33 +1308,32 @@ class LidarrService {
 
     /**
      * The artists that still carry Discover's tag, read without changing anything. Null when Lidarr is not set up; an
-     * error when it does not answer, so an unreachable Lidarr is never read as "no artist is tagged".
+     * error when it does not answer or its settings could not be read, so neither is read as "no artist is tagged".
      */
     async readDiscoveryTaggedArtists(): Promise<LidarrArtist[] | null> {
-        await this.ensureInitialized();
-        if (!this.enabled || !this.client) return null;
-        const tags: LidarrTag[] = (await this.client.get("/api/v1/tag")).data || [];
+        const client = await this.clientOrOff();
+        if (!client) return null;
+        const tags: LidarrTag[] = (await client.get("/api/v1/tag")).data || [];
         const tag = tags.find((t) => t.label === DISCOVERY_TAG_LABEL);
         if (!tag) return [];
-        const artists: LidarrArtist[] = (await this.client.get("/api/v1/artist")).data || [];
+        const artists: LidarrArtist[] = (await client.get("/api/v1/artist")).data || [];
         return artists.filter((artist) => artist.tags?.includes(tag.id));
     }
 
     /** Takes the discovery tag off an artist, as when the user likes an album and the artist becomes owned. */
     async removeDiscoveryTagByMbid(artistMbid: string): Promise<boolean> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
+        const client = await this.clientIfOn();
+        if (!client) {
             return false;
         }
 
         try {
-            const tagId = await this.getOrCreateDiscoveryTag();
+            const tagId = await this.discoveryTagWith(client);
             if (!tagId) {
                 return false;
             }
 
-            const artists = await this.getArtists();
+            const artists = await this.artistsWith(client);
             const artist = artists.find(
                 (a) => a.foreignArtistId === artistMbid
             );
@@ -1273,7 +1352,7 @@ class LidarrService {
                 return true; // Already doesn't have tag
             }
 
-            return await this.removeTagsFromArtist(artist.id, [tagId]);
+            return await this.untagArtist(client, artist.id, [tagId]);
         } catch (error: any) {
             logger.error(
                 "[LIDARR] Failed to remove discovery tag:",
@@ -1288,14 +1367,15 @@ class LidarrService {
         lidarrId: number,
         deleteFiles: boolean = true
     ): Promise<{ success: boolean; message: string }> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
+        const unreadable = await this.ensureInitialized();
+        if (unreadable) return { success: false, message: unreadable.message };
+        const client = this.enabled ? this.client : null;
+        if (!client) {
             return { success: false, message: "Lidarr not enabled" };
         }
 
         try {
-            return await this.removeArtist(lidarrId, deleteFiles);
+            return await this.removeArtist(client, lidarrId, deleteFiles);
         } catch (error: any) {
             logger.error("[LIDARR] Delete artist by ID error:", error.message);
             return { success: false, message: error.message };
@@ -1305,8 +1385,11 @@ class LidarrService {
     // Deletes one artist so that it stays deleted. Lidarr adds an artist back when its own refresh saves the albums
     // ("Adding missing parent artist"), so the delete waits for any refresh of the artist, before and after, and counts
     // only once Lidarr has no artist with its MusicBrainz id.
-    private async removeArtist(lidarrId: number, deleteFiles: boolean): Promise<{ success: boolean; message: string }> {
-        const client = this.client!;
+    private async removeArtist(
+        client: AxiosInstance,
+        lidarrId: number,
+        deleteFiles: boolean
+    ): Promise<{ success: boolean; message: string }> {
         let artist: LidarrArtist;
         try {
             artist = (await client.get<LidarrArtist>(`/api/v1/artist/${lidarrId}`, { timeout: this.API_TIMEOUT_DEFAULT })).data;
@@ -1314,12 +1397,12 @@ class LidarrService {
             if (error.response?.status === 404) return { success: true, message: ARTIST_ALREADY_REMOVED };
             throw error;
         }
-        if (!(await this.waitForArtistRefresh(lidarrId))) {
+        if (!(await this.waitForArtistRefresh(client, lidarrId))) {
             return { success: false, message: `Lidarr is still refreshing ${artist.artistName}, and would add it back if deleted now` };
         }
         await this.deleteResource(client, "artist", lidarrId, deleteFiles);
         this.invalidateArtistCache();
-        if (!(await this.waitForArtistRefresh(lidarrId))) {
+        if (!(await this.waitForArtistRefresh(client, lidarrId))) {
             return { success: false, message: `Lidarr is still refreshing ${artist.artistName} and may add it back` };
         }
         const mbid = artist.foreignArtistId;
@@ -1334,10 +1417,10 @@ class LidarrService {
      * Waits until Lidarr has no refresh of this artist queued or running; false when one still is at the time limit.
      * Lidarr records a refresh of one artist, Kima's `{ artistId }` included, as `artistIds: [id]`.
      */
-    private async waitForArtistRefresh(lidarrId: number): Promise<boolean> {
+    private async waitForArtistRefresh(client: AxiosInstance, lidarrId: number): Promise<boolean> {
         const deadline = Date.now() + this.REFRESH_WAIT_LIMIT_MS;
         for (;;) {
-            const refreshing = (await this.activeCommands("RefreshArtist")).some((c) => (c.body?.artistIds ?? []).includes(lidarrId));
+            const refreshing = (await this.activeCommands(client, "RefreshArtist")).some((c) => (c.body?.artistIds ?? []).includes(lidarrId));
             if (!refreshing) return true;
             if (Date.now() >= deadline) return false;
             await new Promise((resolve) => setTimeout(resolve, this.REFRESH_POLL_MS));
@@ -1346,15 +1429,18 @@ class LidarrService {
 
     /**
      * Stop Lidarr's background searches (RSS, missing albums) grabbing an album.
-     * Its own re-search after a failed download ignores monitoring.
+     * Its own re-search after a failed download ignores monitoring. False when Lidarr could not be told, or its
+     * settings could not be read; true when it was, or Lidarr is off.
      */
-    async unmonitorAlbum(albumId: number): Promise<void> {
-        await this.ensureInitialized();
-        if (!this.enabled || !this.client) return;
+    async unmonitorAlbum(albumId: number): Promise<boolean> {
+        if (await this.ensureInitialized()) return false;
+        if (!this.enabled || !this.client) return true;
         try {
             await this.client.put("/api/v1/album/monitor", { albumIds: [albumId], monitored: false });
+            return true;
         } catch (error: any) {
             logger.warn(`[LIDARR] Could not unmonitor album ${albumId}: ${error.message}`);
+            return false;
         }
     }
 
@@ -1482,12 +1568,8 @@ class LidarrService {
      * holds in full. Null when Lidarr is off, paused, or any fetch fails: a partial snapshot would read as missing.
      */
     async getReconciliationSnapshot(): Promise<ReconciliationSnapshot | null> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client || (await sourcePauseController.isPaused("lidarr"))) {
-            return null;
-        }
-        const client = this.client;
+        const client = await this.clientIfOn();
+        if (!client || (await sourcePauseController.isPaused("lidarr"))) return null;
 
         try {
             const [queueResponse, albumResponse] = await Promise.all([

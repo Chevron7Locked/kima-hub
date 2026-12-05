@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { searchResultStore } from "@/lib/search-result-store";
 import { api, getApiBaseUrl } from "@/lib/api";
 import { announcePlaylistEvent } from "@/lib/playlist-events";
+import { DISCOVER_STATUS_KEY, readDiscoverStatus, showDiscoverStatus } from "@/lib/discover-status";
 import { playlistEditsInFlight } from "@/hooks/useQueries";
 
 /**
@@ -36,7 +37,6 @@ export function useEventSource() {
         if (!isAuthenticated) return;
 
         let mounted = true;
-
         // Waits 1 s, then twice as long after each failure in a row, up to 30 s.
         const reconnectLater = () => {
             const delay = Math.min(1000 * 2 ** reconnectAttemptsRef.current, 30000);
@@ -126,16 +126,10 @@ export function useEventSource() {
                             }
                             break;
                         case "discover:progress":
-                            queryClient.setQueryData(
-                                ["discover-batch-status"],
-                                { active: true, status: data.status, batchId: data.batchId, progress: data.progress, completed: data.completed, failed: data.failed, total: data.total }
-                            );
+                            showDiscoverStatus(queryClient, { active: true, status: data.status, batchId: data.batchId, progress: data.progress, completed: data.completed, failed: data.failed, total: data.total });
                             break;
                         case "discover:complete":
-                            queryClient.setQueryData(
-                                ["discover-batch-status"],
-                                { active: false, status: null, batchId: data.batchId }
-                            );
+                            showDiscoverStatus(queryClient, { active: false, status: null, batchId: data.batchId });
                             break;
                         case "preview:progress":
                             queryClient.setQueryData(
@@ -179,13 +173,10 @@ export function useEventSource() {
                             }
                             reconnectAttemptsRef.current = 0;
                             // A Discover batch may have finished while the stream was down.
-                            api.getDiscoverBatchStatus()
-                                .then(status => {
-                                    queryClient.setQueryData(["discover-batch-status"], status);
-                                })
-                                .catch(() => {
-                                    queryClient.setQueryData(["discover-batch-status"], { active: false, status: null, batchId: null });
-                                });
+                            // A failed read leaves what is shown, marked stale so the page's own query asks again.
+                            readDiscoverStatus(queryClient)
+                                .then((shown) => queryClient.setQueryData(DISCOVER_STATUS_KEY, shown))
+                                .catch(() => queryClient.invalidateQueries({ queryKey: DISCOVER_STATUS_KEY }));
                             break;
                     }
                 } catch {

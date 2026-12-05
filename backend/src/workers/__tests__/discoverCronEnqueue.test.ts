@@ -23,10 +23,7 @@ jest.mock('../../utils/logger', () => ({
 }));
 
 jest.mock('../queues', () => ({
-    discoverQueue: {
-        getJob: jest.fn(),
-        add: jest.fn(),
-    },
+    discoverQueue: require('../../routes/__tests__/helpers/discoverMocks').discoverQueuesMock().discoverQueue,
 }));
 
 // The lock is the contract under test: by default it passes through (runs the
@@ -86,6 +83,7 @@ function fakeJob(state: string) {
         getState: jest.fn().mockResolvedValue(state),
         remove: jest.fn().mockResolvedValue(undefined),
         retry: jest.fn().mockResolvedValue(undefined),
+        updateData: jest.fn().mockResolvedValue(undefined),
     };
 }
 
@@ -249,6 +247,14 @@ describe('discoverCron enqueue -- lock + stale-hash guard', () => {
         expect(Number(queuedCount)).toBeLessThan(Number(foundCount));
     });
 
+    it('does not count a user whose generation is still under way, since nothing new was queued', async () => {
+        await tickWithStaleJob('active');
+
+        const queued = (logger.debug as jest.Mock).mock.calls.map((c) => String(c[0])).filter((m) => m.includes('Queued'));
+        // Every user found, this file's and others', meets the running job, so none is queued.
+        expect(queued[0]).toMatch(/Queued 0 of \d+/);
+    });
+
     // The lock is taken before getJob and the put-back, not only around add.
     it('looks up and puts back the old job inside the lock, not before it', async () => {
         const stale = await tickWithStaleJob('completed');
@@ -280,7 +286,9 @@ describe('discoverCron enqueue -- lock + stale-hash guard', () => {
 
     // getJob looks up the same id add() enqueues.
     it('looks the job up by the same id that add() enqueues', async () => {
-        await tickWithStaleJob('waiting');
+        getJob.mockResolvedValue(undefined);
+        await seedUsers([{ id: USER_A, playlistSize: 25 }]);
+        await tickCron()();
 
         const lookedUpId = getJob.mock.calls.find((c) => String(c[0]).includes(USER_A))![0];
         const enqueuedId = addCalls()[0][2].jobId;

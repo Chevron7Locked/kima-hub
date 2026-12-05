@@ -70,15 +70,25 @@ export async function saveImportJob(job: ImportJob): Promise<void> {
   await cacheAndAnnounceImportJob(job);
 }
 
-/** Cache a job for the worker and API processes to share, and tell the person's open import page. */
+// Cache a job for the worker and API processes to share, and tell the person's open import page. A cache write that
+// fails drops the old copy, so `getImportJob` reads the database; Redis is optional, so neither failure is raised.
 async function cacheAndAnnounceImportJob(job: ImportJob): Promise<void> {
   try {
     await redisClient.setex(IMPORT_JOB_KEY(job.id), IMPORT_JOB_TTL, JSON.stringify(job));
   } catch (error) {
     logger.warn(`Failed to cache import job ${job.id} in Redis:`, error);
-    // Continue - Redis is optional, DB is source of truth
+    await dropCachedImportJob(job.id, "its cache write failed");
   }
   announceImportProgress(job);
+}
+
+/** Remove an import's cached copy after a committed write that could not replace it; a failure is logged. */
+async function dropCachedImportJob(importJobId: string, reason: string): Promise<void> {
+  try {
+    await redisClient.del(IMPORT_JOB_KEY(importJobId));
+  } catch (error) {
+    logger.warn(`Could not clear the cached import ${importJobId} after ${reason}:`, error);
+  }
 }
 
 // Change only the fields given on an import's row, then cache and announce the row as the database holds it. A write
@@ -144,33 +154,42 @@ export async function importStillOpen(importJobId: string): Promise<boolean> {
   return open;
 }
 
-// An import is over (failed or cancelled by its person): its running searches are aborted, and its downloads still
-// pending or processing are stopped at the source through the download manager's cancel step. Lidarr's queue entry
-// goes and the album is no longer watched, except what another live job shares. Nobody is told: the import's one notice
-// is its own. An unreachable Lidarr is logged. Returns the unfinished downloads it found, for the caller to close.
-export async function stopImportDownloadsAtSource(importJobId: string): Promise<{ id: string }[]> {
+// An import is over: its searches are aborted and its unfinished downloads stopped at Lidarr (queue entry removed,
+// album unwatched) unless another live job shares them. Nobody is told. Answers those Lidarr let go of (`letGo`, for
+// the caller to close) and those it could not (`held`, left open for the stuck-work check to retry); a stop that
+// throws holds every one with a Lidarr part.
+export async function stopImportDownloadsAtSource(importJobId: string): Promise<{ letGo: { id: string }[]; held: { id: string }[] }> {
   abortImportSearches(importJobId);
   const unfinished = await prisma.downloadJob.findMany({
     where: { metadata: { path: ["spotifyImportJobId"], equals: importJobId }, status: { in: jobMoves.ACTIVE_STATUSES } },
     select: { id: true, status: true, lidarrRef: true, lidarrAlbumId: true, targetMbid: true },
   });
-  if (unfinished.length === 0) return unfinished;
+  if (unfinished.length === 0) return { letGo: [], held: [] };
+  let heldIds: Set<string>;
   try {
-    await simpleDownloadManager.cancelJobs(unfinished);
+    heldIds = new Set(await simpleDownloadManager.cancelJobs(unfinished));
   } catch (error) {
     logger.error(`[Spotify Import] Job ${importJobId}: could not stop its downloads in Lidarr:`, error);
+    heldIds = new Set(unfinished.filter((d) => d.lidarrRef || d.lidarrAlbumId).map((d) => d.id));
   }
-  return unfinished;
+  const stopped = {
+    letGo: unfinished.filter((d) => !heldIds.has(d.id)).map(({ id }) => ({ id })),
+    held: unfinished.filter((d) => heldIds.has(d.id)).map(({ id }) => ({ id })),
+  };
+  if (stopped.held.length > 0) {
+    logger.warn(`[Spotify Import] Job ${importJobId}: Lidarr still holds ${stopped.held.length} download(s); left open to try again`);
+  }
+  return stopped;
 }
 
-// Closes a failed import's unsettled downloads: stopped in Lidarr (`stopImportDownloadsAtSource`), then cancelled here,
-// so each finds the import closed and tells nobody. A fault is logged, not raised: the stuck-work check is the retry.
-// True when the cancel settled at least one of them.
+// Closes a failed import's unsettled downloads that Lidarr let go of (`stopImportDownloadsAtSource`), cancelled here,
+// so each finds the import closed and tells nobody. Those Lidarr still holds stay open, and a fault is logged, not
+// raised: the stuck-work check is the retry. True when the cancel settled at least one of them.
 export async function closeImportDownloads(importJobId: string): Promise<boolean> {
   try {
-    const running = await stopImportDownloadsAtSource(importJobId);
-    if (running.length === 0) return false;
-    return (await jobMoves.cancel(running, "Import failed")).length > 0;
+    const { letGo } = await stopImportDownloadsAtSource(importJobId);
+    if (letGo.length === 0) return false;
+    return (await jobMoves.cancel(letGo, "Import failed")).length > 0;
   } catch (cancelError) {
     logger.error(`[Spotify Import] Job ${importJobId}: could not cancel its downloads:`, cancelError);
     return false;
@@ -227,11 +246,7 @@ export async function publishImportJob(importJobId: string): Promise<void> {
   try {
     row = await prisma.spotifyImportJob.findUnique({ where: { id: importJobId } });
   } catch (error) {
-    try {
-      await redisClient.del(IMPORT_JOB_KEY(importJobId));
-    } catch (delError) {
-      logger.warn(`Could not clear the cached import ${importJobId} after its read failed:`, delError);
-    }
+    await dropCachedImportJob(importJobId, "its read failed");
     throw error;
   }
   if (row) await cacheAndAnnounceImportJob(toImportJob(row));

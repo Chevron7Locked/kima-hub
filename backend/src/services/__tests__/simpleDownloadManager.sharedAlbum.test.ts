@@ -41,8 +41,11 @@ beforeAll(async () => {
     }
 });
 
+const owed = () => prisma.lidarrReleaseOwed.findMany({ where: { mbids: { has: "rg-antics" } } });
+
 afterEach(async () => {
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [ALICE, BOB] } } });
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { mbids: { has: "rg-antics" } } });
 });
 
 afterAll(async () => {
@@ -70,6 +73,41 @@ it("does not credit a grab nobody asked for to a user who wanted another album",
 
     expect(result).toEqual({ matched: false });
     expect(await prisma.downloadJob.count({ where: { userId: { in: [ALICE, BOB] } } })).toBe(1);
+});
+
+it("owes a release for a grab that came after Lidarr gave up on the job Soulseek now carries", async () => {
+    const gaveUp = await job("sdm_a", ALICE, { lidarrRef: "dl-failed" });
+    await downloadJobs.fallBack([gaveUp], { reason: "Lidarr gave up" }, prisma);
+
+    const result = await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM);
+
+    expect(result).toEqual({ matched: false });
+    expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-late", lidarrAlbumId: ALBUM, mbids: ["rg-antics"] })]);
+    expect((await row("sdm_a")).lidarrRef).toBeNull();
+});
+
+it("owes a release for a grab Lidarr gave up on between the grab's read of the jobs and its take", async () => {
+    const waiting = await job("sdm_a", ALICE);
+    const grab = downloadJobs.grab;
+    const raced = jest.spyOn(downloadJobs, "grab").mockImplementationOnce(async (...args) => {
+        await downloadJobs.fallBack([waiting], { reason: "Lidarr gave up" }, prisma);
+        return grab(...args);
+    });
+    try {
+        expect(await simpleDownloadManager.onDownloadGrabbed("dl-race", "rg-antics", "Antics", "Interpol", ALBUM)).toEqual({ matched: false });
+        expect(raced).toHaveBeenCalled();
+    } finally {
+        raced.mockRestore();
+    }
+
+    expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-race", lidarrAlbumId: ALBUM, mbids: ["rg-antics"] })]);
+});
+
+it("owes nothing for a grab of an album only a job that started on Soulseek wants", async () => {
+    await job("sdm_a", ALICE, { lidarrAlbumId: null, metadata: { currentSource: "soulseek" } });
+
+    expect(await simpleDownloadManager.onDownloadGrabbed("dl-own", "rg-antics", "Antics", "Interpol", ALBUM)).toEqual({ matched: false });
+    expect(await owed()).toEqual([]);
 });
 
 it("completes every job on the album when the import names only the download", async () => {

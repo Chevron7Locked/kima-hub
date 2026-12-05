@@ -176,12 +176,15 @@ it("changes nothing and tells nobody when the import cannot be read before its f
 
 it("still fails the import and tells the person when its downloads cannot be cancelled", async () => {
     const running = await job("downloading");
-    await downloadJob(running.id, "pending");
+    const pending = await downloadJob(running.id, "pending");
     const cancel = jest.spyOn(downloadJobs, "cancel").mockRejectedValueOnce(new Error("db down"));
     const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
 
     expect(await failImportJob(running.id, "Scan timed out after 30 minutes")).toBe(true);
 
+    // The fault hit the cancel of the import's own download.
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith([{ id: pending.id }], "Import failed");
     expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
     expect(notifyFailed).toHaveBeenCalledTimes(1);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining(running.id), expect.any(Error));
@@ -280,7 +283,7 @@ describe("a failed import stops its downloads at Lidarr too", () => {
         await prisma.notification.deleteMany({ where: { userId: USER } });
     });
 
-    it("still fails the import and closes the downloads when Lidarr cannot be asked", async () => {
+    it("still fails the import, and leaves its download open, when the stop in Lidarr throws", async () => {
         const running = await job("downloading");
         const processing = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
         const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockRejectedValueOnce(new Error("lidarr down"));
@@ -292,12 +295,13 @@ describe("a failed import stops its downloads at Lidarr too", () => {
         expect(stop).toHaveBeenCalledTimes(1);
         expect(logged).toHaveBeenCalledWith(expect.stringContaining(running.id), expect.any(Error));
         expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
-        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("failed");
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("processing");
+        expect(notifyFailed).toHaveBeenCalledTimes(1);
         stop.mockRestore();
         logged.mockRestore();
     });
 
-    it("still fails the import when Lidarr answers every request with an error", async () => {
+    it("still fails the import, and leaves its download open, when Lidarr answers every request with an error", async () => {
         replay().at(0);
         const warned = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
         const errored = jest.spyOn(logger, "error").mockImplementation(() => undefined);
@@ -313,7 +317,72 @@ describe("a failed import stops its downloads at Lidarr too", () => {
         expect(replay().asked.length).toBeGreaterThan(0);
         expect(removedFromQueue()).toEqual([]);
         expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
-        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("failed");
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("processing");
         expect(notifyFailed).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a download Lidarr could not let go of stays open, for the stuck-work check to try again", () => {
+    let quiet: jest.SpyInstance[];
+    beforeEach(() => {
+        quiet = [jest.spyOn(logger, "warn").mockImplementation(() => undefined), jest.spyOn(logger, "error").mockImplementation(() => undefined)];
+    });
+    afterEach(() => quiet.forEach((spy) => spy.mockRestore()));
+
+    it("when Lidarr answers 500 to the queue removal", async () => {
+        replay().refuse("DELETE", "/api/v1/queue/");
+        const running = await job("downloading");
+        const processing = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+
+        expect(await failImportJob(running.id, "Cleaned up as stale")).toBe(true);
+        await downloadJobs.whenIdle();
+
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("processing");
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
+        expect(notifyFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it("when Lidarr answers 500 to the unmonitor", async () => {
+        replay().refuse("PUT", "/api/v1/album/monitor");
+        const running = await job("downloading");
+        const processing = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+
+        expect(await failImportJob(running.id, "Cleaned up as stale")).toBe(true);
+        await downloadJobs.whenIdle();
+
+        expect(removedFromQueue()).toEqual([QUEUE_DELETE]);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: processing.id } })).status).toBe("processing");
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: running.id } })).status).toBe("failed");
+        expect(notifyFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels only the download Lidarr let go of, of two", async () => {
+        replay().refuse("PUT", "/api/v1/album/monitor");
+        const running = await job("downloading");
+        const letGo = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD });
+        const held = await downloadJob(running.id, "pending", { lidarrAlbumId: 309 });
+
+        await failImportJob(running.id, "Cleaned up as stale");
+        await downloadJobs.whenIdle();
+
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: letGo.id } })).status).toBe("failed");
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: held.id } })).status).toBe("pending");
+    });
+
+    it("closes a download another live job holds, and one with no Lidarr part, with Lidarr down", async () => {
+        replay().at(0);
+        const running = await job("downloading");
+        const shared = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM });
+        const noLidarr = await downloadJob(running.id, "pending");
+        const own = await prisma.downloadJob.create({
+            data: { userId: USER, subject: "My own", type: "album", status: "processing", lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM, metadata: {} },
+        });
+
+        await failImportJob(running.id, "Cleaned up as stale");
+        await downloadJobs.whenIdle();
+
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: shared.id } })).status).toBe("failed");
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: noLidarr.id } })).status).toBe("failed");
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: own.id } })).status).toBe("processing");
     });
 });

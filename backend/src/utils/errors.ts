@@ -131,6 +131,16 @@ export class IntegrationError extends Error {
   }
 }
 
+/** Lidarr's settings could not be read, so whether Lidarr is on is not known: never read as "off". The message is a
+ * plain sentence a listener may see; the read's own fault is `cause`. */
+export class LidarrSettingsUnreadable extends Error {
+    constructor(cause: unknown) {
+        super("Lidarr's settings could not be read", { cause });
+        this.name = "LidarrSettingsUnreadable";
+        Object.setPrototypeOf(this, LidarrSettingsUnreadable.prototype);
+    }
+}
+
 export class ConfigurationError extends Error {
   constructor(message: string) {
     super(message);

@@ -248,15 +248,18 @@ export async function requestManualDownload(request: ManualDownloadRequest): Pro
  * file (`queuedByOther`), which may still fail.
  */
 export async function retryManualDownload(
-    failed: { id: string; userId: string; subject: string; discoveryBatchId: string | null; metadata: unknown },
+    failed: { id: string; userId: string; subject: string; metadata: unknown },
     file: downloadJobs.ManualFile
 ): Promise<ManualRetryOutcome> {
     const destPath = await destinationOf(file);
     const key = keyOf(failed.userId, destPath);
     const metadata = { ...downloadJobs.withoutFailureMarks(failed.metadata), manualFile: file };
     const outcome = await admit(key, destPath, file, async () => {
-        const made = await downloadJobs.retryOnce(failed, key, (tx) =>
+        // A manual download is opened in no Discover week (`keyOf` holds none), so its retry takes no week's lock.
+        const made = await downloadJobs.retryOnce({ id: failed.id, userId: failed.userId, discoveryBatchId: null }, key, (tx) =>
             downloadJobs.create({ ...key, subject: failed.subject, metadata }, tx));
+        // Only a job of a Discover week is refused, and this one has none.
+        if ("refused" in made) throw new Error(made.refused);
         return "replacement" in made ? { created: made.replacement } : made;
     });
     // Answered before the retry move: the failed job still leaves the list, as `retryOnce` would.

@@ -34,6 +34,12 @@ export type LockResult =
   | { outcome: "held" }
   | { outcome: "unavailable"; error: unknown };
 
+/** How long `withLock` asks again for a held lock (`waitMs`, none by default), and how often (`pollMs`). */
+export interface LockWait {
+  waitMs?: number;
+  pollMs?: number;
+}
+
 export class DistributedLock {
   constructor(private redis: typeof redisClient) {}
 
@@ -128,10 +134,21 @@ export class DistributedLock {
 
   /**
    * Runs `callback` under the lock, renewing it while it runs. The callback is handed a signal that aborts if the lock
-   * is lost; a long one checks it at its natural steps. Throws LockHeldError or LockUnavailableError when not taken.
+   * is lost; a long one checks it at its natural steps. A held lock is asked for again every `pollMs` until `waitMs`
+   * (none by default) has passed. Throws LockHeldError or LockUnavailableError when not taken.
    */
-  async withLock<T>(key: string, ttlMs: number, callback: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const result = await this.acquire(key, ttlMs);
+  async withLock<T>(
+    key: string,
+    ttlMs: number,
+    callback: (signal: AbortSignal) => Promise<T>,
+    { waitMs = 0, pollMs = 500 }: LockWait = {},
+  ): Promise<T> {
+    const deadline = Date.now() + waitMs;
+    let result = await this.acquire(key, ttlMs);
+    while (result.outcome === "held" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      result = await this.acquire(key, ttlMs);
+    }
     if (result.outcome === "held") throw new LockHeldError(key);
     if (result.outcome === "unavailable") throw new LockUnavailableError(key, result.error);
 

@@ -33,21 +33,43 @@ export async function failImportedDownload(downloadId: string, reason: string): 
     return false;
 }
 
+type RemovalOptions = {
+    searchAgain: boolean;
+    blocklist?: boolean;
+    item?: { id: number; title?: string };
+    removeFromClient?: boolean;
+};
+
 /**
  * Removes a download from Lidarr, blocklisting its release unless told not to; with searchAgain Lidarr looks for
- * another. False when another caller already removed it, it is not in the queue, or Lidarr refused.
+ * another. True when it has left the queue (it was not there counts); false when another caller holds its claim or
+ * Lidarr could not be reached or refused.
  */
-export async function removeFailedDownload(
+export async function removeFailedDownload(downloadId: string, reason: string, opts: RemovalOptions): Promise<boolean> {
+    return (await removeDownload(downloadId, reason, opts)) === "removed";
+}
+
+/**
+ * Lidarr drops the download from its queue with no blocklist or new search. True once it has left the queue: one
+ * another caller claimed counts only when gone, since that caller's removal can still fail. A fault reading Lidarr's
+ * queue is passed on.
+ */
+export async function letGoOfDownload(downloadId: string, reason: string): Promise<boolean> {
+    const answer = await removeDownload(downloadId, reason, { searchAgain: false, blocklist: false });
+    if (answer !== "claimed") return answer === "removed";
+    return !(await lidarrService.getQueueItems()).some((q) => q.downloadId === downloadId);
+}
+
+/**
+ * `removeFailedDownload`, telling apart why a download was not removed: "claimed" when another caller handles it,
+ * "failed" when Lidarr could not be reached or refused and still holds it.
+ */
+async function removeDownload(
     downloadId: string,
     reason: string,
-    opts: {
-        searchAgain: boolean;
-        blocklist?: boolean;
-        item?: { id: number; title?: string };
-        removeFromClient?: boolean;
-    }
-): Promise<boolean> {
-    if (!(await claimDownload(downloadId, reason))) return false;
+    opts: RemovalOptions
+): Promise<"removed" | "claimed" | "failed"> {
+    if (!(await claimDownload(downloadId, reason))) return "claimed";
 
     const stillQueued = async () => (await lidarrService.getQueueItems()).find((q) => q.downloadId === downloadId);
     let removed = false;
@@ -72,5 +94,5 @@ export async function removeFailedDownload(
     if (!removed) {
         await prisma.handledDownload.deleteMany({ where: { downloadId } });
     }
-    return removed;
+    return removed ? "removed" : "failed";
 }

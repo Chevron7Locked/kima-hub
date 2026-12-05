@@ -802,19 +802,26 @@ class SoulseekService {
         return this.client !== null && this.client.loggedIn;
     }
 
-    async isAvailable(): Promise<boolean> {
+    /** Whether Soulseek is set up and not turned off. A settings read that fails throws, unlike `isAvailable`. */
+    async isSetUp(): Promise<boolean> {
+        let settings: Awaited<ReturnType<SoulseekService["getSettings"]>>;
         try {
-            const settings = await this.getSettings();
-            return soulseekConfigured({
-                soulseekMode: settings.mode,
-                slskdUrl: settings.slskdUrl,
-                soulseekUsername: settings.username,
-                soulseekPassword: settings.password,
-            });
-        } catch {
-            // A settings read failure counts as not configured.
-            return false;
+            settings = await this.getSettings();
+        } catch (error) {
+            if (error instanceof IntegrationError) return false; // turned off in settings
+            throw error;
         }
+        return soulseekConfigured({
+            soulseekMode: settings.mode,
+            slskdUrl: settings.slskdUrl,
+            soulseekUsername: settings.username,
+            soulseekPassword: settings.password,
+        });
+    }
+
+    async isAvailable(): Promise<boolean> {
+        // A settings read failure counts as not configured.
+        return this.isSetUp().catch(() => false);
     }
 
     async getStatus(): Promise<{

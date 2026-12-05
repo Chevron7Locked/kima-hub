@@ -5,7 +5,7 @@
  * path settled first is left as it is. Real database; Soulseek, Lidarr and MusicBrainz are stubbed.
  */
 jest.mock("../soulseek", () => ({
-    soulseekService: { searchAndDownloadAlbum: jest.fn(), isAvailable: jest.fn() },
+    soulseekService: { searchAndDownloadAlbum: jest.fn(), isSetUp: jest.fn() },
 }));
 jest.mock("../simpleDownloadManager", () => ({ simpleDownloadManager: { startDownload: jest.fn(), onLidarrGaveUp: jest.fn() } }));
 jest.mock("../../utils/systemSettings", () => {
@@ -381,7 +381,7 @@ describe("finding a job for an album, on the active-album index's own key", () =
 
 describe("a fallback after the first source fails", () => {
     const settings = getSystemSettings as unknown as jest.Mock;
-    const available = soulseekService.isAvailable as unknown as jest.Mock;
+    const available = soulseekService.isSetUp as unknown as jest.Mock;
     const useSources = (downloadSource: "lidarr" | "soulseek", primaryFailureFallback: string | null) =>
         settings.mockResolvedValue({
             downloadSource, primaryFailureFallback, lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
@@ -505,6 +505,19 @@ describe("a fallback after the first source fails", () => {
 
         expect(search).not.toHaveBeenCalled();
         expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
+    });
+
+    it("tries no second Soulseek search, and leaves the job open, when Lidarr gave up on it while it started", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockImplementation(async (jobId: string) => {
+            await downloadJobs.fallBack([{ id: jobId }], { reason: "Lidarr gave up" }, prisma);
+            return { success: true, outcome: "carriedOn" };
+        });
+
+        expect(await acquire()).toMatchObject({ success: true, outcome: "carriedOn" });
+
+        expect(search).not.toHaveBeenCalled();
+        expect(await jobs()).toEqual([expect.objectContaining({ status: "processing" })]);
     });
 
     it("tries no fallback for a job removed while Lidarr answered", async () => {
@@ -1133,7 +1146,7 @@ describe("a job asked to carry on that no longer exists", () => {
         settings.mockResolvedValue({
             downloadSource: "soulseek", primaryFailureFallback: "lidarr", lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
         });
-        (soulseekService.isAvailable as unknown as jest.Mock).mockResolvedValue(true);
+        (soulseekService.isSetUp as unknown as jest.Mock).mockResolvedValue(true);
 
         const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: gone.id });
 

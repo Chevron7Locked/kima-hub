@@ -8,6 +8,7 @@ import { prisma } from "../../utils/db";
 import { queueCleaner } from "../queueCleaner";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { artistIdentityKey } from "../../services/artistIdentity";
+import { lidarrService } from "../../services/lidarr";
 
 const USER = "qc_local_user";
 const ARTIST = "qc_local_interpol";
@@ -85,6 +86,24 @@ it("leaves a job Lidarr is fetching to Lidarr, even when a same-titled album is 
 
     expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 0 });
     expect(await status("qc_d")).toBe("processing");
+});
+
+it("completes a job held for Lidarr that the library has, letting go of the album Lidarr was set watching", async () => {
+    const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
+    await prisma.downloadJob.create({
+        data: {
+            id: "qc_h", userId: USER, subject: "Interpol - Antics", type: "album", status: "pending",
+            targetMbid: "rg-qc_h", lidarrAlbumId: 7, metadata: { artistName: "Interpol", albumTitle: "Antics", waitingForLidarr: true },
+        },
+    });
+
+    try {
+        expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 1 });
+        expect(await status("qc_h")).toBe("completed");
+        expect(unmonitor).toHaveBeenCalledWith(7);
+    } finally {
+        unmonitor.mockRestore();
+    }
 });
 
 it("leaves a job Soulseek is downloading to Soulseek, even once some of its songs are in the library", async () => {

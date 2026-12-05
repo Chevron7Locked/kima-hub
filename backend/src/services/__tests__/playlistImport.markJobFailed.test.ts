@@ -18,6 +18,7 @@ import { logger } from "../../utils/logger";
 import { simpleDownloadManager } from "../simpleDownloadManager";
 import * as downloadJobs from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
+import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelScenario";
 
 const USER = "sif_user";
 const JOB = "sif_job";
@@ -97,7 +98,7 @@ it("stops the downloads of a partly matched import it fails, after the notice", 
             metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB },
         },
     });
-    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue(undefined as never);
+    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue([]);
     try {
         await playlistImportService.markJobFailed(JOB, "Worker crashed");
         await downloadJobs.whenIdle();
@@ -114,19 +115,22 @@ it("stops the downloads of a partly matched import it fails, after the notice", 
 
 it("still fails a partly matched import and tells the user once when its downloads cannot be cancelled", async () => {
     await importJob([{ artist: "Interpol", title: "Evil", preMatchedTrackId: "t1" }]);
-    await prisma.downloadJob.create({
+    const download = await prisma.downloadJob.create({
         data: {
             userId: USER, subject: "Antics", type: "album", status: "pending",
             metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB },
         },
     });
-    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue(undefined as never);
+    const stop = jest.spyOn(simpleDownloadManager, "cancelJobs").mockResolvedValue([]);
     const cancel = jest.spyOn(downloadJobs, "cancel").mockRejectedValueOnce(new Error("db down"));
     const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
     try {
         await expect(playlistImportService.markJobFailed(JOB, "Worker crashed")).resolves.toBeUndefined();
         await waitForRows(1);
 
+        // The fault hit the cancel of the import's own download.
+        expect(cancel).toHaveBeenCalledTimes(1);
+        expect(cancel).toHaveBeenCalledWith([{ id: download.id }], "Import failed");
         expect(logged).toHaveBeenCalledWith(expect.stringContaining(JOB), expect.any(Error));
         expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
         expect(await trayRows()).toHaveLength(1);
@@ -177,5 +181,54 @@ describe("a late worker failure", () => {
         expect(loggerLines).not.toContain("Job cancelled by user");
         await prisma.spotifyImportJob.deleteMany({ where: { id: started.id } });
         await redisClient.del(`import:job:${started.id}`);
+    });
+});
+
+describe("with Lidarr down when the import fails", () => {
+    const { replay } = useLidarrCancelScenario();
+    let quiet: jest.SpyInstance[];
+    const download = () =>
+        prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: "Antics", type: "album", status: "processing",
+                lidarrRef: "70C868D890F259E14337C4B7F37FA5E6A41B9C9F", lidarrAlbumId: 308,
+                metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB },
+            },
+        });
+
+    beforeEach(() => {
+        replay().at(0);
+        quiet = [jest.spyOn(logger, "warn").mockImplementation(() => undefined), jest.spyOn(logger, "error").mockImplementation(() => undefined)];
+    });
+    afterEach(() => quiet.forEach((spy) => spy.mockRestore()));
+
+    it("leaves a partly matched import's download open, and tells the user once", async () => {
+        await importJob([{ artist: "Interpol", title: "Evil", preMatchedTrackId: "t1" }]);
+        const open = await download();
+
+        await playlistImportService.markJobFailed(JOB, "Worker crashed");
+        await downloadJobs.whenIdle();
+        await waitForRows(1);
+
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: open.id } })).status).toBe("processing");
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
+        expect(await trayRows()).toHaveLength(1);
+    });
+
+    it("keeps an import that matched nothing, failed, while Lidarr still holds its download", async () => {
+        await importJob([{ artist: "Interpol", title: "Evil" }]);
+        const open = await download();
+        const local = await prisma.downloadJob.create({
+            data: { userId: USER, subject: "Turn On", type: "album", status: "pending", metadata: { downloadType: "spotify_import", spotifyImportJobId: JOB } },
+        });
+
+        await playlistImportService.markJobFailed(JOB, "Worker crashed");
+        await downloadJobs.whenIdle();
+        await waitForRows(1);
+
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: open.id } })).status).toBe("processing");
+        expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: local.id } })).toMatchObject({ status: "failed", error: "Import failed" });
+        expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: JOB } })).status).toBe("failed");
+        expect(await trayRows()).toHaveLength(1);
     });
 });
