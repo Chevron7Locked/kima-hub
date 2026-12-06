@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed song's retry button on a playlist now hovers to white, like the remove button beside it, and still turns amber while the retry is in progress.
 - The "songs in your library" and "albums to download" sections on the playlist import page, and each person's group in Soulseek's grouped view, now tell screen readers whether they are open. They share one look: Soulseek groups show the file count without brackets and their arrow on the right, as the import page does, and a long name is cut short before its count is. Each header shows the amber focus ring when reached by keyboard.
 - On the radio page, the "by mood" note sits closer to its heading. On a podcast you don't follow, there is less space under the "latest episodes" note.
+- The sleep timer's options work like the app's other popovers: opening them puts the keyboard focus on the first option, Tab stays inside them, and closing them returns the focus to the timer button.
 
 ### Fixed
 - Playlist, browsed playlist and Discover lengths are rounded to the nearest minute like a mix's, a playlist of short songs says "1 min" instead of "0 min", and a length on the hour reads "2 hr".

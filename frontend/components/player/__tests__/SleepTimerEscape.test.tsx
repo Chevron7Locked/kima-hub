@@ -1,6 +1,6 @@
 /**
- * Escape closes the open sleep timer and marks the key as used, so page-wide Escape handlers (TV Back, the vibe
- * page's undo) leave it alone, as the app's Escape handlers agree to.
+ * The sleep timer's options are a dialog: Escape closes it and marks the key as used, so page-wide Escape handlers
+ * (TV Back, the vibe page's undo) leave it alone; Tab stays inside it; closing returns the focus to its button.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -48,5 +48,52 @@ describe("the sleep timer and Escape", () => {
         await act(async () => document.body.dispatchEvent(escape));
 
         expect(escape.defaultPrevented).toBe(false);
+    });
+});
+
+describe("the sleep timer as a dialog", () => {
+    const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    const dialog = () => host.querySelector<HTMLElement>('[role="dialog"]');
+    const tab = (shiftKey = false) =>
+        act(async () => {
+            document.activeElement!.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }),
+            );
+        });
+
+    it("takes the focus when it opens and keeps Tab inside", async () => {
+        await act(async () => trigger().click());
+        const first = dialog()!.querySelector("button")!;
+        expect(document.activeElement).toBe(first);
+
+        await tab(true);
+        expect(dialog()!.contains(document.activeElement), "Shift+Tab left the open timer").toBe(true);
+        expect(document.activeElement).not.toBe(first);
+    });
+
+    it("gives the focus back to its button when Escape closes it", async () => {
+        await act(async () => trigger().click());
+        await act(async () => {
+            document.activeElement!.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+            );
+        });
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(trigger());
+    });
+
+    it("closes on a press outside it, and its own button closes it once", async () => {
+        await act(async () => trigger().click());
+        await act(async () => {
+            document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        });
+        expect(dialog()).toBeNull();
+
+        await act(async () => trigger().click());
+        await act(async () => {
+            trigger().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+            trigger().click();
+        });
+        expect(dialog()).toBeNull();
     });
 });

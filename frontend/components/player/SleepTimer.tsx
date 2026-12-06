@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { Timer } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useSleepTimer } from "@/hooks/useSleepTimer";
-import { useClickOutside } from "@/hooks/useClickOutside";
+import { useDialog } from "@/hooks/useDialog";
 
 const PRESETS = [15, 30, 45, 60, 90, 120] as const;
 
@@ -20,19 +20,8 @@ export function SleepTimer() {
     const popoverRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
 
-    useClickOutside([popoverRef, buttonRef], () => setIsOpen(false), isOpen);
-
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKey = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
-            // Used here: page-wide Escape handlers (TV Back, the vibe page) leave a handled key alone.
-            e.preventDefault();
-            setIsOpen(false);
-        };
-        document.addEventListener("keydown", handleKey);
-        return () => document.removeEventListener("keydown", handleKey);
-    }, [isOpen]);
+    // A popover dialog: Escape (marked used) or a press outside closes it, and the focus goes back to its button.
+    useDialog(popoverRef, isOpen, () => setIsOpen(false), { anchorRef: buttonRef });
 
     const handlePreset = (minutes: number) => {
         setTimer(minutes);
