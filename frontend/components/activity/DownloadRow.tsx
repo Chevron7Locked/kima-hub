@@ -10,7 +10,7 @@ import { isMbid } from "@/lib/mbid";
 import { timeAgo } from "@/lib/relative-time";
 import { CachedImage } from "@/components/ui/CachedImage";
 
-export interface DownloadRowItem {
+interface DownloadRowItem {
     id: string;
     subject: string;
     type: string;

@@ -1,7 +1,7 @@
 /** The code a pending-song retry answers with, beside its text, when Soulseek has no files for the song (404). */
 const NO_SOURCES_CODE = "NO_SOURCES";
 
-export interface RetryNotice {
+interface RetryNotice {
     title: string;
     message?: string;
     /**

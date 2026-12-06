@@ -63,7 +63,7 @@ export async function refillStation<T extends { id: string }>(
     }
 }
 
-export interface StationHost<T> {
+interface StationHost<T> {
     /** False once the station was replaced or cleared, so a late fetch changes nothing. */
     isCurrent: () => boolean;
     /** Appends to the live queue and returns the queue length before the append. */

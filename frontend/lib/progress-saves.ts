@@ -8,7 +8,7 @@
  */
 
 /** One progress save, as the two kinds of item differ in it. */
-export interface SaveFlow<T> {
+interface SaveFlow<T> {
     id: string;
     /** The caller asked for this save to be a finished one. */
     asked: boolean;

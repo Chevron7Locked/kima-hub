@@ -2,7 +2,7 @@ import { ButtonHTMLAttributes, forwardRef, memo } from "react";
 import { cn } from "@/lib/cn";
 import { GradientSpinner } from "./GradientSpinner";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: "primary" | "secondary" | "ghost" | "danger" | "ai" | "icon" | "icon-danger";
     size?: "sm" | "md" | "lg";
     isLoading?: boolean;

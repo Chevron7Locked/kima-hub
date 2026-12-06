@@ -4,7 +4,7 @@
  * item's id as the key; every other entry gets a generated one. Keys live in the browser only: the server's copy of the
  * queue drops them, and a queue restored from the server is keyed afresh.
  */
-export interface QueueEntry {
+interface QueueEntry {
     id: string;
     queueKey?: string;
 }

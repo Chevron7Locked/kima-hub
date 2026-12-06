@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { Button } from "./Button";
 import { useDialog } from "@/hooks/useDialog";
 
-export interface ModalProps {
+interface ModalProps {
     isOpen: boolean;
     onClose: () => void;
     title: string;

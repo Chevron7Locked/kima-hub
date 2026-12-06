@@ -1,8 +1,8 @@
 /** Typed CustomEvents that tell listeners to refetch queries after data changes. */
 
-export type QueryEventType = "audiobook-progress-updated" | "podcast-progress-updated";
+type QueryEventType = "audiobook-progress-updated" | "podcast-progress-updated";
 
-export interface QueryEventDetail {
+interface QueryEventDetail {
     [key: string]: unknown;
 }
 

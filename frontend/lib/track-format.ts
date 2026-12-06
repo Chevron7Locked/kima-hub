@@ -4,7 +4,7 @@
  * $filepart(path). https://wiki.hydrogenaudio.org/index.php?title=Foobar2000:Title_Formatting_Reference
  */
 
-export interface FormatTrack {
+interface FormatTrack {
   title?: string | null;
   artist?: string | null;
   album?: string | null;

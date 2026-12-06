@@ -1,11 +1,11 @@
-export interface QueueSnapshot<T> {
+interface QueueSnapshot<T> {
     queue: T[];
     shuffleIndices: number[];
     isShuffle: boolean;
     currentIndex: number;
 }
 
-export interface InsertCursors {
+interface InsertCursors {
     upNextAt: number;
     shufflePos: number;
 }

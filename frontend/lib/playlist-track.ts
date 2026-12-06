@@ -2,7 +2,7 @@ import type { Track } from "./audio-state-context";
 import { isGeneratedKey } from "./queue-key";
 
 /** A song as the playlist endpoints send it; older rows can lack an album or artist. */
-export interface PlaylistTrack {
+interface PlaylistTrack {
     id: string;
     title: string;
     displayTitle?: string | null;

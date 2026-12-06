@@ -5,7 +5,7 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 // The dialogs open now, oldest first. Escape belongs to the newest alone.
 const openDialogs: symbol[] = [];
 
-export interface UseDialogOptions {
+interface UseDialogOptions {
     /** Focused when the dialog opens; the first focusable inside it when absent. */
     initialFocusRef?: RefObject<HTMLElement | null>;
     /** Makes it an anchored popover: a press outside it and this button closes it. */

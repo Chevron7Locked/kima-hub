@@ -42,7 +42,7 @@ export interface Track {
  * A queue started from a page: its source, and the keys of its entries (those the start put in, and those added to it
  * since).
  */
-export interface QueueOrigin {
+interface QueueOrigin {
     source: string;
     keys: ReadonlySet<string>;
 }
@@ -136,7 +136,7 @@ interface VolumeState {
 }
 
 /** Every piece of player state at once, for handlers that must act on the newest of it. */
-export interface AudioStateSnapshot
+interface AudioStateSnapshot
     extends CurrentMedia, QueueState, PlayMode, VolumeState {
     /** Whether the full-screen player is open over the page. */
     overlayOpen: boolean;

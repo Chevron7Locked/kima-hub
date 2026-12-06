@@ -18,7 +18,7 @@ export const panelIconButton =
 export const panelCurrentBar =
     "relative before:absolute before:-left-2 before:inset-y-2.5 before:w-[3px] before:rounded-full before:bg-brand";
 
-export interface PanelOption<K extends string> {
+interface PanelOption<K extends string> {
     key: K;
     label: string;
     /** Shown after the label when above zero, in brand amber when `urgent`. */

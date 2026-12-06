@@ -4,7 +4,7 @@ import { useCurrentMedia } from "@/lib/audio-context";
 import { api } from "@/lib/api";
 import { shownTitle } from "@/lib/track-title";
 
-export interface MediaInfo {
+interface MediaInfo {
     title: string;
     subtitle: string;
     coverUrl: string | null;

@@ -22,7 +22,7 @@ const recorded: Recording = JSON.parse(
     fs.readFileSync(path.join(__dirname, "..", "fixtures", "lidarr-replies", "addresses.json"), "utf8")
 );
 
-export const ADDRESSES = Object.keys(recorded.answers);
+const ADDRESSES = Object.keys(recorded.answers);
 export const LIDARRS = ADDRESSES.filter((who) => who.startsWith("Lidarr "));
 export const LIDARR_3 = LIDARRS.find((who) => who.includes("3.1.6.5079"))!;
 export const PROXIES = ADDRESSES.filter((who) => !who.startsWith("Lidarr "));
