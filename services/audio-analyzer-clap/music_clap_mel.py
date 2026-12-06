@@ -3,17 +3,15 @@ The music CLAP checkpoint's audio front end (music_audioset_epoch_15_esc_90.14.p
 PyTorch. It turns a 48 kHz mono clip into the [1001, 64] log-mel the ONNX audio tower takes.
 
 Every step copies laion_clap 1.1.7 / torchlibrosa 0.1.0, the reference implementation:
-  1. int16 round trip: laion_clap/hook.py:177 calls training/data.py:93-99
-     (clip to [-1, 1], * 32767, cast to int16, / 32767).
-  2. 10 s fit, non-fusion: training/data.py:416-501. Longer clips are cut to 480000 samples at a
-     start drawn by np.random.randint(0, overflow + 1) (data.py:466-468, 'rand_trunc'); shorter
-     ones are tiled whole int(480000 / n) times, then zero-padded (data.py:472-482, 'repeatpad').
-  3. STFT: torchlibrosa/stft.py:155-245 via htsat.py:668-681. Periodic hann of 1024, reflect pad
-     of 512 each side (center=True), hop 480, a 1024-point DFT, power 2 (stft.py:661). 1001 frames.
-  4. Mel: stft.py:686-707, librosa.filters.mel(sr=48000, n_fft=1024, n_mels=64, fmin=50,
-     fmax=14000), librosa's defaults (Slaney scale, Slaney area norm). Settings from
-     clap_module/model_configs/HTSAT-base.json.
-  5. dB: stft.py:719-731 with htsat.py:671-673: 10 * log10(max(x, 1e-10)), ref 1.0, no top_db.
+  1. int16 round trip, as laion_clap's audio loader does: clip to [-1, 1], * 32767, cast to int16, / 32767.
+  2. 10 s fit, non-fusion. Longer clips are cut to 480000 samples at a start drawn by
+     np.random.randint(0, overflow + 1) ('rand_trunc'); shorter ones are tiled whole int(480000 / n) times,
+     then zero-padded ('repeatpad').
+  3. STFT, torchlibrosa's as HTSAT calls it: periodic hann of 1024, reflect pad of 512 each side
+     (center=True), hop 480, a 1024-point DFT, power 2. 1001 frames.
+  4. Mel: librosa.filters.mel(sr=48000, n_fft=1024, n_mels=64, fmin=50, fmax=14000), librosa's defaults
+     (Slaney scale, Slaney area norm), the settings of laion_clap's HTSAT-base config.
+  5. dB: 10 * log10(max(x, 1e-10)), ref 1.0, no top_db.
 The checkpoint stores steps 3 and 4 as weights; they equal what this file computes to 2.1e-7
 (DFT) and 2.8e-9 (mel). bn0 and everything after it are inside the ONNX graph.
 """
@@ -32,7 +30,7 @@ AMIN = 1e-10
 
 
 def quantize(audio: np.ndarray) -> np.ndarray:
-    """laion_clap's int16 round trip (training/data.py:93-99)."""
+    """laion_clap's int16 round trip."""
     x = np.clip(audio, a_min=-1.0, a_max=1.0)
     return ((x * 32767.0).astype(np.int16) / 32767.0).astype(np.float32)
 

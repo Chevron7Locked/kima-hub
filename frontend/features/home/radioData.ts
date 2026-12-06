@@ -156,7 +156,7 @@ const DECADE_ACCENT_COLORS: Record<number, { color: string; hoverBorder: string;
 };
 
 /**
- * A genre name as the server keys it (genreKeySql in backend/src/utils/genreSql.ts), so every spelling gets one colour.
+ * A genre name as the server keys it (genreKey in backend/src/utils/genreSql.ts), so every spelling gets one colour.
  */
 const genreKey = (genre: string) =>
     genre

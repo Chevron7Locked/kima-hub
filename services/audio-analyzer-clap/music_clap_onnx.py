@@ -10,7 +10,7 @@ import numpy as np
 
 from music_clap_mel import MusicClapMel
 
-TEXT_MAX_LENGTH = 77  # laion_clap hook.py:64-72 pads every prompt to 77 tokens
+TEXT_MAX_LENGTH = 77  # laion_clap pads every prompt to 77 tokens
 
 
 def _session(path: str, threads: Optional[int]):

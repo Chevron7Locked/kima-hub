@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Keyboard shortcuts: digits open chapters in tab order, ? lists them. A
- * corner panel rather than a dialog, so it neither covers the page nor steals
+ * Keyboard shortcuts: digits open chapters in tab order, ? lists them. The
+ * list is a non-modal corner panel, so it neither covers the page nor steals
  * focus.
  */
 

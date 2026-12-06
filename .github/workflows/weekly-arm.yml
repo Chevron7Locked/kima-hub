@@ -96,8 +96,8 @@ jobs:
             # it against the vendored reference answers, on the architecture the
             # conversion is hardest on. If the committed ONNX ever drifts from
             # what the converter produces from the committed sources, this job
-            # fails. The image builds themselves no longer run the converter
-            # (the ONNX is vendored); this keeps the proof alive.
+            # fails. The image builds use the vendored ONNX, so this is where
+            # the conversion is proved.
             - name: Convert and gate
               shell: bash
               run: |

@@ -191,5 +191,4 @@ self.addEventListener('fetch', (event) => {
   // Next.js already uses immutable cache headers on /_next/static/ and manages
   // HTML responses with proper cache-control. Caching these in the SW causes
   // stale CSS/JS after rebuilds (old HTML references old chunk hashes).
-  return;
 });

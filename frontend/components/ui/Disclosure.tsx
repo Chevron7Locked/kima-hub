@@ -4,9 +4,8 @@ import { cn } from "@/lib/cn";
 
 /**
  * A section that opens and closes under a full-width header (WAI-ARIA APG Disclosure): the header is a button with
- * `aria-expanded`, and while open its `aria-controls` names the region below. The region mounts only while open.
- * `icon` sits before the label, `count` after it in muted text; `regionClassName` sizes the region (scroll height,
- * padding).
+ * `aria-expanded`, and while open its `aria-controls` names the region below, which mounts only while open.
+ * `icon` sits before the label, `count` after it in muted text; `regionClassName` sizes the region.
  */
 export function Disclosure({
     open,

@@ -6,13 +6,11 @@ image's export stage runs it, and the analyzer never imports it.
 
   music_audio.onnx  input  mel [batch, 1, 1001, 64] (music_clap_mel.MusicClapMel)
                     output embedding [batch, 512], L2-normalised
-                    = audio_branch from bn0 on (htsat.py:885-895) + audio_projection
-                      + F.normalize (model.py:739-741)
+                    = audio_branch from bn0 on + audio_projection + F.normalize
   music_text.onnx   inputs input_ids, attention_mask [batch, tokens] (int64; RobertaTokenizer
-                    'roberta-base', padding='max_length', max_length=77, as hook.py:64-72)
+                    'roberta-base', padding='max_length', max_length=77, as laion_clap pads)
                     output embedding [batch, 512], L2-normalised
-                    = text_branch pooler_output + text_projection (model.py:629-636)
-                      + F.normalize (model.py:715-716)
+                    = text_branch pooler_output + text_projection + F.normalize
 
 Usage: python -I export_music_onnx.py --ckpt path/to/music_audioset_epoch_15_esc_90.14.pt
        --out-dir dir
@@ -38,7 +36,7 @@ def sha256(path):
 
 def _window_reverse(windows, window_size, H, W):
     """htsat.window_reverse with the batch size left to view(-1). The original computes it with
-    int() (htsat.py:273), which the tracer freezes at the traced batch of 1, so any bigger batch
+    int(), which the tracer freezes at the traced batch of 1, so any bigger batch
     came out wrong. Same arithmetic otherwise."""
     C = windows.shape[-1]
     x = windows.view(-1, H // window_size, W // window_size, window_size, window_size, C)

@@ -39,11 +39,12 @@ async function flaggedSongs<Extra extends object>(
 
 router.post("/scan", async (req, res) => {
   try {
-    // Soulseek downloads are filed first; a failure there does not stop the scan.
+    // Files left in the old Soulseek/ folder move into Singles/ first (once; a marker file guards it). A failure
+    // there does not stop the scan.
     try {
       await organizeSingles();
     } catch (err: any) {
-      logger.warn(`[Scan] Filing Soulseek downloads failed, scanning anyway: ${err.message}`);
+      logger.warn(`[Scan] Moving the old Soulseek folder failed, scanning anyway: ${err.message}`);
     }
 
     const userId = req.user?.id || "system";

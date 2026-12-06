@@ -113,7 +113,7 @@ backend/cache/
 # Frontend
 frontend/test-*.tsx
 
-# Local CLAP model weights (validated hf_audio.onnx, copied into the analyzer)
+# Local CLAP model weights
 services/audio-analyzer-clap/models/
 
 # Model caches are large binaries, not source

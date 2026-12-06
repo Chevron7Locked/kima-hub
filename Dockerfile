@@ -169,8 +169,8 @@ COPY services/audio-analyzer/analyzer.py services/audio-analyzer/classifier.py s
 # ============================================
 WORKDIR /app/audio-analyzer-clap
 
-# The CLAP analyzer needs both modules: analyzer.py imports onnx_backend at load, so without it the analyzer dies with
-# ModuleNotFoundError. verify_runtime.py and test_fixtures are for the build-time parity gate.
+# The analyzer and every module it imports at load (onnx_backend, the music CLAP front end and ONNX runner, the GPU
+# switch). verify_runtime.py and test_fixtures are for the build-time parity gate.
 COPY services/audio-analyzer-clap/analyzer.py /app/audio-analyzer-clap/
 COPY services/audio-analyzer-clap/onnx_backend.py /app/audio-analyzer-clap/
 COPY services/audio-analyzer-clap/music_clap_mel.py services/audio-analyzer-clap/music_clap_onnx.py /app/audio-analyzer-clap/
@@ -182,7 +182,7 @@ COPY services/audio-analyzer-clap/test_fixtures/ /app/audio-analyzer-clap/test_f
 
 # Prove the analyzer is importable in the image, so a missing file fails the
 # build instead of shipping a dead analyzer. Needs no model weights.
-RUN cd /app/audio-analyzer-clap &&     python3 -c "import onnx_backend; print('[CLAP] onnx_backend importable')"
+RUN cd /app/audio-analyzer-clap && python3 -c "import onnx_backend; print('[CLAP] onnx_backend importable')"
 
 # ============================================================
 # CLAP ONNX WEIGHTS -- PUBLIC SOURCES ONLY, SHA-GATED IN THE BUILDER
@@ -277,7 +277,7 @@ COPY backend/src ./src
 COPY backend/tsconfig.json ./
 RUN npm run build && \
     npm prune --production && \
-    rm -rf src tests __tests__ tsconfig*.json
+    rm -rf src tsconfig*.json
 
 # Create log directory (cache will be in /data volume)
 RUN mkdir -p /app/backend/logs
@@ -421,14 +421,10 @@ EOF
 # Fix Windows line endings in supervisor config
 RUN sed -i 's/\r$//' /etc/supervisor/conf.d/kima.conf
 
-# Create startup script with root check
+# Create startup script
 RUN cat > /app/start.sh << 'EOF'
 #!/bin/bash
 set -e
-
-# Security check: Warn if running internal services as root
-# Note: This container runs multiple services, some require root for initial setup
-# but individual services (postgres, backend processes) run as non-root users
 
 echo ""
 echo "============================================================"
