@@ -39,7 +39,7 @@ interface SpotifyPlaylist {
     isPublic: boolean;
 }
 
-// Recognised music links only reach here (musicLink.ts), so these match the address form alone.
+// Only links `recogniseMusicLink` accepted reach here, so these match the address form alone.
 const SPOTIFY_PLAYLIST_REGEX = /spotify\.com\/playlist\/([a-zA-Z0-9]+)/;
 const SPOTIFY_ALBUM_REGEX = /spotify\.com\/album\/([a-zA-Z0-9]+)/;
 const SPOTIFY_TRACK_REGEX = /spotify\.com\/track\/([a-zA-Z0-9]+)/;

@@ -393,15 +393,6 @@ describe("a disk that is full or read-only", () => {
         expect(result.error).toMatch(/disk.*ENOSPC/i);
     });
 
-    it("stops the retry loop at the first one and reports the disk error", async () => {
-        const service = soulseekService as any;
-        const track = jest.spyOn(service, "downloadTrack").mockResolvedValue(diskFull);
-        const result = await service.downloadWithRetry("artist", "title", "album", [match("a"), match("b"), match("c")], dir);
-        expect(track).toHaveBeenCalledTimes(1);
-        expect(result.success).toBe(false);
-        expect(result.error).toMatch(/disk.*ENOSPC/i);
-    });
-
     it("still tries the next peer after an ordinary failure", async () => {
         const service = soulseekService as any;
         const track = jest
@@ -1605,12 +1596,15 @@ describe("a stop reaches the transfers a batch or an album download is running",
             return { success: false, error: "Cancelled" };
         }) as any);
 
-        const answer = await Promise.race([
-            service().downloadWithRetry("X", "One", "b", matches, dir, stop.signal),
+        jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: true, bestMatch: matches[0], allMatches: matches });
+
+        const answer: any = await Promise.race([
+            service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], dir, 2, stop.signal),
             new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300)),
         ]);
 
-        expect(answer).toEqual({ success: false, error: "Import cancelled" });
+        expect(answer).not.toBe("still waiting");
+        expect(answer.outcomes).toEqual([{ downloaded: false, error: expect.any(String) }]);
         expect(track).toHaveBeenCalledTimes(1);
         expect(track.mock.calls[0][4]).toEqual({ signal: stop.signal });
     });

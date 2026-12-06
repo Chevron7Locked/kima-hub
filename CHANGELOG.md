@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "songs in your library" and "albums to download" sections on the playlist import page, and each person's group in Soulseek's grouped view, now tell screen readers whether they are open. They share one look: Soulseek groups show the file count without brackets and their arrow on the right, as the import page does, and a long name is cut short before its count is. Each header shows the amber focus ring when reached by keyboard.
 - On the radio page, the "by mood" note sits closer to its heading. On a podcast you don't follow, there is less space under the "latest episodes" note.
 - The sleep timer's options work like the app's other popovers: opening them puts the keyboard focus on the first option, Tab stays inside them, and closing them returns the focus to the timer button.
+- The all-in-one image updates its database at start with the same steps as the separate backend image, and logs the same `[MIGRATE]` lines; like it, it now stops at start when it cannot mark an older database's first migration applied, instead of carrying on. The separate backend image no longer waits 3 seconds before that update.
 
 ### Fixed
 - Playlist, browsed playlist and Discover lengths are rounded to the nearest minute like a mix's, a playlist of short songs says "1 min" instead of "0 min", and a length on the hour reads "2 hr".

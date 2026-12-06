@@ -520,7 +520,7 @@ echo "Running Prisma migrations..."
 echo "Resolving soulseekFallback column split (idempotent)..."
 gosu postgres psql -d kima -f /app/backend/prisma/migrations/20260916000000_resolve_soulseek_fallback_split/migration.sql 2>&1 || true
 
-# The split image's migration: deploy, and on a database with tables but no history, mark init applied first.
+# The migration script both images run: deploy, and on a database with tables but no history, mark init applied first.
 if ! sh /app/backend/migrate-safe.sh; then
     echo "FATAL: Database migration failed! Check logs above."
     exit 1
