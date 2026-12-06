@@ -3,7 +3,7 @@ import { Settings } from "lucide-react";
 import { DiscoverPlaylist, DiscoverConfig } from "../types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/Button";
-import { plural } from "@/lib/format";
+import { formatHoursMinutes, plural } from "@/lib/format";
 
 interface DiscoverHeroProps {
     playlist: DiscoverPlaylist | null;
@@ -23,15 +23,7 @@ function weekStartLabel(weekStart: string): string {
 export function DiscoverHero({ playlist, config, onOpenSettings }: DiscoverHeroProps) {
     const totalDuration =
         playlist?.tracks?.reduce((sum, t) => sum + (t.duration || 0), 0) || 0;
-
-    const formatTotalDuration = (seconds: number) => {
-        const hours = Math.floor(seconds / 3600);
-        const mins = Math.floor((seconds % 3600) / 60);
-        if (hours > 0) {
-            return `about ${hours} hr ${mins} min`;
-        }
-        return `${mins} min`;
-    };
+    const length = formatHoursMinutes(totalDuration);
 
     return (
         <PageHeader
@@ -62,7 +54,7 @@ export function DiscoverHero({ playlist, config, onOpenSettings }: DiscoverHeroP
                         <div className="flex items-center gap-2">
                             <span className="w-1 h-1 bg-white/20 rounded-full" />
                             <span className="text-[var(--text-secondary)]">
-                                {formatTotalDuration(totalDuration)}
+                                {length.includes("hr") ? `about ${length}` : length}
                             </span>
                         </div>
                     )}

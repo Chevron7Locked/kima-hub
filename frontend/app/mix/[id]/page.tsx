@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { useCurrentMedia, useAudioPlayback, useAudioControls } from "@/lib/audio-context";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { Music, Shuffle, Save, ListPlus } from "lucide-react";
-import { plural } from "@/lib/format";
+import { formatHoursMinutes, plural } from "@/lib/format";
 import { shuffleArray } from "@/lib/shuffle";
 import { notify } from "@/lib/notify";
 import { announcePlaylistEvent } from "@/lib/playlist-events";
@@ -59,14 +59,6 @@ export default function MixPage() {
         if (!mixTracks) return 0;
         return mixTracks.reduce((sum: number, track: MixTrack) => sum + (track.duration || 0), 0);
     }, [mixTracks]);
-
-    const formatTotalDuration = (seconds: number) => {
-        const total = Math.max(1, Math.round(seconds / 60));
-        const hours = Math.floor(total / 60);
-        const mins = total % 60;
-        if (hours === 0) return `${mins} min`;
-        return mins === 0 ? `${hours} hr` : `${hours} hr ${mins} min`;
-    };
 
     // The loaded queue came from this mix's play button, sounding or paused, not merely a song of the mix.
     const source = queueSource.mix(mixId);
@@ -203,7 +195,7 @@ export default function MixPage() {
                                 <MetaLine
                                     items={[
                                         <span key="songs">{plural(mix.trackCount || mix.tracks?.length || 0, "song")}</span>,
-                                        totalDuration > 0 && <span>{formatTotalDuration(totalDuration)}</span>,
+                                        totalDuration > 0 && <span>{formatHoursMinutes(totalDuration)}</span>,
                                     ]}
                                 />
                             </div>

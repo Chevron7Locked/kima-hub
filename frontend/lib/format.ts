@@ -105,9 +105,11 @@ export function shortVersion(version: string): string {
     return version.split(".").slice(0, 2).join(".");
 }
 
-/** A length of time as "2 hr 5 min", or "45 min" under an hour. */
+/** A length of time to the nearest minute (at least 1) as "2 hr 5 min", "2 hr" on the hour, or "45 min". */
 export function formatHoursMinutes(seconds: number): string {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    return hours > 0 ? `${hours} hr ${mins} min` : `${mins} min`;
+    const total = Math.max(1, Math.round(seconds / 60));
+    const hours = Math.floor(total / 60);
+    const mins = total % 60;
+    if (hours === 0) return `${mins} min`;
+    return mins === 0 ? `${hours} hr` : `${hours} hr ${mins} min`;
 }
