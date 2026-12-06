@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Every busy indicator (confirm dialog, inline status, cards, the play button, the vibe toggle, lyrics, the mood mixer, what's new, the activity tabs) now shows the same gradient spinner as the rest of Kima.
-- Playlist and album song rows share one look: the play button is named after its song, the drag handle sits with the row's other buttons, and the song's length shows in the last cell.
+- Playlist and album song rows share one look: the play button is named after its song, the drag handle sits with the row's other buttons, and the song's length shows in the last cell. The column names over playlists, browsed playlists, mixes and Discover share one shade and spacing.
 - Primary buttons, the play button and the search box use one dark text colour on amber and one hover and hint colour.
 - The new-playlist panel's public/private switch is a standard button.
 - The top-bar search box is a shade darker, so it lights up on hover like the buttons beside it.

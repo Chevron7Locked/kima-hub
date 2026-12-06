@@ -53,7 +53,7 @@ import { usePlayRow } from "@/hooks/usePlayRow";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Button } from "@/components/ui/Button";
 import { CachedImage } from "@/components/ui/CachedImage";
-import { TrackRow } from "@/components/ui/TrackRow";
+import { TrackListHeader, TrackRow } from "@/components/ui/TrackRow";
 import { CoverArt } from "@/components/cards/MediaCard";
 import { PageMessage } from "@/components/ui/PageMessage";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -1009,12 +1009,7 @@ export default function PlaylistDetailPage() {
                         <div className="w-full">
                             <SectionHeader type="track" title="Tracks" count={playlist.items?.length || 0} />
 
-                            <div className={cn("hidden md:grid", TRACK_GRID_MD, "gap-4 px-4 py-2 text-xs text-[var(--text-muted)] border-b border-white/10 mb-2")}>
-                                <span className="text-center">#</span>
-                                <span>Title</span>
-                                <span>Album</span>
-                                <span className="text-right">Duration</span>
-                            </div>
+                            <TrackListHeader columns={TRACK_GRID_MD} extras={["Album"]} />
 
                             <div
                                 ref={listRef}

@@ -1,5 +1,5 @@
 import { Heart } from "lucide-react";
-import { TrackRow } from "@/components/ui/TrackRow";
+import { TrackListHeader, TrackRow } from "@/components/ui/TrackRow";
 import { cn } from "@/lib/cn";
 import { DiscoverTrack } from "../types";
 import { api } from "@/lib/api";
@@ -29,13 +29,10 @@ export function TrackList({
 
     return (
         <div className="w-full">
-            <div className="hidden md:grid grid-cols-[40px_minmax(200px,4fr)_minmax(100px,2fr)_80px_80px] gap-4 px-4 py-2 text-xs text-[var(--text-secondary)] border-b border-white/10 mb-2">
-                <span className="text-center">#</span>
-                <span>Title</span>
-                <span>Album</span>
-                <span className="text-center">Match</span>
-                <span className="text-right">Duration</span>
-            </div>
+            <TrackListHeader
+                columns="md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,2fr)_80px_80px]"
+                extras={["Album", <span key="match" className="text-center">Match</span>]}
+            />
 
             <div>
                 {tracks.map((track, index) => {

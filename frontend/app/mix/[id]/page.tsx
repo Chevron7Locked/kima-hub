@@ -2,7 +2,7 @@
 
 import { pathFor } from "@/lib/paths";
 import { useState, useMemo } from "react";
-import { TrackRow } from "@/components/ui/TrackRow";
+import { TrackListHeader, TrackRow } from "@/components/ui/TrackRow";
 import { Button } from "@/components/ui/Button";
 import { MediaActionButton, PlayDisc } from "@/components/ui/MediaActionBar";
 import { useParams, useRouter } from "next/navigation";
@@ -236,12 +236,7 @@ export default function MixPage() {
             <div className="page-shell page-end">
                 {mix.tracks && mix.tracks.length > 0 ? (
                     <div className="w-full">
-                        <div className="hidden md:grid grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px] gap-4 px-4 py-2 text-xs text-[var(--text-secondary)] border-b border-white/10 mb-2">
-                            <span className="text-center">#</span>
-                            <span>Title</span>
-                            <span>Album</span>
-                            <span className="text-right">Duration</span>
-                        </div>
+                        <TrackListHeader columns="md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px]" extras={["Album"]} />
 
                         <div>
                             {mix.tracks.map((track: MixTrack, index: number) => {

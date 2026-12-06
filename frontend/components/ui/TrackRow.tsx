@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
+import { Fragment, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { Music, Pause, Play } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
@@ -176,6 +176,37 @@ export function TrackRow({
                     </span>
                 ) : null}
             </div>
+        </div>
+    );
+}
+
+/**
+ * The column names over a list of `TrackRow`s, from the medium breakpoint up: number, title, `extras` naming the rows'
+ * extra cells, then the length. `columns` is the rows' md grid class; `className` takes the rows' padding.
+ */
+export function TrackListHeader({
+    columns,
+    extras = [],
+    className,
+}: {
+    columns: string;
+    extras?: ReactNode[];
+    className?: string;
+}) {
+    return (
+        <div
+            className={cn(
+                "hidden md:grid gap-4 px-4 py-2 mb-2 text-xs text-[var(--text-muted)] border-b border-white/10",
+                columns,
+                className,
+            )}
+        >
+            <span className="text-center">#</span>
+            <span>Title</span>
+            {extras.map((extra, i) =>
+                typeof extra === "string" ? <span key={extra}>{extra}</span> : <Fragment key={i}>{extra}</Fragment>,
+            )}
+            <span className="text-right">Duration</span>
         </div>
     );
 }
