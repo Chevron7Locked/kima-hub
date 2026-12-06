@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Playlist, browsed playlist and Discover lengths are rounded to the nearest minute like a mix's, a playlist of short songs says "1 min" instead of "0 min", and a length on the hour reads "2 hr".
+- Discover generation logs (`logs/discovery`) no longer pile up: starting a generation keeps the newest 20.
 - On a TV, space in a drop-down list or an editable field no longer plays or pauses, and on other screens keys pressed in a drop-down list (arrows, letters, space) work the list instead of seeking, changing the volume or skipping.
 - A download Kima removed the moment Lidarr grabbed it no longer ties itself to your album, a refused grab still releases the album when Soulseek had taken over, and a download waiting for Lidarr to come back is no longer marked as held once Lidarr grabs it.
 - A stopped playlist import, album download or Discover download now cancels the Soulseek transfers it had running and removes their partial files, instead of letting them finish and land files after the stop, even when the stop comes just as a song finishes; a manual Soulseek download stopped as it finishes no longer leaves its file behind either.

@@ -2,7 +2,9 @@ import * as fs from "fs";
 import { logger } from "../utils/logger";
 import * as path from "path";
 
-/** Writes one log file per discovery playlist generation. */
+const KEEP_LOGS = 20;
+
+/** Writes one log file per Discover generation; starting one leaves only the newest `KEEP_LOGS`. */
 class DiscoveryLogger {
     private logDir: string;
     private currentLogFile: string | null = null;
@@ -24,6 +26,7 @@ class DiscoveryLogger {
         this.currentLogFile = path.join(this.logDir, filename);
 
         this.currentStream = fs.createWriteStream(this.currentLogFile, { flags: "a" });
+        this.pruneOldLogs(filename);
 
         this.write("═".repeat(60));
         this.write(`DISCOVERY WEEKLY GENERATION LOG`);
@@ -98,49 +101,26 @@ class DiscoveryLogger {
         }
     }
 
-    /**
-     * Get all log files (most recent first)
-     */
-    getAllLogs(): { filename: string; date: Date; size: number }[] {
-        if (!fs.existsSync(this.logDir)) {
-            return [];
+    /** Leaves the newest `KEEP_LOGS` logs, `current` among them. A log that cannot be removed is skipped. */
+    private pruneOldLogs(current: string): void {
+        let names: string[];
+        try {
+            names = fs.readdirSync(this.logDir).filter((f) => f.startsWith("discovery-") && f.endsWith(".log"));
+        } catch (err: any) {
+            logger.warn(`[Discovery] Could not list old generation logs: ${err?.message}`);
+            return;
         }
-
-        return fs.readdirSync(this.logDir)
-            .filter(f => f.startsWith("discovery-") && f.endsWith(".log"))
-            .map(filename => {
-                const filePath = path.join(this.logDir, filename);
-                const stats = fs.statSync(filePath);
-                return {
-                    filename,
-                    date: stats.mtime,
-                    size: stats.size
-                };
-            })
-            .sort((a, b) => b.date.getTime() - a.date.getTime());
-    }
-
-    /**
-     * Clean up old logs (keep last N)
-     */
-    cleanup(keepCount: number = 20): number {
-        const logs = this.getAllLogs();
-        let deleted = 0;
-
-        for (let i = keepCount; i < logs.length; i++) {
-            const filePath = path.join(this.logDir, logs[i].filename);
-            fs.unlinkSync(filePath);
-            deleted++;
+        // Names carry their start time, so the newest sort last.
+        const others = names.filter((f) => f !== current).sort();
+        const old = others.slice(0, Math.max(0, others.length - (KEEP_LOGS - 1)));
+        for (const name of old) {
+            try {
+                fs.unlinkSync(path.join(this.logDir, name));
+            } catch (err: any) {
+                logger.warn(`[Discovery] Could not remove old generation log ${name}: ${err?.message}`);
+            }
         }
-
-        return deleted;
     }
 }
 
 export const discoveryLogger = new DiscoveryLogger();
-
-
-
-
-
-
