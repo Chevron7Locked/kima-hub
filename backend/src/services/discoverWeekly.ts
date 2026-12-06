@@ -1469,18 +1469,25 @@ class DiscoverWeeklyService {
                 trackCount++;
             }
 
+            const completedAt = new Date();
             const completedWrite = await updateBatchStatus(
                 batchId,
                 {
                     status: "completed",
                     finalSongCount: trackCount,
-                    completedAt: new Date(),
+                    completedAt,
                     errorMessage: null,
                 },
                 {},
                 tx
             );
             if (!completedWrite.success) throw new Error(`The completed write did not land: ${completedWrite.error}`);
+            // The Discover page shows this as when the listener's week was last made.
+            await tx.userDiscoverConfig.upsert({
+                where: { userId: batch.userId },
+                create: { userId: batch.userId, lastGeneratedAt: completedAt },
+                update: { lastGeneratedAt: completedAt },
+            });
 
             return { stored: true, albumCount: createdAlbums.size, trackCount };
         });
