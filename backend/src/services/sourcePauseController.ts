@@ -139,16 +139,6 @@ class SourcePauseController {
         );
     }
 
-    /** Sources currently paused (for logging / diagnostics). */
-    async listPaused(now: Date = new Date()): Promise<SourceName[]> {
-        const rows = await prisma.$queryRawUnsafe<Array<{ source: string }>>(
-            `SELECT source FROM "SourceAttempt"
-              WHERE status = 'paused' AND "nextRetryAt" > $1`,
-            now,
-        );
-        return rows.map((r) => r.source);
-    }
-
     /** Test seam: expose the window so a test can pin the release timing. */
     get windowMs(): number {
         return this.pauseWindowMs;

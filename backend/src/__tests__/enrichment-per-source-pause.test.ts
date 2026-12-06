@@ -171,7 +171,6 @@ describe("a rate limit pauses only that source and is not a failure", () => {
         expect(await sourcePauseController.isPaused("musicbrainz")).toBe(true);
         expect(await sourcePauseController.isPaused("analyzer")).toBe(false);
         expect(await sourcePauseController.isPaused("clap")).toBe(false);
-        expect(await sourcePauseController.listPaused()).toEqual(["musicbrainz"]);
     });
 
     it("the waiting record names the source that was limited, not the one it was last asked of", async () => {
