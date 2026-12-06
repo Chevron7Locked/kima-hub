@@ -22,12 +22,6 @@ fi
 
 echo "[START] Starting Kima Backend..."
 
-# Docker Compose health checks ensure database and Redis are ready
-# Add a small delay to be extra safe
-echo "[WAIT] Waiting for services to be ready..."
-sleep 3
-echo "Services are ready"
-
 # Run database migrations (with automatic baselining for existing databases)
 echo "[DB] Running database migrations..."
 sh ./migrate-safe.sh
