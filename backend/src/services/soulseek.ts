@@ -1761,6 +1761,7 @@ class SoulseekService {
         }
     }
 
+    /** Tries the matches in order, at most `MAX_DOWNLOAD_RETRIES`, until one downloads into the Singles folder. */
     async downloadBestMatch(
         artistName: string,
         trackTitle: string,
@@ -1771,51 +1772,7 @@ class SoulseekService {
         if (allMatches.length === 0) {
             return { success: false, error: "No matches provided" };
         }
-
-        const errors: string[] = [];
-
-        const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
-
-        for (let attempt = 0; attempt < matchesToTry.length; attempt++) {
-            const match = matchesToTry[attempt];
-
-            sessionLog(
-                "SOULSEEK",
-                `[${artistName} - ${trackTitle}] Attempt ${attempt + 1}/${matchesToTry.length}: Trying ${match.username}`
-            );
-
-            const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
-
-            const downloadResult = await this.downloadTrack(match, destPath);
-
-            if (downloadResult.success) {
-                if (attempt > 0) {
-                    sessionLog(
-                        "SOULSEEK",
-                        `Success on attempt ${attempt + 1} (user: ${match.username})`
-                    );
-                }
-                return { success: true, filePath: destPath };
-            }
-
-            const errorMsg = downloadResult.error || "Unknown error";
-            errors.push(`${match.username}: ${errorMsg}`);
-            sessionLog(
-                "SOULSEEK",
-                `Attempt ${attempt + 1} failed: ${errorMsg}`,
-                "WARN"
-            );
-
-            // A full or read-only disk fails every peer the same way: stop here and say so.
-            if (downloadResult.diskFault) {
-                return { success: false, error: diskFaultMessage(errorMsg) };
-            }
-        }
-
-        return {
-            success: false,
-            error: `All ${matchesToTry.length} attempts failed: ${errors.join("; ")}`,
-        };
+        return this.downloadWithRetry(artistName, trackTitle, albumName, allMatches, musicPath);
     }
 
     /**
@@ -2405,7 +2362,7 @@ class SoulseekService {
             `[${artistName} - ${trackTitle}] All ${matchesToTry.length} attempts failed`,
             "ERROR"
         );
-        return { success: false, error: errors.join("; ") };
+        return { success: false, error: `All ${matchesToTry.length} attempts failed: ${errors.join("; ")}` };
     }
 
     private getQualityFromFilename(filename: string, bitRate?: number): string {
