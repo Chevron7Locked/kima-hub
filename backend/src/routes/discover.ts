@@ -908,10 +908,10 @@ router.get("/config", async (req, res) => {
     try {
         const userId = req.user!.id;
 
-        // A listener with no settings yet gets the schema's defaults.
-        const config =
-            (await prisma.userDiscoverConfig.findUnique({ where: { userId } })) ??
-            (await prisma.userDiscoverConfig.create({ data: { userId } }));
+        // A listener with no settings yet gets the schema's defaults, however many first reads arrive at once:
+        // an empty-update upsert reads then creates, so it races; an insert that skips a duplicate does not.
+        await prisma.userDiscoverConfig.createMany({ data: [{ userId }], skipDuplicates: true });
+        const config = await prisma.userDiscoverConfig.findUniqueOrThrow({ where: { userId } });
 
         res.json(config);
     } catch (error) {

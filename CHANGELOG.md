@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Playlist, browsed playlist and Discover lengths are rounded to the nearest minute like a mix's, a playlist of short songs says "1 min" instead of "0 min", and a length on the hour reads "2 hr".
 - Discover generation logs (`logs/discovery`) no longer pile up: starting a generation keeps the newest 20.
+- Discover settings opened for the first time from two places at once no longer fail to load with "Failed to get configuration".
 - Building the web app from source with only `BACKEND_URL` set now sends its `/api` requests to that backend, as its server-side requests already did.
 - The Discover page shows when your week was last made ("updated <date>") again: no week had been recording it.
 - On a TV, space in a drop-down list or an editable field no longer plays or pauses, and on other screens keys pressed in a drop-down list (arrows, letters, space) work the list instead of seeking, changing the volume or skipping.

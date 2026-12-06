@@ -75,6 +75,20 @@ describe("Discover settings", () => {
         expect((await stored())!.playlistSize).toBe(10);
     });
 
+    it("first reads that arrive together all get the defaults, and leave one row", async () => {
+        const replies = await Promise.all(Array.from({ length: 8 }, () => request(app).get("/discover/config")));
+        expect(replies.map((r) => r.status)).toEqual(Array(8).fill(200));
+        expect(replies.every((r) => r.body.playlistSize === 10)).toBe(true);
+        expect(await prisma.userDiscoverConfig.count({ where: { userId: listener } })).toBe(1);
+    });
+
+    it("first saves that arrive together all land, and leave one row", async () => {
+        const replies = await Promise.all(
+            Array.from({ length: 8 }, () => request(app).patch("/discover/config").send({ playlistSize: 25 })));
+        expect(replies.map((r) => r.status)).toEqual(Array(8).fill(200));
+        expect(await prisma.userDiscoverConfig.count({ where: { userId: listener } })).toBe(1);
+    });
+
     it("the slider's size round-trips and leaves the other settings alone", async () => {
         await request(app).patch("/discover/config").send({ downloadRatio: 1.8 }).expect(200);
         await request(app).patch("/discover/config").send({ playlistSize: 25 }).expect(200);
