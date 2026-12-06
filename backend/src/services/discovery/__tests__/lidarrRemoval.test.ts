@@ -14,6 +14,7 @@ jest.mock("../../lidarr", () => ({
         getAlbumsByArtistId: jest.fn(),
         getOrCreateDiscoveryTag: jest.fn(),
         unmonitorAlbum: jest.fn(),
+        monitorAlbum: jest.fn(),
         deleteAlbumById: jest.fn(),
         deleteArtistById: jest.fn(),
         removeDiscoveryTagByMbid: jest.fn(),
@@ -30,6 +31,8 @@ import { artistIdentityKey } from "../../artistIdentity";
 import * as downloadJobs from "../../downloads/jobs";
 
 const USER = "lr_user";
+const OTHER = "lr_other_user";
+const THIRD = "lr_third_user";
 const ARTIST = "lr_artist";
 const TAG = 22;
 const lidarr = lidarrService as jest.Mocked<typeof lidarrService>;
@@ -40,10 +43,10 @@ const lidarrAlbum = (foreignAlbumId: string, trackFileCount = 10, id = 7) =>
     ({ id, artistId: 5, title: "Album", foreignAlbumId, statistics: { trackFileCount } }) as any;
 
 beforeAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
-    await prisma.user.create({
-        data: { id: USER, username: USER, passwordHash: "x", role: "user", tokenVersion: 0 },
-    });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER, THIRD] } } });
+    for (const id of [USER, OTHER, THIRD]) {
+        await prisma.user.create({ data: { id, username: id, passwordHash: "x", role: "user", tokenVersion: 0 } });
+    }
 });
 
 beforeEach(() => {
@@ -56,15 +59,15 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
-    await prisma.discoveryBatch.deleteMany({ where: { userId: USER } });
-    await prisma.discoveryAlbum.deleteMany({ where: { userId: USER } });
+    await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER, THIRD] } } });
+    await prisma.discoveryBatch.deleteMany({ where: { userId: { in: [USER, OTHER, THIRD] } } });
+    await prisma.discoveryAlbum.deleteMany({ where: { userId: { in: [USER, OTHER, THIRD] } } });
     await prisma.album.deleteMany({ where: { artistId: ARTIST } });
     await prisma.artist.deleteMany({ where: { id: ARTIST } });
 });
 
 afterAll(async () => {
-    await prisma.user.deleteMany({ where: { id: USER } });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER, THIRD] } } });
     await closeEngineConnections();
 });
 
@@ -125,7 +128,7 @@ describe("removeDiscoveryAlbum", () => {
         await discovered("temp-1792991402890-0.92", "ACTIVE", 7);
         lidarr.getAlbum.mockResolvedValue(lidarrAlbum("rg-real"));
 
-        const outcome = await removeDiscoveryAlbum(7, "temp-1792991402890-0.92");
+        const outcome = await removeDiscoveryAlbum(7, "temp-1792991402890-0.92", { weekOf: USER });
         expect(outcome).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
     });
@@ -205,7 +208,7 @@ describe("removeDiscoveryAlbum", () => {
         lidarr.getAlbum.mockResolvedValue(lidarrAlbum("rg-real"));
         arrange();
 
-        expect(await removeDiscoveryAlbum(7, "temp-x")).toEqual({ removed: true, reason: null });
+        expect(await removeDiscoveryAlbum(7, "temp-x", { weekOf: USER })).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
         expect(lidarr.deleteArtistById).not.toHaveBeenCalled();
     });
@@ -244,7 +247,7 @@ describe("removeDiscoveryAlbum", () => {
         lidarr.getArtistById.mockResolvedValue(lidarrArtist([]));
         lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-a", 10, 31), lidarrAlbum("rg-b", 10, 32), lidarrAlbum("rg-none", 0, 33)]);
 
-        const outcome = await removeDiscoveryAlbum(31, "temp-a");
+        const outcome = await removeDiscoveryAlbum(31, "temp-a", { weekOf: USER });
         expect(lidarr.addTagsToArtist).toHaveBeenCalledWith(5, [TAG]);
         expect(outcome).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(31, true);
@@ -270,7 +273,7 @@ describe("removeDiscoveryAlbum", () => {
         lidarr.getArtistById.mockResolvedValue(lidarrArtist([]));
         lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-a", 10, 31)]);
 
-        expect(await removeDiscoveryAlbum(31, "temp-a")).toEqual({ removed: true, reason: null });
+        expect(await removeDiscoveryAlbum(31, "temp-a", { weekOf: USER })).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteArtistById).not.toHaveBeenCalled();
         expect(lidarr.addTagsToArtist).not.toHaveBeenCalled();
     });
@@ -282,7 +285,7 @@ describe("removeDiscoveryAlbum", () => {
         lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-a", 10, 31)]);
         lidarr.addTagsToArtist.mockResolvedValue(false);
 
-        expect(await removeDiscoveryAlbum(31, "temp-a")).toEqual({ removed: true, reason: null });
+        expect(await removeDiscoveryAlbum(31, "temp-a", { weekOf: USER })).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(31, true);
     });
 
@@ -309,7 +312,7 @@ describe("removeDiscoveryAlbum", () => {
         lidarr.getArtistById.mockResolvedValue(lidarrArtist([]));
         lidarr.getAlbumsByArtistId.mockResolvedValue([lidarrAlbum("rg-a", 10, 31), lidarrAlbum("rg-next", 0, 34)]);
 
-        expect(await removeDiscoveryAlbum(31, "temp-a")).toEqual({ removed: true, reason: null });
+        expect(await removeDiscoveryAlbum(31, "temp-a", { weekOf: USER })).toEqual({ removed: true, reason: null });
         expect(lidarr.deleteArtistById).not.toHaveBeenCalled();
         expect(lidarr.addTagsToArtist).not.toHaveBeenCalled();
     });
@@ -394,6 +397,29 @@ describe("removeDiscoveryAlbum", () => {
         expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
     });
 
+    it("reports a database fault as Kima's own, not as Lidarr's", async () => {
+        lidarr.getAlbum.mockResolvedValue(lidarrAlbum("rg-asked"));
+        const find = jest.spyOn(prisma.discoveryAlbum, "findMany").mockRejectedValueOnce(new Error("connection terminated"));
+        try {
+            const kept = await removeDiscoveryAlbum(7, "rg-asked");
+            expect(kept).toEqual({ removed: false, reason: "Kima could not check this album: connection terminated" });
+            expect(find).toHaveBeenCalledTimes(1);
+            expect(find.mock.calls[0][0]).toMatchObject({ where: expect.objectContaining({ OR: expect.anything() }) });
+            expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        } finally {
+            find.mockRestore();
+        }
+    });
+
+    it("reports a fault in Lidarr's delete as Lidarr's", async () => {
+        await discovered("rg-asked", "DELETED", 7);
+        lidarr.getAlbum.mockResolvedValue(lidarrAlbum("rg-asked"));
+        lidarr.deleteAlbumById.mockRejectedValueOnce(new Error("500 from Lidarr"));
+
+        const kept = await removeDiscoveryAlbum(7, "rg-asked", { weekOf: USER });
+        expect(kept.reason).toBe("Lidarr could not be reached or answered with an error: 500 from Lidarr");
+    });
+
     it("does nothing while Lidarr is off", async () => {
         lidarr.isEnabled.mockResolvedValue(false);
 
@@ -401,6 +427,337 @@ describe("removeDiscoveryAlbum", () => {
         expect(kept.removed).toBe(false);
         expect(kept.reason).toBe("Lidarr is turned off");
         expect(lidarr.getAlbum).not.toHaveBeenCalled();
+    });
+});
+
+describe("removeDiscoveryAlbum and another listener's Discover week", () => {
+    const HELD = "Another Discover week holds this album";
+    const THEIRS = "A listener has made this album theirs";
+    const SUGGESTED = "Another listener's Discover week suggests this album";
+
+    // The clearing listener's suggestion is already DELETED, as `clearSuggestion` claims it first.
+    const arrangeClear = async () => {
+        await discovered("rg-shared", "DELETED", 7);
+        lidarr.getAlbum.mockResolvedValue(lidarrAlbum("rg-shared"));
+    };
+    const HOUR = 60 * 60 * 1000;
+    // A week starts at midnight (the tests use UTC); the default is a live week, three days in.
+    const daysFromNow = (days: number) => {
+        const day = new Date(Date.now() + days * 24 * HOUR);
+        day.setUTCHours(0, 0, 0, 0);
+        return day;
+    };
+    const daysAgo = (days: number) => daysFromNow(-days);
+    const DEFAULT_WEEK = daysAgo(3);
+    const week = (userId: string, status: string, weekStart = DEFAULT_WEEK) =>
+        prisma.discoveryBatch.create({ data: { userId, weekStart, targetSongCount: 10, status } });
+    const discoverJob = (userId: string, discoveryBatchId: string, status: string, metadata: object = {}) =>
+        prisma.downloadJob.create({
+            data: { userId, subject: "Interpol - Album", type: "album", status, targetMbid: "rg-shared", lidarrAlbumId: 7, discoveryBatchId, metadata },
+        });
+    // Another listener's ACTIVE suggestion of the album, made in the default week 3 hours ago unless said otherwise.
+    const othersSuggestion = (data: object = {}) =>
+        prisma.discoveryAlbum.create({
+            data: {
+                userId: OTHER, rgMbid: "rg-shared", artistName: "Interpol", artistMbid: "artist-mbid", albumTitle: "Album",
+                weekStartDate: DEFAULT_WEEK, status: "ACTIVE", downloadedAt: new Date(Date.now() - 3 * HOUR), ...data,
+            },
+        });
+
+    it("keeps an album another listener's running week is downloading, and leaves it watched", async () => {
+        await arrangeClear();
+        await discoverJob(OTHER, (await week(OTHER, "downloading")).id, "processing");
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: HELD });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).not.toHaveBeenCalled();
+    });
+
+    it("keeps an album another listener's running week already downloaded, and leaves it watched", async () => {
+        await arrangeClear();
+        await discoverJob(OTHER, (await week(OTHER, "scanning")).id, "completed");
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: HELD });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).not.toHaveBeenCalled();
+    });
+
+    it("keeps an album another listener's ended week still owes Lidarr a stop for", async () => {
+        await arrangeClear();
+        await discoverJob(OTHER, (await week(OTHER, "failed")).id, "failed", { stopOwed: { reason: "Cancelled by user", remove: false } });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: HELD });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).not.toHaveBeenCalled();
+    });
+
+    it("keeps an album another listener's running week suggests, and unmonitors it as no job wants it", async () => {
+        await arrangeClear();
+        await week(OTHER, "downloading");
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).toHaveBeenCalledWith(7);
+    });
+
+    it("keeps an album another listener's suggestion names only by its Lidarr id", async () => {
+        await arrangeClear();
+        await week(OTHER, "scanning");
+        await othersSuggestion({ rgMbid: "temp-other", artistMbid: null, lidarrAlbumId: 7 });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+    });
+
+    it("keeps an album in another listener's completed live week, and unmonitors it as no job wants it", async () => {
+        await arrangeClear();
+        await week(OTHER, "completed");
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).toHaveBeenCalledWith(7);
+    });
+
+    it("does not keep an album another listener's suggestion names once that week has failed", async () => {
+        await arrangeClear();
+        await week(OTHER, "failed");
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+        expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
+    });
+
+    it("does not keep an album in another listener's completed week that began more than 8 days ago", async () => {
+        await arrangeClear();
+        await week(OTHER, "completed", daysAgo(9));
+        await othersSuggestion({ weekStartDate: daysAgo(9) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+        expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
+    });
+
+    it.each(["completed", "failed", "downloading"])(
+        "does not keep an album in another listener's older week once that listener has a newer %s week",
+        async (newer) => {
+            await arrangeClear();
+            await week(OTHER, "completed", daysAgo(6));
+            await week(OTHER, newer, daysAgo(2));
+            await othersSuggestion({ weekStartDate: daysAgo(6) });
+
+            expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+        },
+    );
+
+    it("does not keep an album on an old suggestion whose week left no record", async () => {
+        await arrangeClear();
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("does not keep an album on a suggestion with no download time once its week has failed", async () => {
+        await arrangeClear();
+        await week(OTHER, "failed");
+        await othersSuggestion({ downloadedAt: null });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps an album another listener's suggestion names while it is newer than the stuck-week limit", async () => {
+        await arrangeClear();
+        await week(OTHER, "failed");
+        await othersSuggestion({ downloadedAt: new Date(Date.now() - 1 * HOUR) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+    });
+
+    // The clear's own names, as discoverClearing passes them.
+    const NAMES = { artistName: "Interpol", albumTitle: "Album", artistMbid: "artist-mbid", weekOf: USER };
+
+    it("keeps an album another listener's running week holds under the same artist and title and no release id", async () => {
+        await arrangeClear();
+        const batch = await week(OTHER, "downloading");
+        await prisma.downloadJob.create({
+            data: {
+                userId: OTHER, subject: "Interpol - Album", type: "album", status: "completed", targetMbid: null, discoveryBatchId: batch.id,
+                artistMbid: "artist-mbid", metadata: { artistName: "Interpol", albumTitle: "album" },
+            },
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", NAMES)).toEqual({ removed: false, reason: HELD });
+    });
+
+    it("does not take another artist's running download of the same title for the album's", async () => {
+        await arrangeClear();
+        const batch = await week(OTHER, "downloading");
+        await prisma.downloadJob.create({
+            data: {
+                userId: OTHER, subject: "Namesake - Album", type: "album", status: "completed", targetMbid: null, discoveryBatchId: batch.id,
+                artistMbid: "namesake-mbid", metadata: { artistName: "Interpol", albumTitle: "Album" },
+            },
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", NAMES)).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps an album another listener's new suggestion names under another release id", async () => {
+        await arrangeClear();
+        await othersSuggestion({ rgMbid: "rg-other", downloadedAt: new Date(Date.now() - HOUR) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", NAMES)).toEqual({ removed: false, reason: SUGGESTED });
+    });
+
+    it("does not take another artist's suggestion of the same title for the album's", async () => {
+        await arrangeClear();
+        await othersSuggestion({ rgMbid: "rg-other", artistMbid: "namesake-mbid", downloadedAt: new Date(Date.now() - HOUR) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", NAMES)).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps an album on a running week's suggestion however old it is", async () => {
+        await arrangeClear();
+        await week(OTHER, "downloading");
+        await othersSuggestion({ downloadedAt: new Date(Date.now() - 5 * HOUR) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+    });
+
+    it("does not take another listener's running week for the week an old suggestion was made in", async () => {
+        await arrangeClear();
+        await week(THIRD, "downloading");
+        await week(OTHER, "failed");
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps an album when any one of several old suggestions has a running week", async () => {
+        await arrangeClear();
+        await week(OTHER, "failed");
+        await week(THIRD, "downloading");
+        await othersSuggestion();
+        await othersSuggestion({ userId: THIRD });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+    });
+
+    it("does not count another listener's newer week against a listener's completed live week", async () => {
+        await arrangeClear();
+        await week(OTHER, "completed");
+        await week(THIRD, "completed", daysAgo(1));
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+    });
+
+    it("does not take an older completed week of the listener for the week an old suggestion was made in", async () => {
+        await arrangeClear();
+        await week(OTHER, "completed", daysAgo(5));
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps an album when the live week is the earlier of two old suggestions' weeks", async () => {
+        await arrangeClear();
+        await week(THIRD, "completed", daysAgo(6));
+        await week(OTHER, "failed", daysAgo(2));
+        await othersSuggestion({ weekStartDate: daysAgo(2) });
+        await othersSuggestion({ userId: THIRD, weekStartDate: daysAgo(6) });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+    });
+
+    it("does not take a later running week of the listener for the week an old suggestion was made in", async () => {
+        await arrangeClear();
+        await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: daysFromNow(4), targetSongCount: 10, status: "downloading" } });
+        await othersSuggestion();
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("keeps a listener's own active request watched in Lidarr", async () => {
+        await arrangeClear();
+        await prisma.downloadJob.create({
+            data: { userId: OTHER, subject: "Interpol - Album", type: "album", status: "processing", targetMbid: "rg-shared", lidarrAlbumId: 7, metadata: {} },
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: THEIRS });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).not.toHaveBeenCalled();
+    });
+
+    it("unmonitors a kept album whose only active job is one Soulseek is downloading", async () => {
+        await arrangeClear();
+        await prisma.downloadJob.create({
+            data: {
+                userId: OTHER, subject: "Interpol - Album", type: "album", status: "processing", targetMbid: "rg-shared", lidarrAlbumId: 7,
+                metadata: { currentSource: "soulseek" },
+            },
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: THEIRS });
+        expect(lidarr.unmonitorAlbum).toHaveBeenCalledWith(7);
+    });
+
+    it("does not count the cleared listener's own week", async () => {
+        await arrangeClear();
+        await discoverJob(USER, (await week(USER, "downloading")).id, "processing");
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+        expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
+    });
+
+    it("counts every listener's week when no listener's week is being cleared", async () => {
+        await arrangeClear();
+        await discoverJob(USER, (await week(USER, "downloading")).id, "processing");
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared")).toEqual({ removed: false, reason: HELD });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+    });
+
+    it("does not count a settled job of an ended week", async () => {
+        await arrangeClear();
+        await discoverJob(OTHER, (await week(OTHER, "completed")).id, "completed");
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+        expect(lidarr.deleteAlbumById).toHaveBeenCalledWith(7, true);
+    });
+
+    it("does not count the cleared listener's own active suggestion", async () => {
+        await arrangeClear();
+        await prisma.discoveryAlbum.create({
+            data: { userId: USER, rgMbid: "rg-shared", artistName: "Interpol", artistMbid: "artist-mbid", albumTitle: "Album", weekStartDate: new Date("2026-12-07"), status: "ACTIVE" },
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: true, reason: null });
+    });
+
+    it("unmonitors an album another week's active job holds only through Soulseek, which no longer wants Lidarr's", async () => {
+        await arrangeClear();
+        await discoverJob(OTHER, (await week(OTHER, "downloading")).id, "processing", { currentSource: "soulseek" });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: HELD });
+        expect(lidarr.deleteAlbumById).not.toHaveBeenCalled();
+        expect(lidarr.unmonitorAlbum).toHaveBeenCalledWith(7);
+    });
+
+    it("watches a kept album again when a person's request wants it by the time Lidarr has unmonitored it", async () => {
+        await arrangeClear();
+        await week(OTHER, "downloading");
+        await othersSuggestion();
+        lidarr.unmonitorAlbum.mockImplementationOnce(async () => {
+            await prisma.downloadJob.create({
+                data: { userId: OTHER, subject: "Interpol - Album", type: "album", status: "pending", targetMbid: "rg-shared", lidarrAlbumId: 7, metadata: {} },
+            });
+            return true;
+        });
+
+        expect(await removeDiscoveryAlbum(7, "rg-shared", { weekOf: USER })).toEqual({ removed: false, reason: SUGGESTED });
+        expect(lidarr.monitorAlbum).toHaveBeenCalledWith(7);
     });
 });
 

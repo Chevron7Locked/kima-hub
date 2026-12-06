@@ -9,6 +9,9 @@ import { queueCleaner } from "../queueCleaner";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { artistIdentityKey } from "../../services/artistIdentity";
 import { lidarrService } from "../../services/lidarr";
+import { simpleDownloadManager } from "../../services/simpleDownloadManager";
+import { logger } from "../../utils/logger";
+import { useLidarr, useNoLidarr } from "../../__tests__/helpers/lidarrSettings";
 
 const USER = "qc_local_user";
 const ARTIST = "qc_local_interpol";
@@ -47,6 +50,7 @@ beforeAll(async () => {
 afterEach(async () => {
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrAlbumId: 7 } });
 });
 
 afterAll(async () => {
@@ -54,6 +58,7 @@ afterAll(async () => {
     await prisma.album.deleteMany({ where: { artistId: ARTIST } });
     await prisma.artist.deleteMany({ where: { id: ARTIST } });
     await prisma.user.deleteMany({ where: { id: USER } });
+    await useNoLidarr();
     await closeEngineConnections();
 });
 
@@ -88,22 +93,69 @@ it("leaves a job Lidarr is fetching to Lidarr, even when a same-titled album is 
     expect(await status("qc_d")).toBe("processing");
 });
 
-it("completes a job held for Lidarr that the library has, letting go of the album Lidarr was set watching", async () => {
-    const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
-    await prisma.downloadJob.create({
-        data: {
-            id: "qc_h", userId: USER, subject: "Interpol - Antics", type: "album", status: "pending",
-            targetMbid: "rg-qc_h", lidarrAlbumId: 7, metadata: { artistName: "Interpol", albumTitle: "Antics", waitingForLidarr: true },
-        },
+describe("a job held for Lidarr that the library has", () => {
+    const owed = () => prisma.lidarrReleaseOwed.findMany({ where: { lidarrAlbumId: 7 } });
+    let unmonitor: jest.SpyInstance;
+
+    beforeEach(async () => {
+        await useLidarr("http://127.0.0.1:1");
+        unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
+        await prisma.downloadJob.create({
+            data: {
+                id: "qc_h", userId: USER, subject: "Interpol - Antics", type: "album", status: "pending",
+                targetMbid: "rg-qc_h", lidarrAlbumId: 7, metadata: { artistName: "Interpol", albumTitle: "Antics", waitingForLidarr: true },
+            },
+        });
     });
 
-    try {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("is completed, and the album Lidarr was set watching is let go at once with nothing left owed", async () => {
         expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 1 });
+
         expect(await status("qc_h")).toBe("completed");
-        expect(unmonitor).toHaveBeenCalledWith(7);
-    } finally {
-        unmonitor.mockRestore();
-    }
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
+        expect(await owed()).toEqual([]);
+    });
+
+    it("keeps the release owed when a fault stops the payment right after the completion, for the stuck-work check", async () => {
+        jest.spyOn(logger, "error").mockImplementation(() => undefined);
+        jest.spyOn(simpleDownloadManager as any, "payReleases").mockRejectedValueOnce(new Error("process stopped"));
+
+        expect(await queueCleaner.reconcileWithLocalLibrary()).toEqual({ reconciled: 1 });
+
+        expect(await status("qc_h")).toBe("completed");
+        expect(unmonitor).not.toHaveBeenCalled();
+        expect(await owed()).toMatchObject([{ lidarrAlbumId: 7, mbids: ["rg-qc_h"], reason: "Already in library" }]);
+
+        await prisma.lidarrReleaseOwed.updateMany({ where: { lidarrAlbumId: 7 }, data: { createdAt: new Date(Date.now() - 10 * 60_000) } });
+        expect(await simpleDownloadManager.retryReleasesOwed()).toBe(1);
+
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
+        expect(await owed()).toEqual([]);
+    });
+
+    it.each([
+        ["Lidarr started it", { status: "processing", lidarrRef: "dl-qc", metadata: { startedAt: "2026-12-06T00:00:00Z" } }],
+        ["Soulseek took it", { status: "processing", metadata: { currentSource: "soulseek" } }],
+    ])("is left running when %s after the check read it", async (_label, taken) => {
+        const read = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "qc_h" } });
+        await prisma.downloadJob.update({ where: { id: "qc_h" }, data: taken });
+
+        expect(await simpleDownloadManager.completeFromLibrary([read], "Already in library")).toBe(0);
+
+        expect(await status("qc_h")).toBe("processing");
+        expect(unmonitor).not.toHaveBeenCalled();
+        expect(await owed()).toEqual([]);
+    });
+
+    it("is not completed when the release it owes cannot be written", async () => {
+        jest.spyOn(simpleDownloadManager as any, "recordReleases").mockRejectedValueOnce(new Error("could not write"));
+
+        await expect(queueCleaner.reconcileWithLocalLibrary()).rejects.toThrow("could not write");
+
+        expect(await status("qc_h")).toBe("pending");
+    });
 });
 
 it("leaves a job Soulseek is downloading to Soulseek, even once some of its songs are in the library", async () => {

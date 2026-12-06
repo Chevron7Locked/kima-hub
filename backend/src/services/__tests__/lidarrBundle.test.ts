@@ -94,6 +94,7 @@ function failedRelease(row: Awaited<ReturnType<typeof prisma.downloadJob.findUni
     expect(row).toMatchObject({ status: "processing", attempts: 2, lidarrRef: null });
     expect((row.metadata as any).lastError).toBe(`Lidarr found no tracks of "${IDK.title}" in the download`);
     expect((row.metadata as any).searchCommandId).toBeDefined();
+    expect(Date.now() - Date.parse((row.metadata as any).searchStartedAt)).toBeLessThan(60 * 1000);
 }
 
 it("links both albums' jobs; the album with no files is a failed release, the other is untouched and then completes", async () => {

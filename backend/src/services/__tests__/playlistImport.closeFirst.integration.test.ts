@@ -25,10 +25,13 @@ import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelSce
 import { readMusicLink } from "../playlistImport/reading";
 import { previewOfTracklist } from "../playlistImport/matching";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
+import PQueue from "p-queue";
 
 useLidarrCancelScenario();
 
 const USER = "zz-close-first-user";
+/** The p-queue double's test-only drain: every queue's tasks, including ones running on after their stop. */
+const allQueuesSettled = () => (PQueue as unknown as { onAllSettled(): Promise<void> }).onAllSettled();
 
 const importRow = (status: string) =>
     prisma.spotifyImportJob.create({
@@ -85,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+    await allQueuesSettled();
     jest.restoreAllMocks();
     await downloadJobs.whenIdle();
     const ids = (await prisma.spotifyImportJob.findMany({ where: { userId: USER }, select: { id: true } })).map((j) => j.id);
@@ -239,6 +243,8 @@ describe("an import that was stopped before its worker started", () => {
         }) as never);
 
         await expect(run(running.id)).resolves.toBeUndefined();
+        // The import returns at the stop; the album's own work ends, and logs, after it.
+        await allQueuesSettled();
 
         expect(warn.mock.calls.some(([message, error]) =>
             String(message).includes(running.id) && (error as Error)?.message === "socket hang up")).toBe(true);
@@ -254,6 +260,7 @@ describe("an import that was stopped before its worker started", () => {
         }) as never);
 
         await run(running.id);
+        await allQueuesSettled();
 
         expect(warn.mock.calls.some(([message]) => String(message).includes(running.id))).toBe(false);
     });
@@ -382,9 +389,46 @@ describe("an import that was stopped before its worker started", () => {
         }) as never);
 
         await run(running.id);
+        await allQueuesSettled();
 
         expect(seen.open).toEqual([true, false]);
         expect(seen.aborted).toEqual([true]);
+    });
+
+    it("returns at once when stopped while more albums wait than may download together, starting none of them", async () => {
+        const running = await importRow("downloading");
+        const settings = await import("../../utils/systemSettings");
+        const realSettings = settings.getSystemSettings;
+        jest.spyOn(settings, "getSystemSettings").mockImplementation((async () =>
+            ({ ...(await realSettings()), soulseekConcurrentDownloads: 1 })) as never);
+        const albums = ["mbid-1", "mbid-2", "mbid-3"].map((albumMbid, i) => ({
+            albumMbid, spotifyAlbumId: `sp-${i}`, albumName: `A${i}`, artistName: "B", trackCount: 1, tracksNeeded: [{ title: "t", artist: "B" }],
+        }));
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        // The first album's download runs on, deaf to the stop, as a stalled one does.
+        acquire.mockImplementation((async () => {
+            await failImportJob(running.id, "stopped elsewhere");
+            await held;
+            return { success: false, error: "stubbed" };
+        }) as never);
+
+        let answer: unknown;
+        try {
+            answer = await Promise.race([
+                (playlistImportService as any).processImport(
+                    snapshot(running.id), albums.map((album) => album.albumMbid), { ...(preview as object), albumsToDownload: albums }),
+                new Promise((resolve) => setTimeout(() => resolve("still running"), 2_000)),
+            ]);
+        } finally {
+            // Let go even when the import throws, or the drain in afterEach waits forever.
+            release();
+        }
+        await allQueuesSettled();
+
+        expect(answer).toBeUndefined();
+        expect(acquire).toHaveBeenCalledTimes(1);
+        expect(build).not.toHaveBeenCalled();
     });
 });
 

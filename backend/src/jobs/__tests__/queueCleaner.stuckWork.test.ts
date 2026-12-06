@@ -22,6 +22,7 @@ import { logger } from "../../utils/logger";
 import { discoverWeeklyService } from "../../services/discoverWeekly";
 import { simpleDownloadManager } from "../../services/simpleDownloadManager";
 import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelScenario";
+import { DELETED_ALBUM, deletedAlbumReplies } from "../../__tests__/helpers/lidarrReplay";
 
 jest.setTimeout(30_000);
 
@@ -621,11 +622,11 @@ describe("a download removed while Lidarr could not let go", () => {
     const LIDARR_ALBUM = 308;
     let quiet: jest.SpyInstance[];
 
-    const heldDownload = (metadata: Record<string, any>) =>
+    const heldDownload = (metadata: Record<string, any>, lidarrAlbumId = LIDARR_ALBUM) =>
         prisma.downloadJob.create({
             data: {
                 userId: USER, subject: "Album", type: "album", status: "processing",
-                lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId: LIDARR_ALBUM, metadata,
+                lidarrRef: LIDARR_DOWNLOAD, lidarrAlbumId, metadata,
             },
         });
 
@@ -671,6 +672,29 @@ describe("a download removed while Lidarr could not let go", () => {
 
         await queueCleaner.recoverStuckWork();
 
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+        expect(row).toMatchObject({ status: "failed", error: "Cleaned up as stale by user request" });
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+    });
+
+    it("comes off the list when Lidarr has deleted the album it owed the remove of", async () => {
+        const job = await heldDownload({ stopOwed: { reason: "Removed", remove: true } }, DELETED_ALBUM);
+        replay().answerFrom(deletedAlbumReplies());
+
+        await queueCleaner.recoverStuckWork();
+        await downloadJobs.whenIdle();
+
+        expect(unmonitored()).toEqual([[DELETED_ALBUM]]);
+        expect(await prisma.downloadJob.count({ where: { id: job.id } })).toBe(0);
+    });
+
+    it("cancels a stop owing a cancel on an album Lidarr has deleted, and forgets the stop", async () => {
+        const job = await heldDownload({ stopOwed: { reason: "Cleaned up as stale by user request", remove: false } }, DELETED_ALBUM);
+        replay().answerFrom(deletedAlbumReplies());
+
+        await queueCleaner.recoverStuckWork();
+
+        expect(unmonitored()).toEqual([[DELETED_ALBUM]]);
         const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
         expect(row).toMatchObject({ status: "failed", error: "Cleaned up as stale by user request" });
         expect(row.metadata).not.toHaveProperty("stopOwed");
@@ -837,6 +861,90 @@ describe("a download removed while Lidarr could not let go", () => {
         expect(await prisma.downloadJob.count({ where: { id: job.id } })).toBe(0);
     });
 
+    // The person asks for the album again just after `step` runs once: the re-ask forgets the stop as it read it.
+    const reaskAfter = (step: "cancelUnlessRemoveOwed" | "findOwingRemove", id: string) => {
+        const original = downloadJobs[step] as (...args: any[]) => Promise<any>;
+        return jest.spyOn(downloadJobs, step).mockImplementationOnce((async (...args: any[]) => {
+            const answer = await original(...args);
+            await downloadJobs.revokeStopOwed(await prisma.downloadJob.findUniqueOrThrow({ where: { id } }));
+            return answer;
+        }) as never);
+    };
+
+    it("cancels a running job whose remove a re-ask took back after the cancel skipped it", async () => {
+        const job = await heldDownload({});
+        removeDuringTheAsk(job.id);
+        const skip = reaskAfter("cancelUnlessRemoveOwed", job.id);
+
+        try {
+            await simpleDownloadManager.stopAtLidarr([job], { reason: "Cancelled by user", remove: false });
+            await downloadJobs.whenIdle();
+            expect(skip.mock.calls[0]).toEqual([[expect.objectContaining({ id: job.id })], "Cancelled by user"]);
+        } finally {
+            skip.mockRestore();
+        }
+
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+        expect(row).toMatchObject({ status: "failed", error: "Cancelled by user" });
+        expect(row.metadata).toMatchObject({ cancelled: true });
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+    });
+
+    it("keeps, cancelled, a running job whose remove a re-ask took back after the cancel read it owed", async () => {
+        const job = await heldDownload({});
+        removeDuringTheAsk(job.id);
+        const read = reaskAfter("findOwingRemove", job.id);
+
+        try {
+            await simpleDownloadManager.stopAtLidarr([job], { reason: "Cleaned up as stale by user request", remove: false });
+            await downloadJobs.whenIdle();
+            expect(read.mock.calls[0]).toEqual([[job.id]]);
+            expect(await read.mock.results[0].value).toEqual([job.id]);
+        } finally {
+            read.mockRestore();
+        }
+
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+        expect(row).toMatchObject({ status: "failed", error: "Cleaned up as stale by user request", cleared: false });
+        expect(row.metadata).toMatchObject({ cancelled: true });
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+    });
+
+    it("keeps, cancelled, a job owing a remove that a re-ask took back while its rerun waited on Lidarr", async () => {
+        const job = await heldDownload({ stopOwed: { reason: "Removed", remove: true } });
+        let reasked = false;
+        replay().whileAsked("DELETE", "/api/v1/queue/", async () => {
+            if (reasked) return;
+            reasked = true;
+            await downloadJobs.revokeStopOwed(job);
+        });
+
+        await queueCleaner.recoverStuckWork();
+        await downloadJobs.whenIdle();
+
+        expect(reasked).toBe(true);
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+        expect(row).toMatchObject({ status: "failed", cleared: false });
+        expect(row.metadata).toMatchObject({ cancelled: true });
+        expect(row.metadata).not.toHaveProperty("stopOwed");
+    });
+
+    it("removes a job a person removes again even when a re-ask takes back the remove it already owed", async () => {
+        const job = await heldDownload({ stopOwed: { reason: "Removed", remove: true } });
+        let reasked = false;
+        replay().whileAsked("DELETE", "/api/v1/queue/", async () => {
+            if (reasked) return;
+            reasked = true;
+            await downloadJobs.revokeStopOwed(job);
+        });
+
+        expect(await simpleDownloadManager.removeJobs([job])).toBe(1);
+        await downloadJobs.whenIdle();
+
+        expect(reasked).toBe(true);
+        expect(await prisma.downloadJob.count({ where: { id: job.id } })).toBe(0);
+    });
+
     it("cancels a running job no remove reached, forgetting its stop, when Lidarr lets the cancel go", async () => {
         const job = await heldDownload({});
 
@@ -957,6 +1065,7 @@ describe("a download that starts on a Lidarr album while a stop waits on Lidarr"
         const queued = await queuedDownload();
         startDuringTheStop(pending.id);
         replay().refuse("PUT", "/api/v1/album/monitor");
+        replay().refuse("GET", `/api/v1/album/${STARTED_ALBUM}`); // nor says whether it still has the album
 
         const { letGo, held } = await simpleDownloadManager.stopAtLidarr([pending, queued], { reason: "Cancelled by user", remove: false });
 
@@ -1007,6 +1116,7 @@ describe("a download that starts on a Lidarr album while a stop waits on Lidarr"
         const queued = await queuedDownload();
         startDuringTheStop(pending.id);
         replay().refuse("PUT", "/api/v1/album/monitor");
+        replay().refuse("GET", `/api/v1/album/${STARTED_ALBUM}`); // nor says whether it still has the album
 
         expect(await simpleDownloadManager.removeJobs([pending, queued])).toBe(1);
 
@@ -1022,6 +1132,61 @@ describe("a download that starts on a Lidarr album while a stop waits on Lidarr"
 
         expect(await prisma.downloadJob.count({ where: { id: pending.id } })).toBe(0);
         expect(unmonitored().flat()).toContain(STARTED_ALBUM);
+    });
+
+    // The delete of the taken row fails once; the rest of the stop runs as it would.
+    const failTheTakenRemove = (id: string) => {
+        const real = downloadJobs.remove;
+        return jest.spyOn(downloadJobs, "remove").mockImplementation((jobs, opts) =>
+            jobs.some((j) => j.id === id) ? Promise.reject(new Error("db down")) : real(jobs, opts)
+        );
+    };
+
+    it("keeps a removed job owing the remove when its delete fails after Lidarr let go of what it took", async () => {
+        const pending = await pendingJob();
+        const queued = await queuedDownload();
+        startDuringTheStop(pending.id);
+        const remove = failTheTakenRemove(pending.id);
+
+        try {
+            await expect(simpleDownloadManager.removeJobs([pending, queued])).rejects.toThrow("db down");
+            expect(remove).toHaveBeenCalledWith([{ id: pending.id }]);
+            await downloadJobs.whenIdle();
+        } finally {
+            remove.mockRestore();
+        }
+
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: pending.id } });
+        expect(row.metadata).toMatchObject({ stopOwed: { reason: "Removed", remove: true } });
+        await queueCleaner.recoverStuckWork();
+        await downloadJobs.whenIdle();
+        expect(await prisma.downloadJob.count({ where: { id: pending.id } })).toBe(0);
+    });
+
+    it("keeps a job owing the remove marked while a cancel waited when its delete fails after Lidarr let go", async () => {
+        const pending = await pendingJob();
+        const queued = await queuedDownload();
+        startDuringTheStop(pending.id);
+        replay().whileAsked("DELETE", "/api/v1/queue/", () =>
+            downloadJobs.markStopOwed([pending.id], { reason: "Removed", remove: true })
+        );
+        const remove = failTheTakenRemove(pending.id);
+
+        try {
+            await expect(
+                simpleDownloadManager.stopAtLidarr([pending, queued], { reason: "Cancelled by user", remove: false })
+            ).rejects.toThrow("db down");
+            expect(remove).toHaveBeenCalledWith([{ id: pending.id }], { whileRemoveOwed: true });
+            await downloadJobs.whenIdle();
+        } finally {
+            remove.mockRestore();
+        }
+
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: pending.id } });
+        expect(row.metadata).toMatchObject({ stopOwed: { reason: "Removed", remove: true } });
+        await queueCleaner.recoverStuckWork();
+        await downloadJobs.whenIdle();
+        expect(await prisma.downloadJob.count({ where: { id: pending.id } })).toBe(0);
     });
 
     it("removes a job that took an album and was removed while a cancel waited, once Lidarr lets that album go", async () => {
@@ -1146,15 +1311,13 @@ describe("a Lidarr release owed with no job left to owe it", () => {
         expect(await owed()).toEqual([]);
     });
 
-    it("is dropped when the album Lidarr will not stop watching is one Lidarr no longer has", async () => {
-        await owe({ lidarrAlbumId: LIDARR_ALBUM });
-        replay().refuse("PUT", "/api/v1/album/monitor");
-        // Lidarr answers 404 for an album it deleted; `getAlbum` reads that as null.
-        const lookup = jest.spyOn(lidarrService, "getAlbum").mockResolvedValue(null);
+    it("is dropped when Lidarr no longer has the album, whose unmonitor it answers 500", async () => {
+        await owe({ lidarrAlbumId: DELETED_ALBUM });
+        replay().answerFrom(deletedAlbumReplies());
 
         await queueCleaner.recoverStuckWork();
 
-        expect(lookup).toHaveBeenCalledWith(LIDARR_ALBUM);
+        expect(unmonitored()).toEqual([[DELETED_ALBUM]]);
         expect(await owed()).toEqual([]);
     });
 
@@ -1170,14 +1333,16 @@ describe("a Lidarr release owed with no job left to owe it", () => {
     it.each([
         ["by its MusicBrainz id, still being added", { targetMbid: ALBUM_MBID, status: "pending" }],
         ["by its Lidarr album id", { lidarrAlbumId: LIDARR_ALBUM, status: "processing" }],
-        ["by its download", { lidarrRef: LIDARR_DOWNLOAD, status: "processing" }],
-    ])("is dropped without asking Lidarr when an active job wants the album again, %s", async (_label, wants) => {
+    ])("sets the album watched, keeping the download, when an active job wants the album again, %s", async (_label, wants) => {
         await owe();
         await prisma.downloadJob.create({ data: { userId: USER, subject: "Again", type: "album", metadata: {}, ...wants } });
 
         await queueCleaner.recoverStuckWork();
 
         expect(await owed()).toEqual([]);
+        expect(replay().asked.filter((a) => a.path === "/api/v1/album/monitor").map((a) => a.body)).toEqual([
+            { albumIds: [LIDARR_ALBUM], monitored: true },
+        ]);
         expect(unmonitored()).toEqual([]);
         expect(removedFromQueue()).toEqual([]);
     });

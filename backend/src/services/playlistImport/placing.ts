@@ -287,6 +287,7 @@ class PlaylistImportService {
 
                   result = {
                     success: successCount >= successThreshold,
+                    stopped: trackResults.some((r) => r.stopped && !r.timedOut),
                     tracksDownloaded: successCount,
                     tracksTotal: trackRequests.length,
                   };
@@ -317,7 +318,12 @@ class PlaylistImportService {
                   }
                 }
 
-                if (!result.success) {
+                if (result.stopped && !result.timedOut) {
+                  // The import or this album's job was stopped by another path; that is not a failed album.
+                  jobLogger?.debug(
+                    `[Spotify Import] Stopped: ${album.albumName}`,
+                  );
+                } else if (!result.success) {
                   const errorMsg =
                     result.error || "No download sources available";
                   jobLogger?.debug(

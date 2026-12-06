@@ -5,7 +5,9 @@
  */
 
 jest.mock("../lidarrRemoval", () => ({
+    isWeekKeep: jest.requireActual("../lidarrRemoval").isWeekKeep,
     removeDiscoveryAlbum: jest.fn().mockResolvedValue({ removed: true, reason: null }),
+    otherWeekKeeps: jest.fn().mockResolvedValue(null),
 }));
 jest.mock("../../lidarr", () => ({
     lidarrService: { isEnabled: jest.fn().mockResolvedValue(true), findAlbumByForeignId: jest.fn().mockResolvedValue(null) },

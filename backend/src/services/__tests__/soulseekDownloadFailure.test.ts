@@ -586,6 +586,114 @@ describe("a finished file that cannot be moved in because of this machine", () =
     });
 });
 
+describe("a stop that comes after the last stop check", () => {
+    const CANCELLED = { success: false, error: "Cancelled" };
+    const stopDuring = (name: "lstat" | "rename", controller: AbortController) => {
+        const real = fs.promises[name].bind(fs.promises) as (...args: unknown[]) => Promise<unknown>;
+        jest.spyOn(fs.promises, name).mockImplementation((async (...args: unknown[]) => {
+            controller.abort();
+            return real(...args);
+        }) as never);
+    };
+
+    it("during the keep read leaves no file at the destination and no partial file", async () => {
+        const controller = new AbortController();
+        const { result, leftBehind } = await runEarly("stop-keep", sendWholeFile, {
+            signal: controller.signal,
+            keep: async () => { controller.abort(); return false; },
+        });
+        expect(result).toEqual(CANCELLED);
+        expect(leftBehind).toBe(false);
+    });
+
+    it("during the keep read is cancelled even when the file there is kept, and that file stays", async () => {
+        const controller = new AbortController();
+        const { result, dest, partLeft } = await runEarly("stop-keep-kept", sendWholeFile, {
+            signal: controller.signal,
+            existing: "library",
+            keep: async () => { controller.abort(); return true; },
+        });
+        expect(result).toEqual(CANCELLED);
+        expect(fs.readFileSync(dest, "utf8")).toBe("library");
+        expect(partLeft).toBe(false);
+    });
+
+    it("during the destination read never touches a file already there", async () => {
+        const controller = new AbortController();
+        stopDuring("lstat", controller);
+        const { result, dest, partLeft } = await runEarly("stop-lstat", sendWholeFile, {
+            signal: controller.signal,
+            existing: "old",
+        });
+        expect(result).toEqual(CANCELLED);
+        expect(fs.readFileSync(dest, "utf8")).toBe("old");
+        expect(partLeft).toBe(false);
+    });
+
+    it("during the move removes the file moved in where none was, and is cancelled", async () => {
+        const controller = new AbortController();
+        stopDuring("rename", controller);
+        const { result, leftBehind } = await runEarly("stop-rename", sendWholeFile, { signal: controller.signal });
+        expect(result).toEqual(CANCELLED);
+        expect(leftBehind).toBe(false);
+    });
+
+    it("during the move keeps the file that replaced one, and says it replaced", async () => {
+        const controller = new AbortController();
+        stopDuring("rename", controller);
+        const { result, dest } = await runEarly("stop-rename-replace", sendWholeFile, {
+            signal: controller.signal,
+            existing: "old",
+        });
+        expect(result).toMatchObject({ success: true, replaced: true });
+        expect(fs.statSync(dest).size).toBe(10);
+    });
+
+    it("during the move is cancelled when the moved-in file cannot be removed", async () => {
+        const controller = new AbortController();
+        stopDuring("rename", controller);
+        const rm = jest.spyOn(fs.promises, "rm").mockRejectedValue(new Error("EPERM"));
+        const { result, dest } = await runEarly("stop-rename-stuck", sendWholeFile, { signal: controller.signal });
+        expect(result).toEqual(CANCELLED);
+        expect(rm).toHaveBeenCalledWith(dest, { force: true });
+    });
+
+    it("records no peer failure", async () => {
+        const controller = new AbortController();
+        stopDuring("rename", controller);
+        const { markUserFailed } = await runEarly("stop-rename-peer", sendWholeFile, { signal: controller.signal });
+        expect(markUserFailed).not.toHaveBeenCalled();
+    });
+
+    it("during the move of a playlist import's song leaves no file in the import's folder", async () => {
+        const service = soulseekService as any;
+        const controller = new AbortController();
+        const folder = fs.mkdtempSync(path.join(dir, "import-"));
+        const hit = { username: "batch-peer", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "FLAC", score: 90 };
+        jest.spyOn(service, "sweepStalePartFiles").mockResolvedValue(undefined);
+        jest.spyOn(service, "searchTrack").mockResolvedValue({ found: true, bestMatch: hit, allMatches: [hit] });
+        stopDuring("rename", controller);
+        const download = makeDownload();
+        const pipe = download.stream.pipe.bind(download.stream);
+        (download.stream as any).pipe = (to: any) => {
+            const piped = pipe(to);
+            queueMicrotask(() => sendWholeFile(download));
+            return piped;
+        };
+        service.client = { download: async () => download, removeDownload: jest.fn() };
+        jest.spyOn(service, "ensureConnected").mockResolvedValue(undefined);
+        jest.spyOn(service, "markUserFailed").mockResolvedValue(undefined);
+
+        const result = await service.searchAndDownloadBatch(
+            [{ artist: "Batch Artist", title: "t", album: "b" }], folder, 1, controller.signal);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        expect(result.successful).toBe(0);
+        const files = fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+        expect(files).toEqual([]);
+    });
+});
+
 describe("a name too long for the file system", () => {
     it("is this machine's fault: the peer is not cooled down", async () => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
@@ -933,31 +1041,108 @@ function watchAbortListeners(signal: AbortSignal) {
     return { added, removed };
 }
 
-describe("an abort listener on a batch of tracks", () => {
+describe("abort listeners on a batch of tracks", () => {
     const service = () => soulseekService as any;
 
-    it("is a named handler, and comes off the signal when the batch is done", async () => {
+    it("all come off the signal when the batch is done", async () => {
         jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
         jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: false, bestMatch: null, allMatches: [] });
         const signal = new AbortController().signal;
         const { added, removed } = watchAbortListeners(signal);
         await service().searchAndDownloadBatch([{ artist: "a", title: "t", album: "b" }], dir, 2, signal);
-        expect(added).toHaveLength(1);
-        expect(removed).toEqual(added);
+        expect(added.length).toBeGreaterThan(0);
+        expect(removed).toEqual(expect.arrayContaining(added));
+    });
+});
+
+describe("a batch of tracks says what became of each", () => {
+    const service = () => soulseekService as any;
+    const track = (title: string) => ({ artist: "X", title, album: "b" });
+    const hit = { username: "u", filename: "f.flac", fullPath: "u\\f.flac", size: 10, quality: "FLAC", score: 90 };
+    const found = { found: true, bestMatch: hit, allMatches: [hit] };
+
+    beforeEach(() => {
+        jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
     });
 
-    it("comes off the signal when the batch throws", async () => {
-        jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
-        jest.spyOn(PQueue.prototype, "add").mockImplementation(() => {
-            throw new Error("queue broke");
-        });
-        const signal = new AbortController().signal;
-        const { added, removed } = watchAbortListeners(signal);
-        await expect(
-            service().searchAndDownloadBatch([{ artist: "a", title: "t", album: "b" }], dir, 2, signal),
-        ).rejects.toThrow("queue broke");
-        expect(added).toHaveLength(1);
-        expect(removed).toEqual(added);
+    it("keeps one outcome per input track, in input order, though they finish out of order", async () => {
+        const titles = ["Intro", "Intro (Reprise)", "Outro"];
+        jest.spyOn(service(), "searchTrack").mockImplementation((async (_a: string, title: string) =>
+            title === "Outro" ? { found: false, bestMatch: null, allMatches: [] } : found) as any);
+        jest.spyOn(service(), "downloadWithRetry").mockImplementation((async (_a: string, title: string) => {
+            if (title === "Intro") await new Promise((resolve) => setTimeout(resolve, 20));
+            return title === "Intro" ? { success: true, filePath: "/m/intro.flac" } : { success: false, error: "peer gone" };
+        }) as any);
+
+        const result = await service().searchAndDownloadBatch(titles.map(track), dir, 3);
+
+        expect(result.outcomes).toEqual([
+            { downloaded: true },
+            { downloaded: false, error: "peer gone" },
+            { downloaded: false, error: "No match found on Soulseek" },
+        ]);
+        expect([result.successful, result.failed]).toEqual([1, 2]);
+        expect(result.errors).toEqual(expect.arrayContaining([
+            "X - Intro (Reprise): peer gone",
+            "X - Outro: No match found on Soulseek",
+        ]));
+    });
+
+    it("counts a download whose task was rejected as not downloaded, for that track alone", async () => {
+        jest.spyOn(service(), "searchTrack").mockResolvedValue(found);
+        jest.spyOn(service(), "downloadWithRetry").mockImplementation((async (_a: string, title: string) => {
+            if (title === "Two") throw new Error("queue task threw");
+            return { success: true, filePath: "/m/one.flac" };
+        }) as any);
+
+        const result = await service().searchAndDownloadBatch([track("One"), track("Two")], dir, 2);
+
+        expect(result.outcomes[0]).toEqual({ downloaded: true });
+        expect(result.outcomes[1]).toEqual({ downloaded: false, error: expect.stringContaining("queue task threw") });
+        expect(result.errors).toEqual([expect.stringContaining("queue task threw")]);
+    });
+
+    it("counts none as downloaded, and returns, when a stop aborts the searches of more tracks than run at once", async () => {
+        const controller = new AbortController();
+        jest.spyOn(service(), "searchTrack").mockImplementation((() => {
+            setTimeout(() => controller.abort(), 5);
+            return new Promise(() => {});
+        }) as any);
+
+        const result = await service().searchAndDownloadBatch(
+            ["One", "Two", "Three", "Four", "Five"].map(track), dir, 2, controller.signal);
+
+        expect(result.outcomes.map((o: { downloaded: boolean }) => o.downloaded)).toEqual([false, false, false, false, false]);
+        expect(result.successful).toBe(0);
+        expect(result.errors.every((e: string) => e.startsWith("Search rejected"))).toBe(true);
+    });
+
+    it("keeps a stopped track not downloaded though its download lands after the batch returned", async () => {
+        const controller = new AbortController();
+        jest.spyOn(service(), "searchTrack").mockResolvedValue(found);
+        let land: (r: unknown) => void = () => {};
+        jest.spyOn(service(), "downloadWithRetry").mockImplementation((() => {
+            setTimeout(() => controller.abort(), 5);
+            return new Promise((resolve) => { land = resolve; });
+        }) as any);
+
+        const result = await service().searchAndDownloadBatch([track("One")], dir, 2, controller.signal);
+        land({ success: true, filePath: "/m/one.flac" });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(result.outcomes).toEqual([{ downloaded: false, error: expect.stringContaining("Download rejected") }]);
+        expect(result.successful).toBe(0);
+        expect(result.files).toEqual([]);
+        expect(result.errors).toHaveLength(1);
+    });
+
+    it("counts none as downloaded when the stop came before it began", async () => {
+        const controller = new AbortController();
+        controller.abort();
+
+        const result = await service().searchAndDownloadBatch([track("One")], dir, 2, controller.signal);
+
+        expect(result.outcomes).toEqual([{ downloaded: false, error: "Not attempted" }]);
     });
 });
 
@@ -1318,5 +1503,115 @@ describe("a download its caller stops", () => {
         expect(removeDownload).toHaveBeenCalledWith(late);
         expect(late.stream.destroyed).toBe(true);
         expect(fs.readdirSync(dir)).toEqual(before);
+    });
+});
+
+describe("a stop reaches the transfers a batch or an album download is running", () => {
+    const service = () => soulseekService as any;
+    const filesUnder = (root: string): string[] =>
+        fs.readdirSync(root, { withFileTypes: true }).flatMap((e) =>
+            e.isDirectory() ? filesUnder(path.join(root, e.name)) : [path.join(root, e.name)]);
+
+    /** A peer whose transfer starts and never ends: the stop is the only thing that ends it. */
+    function runningTransfer() {
+        const download = makeDownload();
+        const removeDownload = jest.fn();
+        service().client = { download: async () => download, removeDownload };
+        jest.spyOn(service(), "ensureConnected").mockResolvedValue(undefined);
+        const markUserFailed = jest.spyOn(service(), "markUserFailed").mockResolvedValue(undefined);
+        jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
+        const started = async () => {
+            while (download.stream.listenerCount("error") === 0) await tick();
+            download.stream.write(Buffer.from("abc"));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        };
+        return { download, removeDownload, markUserFailed, started };
+    }
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    it("cancels the running transfer of a batch and leaves no file", async () => {
+        expectLog("error");
+        const music = fs.mkdtempSync(path.join(os.tmpdir(), "kima-slsk-stop-batch-"));
+        try {
+            const t = runningTransfer();
+            const hit = { username: "peer", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "FLAC", score: 90 };
+            jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: true, bestMatch: hit, allMatches: [hit] });
+            const stop = new AbortController();
+
+            const batch = service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], music, 2, stop.signal);
+            await t.started();
+            expect(filesUnder(music)).not.toEqual([]);
+            stop.abort();
+            const result = await batch;
+            await settle();
+
+            expect(t.removeDownload).toHaveBeenCalledWith(t.download);
+            expect(t.download.stream.destroyed).toBe(true);
+            expect(filesUnder(music)).toEqual([]);
+            expect(result.outcomes[0].downloaded).toBe(false);
+            expect(result.successful).toBe(0);
+            expect(result.files).toEqual([]);
+            // the cancelled task records its own end after the batch returned, and the answer does not change
+            expect(result.errors).toEqual([expect.stringContaining("Download rejected")]);
+            expect(t.markUserFailed).not.toHaveBeenCalled();
+        } finally {
+            fs.rmSync(music, { recursive: true, force: true });
+        }
+    });
+
+    it("cancels the running transfers of an album and leaves no file", async () => {
+        expectLog("error");
+        const music = fs.mkdtempSync(path.join(os.tmpdir(), "kima-slsk-stop-album-"));
+        try {
+            const t = runningTransfer();
+            const responses = ["u1"].map((user) => ({
+                username: user,
+                slotsFree: true,
+                files: ["one", "two"].map((title, i) => ({ filename: `${user}\\album\\0${i + 1} - ${title}.flac`, size: 10n, attrs: new Map() })),
+            }));
+            jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue(responses);
+            jest.spyOn(service(), "isUserBlocked").mockResolvedValue(false);
+            const stop = new AbortController();
+
+            const album = service().searchAndDownloadAlbum(
+                "artist", "album", [{ title: "one", position: 1 }, { title: "two", position: 2 }], music, stop.signal);
+            await t.started();
+            expect(filesUnder(music)).not.toEqual([]);
+            stop.abort();
+            const result = await album;
+            await settle();
+
+            expect(t.removeDownload).toHaveBeenCalledWith(t.download);
+            expect(t.download.stream.destroyed).toBe(true);
+            expect(filesUnder(music)).toEqual([]);
+            expect(result.successful).toBe(0);
+            expect(result.files).toEqual([]);
+            // a stopped transfer is not a peer's failure
+            expect(result.errors).toEqual([]);
+            expect(t.markUserFailed).not.toHaveBeenCalled();
+        } finally {
+            fs.rmSync(music, { recursive: true, force: true });
+        }
+    });
+
+    it("tries no further match, and does not wait out the pause between matches, once stopped", async () => {
+        const stop = new AbortController();
+        const matches = ["u1", "u2"].map((username) => ({
+            username, filename: "a.flac", fullPath: "a.flac", size: 10, quality: "FLAC", score: 90,
+        }));
+        const track = jest.spyOn(service(), "downloadTrack").mockImplementation((async () => {
+            stop.abort();
+            return { success: false, error: "Cancelled" };
+        }) as any);
+
+        const answer = await Promise.race([
+            service().downloadWithRetry("X", "One", "b", matches, dir, stop.signal),
+            new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300)),
+        ]);
+
+        expect(answer).toEqual({ success: false, error: "Import cancelled" });
+        expect(track).toHaveBeenCalledTimes(1);
+        expect(track.mock.calls[0][4]).toEqual({ signal: stop.signal });
     });
 });

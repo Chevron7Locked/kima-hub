@@ -12,7 +12,7 @@ interface WebhookEventPayload {
     [key: string]: any;
 }
 
-interface StoredWebhookEvent {
+export interface StoredWebhookEvent {
     id: string;
     eventId: string;
     source: string;

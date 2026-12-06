@@ -68,7 +68,7 @@ it("starts one job, and a second tap reuses it", async () => {
     expect(acquire).toHaveBeenCalledTimes(1);
     expect(acquire).toHaveBeenCalledWith(
         { albumTitle: "Hey What", artistName: "Low", mbid: RG },
-        { userId: USER, existingJobId: first.body.jobId },
+        { userId: USER, existingJobId: first.body.jobId, stillOpen: expect.any(Function) },
     );
 });
 

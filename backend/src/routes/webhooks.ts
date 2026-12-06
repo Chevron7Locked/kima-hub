@@ -89,7 +89,7 @@ router.post("/lidarr", async (req, res) => {
         res.json({ success: true, eventId: event.id });
 
         if (created) {
-            void processStoredEvent(event.id, eventType, payload);
+            void processStoredEvent(event);
         }
     } catch (error: any) {
         logger.error("Webhook error:", error.message);

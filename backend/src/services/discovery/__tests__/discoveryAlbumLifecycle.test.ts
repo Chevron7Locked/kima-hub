@@ -3,24 +3,25 @@
  * album here has a Lidarr id, so every clear takes the Soulseek path.
  */
 import { discoveryAlbumLifecycle } from "../discoveryAlbumLifecycle";
-import { clearSuggestion, takeAlbumClaimTurn } from "../discoverClearing";
+import { clearSuggestion, reportLidarrFailures, takeAlbumClaimTurn } from "../discoverClearing";
 import { prisma } from "../../../utils/db";
 import { useLidarr } from "../../../__tests__/helpers/lidarrSettings";
 
 const P = "dlife";
 const USER = "dlife_user";
+const OTHER = "dlife_other";
 const WEEK = new Date(Date.UTC(2026, 9, 19));
 
 async function cleanup() {
-    await prisma.downloadJob.deleteMany({ where: { userId: USER } });
-    await prisma.discoveryBatch.deleteMany({ where: { userId: USER } });
-    await prisma.discoveryTrack.deleteMany({ where: { discoveryAlbum: { userId: USER } } });
-    await prisma.discoveryAlbum.deleteMany({ where: { userId: USER } });
+    await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
+    await prisma.discoveryBatch.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
+    await prisma.discoveryTrack.deleteMany({ where: { discoveryAlbum: { userId: { in: [USER, OTHER] } } } });
+    await prisma.discoveryAlbum.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
     await prisma.ownedAlbum.deleteMany({ where: { artistId: { startsWith: P } } });
     await prisma.track.deleteMany({ where: { id: { startsWith: P } } });
     await prisma.album.deleteMany({ where: { id: { startsWith: P } } });
     await prisma.artist.deleteMany({ where: { id: { startsWith: P } } });
-    await prisma.user.deleteMany({ where: { id: USER } });
+    await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });
 }
 
 async function discoverAlbum() {
@@ -55,6 +56,7 @@ afterAll(async () => {
 beforeEach(async () => {
     await cleanup();
     await prisma.user.create({ data: { id: USER, username: USER, passwordHash: "x" } });
+    await prisma.user.create({ data: { id: OTHER, username: OTHER, passwordHash: "x" } });
     await useLidarr("", { lidarrEnabled: false });
 });
 
@@ -86,6 +88,12 @@ describe("moveLikedAlbumToLibrary", () => {
 });
 
 describe("clearSuggestion", () => {
+    const othersSuggestion = (downloadedAt: Date, weekStartDate = WEEK) =>
+        prisma.discoveryAlbum.create({
+            data: { userId: OTHER, rgMbid: `${P}_rg`, artistName: `${P} artist`, albumTitle: `${P} Album`, weekStartDate, status: "ACTIVE", downloadedAt },
+        });
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000);
+
     it("deletes the album, its songs and its Discover records, and marks the suggestion DELETED", async () => {
         await discoverAlbum();
         const suggestion = await suggest("ACTIVE");
@@ -97,6 +105,108 @@ describe("clearSuggestion", () => {
         expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(0);
         expect(await prisma.discoveryTrack.count({ where: { discoveryAlbumId: suggestion.id } })).toBe(0);
         expect((await prisma.discoveryAlbum.findUnique({ where: { id: suggestion.id } }))?.status).toBe("DELETED");
+    });
+
+    it("keeps the album's files while another listener's running week holds it", async () => {
+        await discoverAlbum();
+        const batch = await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: WEEK, targetSongCount: 10, status: "downloading" } });
+        await prisma.downloadJob.create({
+            data: { userId: OTHER, subject: "x", type: "album", targetMbid: `${P}_rg`, status: "completed", discoveryBatchId: batch.id, metadata: { downloadType: "discovery" } },
+        });
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({ outcome: "kept", failure: { reason: "Another Discover week holds this album" } });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+        expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(1);
+        expect((await prisma.discoveryAlbum.findUnique({ where: { id: suggestion.id } }))?.status).toBe("ACTIVE");
+    });
+
+    it("keeps the album's files while another listener's running week suggests it", async () => {
+        await discoverAlbum();
+        await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: WEEK, targetSongCount: 10, status: "scanning" } });
+        await othersSuggestion(hoursAgo(5));
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({
+            outcome: "kept",
+            failure: { reason: "Another listener's Discover week suggests this album" },
+        });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+        expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(1);
+    });
+
+    it("keeps the album's files while another listener's suggestion of it is newer than the stuck-week limit", async () => {
+        await discoverAlbum();
+        await othersSuggestion(hoursAgo(1));
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({ outcome: "kept" });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+    });
+
+    it("keeps the album's files while another listener's completed week is their live one", async () => {
+        await discoverAlbum();
+        const liveWeek = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+        liveWeek.setUTCHours(0, 0, 0, 0);
+        await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: liveWeek, targetSongCount: 10, status: "completed" } });
+        await othersSuggestion(hoursAgo(5), liveWeek);
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({ outcome: "kept" });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+        expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(1);
+    });
+
+    it("keeps the album's files while another listener's running week holds it under the same artist and title, with no release id", async () => {
+        await discoverAlbum();
+        const batch = await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: WEEK, targetSongCount: 10, status: "downloading" } });
+        await prisma.downloadJob.create({
+            data: {
+                userId: OTHER, subject: `${P} artist - ${P} Album`, type: "album", targetMbid: null, status: "completed", discoveryBatchId: batch.id,
+                metadata: { downloadType: "discovery", artistName: `${P} artist`, albumTitle: `${P} Album` },
+            },
+        });
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({ outcome: "kept", failure: { reason: "Another Discover week holds this album" } });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+        expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(1);
+    });
+
+    it("keeps the album's files while another listener's new suggestion names it under another release id", async () => {
+        await discoverAlbum();
+        await prisma.discoveryAlbum.create({
+            data: { userId: OTHER, rgMbid: `${P}_other_rg`, artistName: `${P} artist`, albumTitle: `${P} album`, weekStartDate: WEEK, status: "ACTIVE", downloadedAt: hoursAgo(1) },
+        });
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({
+            outcome: "kept",
+            failure: { reason: "Another listener's Discover week suggests this album" },
+        });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
+    });
+
+    it("does not keep the album's files for another listener's suggestion of a namesake album", async () => {
+        await discoverAlbum();
+        await prisma.discoveryAlbum.create({
+            data: { userId: OTHER, rgMbid: `${P}_other_rg`, artistName: `${P} artist`, albumTitle: `${P} Other Album`, weekStartDate: WEEK, status: "ACTIVE", downloadedAt: hoursAgo(1) },
+        });
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toEqual({ outcome: "cleared" });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(0);
+    });
+
+    it("removes the album's files when another listener's suggestion of it is old and its week has ended", async () => {
+        await discoverAlbum();
+        await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: WEEK, targetSongCount: 10, status: "completed" } });
+        await othersSuggestion(hoursAgo(5));
+        const suggestion = await suggest("ACTIVE");
+
+        expect(await clearSuggestion(suggestion)).toMatchObject({ outcome: "cleared" });
+        expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(0);
+        expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(0);
     });
 
     it("leaves the album alone when a like took the suggestion first", async () => {
@@ -189,5 +299,47 @@ describe("clearSuggestion", () => {
         expect(await prisma.album.count({ where: { id: `${P}_alb` } })).toBe(1);
         expect(await prisma.track.count({ where: { id: `${P}_t` } })).toBe(1);
         expect((await prisma.discoveryAlbum.findUnique({ where: { id: suggestion.id } }))?.status).toBe("ACTIVE");
+    });
+});
+
+describe("the tray row for albums a clear did not delete", () => {
+    const trayOf = async () =>
+        (await prisma.notification.findUnique({ where: { userId_groupKey: { userId: USER, groupKey: `discover-clear-lidarr:${USER}` } } }))!;
+
+    it("lists an album another listener's week keeps apart, with no 'try once more'", async () => {
+        await discoverAlbum();
+        const batch = await prisma.discoveryBatch.create({ data: { userId: OTHER, weekStart: WEEK, targetSongCount: 10, status: "downloading" } });
+        await prisma.downloadJob.create({
+            data: { userId: OTHER, subject: "x", type: "album", targetMbid: `${P}_rg`, status: "completed", discoveryBatchId: batch.id, metadata: { downloadType: "discovery" } },
+        });
+        await suggest("ACTIVE");
+
+        const { lidarrFailed } = await discoveryAlbumLifecycle.clearDiscover(USER);
+        await reportLidarrFailures(USER, lidarrFailed, { complete: true });
+
+        const tray = await trayOf();
+        expect(tray.message).toContain(`${P} artist - ${P} Album`);
+        expect(tray.message).toContain("stay while another listener's Discover week holds them");
+        expect(tray.message).not.toContain("try once more");
+        expect(tray.title).toBe("1 Discover album not deleted");
+    });
+
+    it("keeps 'try once more' for the albums clearing again can change, and lists the week's apart", async () => {
+        await reportLidarrFailures(
+            USER,
+            [
+                { artistName: "A", albumTitle: "Held", reason: "Another Discover week holds this album" },
+                { artistName: "B", albumTitle: "Suggested", reason: "Another listener's Discover week suggests this album" },
+                { artistName: "C", albumTitle: "Off", reason: "Lidarr is turned off" },
+            ],
+            { complete: true },
+        );
+
+        const message = (await trayOf()).message;
+        expect(message).toBe(
+            "These Discover albums were not deleted, so they stay as they are: C - Off: Lidarr is turned off. " +
+                "Clear Discover again to try once more. " +
+                "These stay while another listener's Discover week holds them: A - Held; B - Suggested.",
+        );
     });
 });

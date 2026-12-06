@@ -7,7 +7,7 @@ import { logger } from "../utils/logger";
 import { config } from "../config";
 import { prisma } from "../utils/db";
 import * as downloadJobs from "./downloads/jobs";
-import { failureReason } from "./downloads/failureReason";
+import { failureReason, JOB_GONE } from "./downloads/failureReason";
 import { getSystemSettings } from "../utils/systemSettings";
 import { soulseekService } from "./soulseek";
 import { simpleDownloadManager, type StartOutcome } from "./simpleDownloadManager";
@@ -49,8 +49,8 @@ class AlbumArrived extends Error {
     }
 }
 
-/** Each Soulseek album download running in this process, by job: a cancel, stall, timeout (`failAndStop`) or
- * completion of its job aborts it. */
+/** Each Soulseek album download running in this process, by job: a cancel, stall, `failAndStop` (a timeout or a
+ * Lidarr give-up) or completion of its job aborts it. */
 const soulseekAlbumStops = new Map<string, AbortController>();
 downloadJobs.onStopped((jobs) => {
     for (const job of jobs) soulseekAlbumStops.get(job.id)?.abort();
@@ -139,8 +139,10 @@ interface AcquisitionResult {
     partialFiles?: string[];
     /** What a Lidarr download `startDownload` took became: started, held for Lidarr, already owned or carried on. */
     outcome?: StartOutcome;
-    /** The attempt ended because the import was stopped or ran out of time, not on a source's answer. */
+    /** The attempt ended, its job already settled, because the import or its job was stopped or ran out of time. */
     stopped?: true;
+    /** With `stopped`: it ran out of time, which is a failure for whoever counts failures. */
+    timedOut?: true;
 }
 
 interface DownloadBehavior {
@@ -380,7 +382,18 @@ class AcquisitionService {
         const reason = context.signal?.reason;
         const error = reason instanceof AcquisitionTimeout ? reason.message : IMPORT_CANCELLED;
         await this.stopJob(jobId, error, context.carriedFrom);
+        if (reason instanceof AcquisitionTimeout) return { success: false, error, stopped: true, timedOut: true };
         return { success: false, error, stopped: true };
+    }
+
+    /** What a track a stopped import never downloaded answers. */
+    private importCancelled(): AcquisitionResult {
+        return { success: false, error: IMPORT_CANCELLED, stopped: true };
+    }
+
+    /** The answer for a job another path settled (the user cancelled it): not failed again, nor counted failed. */
+    private jobStopped(jobId: string): AcquisitionResult {
+        return { success: false, stopped: true, downloadJobId: jobId, error: "Download stopped" };
     }
 
     /** The sources to try for an album, primary first; none when none is set up. With no album id, Soulseek alone. */
@@ -507,6 +520,9 @@ class AcquisitionService {
             await this.settleJob(albumJob.id, reasons.join("; ") || result.error || "Download failed", failureMeta);
         }
 
+        // A stop someone asked for is not a failed download, so it is not counted as one; running out of time is.
+        if (result.stopped && !result.timedOut) return result;
+
         const duration = (Date.now() - startTime) / 1000;
         const source = result.source || 'unknown';
         const status = result.success ? 'success' : 'failed';
@@ -533,7 +549,7 @@ class AcquisitionService {
         context: AcquisitionContext
     ): Promise<AcquisitionResult[]> {
         if (await this.importStopped(context)) {
-            return requests.map(() => ({ success: false, error: IMPORT_CANCELLED }));
+            return requests.map(() => this.importCancelled());
         }
 
         logger.debug(
@@ -572,30 +588,26 @@ class AcquisitionService {
                 `[Acquisition] Batch result: ${batchResult.successful}/${requests.length} tracks downloaded`
             );
 
-            // Note: Batch doesn't return per-track success mapping, so we use error messages to determine failures
-            const results: AcquisitionResult[] = requests.map((req) => {
-                const trackKey = `${req.artistName} - ${req.trackTitle}`;
-                const trackError = batchResult.errors.find((e) =>
-                    e.startsWith(trackKey)
-                );
-                const success = !trackError;
+            // A stop that landed during the batch rejects its searches and downloads without a word of their own.
+            const missed = batchResult.outcomes.some((outcome) => !outcome.downloaded);
+            const stopped = missed && (await this.stoppedAfter(context, `${batchResult.failed} of ${requests.length} tracks not downloaded`));
 
+            const results: AcquisitionResult[] = requests.map((_, i) => {
+                const outcome = batchResult.outcomes[i];
+                if (!outcome.downloaded && stopped) return this.importCancelled();
                 return {
-                    success,
+                    success: outcome.downloaded,
                     source: "soulseek" as const,
-                    tracksDownloaded: success ? 1 : 0,
+                    tracksDownloaded: outcome.downloaded ? 1 : 0,
                     tracksTotal: 1,
-                    error: trackError || undefined,
+                    error: outcome.error,
                 };
             });
 
             return results;
         } catch (error: any) {
             if (await this.stoppedAfter(context, error)) {
-                return requests.map(() => ({
-                    success: false,
-                    error: IMPORT_CANCELLED,
-                }));
+                return requests.map(() => this.importCancelled());
             }
             logger.error(
                 `[Acquisition] Batch track download error: ${error.message}`
@@ -639,8 +651,8 @@ class AcquisitionService {
                 soulseekAttempts,
                 statusText: `${downloadJobs.SOURCE_LABEL.soulseek} #${soulseekAttempts}`,
             });
-            // A job another path settled meanwhile (the user cancelled it) is not downloaded.
-            if (!started) return { success: false, downloadJobId: job.id, error: "Download stopped" };
+            // A job another path settled meanwhile (the user cancelled it) is not downloaded: it answers stopped.
+            if (!started) return this.jobStopped(job.id);
 
             let tracks: Array<{ title: string; position?: number }>;
 
@@ -798,10 +810,8 @@ class AcquisitionService {
 
             const jobMetadata = (job.metadata as any) || {};
             const lidarrAttempts = (jobMetadata.lidarrAttempts || 0) + 1;
-            // A job another path settled meanwhile (the user cancelled it) is not sent to Lidarr.
-            if (!(await this.recordLidarrAttempt(job.id, lidarrAttempts))) {
-                return { success: false, downloadJobId: job.id, error: "Download stopped" };
-            }
+            // A job another path settled meanwhile (the user cancelled it) never reaches Lidarr: it answers stopped.
+            if (!(await this.recordLidarrAttempt(job.id, lidarrAttempts))) return this.jobStopped(job.id);
 
             const isDiscovery = !!context.discoveryBatchId;
             const result = await simpleDownloadManager.startDownload(
@@ -828,6 +838,8 @@ class AcquisitionService {
                     outcome: result.outcome,
                 };
             } else {
+                // A job another path settled while the start was in flight is a stop, whatever the import says.
+                if (result.error === JOB_GONE) return this.jobStopped(job.id);
                 if (await this.stoppedAfter(context, result.error)) return this.stopped(context, job.id);
                 logger.error(
                     `[Acquisition/Lidarr] Failed to start: ${result.error}`

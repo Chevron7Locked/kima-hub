@@ -22,7 +22,7 @@ it("starts no further event once it is stopped mid-cycle, and schedules no next 
     jest.spyOn(lidarrHistoryRecovery, "recoverMissedEvents").mockResolvedValue(0);
     jest.spyOn(webhookEventStore, "getUnprocessedEvents").mockResolvedValue([event("a"), event("b"), event("c")]);
     const started: string[] = [];
-    jest.spyOn(webhookHandlers, "processStoredEvent").mockImplementation(async (id: string) => {
+    jest.spyOn(webhookHandlers, "processStoredEvent").mockImplementation(async ({ id }) => {
         started.push(id);
         // Shutdown arrives while the first event is being processed.
         webhookReconciliation.stop();

@@ -1,0 +1,2639 @@
+{
+  "name": "monitor-watch-again",
+  "exchanges": [
+    {
+      "seq": 1,
+      "at": "2026-12-05T21:38:57.878Z",
+      "method": "GET",
+      "path": "/api/v1/system/status",
+      "request": null,
+      "status": 200,
+      "response": {
+        "appName": "Lidarr",
+        "instanceName": "Lidarr",
+        "version": "3.1.6.5079",
+        "buildTime": "2026-09-14T15:55:49Z",
+        "isDebug": false,
+        "isProduction": true,
+        "isAdmin": false,
+        "isUserInteractive": true,
+        "startupPath": "/app/lidarr/bin",
+        "appData": "/config",
+        "osName": "alpine",
+        "osVersion": "3.24.4",
+        "isNetCore": true,
+        "isLinux": true,
+        "isOsx": false,
+        "isWindows": false,
+        "isDocker": true,
+        "isContainerized": true,
+        "mode": "console",
+        "branch": "master",
+        "databaseType": "sqLite",
+        "databaseVersion": "3.53.4",
+        "authentication": "none",
+        "migrationVersion": 81,
+        "urlBase": "",
+        "runtimeVersion": "8.0.27",
+        "runtimeName": "netcore",
+        "startTime": "2026-12-05T21:38:26Z",
+        "packageVersion": "3.1.6.5079-ls51",
+        "packageAuthor": "[linuxserver.io](https://linuxserver.io)",
+        "packageUpdateMechanism": "docker"
+      }
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-05T21:38:57.954Z",
+      "method": "PUT",
+      "path": "/api/v1/album/monitor",
+      "request": {
+        "albumIds": [
+          1
+        ],
+        "monitored": false
+      },
+      "status": 202,
+      "response": [
+        {
+          "title": "Kid A",
+          "disambiguation": "",
+          "overview": "",
+          "artistId": 1,
+          "foreignAlbumId": "e75c0549-ad55-39e3-8025-c72c5d4a3c5d",
+          "monitored": false,
+          "anyReleaseOk": true,
+          "profileId": 1,
+          "duration": 6976460,
+          "albumType": "Album",
+          "secondaryTypes": [],
+          "ratings": {
+            "votes": 72,
+            "value": 9
+          },
+          "releaseDate": "2000-08-03T00:00:00Z",
+          "releases": [
+            {
+              "id": 1,
+              "albumId": 1,
+              "foreignReleaseId": "e1bdf797-8b89-4d4c-8986-bcb0974d9726",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 2,
+              "albumId": 1,
+              "foreignReleaseId": "fbf7f1b6-427f-4035-be1d-1b88064d8a62",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2828918,
+              "trackCount": 11,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 3,
+              "albumId": 1,
+              "foreignReleaseId": "7efb2967-9919-443b-9eea-c337f00465bb",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997000,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "12\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "12\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "2x12\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 4,
+              "albumId": 1,
+              "foreignReleaseId": "8eeb86cf-7df8-34b4-accf-67f224a93dad",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "MiniDisc"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "MiniDisc",
+              "monitored": false
+            },
+            {
+              "id": 5,
+              "albumId": 1,
+              "foreignReleaseId": "9c968ded-bd2b-3f0b-a345-e68dd2918e35",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 6,
+              "albumId": 1,
+              "foreignReleaseId": "b13f061a-bd3c-3aaf-9a60-64a0c6f7aee5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 7,
+              "albumId": 1,
+              "foreignReleaseId": "c91b59d9-c72d-35e2-b97b-67884b5117d5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Australia"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 8,
+              "albumId": 1,
+              "foreignReleaseId": "5cf1960d-d7c1-31cf-99e1-41c00069a471",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "Book and Compact Disc",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 9,
+              "albumId": 1,
+              "foreignReleaseId": "94ccfe26-223a-4591-8aaa-e985c146e4f2",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2833000,
+              "trackCount": 11,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Digital Media"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "Digital Media",
+              "monitored": false
+            },
+            {
+              "id": 10,
+              "albumId": 1,
+              "foreignReleaseId": "51d3d777-b44d-46ad-b82d-10c235b2d860",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 11,
+              "albumId": 1,
+              "foreignReleaseId": "59cc4c93-7b71-4ef4-a7aa-60b37f881a79",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997384,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 12,
+              "albumId": 1,
+              "foreignReleaseId": "91965f34-d56b-4a2b-a8df-cc1291c55cfe",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "single booklet",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 13,
+              "albumId": 1,
+              "foreignReleaseId": "9046da34-87be-3727-80a9-c1cb0c276113",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Canada"
+              ],
+              "label": [
+                "EMI Music Canada",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 14,
+              "albumId": 1,
+              "foreignReleaseId": "e63fe164-3bab-4250-a3d9-a64704fe7c59",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "misprint",
+              "country": [
+                "Netherlands"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 15,
+              "albumId": 1,
+              "foreignReleaseId": "8e34f14b-5aa7-30d9-89ce-f66c3b021700",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6976460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "special collector’s edition",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "EMI"
+              ],
+              "format": "2xCD",
+              "monitored": true
+            },
+            {
+              "id": 16,
+              "albumId": 1,
+              "foreignReleaseId": "0e8a1994-f0a7-481d-9be2-6c2f80e14de5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2833000,
+              "trackCount": 11,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Digital Media"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "[Worldwide]"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "Digital Media",
+              "monitored": false
+            },
+            {
+              "id": 17,
+              "albumId": 1,
+              "foreignReleaseId": "af94b009-b110-4c50-8f7a-7a122d6a2257",
+              "title": "Kid A",
+              "status": "Promotion",
+              "duration": 2996000,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 18,
+              "albumId": 1,
+              "foreignReleaseId": "d3bbdcaa-5a13-4285-80e4-09fac885b1ec",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Kid A",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "BBC Radio One Evening Session / Lamacq Live in Concert: Victoria Park / Canal+ Studios / I Might Be Wrong",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 19,
+              "albumId": 1,
+              "foreignReleaseId": "b9188837-f377-4f22-b4cb-e9a49719c9fe",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 20,
+              "albumId": 1,
+              "foreignReleaseId": "080ad926-7a4e-4399-b7df-0cc1b6ef841c",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 21,
+              "albumId": 1,
+              "foreignReleaseId": "1c10e255-c03f-4e60-b957-7a86e71faa59",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Cassette"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "Cassette",
+              "monitored": false
+            },
+            {
+              "id": 22,
+              "albumId": 1,
+              "foreignReleaseId": "b35deffd-6af7-4e86-83d5-84e41aa83550",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Australia"
+              ],
+              "label": [
+                "EMI Music Group Australasia",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 23,
+              "albumId": 1,
+              "foreignReleaseId": "677cf459-923a-49ca-b144-90083728d2dc",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 3049384,
+              "trackCount": 11,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 24,
+              "albumId": 1,
+              "foreignReleaseId": "f7c1ed90-d7df-4a99-85f4-2eee2d620505",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Kid A",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "Bonus CD",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "collector’s edition",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "EMI",
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 25,
+              "albumId": 1,
+              "foreignReleaseId": "57e1d657-a38d-3de5-b33e-45b661b0d5b0",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "hidden booklet",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 26,
+              "albumId": 1,
+              "foreignReleaseId": "f947caf6-2da7-3a57-aa4b-0d5e374226ce",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "France",
+                "Germany",
+                "United Kingdom",
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 27,
+              "albumId": 1,
+              "foreignReleaseId": "fbba9c88-6bec-4300-87ee-cb2ede5f200a",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6976000,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "bonus disc",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "collector’s edition",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 28,
+              "albumId": 1,
+              "foreignReleaseId": "18e2b05b-937a-3c25-ac78-07267e6411a0",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 29,
+              "albumId": 1,
+              "foreignReleaseId": "4dfb76cb-6fda-4ea6-baaf-ad7149795598",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 0,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Alpha / Beta",
+                  "mediumFormat": "12\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "Gamma / Delta",
+                  "mediumFormat": "12\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Canada",
+                "United States"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "2x12\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 30,
+              "albumId": 1,
+              "foreignReleaseId": "ce8327a8-cc18-3eed-a8aa-8a39b6df7e84",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "bonus disc",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 31,
+              "albumId": 1,
+              "foreignReleaseId": "58c760e9-ba06-44ce-be49-5fdfa1a8659a",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2994318,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "Matrix / Runout=XLCD782 6745-CD-1041 25-315-19-2 Mastering SID Code=IFPI LY89 Mould SID=IFPI L814 Printed in NA",
+              "country": [],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "CD",
+              "monitored": false
+            }
+          ],
+          "genres": [
+            "Electronic",
+            "Art Rock",
+            "Experimental Rock",
+            "Alternative Rock",
+            "Avant-Garde",
+            "Rock",
+            "Post-Rock",
+            "Idm",
+            "Ambient",
+            "Electronica",
+            "Art Pop",
+            "Indietronica",
+            "Indie Rock",
+            "Ambient Pop",
+            "Leftfield"
+          ],
+          "mediumCount": 2,
+          "media": [
+            {
+              "mediumNumber": 1,
+              "mediumName": "",
+              "mediumFormat": "CD"
+            },
+            {
+              "mediumNumber": 2,
+              "mediumName": "",
+              "mediumFormat": "CD"
+            }
+          ],
+          "artist": {
+            "status": "continuing",
+            "ended": false,
+            "artistName": "Radiohead",
+            "foreignArtistId": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+            "tadbId": 0,
+            "discogsId": 0,
+            "artistType": "Group",
+            "disambiguation": "",
+            "links": [
+              {
+                "url": "http://www.radiohead.com/",
+                "name": "radiohead"
+              },
+              {
+                "url": "http://musicmoz.org/Bands_and_Artists/R/Radiohead/",
+                "name": "musicmoz"
+              },
+              {
+                "url": "https://www.discogs.com/artist/3840",
+                "name": "discogs"
+              },
+              {
+                "url": "https://myspace.com/radiohead",
+                "name": "myspace"
+              },
+              {
+                "url": "http://www.purevolume.com/radiohead",
+                "name": "purevolume"
+              },
+              {
+                "url": "https://www.imdb.com/name/nm1955602/",
+                "name": "imdb"
+              },
+              {
+                "url": "https://www.bbc.co.uk/music/artists/a74b1b7f-71a5-4011-9441-d0b5e4122711",
+                "name": "bbc"
+              },
+              {
+                "url": "https://www.allmusic.com/artist/mn0000326249",
+                "name": "allmusic"
+              },
+              {
+                "url": "https://www.facebook.com/radiohead",
+                "name": "facebook"
+              },
+              {
+                "url": "https://soundcloud.com/radiohead",
+                "name": "soundcloud"
+              },
+              {
+                "url": "https://secondhandsongs.com/artist/2279",
+                "name": "secondhandsongs"
+              },
+              {
+                "url": "https://www.last.fm/music/Radiohead",
+                "name": "last"
+              },
+              {
+                "url": "https://rateyourmusic.com/artist/radiohead",
+                "name": "rateyourmusic"
+              },
+              {
+                "url": "https://twitter.com/radiohead",
+                "name": "twitter"
+              },
+              {
+                "url": "http://viaf.org/viaf/141028845",
+                "name": "viaf"
+              },
+              {
+                "url": "https://www.wikidata.org/wiki/Q44190",
+                "name": "wikidata"
+              },
+              {
+                "url": "http://muzikum.eu/en/122-3909/radiohead/lyrics.html",
+                "name": "muzikum"
+              },
+              {
+                "url": "https://open.spotify.com/artist/4Z8W4fKeB5YxbusRsdQVPb",
+                "name": "spotify"
+              },
+              {
+                "url": "https://genius.com/artists/Radiohead",
+                "name": "genius"
+              },
+              {
+                "url": "https://uk.7digital.com/artist/radiohead/",
+                "name": "7digital"
+              },
+              {
+                "url": "https://www.songkick.com/artists/253846",
+                "name": "songkick"
+              },
+              {
+                "url": "https://www.setlist.fm/setlists/radiohead-bd6bd12.html",
+                "name": "setlist"
+              },
+              {
+                "url": "https://www.deezer.com/artist/399",
+                "name": "deezer"
+              },
+              {
+                "url": "https://imvdb.com/n/radiohead",
+                "name": "imvdb"
+              },
+              {
+                "url": "https://ra.co/dj/radiohead",
+                "name": "ra"
+              },
+              {
+                "url": "https://play.google.com/store/music/artist?id=A3qpbllyfot4yhqo7isoomtctli",
+                "name": "google"
+              },
+              {
+                "url": "https://www.musik-sammler.de/artist/3211/",
+                "name": "musik-sammler"
+              },
+              {
+                "url": "https://www.bandsintown.com/a/25874",
+                "name": "bandsintown"
+              },
+              {
+                "url": "https://www.whosampled.com/Radiohead/",
+                "name": "whosampled"
+              },
+              {
+                "url": "http://www.spirit-of-rock.com/groupe-groupe-Radiohead-l-en.html",
+                "name": "spirit-of-rock"
+              },
+              {
+                "url": "https://www.45cat.com/artist/radiohead",
+                "name": "45cat"
+              },
+              {
+                "url": "https://www.dailymotion.com/Radiohead-vevo",
+                "name": "dailymotion"
+              },
+              {
+                "url": "https://plus.google.com/118195887388913664436",
+                "name": "google"
+              },
+              {
+                "url": "https://www.instagram.com/radiohead/",
+                "name": "instagram"
+              },
+              {
+                "url": "https://radiohead.tumblr.com/",
+                "name": "tumblr"
+              },
+              {
+                "url": "https://d-nb.info/gnd/1707341-8",
+                "name": "d-nb"
+              },
+              {
+                "url": "http://id.loc.gov/authorities/names/no97045991",
+                "name": "loc"
+              },
+              {
+                "url": "https://www.worldcat.org/identities/lccn-no97045991",
+                "name": "worldcat"
+              },
+              {
+                "url": "https://catalogue.bnf.fr/ark:/12148/cb139551041",
+                "name": "bnf"
+              },
+              {
+                "url": "https://vgmdb.net/artist/13395",
+                "name": "vgmdb"
+              },
+              {
+                "url": "https://radiohead.bandcamp.com/",
+                "name": "bandcamp"
+              },
+              {
+                "url": "https://tidal.com/artist/64518",
+                "name": "tidal"
+              },
+              {
+                "url": "https://www.tiktok.com/@radiohead",
+                "name": "tiktok"
+              },
+              {
+                "url": "http://www.btinternet.com/~r.j.arthur/rh/rhdisc.htm",
+                "name": "btinternet"
+              },
+              {
+                "url": "https://www.progarchives.com/artist.asp?id=1492",
+                "name": "progarchives"
+              },
+              {
+                "url": "https://music.youtube.com/channel/UCr_iyUANcn9OX_yy9piYoLw",
+                "name": "youtube"
+              },
+              {
+                "url": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://citizeninsane.eu/",
+                "name": "citizeninsane"
+              },
+              {
+                "url": "https://music.apple.com/gb/artist/657515",
+                "name": "apple"
+              },
+              {
+                "url": "https://music.apple.com/gb/artist/657515",
+                "name": "apple"
+              },
+              {
+                "url": "https://www.beatport.com/artist/radiohead/112220",
+                "name": "beatport"
+              },
+              {
+                "url": "https://www.youtube.com/channel/UCq19-LqvG35A-30oyAiPiqA",
+                "name": "youtube"
+              },
+              {
+                "url": "https://music.amazon.co.uk/artists/B000QJXOGC",
+                "name": "amazon"
+              },
+              {
+                "url": "https://www.idref.fr/069877327",
+                "name": "idref"
+              },
+              {
+                "url": "https://jaxsta.com/profile/0e8bd208-ea18-4a75-853d-7391f4c715b2",
+                "name": "jaxsta"
+              },
+              {
+                "url": "https://www.deezer.com/artist/323887691",
+                "name": "deezer"
+              },
+              {
+                "url": "https://open.qobuz.com/artist/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://open.qobuz.com/artist/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://radiohead.com/",
+                "name": "radiohead"
+              },
+              {
+                "url": "https://itunes.apple.com/us/artist/id657515",
+                "name": "apple"
+              }
+            ],
+            "nextAlbum": null,
+            "lastAlbum": null,
+            "images": [],
+            "path": "/music/Radiohead",
+            "qualityProfileId": 1,
+            "metadataProfileId": 1,
+            "monitored": false,
+            "monitorNewItems": "none",
+            "genres": [
+              "Alternative Rock",
+              "Art Rock",
+              "Rock",
+              "Experimental Rock",
+              "Electronic",
+              "Indie Rock",
+              "Experimental",
+              "Art Pop",
+              "Post-Britpop",
+              "Electronica",
+              "Britpop",
+              "Chamber Pop",
+              "Indietronica",
+              "Post-Grunge",
+              "Crossover Prog",
+              "Electronic Rock",
+              "Ambient Pop",
+              "Idm"
+            ],
+            "cleanName": "radiohead",
+            "sortName": "radiohead",
+            "tags": [],
+            "added": "2026-12-05T21:38:43Z",
+            "ratings": {
+              "votes": 80,
+              "value": 9
+            },
+            "id": 1
+          },
+          "images": [
+            {
+              "coverType": "cover",
+              "url": "/MediaCover/Albums/1/cover.jpg?lastWrite=639321035233217365",
+              "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/0e8a1994-f0a7-481d-9be2-6c2f80e14de5/29475045164-1200.jpg",
+              "extension": ".jpg"
+            },
+            {
+              "coverType": "disc",
+              "url": "/MediaCover/Albums/1/disc.jpg",
+              "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/f7c1ed90-d7df-4a99-85f4-2eee2d620505/31949046590-1200.jpg",
+              "extension": ".jpg"
+            }
+          ],
+          "links": [
+            {
+              "url": "http://musicmoz.org/Bands_and_Artists/R/Radiohead/Discography/Kid_A/",
+              "name": "musicmoz"
+            },
+            {
+              "url": "https://www.discogs.com/master/21501",
+              "name": "discogs"
+            },
+            {
+              "url": "https://www.bbc.co.uk/music/reviews/jmf9",
+              "name": "bbc"
+            },
+            {
+              "url": "https://www.wikidata.org/wiki/Q220726",
+              "name": "wikidata"
+            },
+            {
+              "url": "https://www.allmusic.com/album/mw0000620999",
+              "name": "allmusic"
+            },
+            {
+              "url": "https://www.musik-sammler.de/album/30866/",
+              "name": "musik-sammler"
+            },
+            {
+              "url": "https://rateyourmusic.com/release/album/radiohead/kid_a/",
+              "name": "rateyourmusic"
+            },
+            {
+              "url": "https://genius.com/albums/Radiohead/Kid-a",
+              "name": "genius"
+            },
+            {
+              "url": "https://www.spirit-of-rock.com/en/album/Kid_A/1907",
+              "name": "spirit-of-rock"
+            },
+            {
+              "url": "https://www.progarchives.com/album.asp?id=7093",
+              "name": "progarchives"
+            },
+            {
+              "url": "https://www.sputnikmusic.com/review/32295/Radiohead-Kid-A/",
+              "name": "sputnikmusic"
+            },
+            {
+              "url": "https://www.albumoftheyear.org/album/366-radiohead-kid-a.php",
+              "name": "albumoftheyear"
+            }
+          ],
+          "statistics": {
+            "trackFileCount": 0,
+            "trackCount": 0,
+            "totalTrackCount": 23,
+            "sizeOnDisk": 0,
+            "percentOfTracks": 0
+          },
+          "id": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-05T21:38:57.981Z",
+      "method": "PUT",
+      "path": "/api/v1/album/monitor",
+      "request": {
+        "albumIds": [
+          1
+        ],
+        "monitored": true
+      },
+      "status": 202,
+      "response": [
+        {
+          "title": "Kid A",
+          "disambiguation": "",
+          "overview": "",
+          "artistId": 1,
+          "foreignAlbumId": "e75c0549-ad55-39e3-8025-c72c5d4a3c5d",
+          "monitored": true,
+          "anyReleaseOk": true,
+          "profileId": 1,
+          "duration": 6976460,
+          "albumType": "Album",
+          "secondaryTypes": [],
+          "ratings": {
+            "votes": 72,
+            "value": 9
+          },
+          "releaseDate": "2000-08-03T00:00:00Z",
+          "releases": [
+            {
+              "id": 1,
+              "albumId": 1,
+              "foreignReleaseId": "e1bdf797-8b89-4d4c-8986-bcb0974d9726",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 2,
+              "albumId": 1,
+              "foreignReleaseId": "fbf7f1b6-427f-4035-be1d-1b88064d8a62",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2828918,
+              "trackCount": 11,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 3,
+              "albumId": 1,
+              "foreignReleaseId": "7efb2967-9919-443b-9eea-c337f00465bb",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997000,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "12\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "12\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "2x12\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 4,
+              "albumId": 1,
+              "foreignReleaseId": "8eeb86cf-7df8-34b4-accf-67f224a93dad",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "MiniDisc"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "MiniDisc",
+              "monitored": false
+            },
+            {
+              "id": 5,
+              "albumId": 1,
+              "foreignReleaseId": "9c968ded-bd2b-3f0b-a345-e68dd2918e35",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 6,
+              "albumId": 1,
+              "foreignReleaseId": "b13f061a-bd3c-3aaf-9a60-64a0c6f7aee5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 7,
+              "albumId": 1,
+              "foreignReleaseId": "c91b59d9-c72d-35e2-b97b-67884b5117d5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Australia"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 8,
+              "albumId": 1,
+              "foreignReleaseId": "5cf1960d-d7c1-31cf-99e1-41c00069a471",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "Book and Compact Disc",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 9,
+              "albumId": 1,
+              "foreignReleaseId": "94ccfe26-223a-4591-8aaa-e985c146e4f2",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2833000,
+              "trackCount": 11,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Digital Media"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "Digital Media",
+              "monitored": false
+            },
+            {
+              "id": 10,
+              "albumId": 1,
+              "foreignReleaseId": "51d3d777-b44d-46ad-b82d-10c235b2d860",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 11,
+              "albumId": 1,
+              "foreignReleaseId": "59cc4c93-7b71-4ef4-a7aa-60b37f881a79",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997384,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 12,
+              "albumId": 1,
+              "foreignReleaseId": "91965f34-d56b-4a2b-a8df-cc1291c55cfe",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "single booklet",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 13,
+              "albumId": 1,
+              "foreignReleaseId": "9046da34-87be-3727-80a9-c1cb0c276113",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Canada"
+              ],
+              "label": [
+                "EMI Music Canada",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 14,
+              "albumId": 1,
+              "foreignReleaseId": "e63fe164-3bab-4250-a3d9-a64704fe7c59",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "misprint",
+              "country": [
+                "Netherlands"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 15,
+              "albumId": 1,
+              "foreignReleaseId": "8e34f14b-5aa7-30d9-89ce-f66c3b021700",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6976460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "special collector’s edition",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "EMI"
+              ],
+              "format": "2xCD",
+              "monitored": true
+            },
+            {
+              "id": 16,
+              "albumId": 1,
+              "foreignReleaseId": "0e8a1994-f0a7-481d-9be2-6c2f80e14de5",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2833000,
+              "trackCount": 11,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Digital Media"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "[Worldwide]"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "Digital Media",
+              "monitored": false
+            },
+            {
+              "id": 17,
+              "albumId": 1,
+              "foreignReleaseId": "af94b009-b110-4c50-8f7a-7a122d6a2257",
+              "title": "Kid A",
+              "status": "Promotion",
+              "duration": 2996000,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 18,
+              "albumId": 1,
+              "foreignReleaseId": "d3bbdcaa-5a13-4285-80e4-09fac885b1ec",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Kid A",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "BBC Radio One Evening Session / Lamacq Live in Concert: Victoria Park / Canal+ Studios / I Might Be Wrong",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 19,
+              "albumId": 1,
+              "foreignReleaseId": "b9188837-f377-4f22-b4cb-e9a49719c9fe",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 20,
+              "albumId": 1,
+              "foreignReleaseId": "080ad926-7a4e-4399-b7df-0cc1b6ef841c",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 21,
+              "albumId": 1,
+              "foreignReleaseId": "1c10e255-c03f-4e60-b957-7a86e71faa59",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "Cassette"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "Cassette",
+              "monitored": false
+            },
+            {
+              "id": 22,
+              "albumId": 1,
+              "foreignReleaseId": "b35deffd-6af7-4e86-83d5-84e41aa83550",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Australia"
+              ],
+              "label": [
+                "EMI Music Group Australasia",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 23,
+              "albumId": 1,
+              "foreignReleaseId": "677cf459-923a-49ca-b144-90083728d2dc",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 3049384,
+              "trackCount": 11,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "",
+                  "mediumFormat": "10\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2x10\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 24,
+              "albumId": 1,
+              "foreignReleaseId": "f7c1ed90-d7df-4a99-85f4-2eee2d620505",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Kid A",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "Bonus CD",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "collector’s edition",
+              "country": [
+                "Japan"
+              ],
+              "label": [
+                "EMI",
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 25,
+              "albumId": 1,
+              "foreignReleaseId": "57e1d657-a38d-3de5-b33e-45b661b0d5b0",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "hidden booklet",
+              "country": [
+                "United Kingdom"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 26,
+              "albumId": 1,
+              "foreignReleaseId": "f947caf6-2da7-3a57-aa4b-0d5e374226ce",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "France",
+                "Germany",
+                "United Kingdom",
+                "Europe"
+              ],
+              "label": [
+                "Parlophone",
+                "Parlophone"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 27,
+              "albumId": 1,
+              "foreignReleaseId": "fbba9c88-6bec-4300-87ee-cb2ede5f200a",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6976000,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "bonus disc",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "collector’s edition",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 28,
+              "albumId": 1,
+              "foreignReleaseId": "18e2b05b-937a-3c25-ac78-07267e6411a0",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2997890,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "United States"
+              ],
+              "label": [
+                "Capitol Records"
+              ],
+              "format": "CD",
+              "monitored": false
+            },
+            {
+              "id": 29,
+              "albumId": 1,
+              "foreignReleaseId": "4dfb76cb-6fda-4ea6-baaf-ad7149795598",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 0,
+              "trackCount": 10,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "Alpha / Beta",
+                  "mediumFormat": "12\" Vinyl"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "Gamma / Delta",
+                  "mediumFormat": "12\" Vinyl"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Canada",
+                "United States"
+              ],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "2x12\" Vinyl",
+              "monitored": false
+            },
+            {
+              "id": 30,
+              "albumId": 1,
+              "foreignReleaseId": "ce8327a8-cc18-3eed-a8aa-8a39b6df7e84",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 6978460,
+              "trackCount": 23,
+              "mediumCount": 2,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                },
+                {
+                  "mediumNumber": 2,
+                  "mediumName": "bonus disc",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "",
+              "country": [
+                "Europe"
+              ],
+              "label": [
+                "Parlophone"
+              ],
+              "format": "2xCD",
+              "monitored": false
+            },
+            {
+              "id": 31,
+              "albumId": 1,
+              "foreignReleaseId": "58c760e9-ba06-44ce-be49-5fdfa1a8659a",
+              "title": "Kid A",
+              "status": "Official",
+              "duration": 2994318,
+              "trackCount": 10,
+              "mediumCount": 1,
+              "media": [
+                {
+                  "mediumNumber": 1,
+                  "mediumName": "",
+                  "mediumFormat": "CD"
+                }
+              ],
+              "disambiguation": "Matrix / Runout=XLCD782 6745-CD-1041 25-315-19-2 Mastering SID Code=IFPI LY89 Mould SID=IFPI L814 Printed in NA",
+              "country": [],
+              "label": [
+                "XL Recordings"
+              ],
+              "format": "CD",
+              "monitored": false
+            }
+          ],
+          "genres": [
+            "Electronic",
+            "Art Rock",
+            "Experimental Rock",
+            "Alternative Rock",
+            "Avant-Garde",
+            "Rock",
+            "Post-Rock",
+            "Idm",
+            "Ambient",
+            "Electronica",
+            "Art Pop",
+            "Indietronica",
+            "Indie Rock",
+            "Ambient Pop",
+            "Leftfield"
+          ],
+          "mediumCount": 2,
+          "media": [
+            {
+              "mediumNumber": 1,
+              "mediumName": "",
+              "mediumFormat": "CD"
+            },
+            {
+              "mediumNumber": 2,
+              "mediumName": "",
+              "mediumFormat": "CD"
+            }
+          ],
+          "artist": {
+            "status": "continuing",
+            "ended": false,
+            "artistName": "Radiohead",
+            "foreignArtistId": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+            "tadbId": 0,
+            "discogsId": 0,
+            "artistType": "Group",
+            "disambiguation": "",
+            "links": [
+              {
+                "url": "http://www.radiohead.com/",
+                "name": "radiohead"
+              },
+              {
+                "url": "http://musicmoz.org/Bands_and_Artists/R/Radiohead/",
+                "name": "musicmoz"
+              },
+              {
+                "url": "https://www.discogs.com/artist/3840",
+                "name": "discogs"
+              },
+              {
+                "url": "https://myspace.com/radiohead",
+                "name": "myspace"
+              },
+              {
+                "url": "http://www.purevolume.com/radiohead",
+                "name": "purevolume"
+              },
+              {
+                "url": "https://www.imdb.com/name/nm1955602/",
+                "name": "imdb"
+              },
+              {
+                "url": "https://www.bbc.co.uk/music/artists/a74b1b7f-71a5-4011-9441-d0b5e4122711",
+                "name": "bbc"
+              },
+              {
+                "url": "https://www.allmusic.com/artist/mn0000326249",
+                "name": "allmusic"
+              },
+              {
+                "url": "https://www.facebook.com/radiohead",
+                "name": "facebook"
+              },
+              {
+                "url": "https://soundcloud.com/radiohead",
+                "name": "soundcloud"
+              },
+              {
+                "url": "https://secondhandsongs.com/artist/2279",
+                "name": "secondhandsongs"
+              },
+              {
+                "url": "https://www.last.fm/music/Radiohead",
+                "name": "last"
+              },
+              {
+                "url": "https://rateyourmusic.com/artist/radiohead",
+                "name": "rateyourmusic"
+              },
+              {
+                "url": "https://twitter.com/radiohead",
+                "name": "twitter"
+              },
+              {
+                "url": "http://viaf.org/viaf/141028845",
+                "name": "viaf"
+              },
+              {
+                "url": "https://www.wikidata.org/wiki/Q44190",
+                "name": "wikidata"
+              },
+              {
+                "url": "http://muzikum.eu/en/122-3909/radiohead/lyrics.html",
+                "name": "muzikum"
+              },
+              {
+                "url": "https://open.spotify.com/artist/4Z8W4fKeB5YxbusRsdQVPb",
+                "name": "spotify"
+              },
+              {
+                "url": "https://genius.com/artists/Radiohead",
+                "name": "genius"
+              },
+              {
+                "url": "https://uk.7digital.com/artist/radiohead/",
+                "name": "7digital"
+              },
+              {
+                "url": "https://www.songkick.com/artists/253846",
+                "name": "songkick"
+              },
+              {
+                "url": "https://www.setlist.fm/setlists/radiohead-bd6bd12.html",
+                "name": "setlist"
+              },
+              {
+                "url": "https://www.deezer.com/artist/399",
+                "name": "deezer"
+              },
+              {
+                "url": "https://imvdb.com/n/radiohead",
+                "name": "imvdb"
+              },
+              {
+                "url": "https://ra.co/dj/radiohead",
+                "name": "ra"
+              },
+              {
+                "url": "https://play.google.com/store/music/artist?id=A3qpbllyfot4yhqo7isoomtctli",
+                "name": "google"
+              },
+              {
+                "url": "https://www.musik-sammler.de/artist/3211/",
+                "name": "musik-sammler"
+              },
+              {
+                "url": "https://www.bandsintown.com/a/25874",
+                "name": "bandsintown"
+              },
+              {
+                "url": "https://www.whosampled.com/Radiohead/",
+                "name": "whosampled"
+              },
+              {
+                "url": "http://www.spirit-of-rock.com/groupe-groupe-Radiohead-l-en.html",
+                "name": "spirit-of-rock"
+              },
+              {
+                "url": "https://www.45cat.com/artist/radiohead",
+                "name": "45cat"
+              },
+              {
+                "url": "https://www.dailymotion.com/Radiohead-vevo",
+                "name": "dailymotion"
+              },
+              {
+                "url": "https://plus.google.com/118195887388913664436",
+                "name": "google"
+              },
+              {
+                "url": "https://www.instagram.com/radiohead/",
+                "name": "instagram"
+              },
+              {
+                "url": "https://radiohead.tumblr.com/",
+                "name": "tumblr"
+              },
+              {
+                "url": "https://d-nb.info/gnd/1707341-8",
+                "name": "d-nb"
+              },
+              {
+                "url": "http://id.loc.gov/authorities/names/no97045991",
+                "name": "loc"
+              },
+              {
+                "url": "https://www.worldcat.org/identities/lccn-no97045991",
+                "name": "worldcat"
+              },
+              {
+                "url": "https://catalogue.bnf.fr/ark:/12148/cb139551041",
+                "name": "bnf"
+              },
+              {
+                "url": "https://vgmdb.net/artist/13395",
+                "name": "vgmdb"
+              },
+              {
+                "url": "https://radiohead.bandcamp.com/",
+                "name": "bandcamp"
+              },
+              {
+                "url": "https://tidal.com/artist/64518",
+                "name": "tidal"
+              },
+              {
+                "url": "https://www.tiktok.com/@radiohead",
+                "name": "tiktok"
+              },
+              {
+                "url": "http://www.btinternet.com/~r.j.arthur/rh/rhdisc.htm",
+                "name": "btinternet"
+              },
+              {
+                "url": "https://www.progarchives.com/artist.asp?id=1492",
+                "name": "progarchives"
+              },
+              {
+                "url": "https://music.youtube.com/channel/UCr_iyUANcn9OX_yy9piYoLw",
+                "name": "youtube"
+              },
+              {
+                "url": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://www.qobuz.com/us-en/interpreter/radiohead/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://citizeninsane.eu/",
+                "name": "citizeninsane"
+              },
+              {
+                "url": "https://music.apple.com/gb/artist/657515",
+                "name": "apple"
+              },
+              {
+                "url": "https://music.apple.com/gb/artist/657515",
+                "name": "apple"
+              },
+              {
+                "url": "https://www.beatport.com/artist/radiohead/112220",
+                "name": "beatport"
+              },
+              {
+                "url": "https://www.youtube.com/channel/UCq19-LqvG35A-30oyAiPiqA",
+                "name": "youtube"
+              },
+              {
+                "url": "https://music.amazon.co.uk/artists/B000QJXOGC",
+                "name": "amazon"
+              },
+              {
+                "url": "https://www.idref.fr/069877327",
+                "name": "idref"
+              },
+              {
+                "url": "https://jaxsta.com/profile/0e8bd208-ea18-4a75-853d-7391f4c715b2",
+                "name": "jaxsta"
+              },
+              {
+                "url": "https://www.deezer.com/artist/323887691",
+                "name": "deezer"
+              },
+              {
+                "url": "https://open.qobuz.com/artist/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://open.qobuz.com/artist/43840",
+                "name": "qobuz"
+              },
+              {
+                "url": "https://radiohead.com/",
+                "name": "radiohead"
+              },
+              {
+                "url": "https://itunes.apple.com/us/artist/id657515",
+                "name": "apple"
+              }
+            ],
+            "nextAlbum": null,
+            "lastAlbum": null,
+            "images": [],
+            "path": "/music/Radiohead",
+            "qualityProfileId": 1,
+            "metadataProfileId": 1,
+            "monitored": false,
+            "monitorNewItems": "none",
+            "genres": [
+              "Alternative Rock",
+              "Art Rock",
+              "Rock",
+              "Experimental Rock",
+              "Electronic",
+              "Indie Rock",
+              "Experimental",
+              "Art Pop",
+              "Post-Britpop",
+              "Electronica",
+              "Britpop",
+              "Chamber Pop",
+              "Indietronica",
+              "Post-Grunge",
+              "Crossover Prog",
+              "Electronic Rock",
+              "Ambient Pop",
+              "Idm"
+            ],
+            "cleanName": "radiohead",
+            "sortName": "radiohead",
+            "tags": [],
+            "added": "2026-12-05T21:38:43Z",
+            "ratings": {
+              "votes": 80,
+              "value": 9
+            },
+            "id": 1
+          },
+          "images": [
+            {
+              "coverType": "cover",
+              "url": "/MediaCover/Albums/1/cover.jpg?lastWrite=639321035233217365",
+              "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/0e8a1994-f0a7-481d-9be2-6c2f80e14de5/29475045164-1200.jpg",
+              "extension": ".jpg"
+            },
+            {
+              "coverType": "disc",
+              "url": "/MediaCover/Albums/1/disc.jpg",
+              "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/f7c1ed90-d7df-4a99-85f4-2eee2d620505/31949046590-1200.jpg",
+              "extension": ".jpg"
+            }
+          ],
+          "links": [
+            {
+              "url": "http://musicmoz.org/Bands_and_Artists/R/Radiohead/Discography/Kid_A/",
+              "name": "musicmoz"
+            },
+            {
+              "url": "https://www.discogs.com/master/21501",
+              "name": "discogs"
+            },
+            {
+              "url": "https://www.bbc.co.uk/music/reviews/jmf9",
+              "name": "bbc"
+            },
+            {
+              "url": "https://www.wikidata.org/wiki/Q220726",
+              "name": "wikidata"
+            },
+            {
+              "url": "https://www.allmusic.com/album/mw0000620999",
+              "name": "allmusic"
+            },
+            {
+              "url": "https://www.musik-sammler.de/album/30866/",
+              "name": "musik-sammler"
+            },
+            {
+              "url": "https://rateyourmusic.com/release/album/radiohead/kid_a/",
+              "name": "rateyourmusic"
+            },
+            {
+              "url": "https://genius.com/albums/Radiohead/Kid-a",
+              "name": "genius"
+            },
+            {
+              "url": "https://www.spirit-of-rock.com/en/album/Kid_A/1907",
+              "name": "spirit-of-rock"
+            },
+            {
+              "url": "https://www.progarchives.com/album.asp?id=7093",
+              "name": "progarchives"
+            },
+            {
+              "url": "https://www.sputnikmusic.com/review/32295/Radiohead-Kid-A/",
+              "name": "sputnikmusic"
+            },
+            {
+              "url": "https://www.albumoftheyear.org/album/366-radiohead-kid-a.php",
+              "name": "albumoftheyear"
+            }
+          ],
+          "statistics": {
+            "trackFileCount": 0,
+            "trackCount": 23,
+            "totalTrackCount": 23,
+            "sizeOnDisk": 0,
+            "percentOfTracks": 0
+          },
+          "id": 1
+        }
+      ]
+    }
+  ],
+  "webhooks": []
+}

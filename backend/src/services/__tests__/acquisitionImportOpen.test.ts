@@ -62,7 +62,7 @@ describe("an import that is no longer open", () => {
     it("has no tracks acquired", async () => {
         const results = await acquisitionService.acquireTracks([{ artistName: "Brad Sucks", trackTitle: "One", albumTitle: "x" }], closed);
 
-        expect(results).toEqual([{ success: false, error: "Import cancelled" }]);
+        expect(results).toEqual([{ success: false, error: "Import cancelled", stopped: true }]);
         expect(soulseekService.searchAndDownloadBatch).not.toHaveBeenCalled();
     });
 });
@@ -77,7 +77,7 @@ describe("a track batch that aborts", () => {
 
         const results = await acquisitionService.acquireTracks([TRACK], { userId: USER, stillOpen });
 
-        expect(results).toEqual([{ success: false, error: "Import cancelled" }]);
+        expect(results).toEqual([{ success: false, error: "Import cancelled", stopped: true }]);
     });
 
     it("fails as a timeout while the import is still running", async () => {
@@ -86,5 +86,68 @@ describe("a track batch that aborts", () => {
         const results = await acquisitionService.acquireTracks([TRACK], { userId: USER, stillOpen: async () => true });
 
         expect(results).toEqual([{ success: false, error: "Soulseek took too long to answer" }]);
+    });
+});
+
+describe("a track batch that answers for each track", () => {
+    const track = (trackTitle: string) => ({ artistName: "X", trackTitle, albumTitle: "x" });
+    const open = { userId: USER, stillOpen: async () => true };
+    const batch = (outcomes: Array<{ downloaded: boolean; error?: string }>) => ({
+        successful: outcomes.filter((o) => o.downloaded).length,
+        failed: outcomes.filter((o) => !o.downloaded).length,
+        files: [],
+        errors: [],
+        outcomes,
+    });
+    const answers = (value: unknown) => (soulseekService.searchAndDownloadBatch as jest.Mock).mockResolvedValue(value);
+
+    it("fails only the track whose own outcome failed, not one whose name it starts", async () => {
+        answers({
+            ...batch([{ downloaded: true }, { downloaded: false, error: "No match found on Soulseek" }]),
+            errors: ["X - Intro (Reprise): No match found on Soulseek"],
+        });
+
+        const results = await acquisitionService.acquireTracks([track("Intro"), track("Intro (Reprise)")], open);
+
+        expect(results.map((r) => r.success)).toEqual([true, false]);
+        expect(results[1].error).toBe("No match found on Soulseek");
+    });
+
+    it("fails a track whose search or download was rejected, though no error names it", async () => {
+        answers({
+            ...batch([{ downloaded: false, error: "Download rejected: boom" }, { downloaded: true }]),
+            errors: ["Download rejected: boom"],
+        });
+
+        const results = await acquisitionService.acquireTracks([track("One"), track("Two")], open);
+
+        expect(results.map((r) => r.success)).toEqual([false, true]);
+    });
+
+    it("answers every track not downloaded as cancelled when the import was stopped during the batch", async () => {
+        answers(batch([
+            { downloaded: true },
+            { downloaded: false, error: "Search rejected: AbortError" },
+            { downloaded: false, error: "Download rejected: AbortError" },
+        ]));
+        const stillOpen = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+        const results = await acquisitionService.acquireTracks(
+            [track("One"), track("Two"), track("Three")], { userId: USER, stillOpen });
+
+        expect(results[0]).toMatchObject({ success: true });
+        expect(results.slice(1)).toEqual([
+            { success: false, error: "Import cancelled", stopped: true },
+            { success: false, error: "Import cancelled", stopped: true },
+        ]);
+    });
+
+    it("keeps a failure's own reason while the import is still open", async () => {
+        answers(batch([{ downloaded: false, error: "Search rejected: slskd search timed out" }]));
+
+        const results = await acquisitionService.acquireTracks([track("One")], open);
+
+        expect(results).toEqual([expect.objectContaining({ success: false, error: "Search rejected: slskd search timed out" })]);
+        expect(results[0].stopped).toBeUndefined();
     });
 });

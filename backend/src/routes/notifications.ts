@@ -461,9 +461,12 @@ router.post(
                         userId: req.user!.id,
                         existingJobId: newJobRecord.id,
                         ...(failedJob.discoveryBatchId ? { discoveryBatchId: failedJob.discoveryBatchId } : {}),
+                        // A replacement settled before its turn (its week ended, or the person cancelled) never starts.
+                        stillOpen: () => downloadJobs.stillActive(newJobRecord.id),
                     }
                 )
                 .then((result) => {
+                    if (result?.stopped) return;
                     if (!result?.success) return fail(result?.error || "Download failed");
                 })
                 .catch((error: any) => {

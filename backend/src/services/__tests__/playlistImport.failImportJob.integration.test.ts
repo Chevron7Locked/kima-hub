@@ -358,6 +358,7 @@ describe("a download Lidarr could not let go of stays open, for the stuck-work c
 
     it("cancels only the download Lidarr let go of, of two", async () => {
         replay().refuse("PUT", "/api/v1/album/monitor");
+        replay().refuse("GET", "/api/v1/album/309"); // nor says whether it still has the album
         const running = await job("downloading");
         const letGo = await downloadJob(running.id, "processing", { lidarrRef: LIDARR_DOWNLOAD });
         const held = await downloadJob(running.id, "pending", { lidarrAlbumId: 309 });

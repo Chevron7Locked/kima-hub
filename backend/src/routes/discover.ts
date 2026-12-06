@@ -850,10 +850,15 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
                             userId,
                             discoveryBatchId: batch.id,
                             existingJobId: job.id,
+                            // A cancelled week's album still waiting for its turn is never started.
+                            stillOpen: () => downloadJobs.stillActive(job.id),
                         }
                     );
 
-                    if (result.success) {
+                    // A stopped answer's job is already settled with its reason: no success or failure of its own.
+                    if (result.stopped) {
+                        logger.info(`[Discover Retry] Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`);
+                    } else if (result.success) {
                         completed++;
                     } else {
                         failed++;

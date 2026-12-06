@@ -284,10 +284,8 @@ class QueueCleanerService {
                 (!!meta.artistName && !!meta.albumTitle && owned.has(`${artistKey(meta.artistName)}|${editionlessKey(meta.albumTitle)}`))
             );
         });
-        const completed = new Set((await downloadJobs.complete(found)).map((job) => job.id));
-        const reconciled = completed.size;
         const { simpleDownloadManager } = await import("../services/simpleDownloadManager");
-        await simpleDownloadManager.releaseKeptAlbums(found.filter((job) => completed.has(job.id)), "Already in library");
+        const reconciled = await simpleDownloadManager.completeFromLibrary(found, "Already in library");
         if (reconciled > 0) {
             logger.debug(`[LOCAL-RECONCILE] ${reconciled} job(s) found in the library`);
         }

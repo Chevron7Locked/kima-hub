@@ -38,9 +38,28 @@ const OTHER = "zz-slsk-job-other";
 const asOther = `Bearer ${generateToken({ id: OTHER, username: OTHER, role: "admin", tokenVersion: 0 })}`;
 let folder: string;
 
-const download = (filepath = "share\\Low\\Things\\03 Sunflower.flac", username = "peer") =>
-    request(app).post("/soulseek/download").set("Authorization", asAdmin)
-        .send({ username, filepath, artist: "Low", title: "Sunflower", album: "Things" });
+type Transfer = { success: boolean; error?: string };
+/** The finish of every transfer the running test holds; the test ends them, and `afterEach` any it left. */
+const held: Array<(result: Transfer) => void> = [];
+const holdTransfer = () => new Promise<Transfer>((resolve) => held.push(resolve));
+/** Set once the test is over, so a test that timed out sends no more requests while its cleanup runs. */
+let testOver = false;
+/** Room for 204 requests one after another, each writing to the database, in a run loaded with other files. */
+const FULL_QUEUE_TEST_MS = 30_000;
+// Every test, so one that waits twice for a download to start fails with that message, not Jest's timeout.
+jest.setTimeout(FULL_QUEUE_TEST_MS);
+
+/** Requests sent and not yet answered: a test that timed out may leave one, which `afterEach` waits for. */
+const inFlight = new Set<Promise<unknown>>();
+const download = (filepath = "share\\Low\\Things\\03 Sunflower.flac", username = "peer") => {
+    if (testOver) return Promise.reject(new Error("the test is over"));
+    const sent = Promise.resolve(request(app).post("/soulseek/download").set("Authorization", asAdmin)
+        .send({ username, filepath, artist: "Low", title: "Sunflower", album: "Things" }));
+    inFlight.add(sent);
+    const answered = () => inFlight.delete(sent);
+    sent.then(answered, answered);
+    return sent;
+};
 const theJob = () => prisma.downloadJob.findFirstOrThrow({ where: { userId: ADMIN } });
 /** The job once its background download has ended. */
 const settledJob = async () => {
@@ -66,10 +85,17 @@ const downloadMany = async (count: number) => {
     }
     return jobIds;
 };
-/** Waits up to 2 s for `count` downloads to start, then a little longer for any that should not. */
+/** How long `startedDownloads` waits for a download to start in a loaded run; a test may wait twice. */
+const START_WAIT_MS = 8_000;
+/** Waits until `count` downloads have started, failing if they do not, then a little longer for any that should not. */
 const startedDownloads = async (count: number) => {
-    const giveUp = Date.now() + 2000;
-    while (mockDownloadTrack.mock.calls.length < count && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 20));
+    const giveUp = Date.now() + START_WAIT_MS;
+    while (mockDownloadTrack.mock.calls.length < count) {
+        if (Date.now() > giveUp) {
+            throw new Error(`${count} downloads should have started within ${START_WAIT_MS} ms, ${mockDownloadTrack.mock.calls.length} did`);
+        }
+        await new Promise((r) => setTimeout(r, 20));
+    }
     await new Promise((r) => setTimeout(r, 50));
 };
 const SONG_ID = "zz-slsk-job-song";
@@ -109,19 +135,37 @@ beforeAll(async () => {
     }
 });
 
+/** Ends every download the test left waiting or running, so none runs on into the next test. */
+const endTransfers = async () => {
+    const refuseHeld = () => held.splice(0).forEach((finish) => finish({ success: false, error: "peer refused" }));
+    const mine = { userId: { in: [ADMIN, OTHER] }, status: { in: downloadJobs.ACTIVE_STATUSES } };
+    for (let pass = 0; pass < 10; pass++) {
+        const active = await prisma.downloadJob.findMany({ where: mine, select: { id: true } });
+        if (active.length === 0) break;
+        await downloadJobs.cancel(active);
+        refuseHeld();
+    }
+    refuseHeld();
+};
+
 beforeEach(async () => {
+    testOver = false;
+    held.length = 0;
     mockDownloadTrack.mockReset();
     await saveSystemSettings({ soulseekConcurrentDownloads: 4 });
 });
 
 afterEach(async () => {
-    jest.restoreAllMocks();
+    testOver = true;
+    await Promise.allSettled(inFlight);
+    await endTransfers();
     await downloadJobs.whenIdle();
+    jest.restoreAllMocks();
     fs.rmSync(path.join(folder, "Low"), { recursive: true, force: true });
     await prisma.artist.deleteMany({ where: { id: SONG_ID } });
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [ADMIN, OTHER] } } });
     await prisma.notification.deleteMany({ where: { userId: { in: [ADMIN, OTHER] } } });
-});
+}, FULL_QUEUE_TEST_MS);
 
 afterAll(async () => {
     // Only this file's field goes back: suites running alongside share the row.
@@ -146,33 +190,37 @@ it("refuses a size of the wrong type with a 400, starting no job", async () => {
 });
 
 it("answers at once with the job, which reads processing once its download starts, before it ends", async () => {
-    let finish!: (result: { success: boolean; error?: string }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadTrack.mockReturnValue(holdTransfer());
 
     const res = await download();
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ success: true, jobId: (await theJob()).id });
-    while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+    await startedDownloads(1);
     expect((await theJob()).status).toBe("processing");
-    finish({ success: false, error: "peer refused" });
+    held[0]({ success: false, error: "peer refused" });
     expect((await settledJob()).status).toBe("failed");
 });
 
 it("with no settings stored, runs four downloads at a time, the rest waiting their turn as pending until it comes", async () => {
-    const finishes: Array<(result: { success: boolean; error?: string }) => void> = [];
-    mockDownloadTrack.mockImplementation(() => new Promise((resolve) => finishes.push(resolve)));
+    mockDownloadTrack.mockImplementation(holdTransfer);
     await saveSystemSettings({ soulseekConcurrentDownloads: 2 });
     const first = await download("share\\Low\\Things\\First Song.flac");
     expect(first.status).toBe(200);
     const row = await prisma.systemSettings.findUniqueOrThrow({ where: { id: "default" } });
-    await prisma.systemSettings.deleteMany({ where: { id: "default" } });
-    invalidateSystemSettingsCache();
-
-    const jobIds = [first.body.jobId, ...(await downloadMany(4))];
-    // Back at once: suites running alongside share the row.
-    await prisma.systemSettings.upsert({ where: { id: "default" }, create: row, update: row });
-    invalidateSystemSettingsCache();
+    let jobIds: string[];
+    try {
+        await prisma.systemSettings.deleteMany({ where: { id: "default" } });
+        invalidateSystemSettingsCache();
+        jobIds = [first.body.jobId, ...(await downloadMany(4))];
+    } finally {
+        // Back at once, whatever failed: suites alongside share the row, and one that wrote it meanwhile keeps it.
+        try {
+            await prisma.systemSettings.upsert({ where: { id: "default" }, create: row, update: {} });
+        } finally {
+            invalidateSystemSettingsCache();
+        }
+    }
     await startedDownloads(4);
 
     expect(mockDownloadTrack).toHaveBeenCalledTimes(4);
@@ -181,10 +229,10 @@ it("with no settings stored, runs four downloads at a time, the rest waiting the
     const repeat = await download("share\\Low\\Things\\03 Song.flac");
     expect(repeat.body).toMatchObject({ success: true, jobId: jobIds[4], message: "Already downloading" });
 
-    finishes[0]({ success: false, error: "peer refused" });
-    while (mockDownloadTrack.mock.calls.length < 5) await new Promise((r) => setTimeout(r, 20));
+    held[0]({ success: false, error: "peer refused" });
+    await startedDownloads(5);
     expect(await status(jobIds[4])).toBe("processing");
-    for (const finish of finishes) finish({ success: false, error: "peer refused" });
+    for (const finish of held) finish({ success: false, error: "peer refused" });
     await allSettled();
 });
 
@@ -193,24 +241,22 @@ it("runs as many downloads at a time as the stored concurrent downloads setting 
     const two = { soulseekConcurrentDownloads: 2 };
     await prisma.systemSettings.upsert({ where: { id: "default" }, create: { id: "default", ...two }, update: two });
     invalidateSystemSettingsCache();
-    const finishes: Array<(result: { success: boolean; error?: string }) => void> = [];
-    mockDownloadTrack.mockImplementation(() => new Promise((resolve) => finishes.push(resolve)));
+    mockDownloadTrack.mockImplementation(holdTransfer);
 
     const jobIds = await downloadMany(3);
     await startedDownloads(2);
 
     expect(mockDownloadTrack).toHaveBeenCalledTimes(2);
     expect(await status(jobIds[2])).toBe("pending");
-    for (const finish of finishes) finish({ success: false, error: "peer refused" });
-    while (mockDownloadTrack.mock.calls.length < 3) await new Promise((r) => setTimeout(r, 20));
-    for (const finish of finishes) finish({ success: false, error: "peer refused" });
+    for (const finish of held) finish({ success: false, error: "peer refused" });
+    await startedDownloads(3);
+    for (const finish of held) finish({ success: false, error: "peer refused" });
     await allSettled();
 });
 
 it("starts a waiting download as soon as a save raises the setting, with no restart or new request", async () => {
     await saveSystemSettings({ soulseekConcurrentDownloads: 2 });
-    const finishes: Array<(result: { success: boolean; error?: string }) => void> = [];
-    mockDownloadTrack.mockImplementation(() => new Promise((resolve) => finishes.push(resolve)));
+    mockDownloadTrack.mockImplementation(holdTransfer);
     const jobIds = await downloadMany(3);
     await startedDownloads(2);
     expect(await status(jobIds[2])).toBe("pending");
@@ -220,13 +266,12 @@ it("starts a waiting download as soon as a save raises the setting, with no rest
     await startedDownloads(3);
     expect(mockDownloadTrack).toHaveBeenCalledTimes(3);
     expect(await status(jobIds[2])).toBe("processing");
-    for (const finish of finishes) finish({ success: false, error: "peer refused" });
+    for (const finish of held) finish({ success: false, error: "peer refused" });
     await allSettled();
 });
 
 it("refuses a download once 200 wait their turn, starting no job for it", async () => {
-    const finishes: Array<(result: { success: boolean; error?: string }) => void> = [];
-    mockDownloadTrack.mockImplementation(() => new Promise((resolve) => finishes.push(resolve)));
+    mockDownloadTrack.mockImplementation(holdTransfer);
     for (let i = 0; i < 204; i++) expect((await download(`share\\Low\\Things\\${i} Song.flac`)).status).toBe(200);
 
     const refused = await download("share\\Low\\Things\\One Too Many.flac");
@@ -237,19 +282,18 @@ it("refuses a download once 200 wait their turn, starting no job for it", async 
     expect(repeat.body).toMatchObject({ success: true, message: "Already downloading" });
     expect(await prisma.downloadJob.count({ where: { userId: ADMIN } })).toBe(204);
     mockDownloadTrack.mockResolvedValue({ success: false, error: "peer refused" });
-    for (const finish of finishes) finish({ success: false, error: "peer refused" });
+    for (const finish of held) finish({ success: false, error: "peer refused" });
     await allSettled();
-});
+}, FULL_QUEUE_TEST_MS);
 
 it("answers a second request for the same peer file with the running job, downloading it once", async () => {
-    let finish!: (result: { success: boolean; error?: string }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadTrack.mockReturnValue(holdTransfer());
 
     const [first, second] = await Promise.all([download(), download()]);
 
     expect(second.body).toMatchObject({ success: true, jobId: first.body.jobId });
     expect(await prisma.downloadJob.count({ where: { userId: ADMIN } })).toBe(1);
-    finish({ success: false, error: "peer refused" });
+    held[0]({ success: false, error: "peer refused" });
     await settledJob();
     expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
 });
@@ -259,14 +303,13 @@ it("downloads the same file again once the first download has ended; the same pe
     const first = await download();
     await settledJob();
 
-    let finish!: (result: { success: boolean; error?: string }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadTrack.mockReturnValue(holdTransfer());
     const again = await download();
     const otherPeer = await download(undefined, "another-peer");
 
     expect(again.body.jobId).not.toBe(first.body.jobId);
     expect(otherPeer.body).toMatchObject({ jobId: again.body.jobId, message: "Already downloading" });
-    finish({ success: false, error: "peer refused" });
+    held[0]({ success: false, error: "peer refused" });
     await allSettled();
     expect(mockDownloadTrack).toHaveBeenCalledTimes(2);
 });
@@ -295,10 +338,13 @@ it("answers a library song whose folders differ only in case as in the library",
 
 it("does not take a folder at the file's place for the library song's file", async () => {
     await fileAtPlace({ asFolder: true });
+    mockDownloadTrack.mockResolvedValue({ success: false, error: "peer refused" });
 
     const res = await download();
 
     expect(res.body).toMatchObject({ success: true, message: "Download started" });
+    expect((await settledJob()).status).toBe("failed");
+    expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
 });
 
 it.each([
@@ -330,8 +376,7 @@ it("keeps a library song's file that reached the place while the download ran, c
 });
 
 it("answers another person asking for a file already downloading as queued by another user, starting no job", async () => {
-    let finish!: (result: { success: boolean; error?: string }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadTrack.mockReturnValue(holdTransfer());
     await download();
 
     const res = await request(app).post("/soulseek/download").set("Authorization", asOther)
@@ -340,7 +385,7 @@ it("answers another person asking for a file already downloading as queued by an
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ success: true, alreadyQueued: true, message: "Already queued by another user" });
     expect(await prisma.downloadJob.count({ where: { userId: OTHER } })).toBe(0);
-    finish({ success: false, error: "peer refused" });
+    held[0]({ success: false, error: "peer refused" });
     await allSettled();
     expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
 });
@@ -522,7 +567,7 @@ describe("a cancelled, removed or stalled download", () => {
         });
         await downloadJobs.cancel(active);
         await allSettled();
-    });
+    }, FULL_QUEUE_TEST_MS);
 });
 
 describe("a retried manual download", () => {
@@ -536,8 +581,7 @@ describe("a retried manual download", () => {
 
     it("fetches the same file from the same peer to the same place, and a repeat answers that one download", async () => {
         const failedId = await failedDownload();
-        let finish!: (result: { success: boolean; error?: string }) => void;
-        mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        mockDownloadTrack.mockReturnValue(holdTransfer());
 
         const res = await retry(failedId);
 
@@ -553,7 +597,7 @@ describe("a retried manual download", () => {
             .toMatchObject({ subject: "Low - Sunflower", status: "processing" });
         expect((await download()).body).toMatchObject({ jobId: res.body.newJobId, message: "Already downloading" });
         expect((await retry(failedId)).body).toEqual({ success: true, newJobId: res.body.newJobId, deduplicated: true });
-        finish({ success: false, error: "peer refused" });
+        held[0]({ success: false, error: "peer refused" });
         await allSettled();
         expect(mockDownloadTrack).toHaveBeenCalledTimes(2);
     });
@@ -571,8 +615,7 @@ describe("a retried manual download", () => {
 
     it("answers a file another person is downloading as queued by them, keeping the failed download to retry", async () => {
         const failedId = await failedDownload();
-        let finish!: (result: { success: boolean; error?: string }) => void;
-        mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        mockDownloadTrack.mockReturnValue(holdTransfer());
         await request(app).post("/soulseek/download").set("Authorization", asOther)
             .send({ username: "peer", filepath: "share\\Low\\Things\\03 Sunflower.flac", artist: "Low", title: "Sunflower", album: "Things" });
 
@@ -580,7 +623,7 @@ describe("a retried manual download", () => {
 
         expect(res.body).toEqual({ success: true, alreadyQueued: true });
         expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: failedId } })).toMatchObject({ status: "failed", cleared: false });
-        finish({ success: false, error: "peer refused" });
+        held[0]({ success: false, error: "peer refused" });
         while (await prisma.downloadJob.count({ where: { userId: OTHER, status: { in: downloadJobs.ACTIVE_STATUSES } } })) {
             await new Promise((r) => setTimeout(r, 20));
         }
@@ -600,22 +643,20 @@ describe("a retried manual download", () => {
 
     it("answers the download of the same file already running, starting no second one", async () => {
         const failedId = await failedDownload();
-        let finish!: (result: { success: boolean; error?: string }) => void;
-        mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        mockDownloadTrack.mockReturnValue(holdTransfer());
         const { jobId: runningId } = (await download()).body;
 
         const res = await retry(failedId);
 
         expect(res.body).toMatchObject({ success: true, newJobId: runningId, deduplicated: true });
-        finish({ success: false, error: "peer refused" });
+        held[0]({ success: false, error: "peer refused" });
         await allSettled();
         expect(mockDownloadTrack).toHaveBeenCalledTimes(2);
     });
 
     it("refuses with 429 once 200 wait their turn, leaving the failed download to retry later", async () => {
         const failedId = await failedDownload();
-        const finishes: Array<(result: { success: boolean; error?: string }) => void> = [];
-        mockDownloadTrack.mockImplementation(() => new Promise((resolve) => finishes.push(resolve)));
+        mockDownloadTrack.mockImplementation(holdTransfer);
         for (let i = 0; i < 204; i++) expect((await download(`share\\Low\\Things\\${i} Song.flac`)).status).toBe(200);
 
         const res = await retry(failedId);
@@ -623,9 +664,9 @@ describe("a retried manual download", () => {
         expect(res.status).toBe(429);
         expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: failedId } })).toMatchObject({ cleared: false });
         mockDownloadTrack.mockResolvedValue({ success: false, error: "peer refused" });
-        for (const finish of finishes) finish({ success: false, error: "peer refused" });
+        for (const finish of held) finish({ success: false, error: "peer refused" });
         await allSettled();
-    });
+    }, FULL_QUEUE_TEST_MS);
 
     it("refuses a download from before its peer file was kept, asking for a new search", async () => {
         const old = await prisma.downloadJob.create({

@@ -247,7 +247,7 @@ describe("a retried library album", () => {
         expect(meta(job)).toEqual({ downloadType: "library", albumTitle: "Things We Lost in the Fire" });
         expect(mockAcquireAlbum).toHaveBeenCalledWith(
             { artistName: "Low", albumTitle: "Things We Lost in the Fire", mbid: MBID },
-            { userId: USER, existingJobId: job.id }
+            { userId: USER, existingJobId: job.id, stillOpen: expect.any(Function) }
         );
         expect(mockStartDownload).not.toHaveBeenCalled();
     });
@@ -395,7 +395,7 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
         const res = await retry(old.id).expect(200);
 
         expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
-            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id,
+            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id, stillOpen: expect.any(Function),
         });
     });
 });
@@ -432,7 +432,7 @@ describe("a retry of a Discover download", () => {
         expect(res.body).toEqual({ success: true, newJobId: expect.any(String) });
         expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "pending", discoveryBatchId: week.id });
         expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
-            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id,
+            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id, stillOpen: expect.any(Function),
         });
     });
 });
@@ -541,7 +541,7 @@ describe("a retried library album from before its artist and album were recorded
 
         expect(mockAcquireAlbum).toHaveBeenCalledWith(
             { artistName: "Low", albumTitle: "Songs for a Dead Pilot - Part 2", mbid: MBID },
-            { userId: USER, existingJobId: res.body.newJobId }
+            { userId: USER, existingJobId: res.body.newJobId, stillOpen: expect.any(Function) }
         );
     });
 });
@@ -558,7 +558,7 @@ describe("a retried library album whose artist's name holds ' - '", () => {
 
         expect(mockAcquireAlbum).toHaveBeenCalledWith(
             { artistName: "Crosby - Stills", albumTitle: "Deja Vu", mbid: MBID },
-            { userId: USER, existingJobId: res.body.newJobId }
+            { userId: USER, existingJobId: res.body.newJobId, stillOpen: expect.any(Function) }
         );
     });
 });

@@ -41,7 +41,7 @@ module.exports = {
     },
     moduleNameMapper: {
         // p-queue is pure ESM and cannot be required() by Jest's CJS runner.
-        // Map it to a minimal CJS mock that executes functions immediately.
+        // Mapped to a CJS double that keeps the real queue's rules (its header says which).
         '^p-queue$': '<rootDir>/src/__mocks__/p-queue.cjs',
         // p-limit (and its yocto-queue dep) are pure ESM too; same treatment.
         '^p-limit$': '<rootDir>/src/__mocks__/p-limit.cjs',

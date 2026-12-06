@@ -70,7 +70,7 @@ class WebhookReconciliationService {
             for (const event of unprocessedEvents) {
                 // Stopped (shutdown) mid-cycle: start no further event.
                 if (!this.isRunning) break;
-                await processStoredEvent(event.id, event.eventType, event.payload);
+                await processStoredEvent(event);
             }
         } catch (error: any) {
             logger.error("[WEBHOOK-RECONCILE] Reconciliation cycle failed:", error.message);

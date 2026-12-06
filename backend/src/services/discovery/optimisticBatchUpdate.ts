@@ -5,6 +5,7 @@
  * lockBatch is the module's other function: the batch row's write lock, shared to order the week's writers (the
  * completion move, a job retry, the playlist build), answering the week's status as the lock reads it (null: none).
  * RUNNING_BATCH_STATUSES names the statuses a week can still leave, so readers and writers share one set.
+ * STUCK_WEEK_LIMIT_MS is the age past which a week is failed whatever its downloads are doing.
  */
 
 import { prisma } from '../../utils/db';
@@ -13,6 +14,9 @@ import { Prisma } from '@prisma/client';
 
 /** The statuses a week is still running in: the only ones a failed-week move may take it out of. */
 export const RUNNING_BATCH_STATUSES = ["downloading", "scanning"];
+
+/** The 2 h absolute limit: a week older than this is force-failed by the stuck-week check. */
+export const STUCK_WEEK_LIMIT_MS = 2 * 60 * 60 * 1000;
 
 export interface BatchUpdateData {
     status?: string;

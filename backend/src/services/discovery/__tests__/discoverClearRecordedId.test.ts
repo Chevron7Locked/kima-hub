@@ -6,7 +6,9 @@
  */
 
 jest.mock("../lidarrRemoval", () => ({
+    isWeekKeep: jest.requireActual("../lidarrRemoval").isWeekKeep,
     removeDiscoveryAlbum: jest.fn().mockResolvedValue({ removed: true, reason: null }),
+    otherWeekKeeps: jest.fn().mockResolvedValue(null),
 }));
 jest.mock("../../lidarr", () => ({
     lidarrService: { isEnabled: jest.fn().mockResolvedValue(true), findAlbumByForeignId: jest.fn().mockResolvedValue(null) },
@@ -212,6 +214,35 @@ describe("an album Lidarr no longer has under the id Discover recorded, which Ki
         // A batch job is deleted in its batch lane, after the checks queued there.
         await downloadJobs.whenIdle();
         expect(await prisma.downloadJob.count({ where: { userId: USER } })).toBe(0);
+    });
+});
+
+describe("whose week a clear is for", () => {
+    it("tells Lidarr's removal which listener's suggestion is being cleared", async () => {
+        const row = await stuckSuggestion();
+        await job(36430, "discover");
+
+        await clearSuggestion(suggestionRow(row));
+        expect(removeDiscoveryAlbum).toHaveBeenCalledWith(36430, PLACEHOLDER, expect.objectContaining({ weekOf: USER }));
+    });
+
+    it("tells it the listener whose suggestions the clear left uncovered", async () => {
+        await prisma.user.create({ data: { id: USER, username: USER, passwordHash: "x", role: "user" } });
+        await prisma.discoveryAlbum.create({
+            data: { userId: USER, rgMbid: MBID, artistName: "Ed O'Brien", artistMbid: null, albumTitle: "Blue Morpho", weekStartDate: new Date("2026-11-02"), status: "DELETED" },
+        });
+        await job(36431, "discover", null, MBID);
+
+        await clearUnsuggestedDownloads(USER);
+        expect(removeDiscoveryAlbum).toHaveBeenCalledWith(36431, MBID, expect.objectContaining({ weekOf: USER }));
+    });
+
+    it("names no listener when the sweep clears an album nobody's suggestion covers", async () => {
+        await stuckAlbum(ARTIST);
+        await job(36432, "discover", ARTIST);
+
+        await clearOrphanedDiscoverAlbums();
+        expect(removeDiscoveryAlbum).toHaveBeenCalledWith(36432, PLACEHOLDER, expect.not.objectContaining({ weekOf: expect.anything() }));
     });
 });
 

@@ -61,12 +61,59 @@ export class AcquisitionError extends Error {
     }
 }
 
+/** What one run of Lidarr asks knows (one check cycle, one import failure, one retry of owed releases): `silent` once
+ * an ask got no answer, after which the run asks Lidarr nothing more. */
+export interface LidarrRun {
+    silent: boolean;
+}
+
+/** Whether an ask got no answer from Lidarr (it timed out, was refused, or its settings could not be read). */
+export function gaveNoAnswer(error: unknown): boolean {
+    if (error instanceof AcquisitionError) return error.type === AcquisitionErrorType.LIDARR_UNAVAILABLE;
+    return (error as any)?.isAxiosError === true && !(error as any).response;
+}
+
+/** Marks `run` silent when `error` is no answer from Lidarr. */
+export function noteNoAnswer(error: unknown, run?: LidarrRun): void {
+    if (run && gaveNoAnswer(error)) run.silent = true;
+}
+
 // The name from before Kima was renamed: it is the tag already on users' Lidarr artists, so it stays.
 const DISCOVERY_TAG_LABEL = "lidify-discovery";
 
-/** Lidarr's download queue, every item (unknown artists too) on one page. */
-const queuePage = (client: AxiosInstance) =>
-    client.get("/api/v1/queue", { params: { page: 1, pageSize: 1000, includeUnknownArtistItems: true } });
+// Asks of Lidarr's queue in one read: page 1, then re-asks while the queue grows between asks.
+const QUEUE_ASKS = 3;
+// How long Lidarr has to answer one ask, unless the call gives its own.
+const ASK_TIMEOUT_MS = 30_000;
+// Longest a whole queue read can take: each of its asks answers or fails within `ASK_TIMEOUT_MS`.
+export const QUEUE_READ_LONGEST_MS = QUEUE_ASKS * ASK_TIMEOUT_MS;
+// Page 1's size: a queue this long or shorter is read in one ask.
+const QUEUE_PAGE_SIZE = 1000;
+
+/**
+ * Lidarr's download queue, every item (unknown artists too), as one reply, never pages stitched together: Lidarr pages
+ * it, so a page 1 holding fewer than its `totalRecords` is asked again at that size, up to `QUEUE_ASKS` asks. Past
+ * that, the reply holding the most records is used and the shortfall logged. A reply with no `records` array is
+ * passed on for the caller to judge.
+ */
+async function readQueue(client: AxiosInstance): Promise<LidarrQueueResponse> {
+    let pageSize = QUEUE_PAGE_SIZE;
+    let fullest: LidarrQueueResponse | undefined;
+    for (let ask = 1; ask <= QUEUE_ASKS; ask++) {
+        const { data } = await client.get<LidarrQueueResponse>("/api/v1/queue", {
+            params: { page: 1, pageSize, includeUnknownArtistItems: true },
+        });
+        if (!Array.isArray(data?.records)) return data;
+        const listsMore = data.totalRecords > data.records.length;
+        if (!listsMore) return data;
+        if (!fullest || data.records.length > fullest.records.length) fullest = data;
+        pageSize = data.totalRecords;
+    }
+    logger.warn(
+        `[LIDARR] Queue still growing after ${QUEUE_ASKS} asks: read ${fullest!.records.length} of ${fullest!.totalRecords} items`
+    );
+    return fullest!;
+}
 
 // Lidarr ends a search with "{n} reports downloaded"; n counts grabs, not results.
 const NOTHING_GRABBED = /\b0 reports downloaded/;
@@ -83,6 +130,14 @@ function nothingGrabbed(search: SearchCommand, albumTitle: string): boolean {
         );
     }
     return NOTHING_GRABBED.test(search.message);
+}
+
+function albumGone(albumId: number, albumTitle: string): AcquisitionError {
+    return new AcquisitionError(
+        `Lidarr no longer has "${albumTitle}" (album ${albumId})`,
+        AcquisitionErrorType.ALBUM_NOT_FOUND,
+        false
+    );
 }
 
 /** A multi-album release: Lidarr's discography flag, or a title advertising N releases. */
@@ -148,7 +203,7 @@ class LidarrService {
     private qualityProfileId: number | null = null;
     private metadataProfileId: number | null = null;
 
-    private readonly API_TIMEOUT_DEFAULT = 30000;
+    private readonly API_TIMEOUT_DEFAULT = ASK_TIMEOUT_MS;
 
     private readonly COMMAND_POLL_TIMEOUT_DEFAULT = 30000;
     private readonly COMMAND_POLL_INTERVAL = 2000;
@@ -427,7 +482,7 @@ class LidarrService {
         rootFolderPath: string,
         artistMbid?: string,
         discovery?: DiscoveryAdd
-    ): Promise<{ album: LidarrAlbum; searchCommandId?: number } | null> {
+    ): Promise<{ album: LidarrAlbum; searchCommandId?: number; searchStartedAt?: Date } | null> {
         const isDiscovery = discovery !== undefined;
         const client = await this.requireClient();
 
@@ -647,10 +702,11 @@ class LidarrService {
                 }
             }
 
+            const searchStartedAt = new Date();
             const search = await this.runAlbumSearch(client, updatedAlbum.id);
             if (search.status === "running") {
                 logger.debug(`   Lidarr is still searching for "${updatedAlbum.title}"`);
-                return { album: updatedAlbum, searchCommandId: search.commandId };
+                return { album: updatedAlbum, searchCommandId: search.commandId, searchStartedAt };
             }
             if (nothingGrabbed(search, albumTitle)) {
                 await this.afterNothingGrabbed(client, updatedAlbum.id, albumTitle, !isDiscovery);
@@ -709,7 +765,8 @@ class LidarrService {
 
     /**
      * A finished search either grabbed a release, or nothing was grabbed and the error says why in Lidarr's own words.
-     * A library request whose only candidates were bundles turned down for albums already owned grabs one.
+     * A library request whose only candidates were bundles turned down for albums already owned grabs one. An album
+     * Lidarr no longer has is `ALBUM_NOT_FOUND` for every request, bundles allowed or not.
      */
     async finishSearch(
         search: SearchCommand,
@@ -719,6 +776,7 @@ class LidarrService {
         after?: string
     ): Promise<void> {
         if (!nothingGrabbed(search, albumTitle)) return;
+        if (!allowBundle && !(await this.getAlbum(albumId))) throw albumGone(albumId, albumTitle);
         await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
     }
 
@@ -733,7 +791,8 @@ class LidarrService {
         // discography off one discovery request), and a job a bundle already
         // failed is not given another.
         if (allowBundle) {
-            const album = (await client.get<LidarrAlbum>(`/api/v1/album/${albumId}`)).data;
+            const album = await this.getAlbum(albumId);
+            if (!album) throw albumGone(albumId, albumTitle);
             const wanted = { id: albumId, title: albumTitle, releaseDate: album.releaseDate };
             if (await this.tryBundleGrab(client, album.artistId, wanted)) {
                 logger.debug(`   Bundle grab started for "${albumTitle}"`);
@@ -1428,20 +1487,60 @@ class LidarrService {
     }
 
     /**
-     * Stop Lidarr's background searches (RSS, missing albums) grabbing an album.
-     * Its own re-search after a failed download ignores monitoring. False when Lidarr could not be told, or its
-     * settings could not be read; true when it was, or Lidarr is off.
+     * Stop Lidarr's background searches (RSS, missing albums) grabbing an album. True once Lidarr is not watching
+     * it: told (its 2xx lists the album unmonitored), no longer has it (unmonitor 500, album read 404), or is off.
+     * False when Lidarr could not be told and has it, could not say or did not answer, or its settings were unreadable.
      */
-    async unmonitorAlbum(albumId: number): Promise<boolean> {
-        if (await this.ensureInitialized()) return false;
-        if (!this.enabled || !this.client) return true;
-        try {
-            await this.client.put("/api/v1/album/monitor", { albumIds: [albumId], monitored: false });
-            return true;
-        } catch (error: any) {
-            logger.warn(`[LIDARR] Could not unmonitor album ${albumId}: ${error.message}`);
+    async unmonitorAlbum(albumId: number, run?: LidarrRun): Promise<boolean> {
+        if (await this.ensureInitialized()) {
+            if (run) run.silent = true;
             return false;
         }
+        if (!this.enabled || !this.client) return true;
+        try {
+            await this.setAlbumMonitored(this.client, albumId, false);
+            return true;
+        } catch (error: any) {
+            noteNoAnswer(error, run);
+            // Only a 500, then a 404 on the read, says it is gone; a timeout's read would wait again.
+            const gone = error.response?.status === 500 && await this.getAlbum(albumId).then(
+                (album) => album === null,
+                (lookupError) => {
+                    noteNoAnswer(lookupError, run);
+                    logger.debug(`[LIDARR] Could not read album ${albumId} after its unmonitor failed: ${lookupError.message}`);
+                    return false;
+                }
+            );
+            if (gone) logger.debug(`[LIDARR] Album ${albumId} is gone from Lidarr, so its unmonitor (${error.message}) is moot`);
+            else logger.warn(`[LIDARR] Could not unmonitor album ${albumId}: ${error.message}`);
+            return gone;
+        }
+    }
+
+    /**
+     * Sets Lidarr watching an album again, for a job that came to want it while it was being unmonitored. Never
+     * throws: a watch it could not send is logged. With Lidarr off it sends nothing.
+     */
+    async monitorAlbum(albumId: number, run?: LidarrRun): Promise<void> {
+        try {
+            const unreadable = await this.ensureInitialized();
+            if (unreadable) {
+                if (run) run.silent = true;
+                throw unreadable;
+            }
+            if (!this.enabled || !this.client) return;
+            await this.setAlbumMonitored(this.client, albumId, true);
+        } catch (error: any) {
+            noteNoAnswer(error, run);
+            logger.warn(`[LIDARR] Could not watch album ${albumId} again: ${error.message}`);
+        }
+    }
+
+    /** Lidarr answers with the albums it changed; a 2xx that does not list this one as asked throws. */
+    private async setAlbumMonitored(client: AxiosInstance, albumId: number, monitored: boolean): Promise<void> {
+        const { data, status } = await client.put("/api/v1/album/monitor", { albumIds: [albumId], monitored });
+        const told = Array.isArray(data) && data.some((album) => album?.id === albumId && album.monitored === monitored);
+        if (!told) throw new Error(`Lidarr's ${status} reply did not list album ${albumId} with monitored: ${monitored}`);
     }
 
     /**
@@ -1450,14 +1549,14 @@ class LidarrService {
      */
     async removeQueueItem(
         item: { id: number; title?: string },
-        opts: { blocklist: boolean; skipRedownload: boolean; removeFromClient?: boolean }
+        opts: { blocklist: boolean; skipRedownload: boolean; removeFromClient?: boolean; run?: LidarrRun }
     ): Promise<boolean> {
         const client = await this.requireClient();
 
         try {
-            const { removeFromClient = true, ...queueOpts } = opts;
+            const { blocklist, skipRedownload, removeFromClient = true } = opts;
             await client.delete(`/api/v1/queue/${item.id}`, {
-                params: { removeFromClient, ...queueOpts },
+                params: { removeFromClient, blocklist, skipRedownload },
             });
             logger.debug(`[LIDARR] Removed from queue: ${item.title ?? item.id}`);
             return true;
@@ -1465,6 +1564,7 @@ class LidarrService {
             if (error.response?.status === 404) {
                 return true;
             }
+            noteNoAnswer(error, opts.run);
             logger.error(
                 `[LIDARR] Failed to remove queue item ${item.id}:`,
                 error.response?.data || error.message
@@ -1477,8 +1577,7 @@ class LidarrService {
     async getQueueItems(): Promise<LidarrQueueItem[]> {
         const client = await this.requireClient();
 
-        const response = await queuePage(client);
-        return (response.data as LidarrQueueResponse).records;
+        return (await readQueue(client)).records;
     }
 
     /** Albums releasing within the date range for monitored artists, from Lidarr's calendar. */
@@ -1572,20 +1671,17 @@ class LidarrService {
         if (!client || (await sourcePauseController.isPaused("lidarr"))) return null;
 
         try {
-            const [queueResponse, albumResponse] = await Promise.all([
-                queuePage(client),
-                client.get("/api/v1/album"),
-            ]);
+            const [queue, albumResponse] = await Promise.all([readQueue(client), client.get("/api/v1/album")]);
             if (!Array.isArray(albumResponse.data)) {
                 throw new Error("album list is not an array");
             }
-            if (!Array.isArray(queueResponse.data?.records)) {
+            if (!Array.isArray(queue?.records)) {
                 throw new Error("queue response has no records");
             }
 
             const snapshot: ReconciliationSnapshot = {
                 queue: new Map(),
-                queueItems: queueResponse.data.records as LidarrQueueItem[],
+                queueItems: queue.records,
                 completeAlbumIds: new Set(),
                 completeAlbumMbids: new Set(),
                 fetchedAt: new Date(),

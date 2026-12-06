@@ -5,10 +5,17 @@
 
 import { prisma } from "../../utils/db";
 import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelScenario";
+import { loadScenario } from "../../__tests__/helpers/lidarrReplay";
+import { lidarrService } from "../lidarr";
 import { simpleDownloadManager } from "../simpleDownloadManager";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const { unmonitored, replay } = useLidarrCancelScenario();
+
+// Lidarr's read of album 257 in the recorded `complete` run: with no tracks (seq 2365), then with all (seq 2370).
+const albumRead = (seq: number) => loadScenario("complete").exchanges.filter((e) => e.seq === seq);
+const WITHOUT_TRACKS = 2365;
+const WITH_EVERY_TRACK = 2370;
 
 const USER = "sdm_fail_user";
 const OTHER = "sdm_fail_other";
@@ -108,17 +115,18 @@ describe("onImportFailed", () => {
         expect(row.attempts).toBe(3);
     });
 
-    it("owes the album's release when Lidarr will not stop watching it at the limit", async () => {
+    it("leaves the job failed and owing its stop when Lidarr will not stop watching the album at the limit", async () => {
         replay().refuse("PUT", "/api/v1/album/monitor");
+        replay().refuse("GET", "/api/v1/album/42"); // nor says whether it still has the album
         await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 42, targetMbid: "sdm-mbid-42" });
 
         await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
 
         expect(unmonitored()).toEqual([[42]]);
-        expect(await prisma.lidarrReleaseOwed.findMany({ where: { lidarrAlbumId: 42 } })).toEqual([
-            expect.objectContaining({ lidarrRef: null, mbids: ["sdm-mbid-42"], reason: "Every release failed: Import failed" }),
-        ]);
-        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("failed");
+        const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } });
+        expect(row.status).toBe("failed");
+        expect((row.metadata as any).stopOwed).toEqual({ reason: "Every release failed: Import failed", remove: false });
+        expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: 42 } })).toBe(0);
     });
 
     it("leaves the album watched at the limit while another download still wants it", async () => {
@@ -132,7 +140,131 @@ describe("onImportFailed", () => {
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("failed");
     });
 
-    it("names only the albums still under their limit, among the jobs it was told about", async () => {
+    describe("a job at the limit that another download already finished", () => {
+        const finishedElsewhere = async () => {
+            await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 257, targetMbid: "sdm-mbid-257" });
+            await job("sdm_b", { userId: OTHER, status: "completed", completedAt: new Date(), targetMbid: "sdm-mbid-257" });
+        };
+        const owed = () => prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: 257 } });
+        afterEach(async () => {
+            jest.restoreAllMocks();
+            await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrAlbumId: 257 } });
+        });
+
+        it("owes the release when Lidarr refuses to let go of the album", async () => {
+            replay().answerFrom(albumRead(WITHOUT_TRACKS));
+            replay().refuse("PUT", "/api/v1/album/monitor");
+            await finishedElsewhere();
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(await owed()).toBe(1);
+        });
+
+        it("drops the owed release and keeps the album watched when another job wants it again", async () => {
+            replay().answerFrom(albumRead(WITHOUT_TRACKS));
+            await finishedElsewhere();
+            await job("sdm_c", { userId: OTHER, status: "pending", attempts: 0, targetMbid: "sdm-mbid-257" });
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(unmonitored()).toEqual([]);
+            expect(await owed()).toBe(0);
+        });
+
+        it("keeps the release owed when a fault stops the payment right after the job is completed", async () => {
+            replay().answerFrom(albumRead(WITHOUT_TRACKS));
+            jest.spyOn(simpleDownloadManager as any, "payReleases").mockRejectedValue(new Error("process stopped"));
+            await finishedElsewhere();
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(await owed()).toBe(1);
+            expect(unmonitored()).toEqual([]);
+        });
+
+        it("settles nothing when the release cannot be owed", async () => {
+            replay().answerFrom(albumRead(WITHOUT_TRACKS));
+            jest.spyOn(simpleDownloadManager as any, "recordReleases").mockRejectedValue(new Error("could not write"));
+            await finishedElsewhere();
+
+            await expect(simpleDownloadManager.onImportFailed("dl-3", "Import failed")).rejects.toThrow("could not write");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("processing");
+        });
+
+        it("is completed and its album let go while Lidarr lacks tracks of it", async () => {
+            replay().answerFrom(albumRead(WITHOUT_TRACKS));
+            await finishedElsewhere();
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(unmonitored()).toEqual([[257]]);
+        });
+
+        it("is completed and its album left watched when Lidarr holds every track", async () => {
+            replay().answerFrom(albumRead(WITH_EVERY_TRACK));
+            await finishedElsewhere();
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(unmonitored()).toEqual([]);
+            expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: 257 } })).toBe(0);
+        });
+
+        it("has its album let go when Lidarr's read of it fails", async () => {
+            replay().refuse("GET", "/api/v1/album/257");
+            await finishedElsewhere();
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("completed");
+            expect(unmonitored()).toEqual([[257]]);
+        });
+    });
+
+    describe("when Lidarr's read of an album gets no answer", () => {
+        let release: (() => void) | undefined;
+        let timeout: number;
+        beforeEach(() => {
+            timeout = (lidarrService as any).API_TIMEOUT_DEFAULT;
+        });
+        afterEach(async () => {
+            release?.();
+            jest.restoreAllMocks();
+            (lidarrService as any).API_TIMEOUT_DEFAULT = timeout;
+            lidarrService.reinitialize();
+            await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrAlbumId: { in: [257, 258] } } });
+        });
+
+        it("reads once, and every job another download finished is completed with its album owed, with no payment asked", async () => {
+            (lidarrService as any).API_TIMEOUT_DEFAULT = 400;
+            lidarrService.reinitialize();
+            const held = new Promise<void>((resolve) => (release = resolve));
+            replay().whileAsked("GET", "/api/v1/album/", () => held);
+            const wholeReads = jest.spyOn(lidarrService, "albumWhole");
+            for (const [id, albumId] of [["sdm_a", 257], ["sdm_b", 258]] as const) {
+                await job(id, { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: albumId, targetMbid: `sdm-mbid-${albumId}` });
+                await job(`${id}_twin`, { userId: OTHER, status: "completed", completedAt: new Date(), targetMbid: `sdm-mbid-${albumId}` });
+            }
+
+            await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+            expect(wholeReads).toHaveBeenCalledTimes(1);
+            for (const [id, albumId] of [["sdm_a", 257], ["sdm_b", 258]] as const) {
+                expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id } })).status).toBe("completed");
+                expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: albumId } })).toBe(1);
+            }
+            expect(unmonitored()).toEqual([]);
+        });
+    });
+
+    it("names only the albums still under their limit, among the jobs it was told about, and lets the others go", async () => {
         await job("sdm_a", { lidarrRef: "dl-1", lidarrAlbumId: 41 });
         await job("sdm_b", { lidarrRef: "dl-1", lidarrAlbumId: 42, attempts: 3 });
         await job("sdm_c", { lidarrRef: "dl-1", lidarrAlbumId: 43 });
@@ -142,7 +274,7 @@ describe("onImportFailed", () => {
         expect(result.retryingAlbumIds).toEqual([41]);
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_b" } })).status).toBe("failed");
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_c" } })).attempts).toBe(1);
-        expect(unmonitored()).toEqual([]);
+        expect(unmonitored()).toEqual([[42]]);
     });
 
     it("uses the user's own retry limit", async () => {

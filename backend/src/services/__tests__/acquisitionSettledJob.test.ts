@@ -1,7 +1,8 @@
 /**
  * A download job settled before its acquisition starts (a Discover cancel failed it while the generation was still
  * working through its albums) starts nothing: neither Lidarr nor Soulseek is asked for the album, and the job keeps
- * the cancel. Real database and download manager; Lidarr, Soulseek and MusicBrainz are stubbed.
+ * the cancel. It answers as stopped, so no caller counts or logs it as a failure of its own. Real database and
+ * download manager; Lidarr, Soulseek and MusicBrainz are stubbed.
  */
 jest.mock("../soulseek", () => ({
     soulseekService: {
@@ -72,7 +73,7 @@ async function expectStillCancelled() {
 it("asks Lidarr for nothing", async () => {
     const result = await (acquisitionService as any).acquireAlbumViaLidarr(REQUEST, context());
 
-    expect(result).toMatchObject({ success: false, downloadJobId: jobId });
+    expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: jobId });
     expect(lidarrService.addAlbum).not.toHaveBeenCalled();
     await expectStillCancelled();
 });
@@ -80,7 +81,7 @@ it("asks Lidarr for nothing", async () => {
 it("asks Soulseek for nothing", async () => {
     const result = await (acquisitionService as any).acquireAlbumViaSoulseek(REQUEST, context());
 
-    expect(result).toMatchObject({ success: false, downloadJobId: jobId });
+    expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: jobId });
     expect(soulseekService.searchAndDownloadAlbum).not.toHaveBeenCalled();
     await expectStillCancelled();
 });

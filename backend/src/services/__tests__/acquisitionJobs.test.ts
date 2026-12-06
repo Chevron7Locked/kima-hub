@@ -25,11 +25,12 @@ import * as downloadJobs from "../downloads/jobs";
 import { connectJobOwners } from "../downloads/owners";
 import { acquisitionService, MAX_ACQUISITION_MS } from "../acquisitionService";
 import { AcquisitionErrorType } from "../lidarr";
-import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
+import { JOB_GONE, UNEXPECTED_FAILURE } from "../downloads/failureReason";
 import { distributedLock } from "../../utils/distributedLock";
 import { musicBrainzService } from "../musicbrainz";
 import { LockHeldError, LockUnavailableError } from "../../utils/lockErrors";
 import { getSystemSettings } from "../../utils/systemSettings";
+import { downloadJobsTotal } from "../../utils/metrics";
 import { config, useMusicFolder } from "../../config";
 import fs from "fs";
 import os from "os";
@@ -77,8 +78,19 @@ beforeEach(() => {
     startDownload.mockReset();
 });
 
+// The download counter, watched by a test and let go once the work its move started has drained.
+const watched: jest.SpyInstance[] = [];
+const countFailures = () => {
+    const spy = jest.spyOn(downloadJobsTotal, "inc");
+    watched.push(spy);
+    return spy;
+};
+
 afterEach(async () => {
+    // An attempt whose caller was answered at its signal's abort runs on outside the queue's slot.
+    await (acquisitionService as any).albumQueue.onAllSettled();
     await downloadJobs.whenIdle();
+    watched.splice(0).forEach((spy) => spy.mockRestore());
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
 });
@@ -456,6 +468,54 @@ describe("a fallback after the first source fails", () => {
         expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
     });
 
+    describe("a job another path settled while Lidarr's start was in flight", () => {
+        // Lidarr is the only source set up, so a refused start has nowhere to fall back to.
+        beforeEach(() => available.mockResolvedValue(false));
+
+        // The user cancels the job from the tray after the attempt was recorded, while `startDownload` runs.
+        const cancelledMeanwhile = (id: string) =>
+            startDownload.mockImplementation(async () => {
+                await prisma.downloadJob.update({ where: { id }, data: { status: "failed", error: "Cancelled by user" } });
+                return { success: false, error: JOB_GONE };
+            });
+
+        it.each([
+            ["an import that is still open", async () => true],
+            ["a caller with no import", undefined],
+        ])("answers stopped, with no failure logged or counted, for %s", async (_name, stillOpen) => {
+            useSources("lidarr", null);
+            const logged = expectLog("error");
+            const counted = countFailures();
+            const job = await newLibraryJob("processing");
+            cancelledMeanwhile(job.id);
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, stillOpen });
+            await downloadJobs.whenIdle();
+
+            expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: job.id });
+            expect(startDownload).toHaveBeenCalledTimes(1);
+            expect(logged).not.toHaveBeenCalled();
+            expect(counted).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Cancelled by user" });
+        });
+
+        it("still counts and logs a start Lidarr itself refused as a failure", async () => {
+            useSources("lidarr", null);
+            const logged = expectLog("error");
+            const counted = countFailures();
+            const job = await newLibraryJob("processing");
+            startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+
+            const result = await acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, existingJobId: job.id, stillOpen: async () => true });
+
+            expect(result).toMatchObject({ success: false, error: "Lidarr has no such album" });
+            expect(result.stopped).toBeUndefined();
+            expect(logged).toHaveBeenCalledWith(expect.stringContaining("Failed to start"));
+            expect(counted).toHaveBeenCalledWith({ source: "unknown", status: "failed" });
+        });
+    });
+
     describe("the label a job both sources failed reads", () => {
         it("reads Lidarr's no-releases label when Soulseek fell short first", async () => {
             useSources("soulseek", "lidarr");
@@ -533,34 +593,7 @@ describe("a fallback after the first source fails", () => {
         expect(await jobs()).toHaveLength(0);
     });
 
-    // The queue's test double ignores `signal`; this makes it act as p-queue 9 does with one, until restored.
-    const queueHonoursSignal = (): (() => void) => {
-        const queue = (acquisitionService as any).albumQueue;
-        const add = queue.add.bind(queue);
-        const spy = jest.spyOn(queue, "add").mockImplementation(((fn: () => Promise<unknown>, options: any = {}) => {
-            const signal: AbortSignal | undefined = options.signal;
-            const ran = add(async () => {
-                signal?.throwIfAborted();
-                return fn();
-            });
-            if (!signal) return ran;
-            const stopped = new Promise((_resolve, reject) =>
-                signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-            return Promise.race([ran, stopped]);
-        }) as any);
-        return () => spy.mockRestore();
-    };
-
     describe("a stopped import, with a job it carries on", () => {
-        let restoreQueue: () => void;
-        beforeEach(() => {
-            restoreQueue = queueHonoursSignal();
-        });
-        afterEach(async () => {
-            await (acquisitionService as any).albumQueue.onIdle();
-            restoreQueue();
-        });
-
         it("fails the job as cancelled when the signal had aborted before the attempt started", async () => {
             useSources("lidarr", "soulseek");
             const job = await newLibraryJob("processing");
@@ -657,9 +690,7 @@ describe("a fallback after the first source fails", () => {
                 expire();
                 return stalled;
             });
-        let restoreQueue: () => void;
         beforeEach(() => {
-            restoreQueue = queueHonoursSignal();
             expire = () => { throw new Error("the limit was never set"); };
             const realSetTimeout = global.setTimeout;
             jest.spyOn(global, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
@@ -669,20 +700,21 @@ describe("a fallback after the first source fails", () => {
             }) as any);
         });
         afterEach(async () => {
-            await (acquisitionService as any).albumQueue.onIdle();
-            restoreQueue();
+            await (acquisitionService as any).albumQueue.onAllSettled();
             (global.setTimeout as unknown as jest.SpyInstance).mockRestore();
         });
 
         it("stops, tries no further source, and fails the job it carries on once with the timeout", async () => {
             useSources("soulseek", "lidarr");
+            const counted = countFailures();
             const job = await newLibraryJob("processing");
             stallUntilAborted();
 
             const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
             await downloadJobs.whenIdle();
 
-            expect(result).toMatchObject({ success: false, error: TIMED_OUT, stopped: true });
+            expect(result).toMatchObject({ success: false, error: TIMED_OUT, stopped: true, timedOut: true });
+            expect(counted).toHaveBeenCalledWith({ source: "unknown", status: "failed" });
             expect(startDownload).not.toHaveBeenCalled();
             expect(await read(job.id)).toMatchObject({ status: "failed", error: TIMED_OUT });
             expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
@@ -724,7 +756,7 @@ describe("a fallback after the first source fails", () => {
             await acquisitionService
                 .acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
                 .catch((error) => error);
-            await (acquisitionService as any).albumQueue.onIdle();
+            await (acquisitionService as any).albumQueue.onAllSettled();
             await downloadJobs.whenIdle();
 
             expect(startDownload).not.toHaveBeenCalled();
@@ -810,11 +842,12 @@ describe("a fallback after the first source fails", () => {
             .mockImplementation(async () => { controller.abort(); return true; });
 
         try {
-            const result = await acquisitionService.acquireAlbum(
+            await expect(acquisitionService.acquireAlbum(
                 REQUEST, { userId: USER, stillOpen, signal: controller.signal }
-            );
+            )).rejects.toMatchObject({ name: "AbortError" });
+            // The attempt runs on after its caller is answered; what it does next is read once it ends.
+            await (acquisitionService as any).albumQueue.onAllSettled();
 
-            expect(result).toMatchObject({ success: false, error: "Import cancelled" });
             expect(viaLidarr).not.toHaveBeenCalled();
         } finally {
             viaLidarr.mockRestore();
@@ -943,10 +976,10 @@ describe("a fallback after the first source fails", () => {
                 return { successful: 1, failed: 3, files: [file], errors: [] };
             });
 
-            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, signal: stop.signal })
-                .catch((error) => error);
+            await expect(acquisitionService.acquireAlbum(REQUEST, { userId: USER, signal: stop.signal }))
+                .rejects.toMatchObject({ name: "AbortError" });
+            await (acquisitionService as any).albumQueue.onAllSettled();
 
-            expect(result).not.toMatchObject({ success: true });
             expect(fs.existsSync(file)).toBe(false);
         });
     });

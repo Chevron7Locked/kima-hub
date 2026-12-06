@@ -150,6 +150,12 @@ const diskFaultOf = (err: { code?: string } | undefined) =>
 const diskFaultMessage = (error?: string) =>
     `Disk error, no other peer tried: ${error ?? "unknown"}`;
 
+/** What became of one track of a batch: downloaded, or not and why. */
+export interface TrackOutcome {
+    downloaded: boolean;
+    error?: string;
+}
+
 interface SearchTrackResult {
     found: boolean;
     bestMatch: TrackMatch | null;
@@ -1563,12 +1569,16 @@ class SoulseekService {
                                         error: `File on disk is ${stats.size} bytes, but ${download.receivedBytes} were transferred`,
                                     };
                                 }
-                                // A stop that came while the last bytes landed still wins.
-                                if (signal?.aborted) {
+                                // A stop that came while the last bytes landed, or during a read below, still wins.
+                                const stopped = async () => {
+                                    if (!signal?.aborted) return false;
                                     await removePartialFile();
-                                    return cancelled();
-                                }
-                                if (keep && (await keep())) {
+                                    return true;
+                                };
+                                if (await stopped()) return cancelled();
+                                const kept = keep ? await keep() : false;
+                                if (await stopped()) return cancelled();
+                                if (kept) {
                                     await removePartialFile();
                                     sessionLog("SOULSEEK", `Kept the file already at ${destPath}; dropped the download`);
                                     return { success: true };
@@ -1578,6 +1588,7 @@ class SoulseekService {
                                     () => true,
                                     (err: NodeJS.ErrnoException) => err.code !== "ENOENT"
                                 );
+                                if (await stopped()) return cancelled();
                                 try {
                                     await fs.promises.rename(partPath, destPath);
                                 } catch (err: any) {
@@ -1588,6 +1599,16 @@ class SoulseekService {
                                         ),
                                         { code: err.code }
                                     );
+                                }
+                                // A stop that came during the move still wins, unless the file replaced one: that
+                                // one is gone either way, so the new file stays.
+                                if (signal?.aborted && !replaced) {
+                                    try {
+                                        await fs.promises.rm(destPath, { force: true });
+                                    } catch (err) {
+                                        logger.warn(`[Soulseek] Could not remove ${destPath} after a stop: ${(err as Error).message}`);
+                                    }
+                                    return cancelled();
                                 }
                                 sessionLog(
                                     "SOULSEEK",
@@ -2108,12 +2129,16 @@ class SoulseekService {
                                 score: 100,
                             };
 
-                            const downloadResult = await this.downloadTrack(match, destPath, 0, true);
+                            const downloadResult = await this.downloadTrack(match, destPath, 0, true, { signal });
                             if (downloadResult.success) {
                                 landed = true;
                                 results.successful++;
                                 if (!downloadResult.replaced) results.files.push(destPath);
                                 downloadedTrackIndices.add(trackIdx);
+                            } else if (signal?.aborted) {
+                                // Stopped, not failed: `downloadTrack` has already cancelled the transfer,
+                                // and the peer did nothing wrong.
+                                return;
                             } else {
                                 groupFailures++;
                                 if (downloadResult.diskFault) diskFault ??= downloadResult.error ?? "disk fault";
@@ -2187,7 +2212,10 @@ class SoulseekService {
         return results;
     }
 
-    /** `files` are listed as for `searchAndDownloadAlbum`: only songs put where no file was. */
+    /**
+     * `files` are listed as for `searchAndDownloadAlbum`: only songs put where no file was. `outcomes` holds one entry
+     * per input track, in input order, so a caller never reads a track's fate out of `errors`.
+     */
     async searchAndDownloadBatch(
         tracks: Array<{ artist: string; title: string; album: string }>,
         musicPath: string,
@@ -2198,115 +2226,117 @@ class SoulseekService {
         failed: number;
         files: string[];
         errors: string[];
+        outcomes: TrackOutcome[];
     }> {
         const results: {
             successful: number;
             failed: number;
             files: string[];
             errors: string[];
+            outcomes: TrackOutcome[];
         } = {
             successful: 0,
             failed: 0,
             files: [],
             errors: [],
+            outcomes: tracks.map(() => ({ downloaded: false, error: "Not attempted" })),
         };
 
         if (signal?.aborted) return results;
+
+        // One place for a track's failure, so `failed`, `errors` and `outcomes` never disagree.
+        const fail = (index: number, reason: string, track?: { artist: string; title: string }) => {
+            results.failed++;
+            results.errors.push(track ? `${track.artist} - ${track.title}: ${reason}` : reason);
+            results.outcomes[index] = { downloaded: false, error: reason };
+        };
 
         await this.sweepStalePartFiles(musicPath);
 
         const downloadQueue = new PQueue({ concurrency: concurrency ?? 2 });
         const searchQueue = new PQueue({ concurrency: concurrency ?? 2 });
-        const onAbort = () => {
-            searchQueue.clear();
-            downloadQueue.clear();
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
 
-        try {
-            sessionLog(
-                "SOULSEEK",
-                `Searching for ${tracks.length} tracks with concurrency ${concurrency ?? 2}...`
-            );
-            const searchPromises = tracks.map((track) =>
-                searchQueue.add(() =>
-                    this.searchTrack(track.artist, track.title, track.album, false, 15000, undefined, signal).then((result) => ({
-                        track,
-                        result,
-                    })),
-                    signal ? { signal } : {}
-                )
-            );
-            const searchSettled = await Promise.allSettled(searchPromises);
-            const searchResults: Array<{ track: typeof tracks[0]; result: SearchTrackResult }> = [];
-            for (const settled of searchSettled) {
-                if (settled.status === "fulfilled" && settled.value) {
-                    searchResults.push(settled.value);
-                } else if (settled.status === "rejected") {
-                    results.failed++;
-                    results.errors.push(`Search rejected: ${settled.reason}`);
-                    sessionLog("SOULSEEK", `Batch search promise rejected: ${settled.reason}`, "ERROR");
-                }
+        sessionLog(
+            "SOULSEEK",
+            `Searching for ${tracks.length} tracks with concurrency ${concurrency ?? 2}...`
+        );
+        const searchPromises = tracks.map((track) =>
+            searchQueue.add(() =>
+                this.searchTrack(track.artist, track.title, track.album, false, 15000, undefined, signal).then((result) => ({
+                    track,
+                    result,
+                })),
+                signal ? { signal } : {}
+            )
+        );
+        const searchSettled = await Promise.allSettled(searchPromises);
+        const searchResults: Array<{ index: number; track: typeof tracks[0]; result: SearchTrackResult }> = [];
+        searchSettled.forEach((settled, index) => {
+            if (settled.status === "fulfilled" && settled.value) {
+                searchResults.push({ index, ...settled.value });
+            } else if (settled.status === "rejected") {
+                fail(index, `Search rejected: ${settled.reason}`);
+                sessionLog("SOULSEEK", `Batch search promise rejected: ${settled.reason}`, "ERROR");
             }
+        });
 
-            const tracksWithMatches = searchResults.filter(
-                (r) => r.result.found && r.result.allMatches.length > 0
-            );
-            sessionLog(
-                "SOULSEEK",
-                `Found matches for ${tracksWithMatches.length}/${tracks.length} tracks, downloading with concurrency ${concurrency ?? 2}...`
-            );
+        const tracksWithMatches = searchResults.filter(
+            (r) => r.result.found && r.result.allMatches.length > 0
+        );
+        sessionLog(
+            "SOULSEEK",
+            `Found matches for ${tracksWithMatches.length}/${tracks.length} tracks, downloading with concurrency ${concurrency ?? 2}...`
+        );
 
-            const noMatchTracks = searchResults.filter(
-                (r) => !r.result.found || r.result.allMatches.length === 0
-            );
-            for (const { track } of noMatchTracks) {
-                results.failed++;
-                results.errors.push(
-                    `${track.artist} - ${track.title}: No match found on Soulseek`
-                );
-            }
-
-            const downloadPromises = tracksWithMatches.map(({ track, result }) =>
-                downloadQueue.add(async () => {
-                    const downloadResult = await this.downloadWithRetry(
-                        track.artist,
-                        track.title,
-                        track.album,
-                        result.allMatches,
-                        musicPath,
-                        signal
-                    );
-                    if (downloadResult.success && downloadResult.filePath) {
-                        results.successful++;
-                        if (!downloadResult.replaced) results.files.push(downloadResult.filePath);
-                    } else {
-                        results.failed++;
-                        results.errors.push(
-                            `${track.artist} - ${track.title}: ${downloadResult.error || "Unknown error"}`
-                        );
-                    }
-                }, signal ? { signal } : {})
-            );
-
-            const downloadSettled = await Promise.allSettled(downloadPromises);
-            for (const settled of downloadSettled) {
-                if (settled.status === "rejected") {
-                    results.failed++;
-                    results.errors.push(`Download rejected: ${settled.reason}`);
-                    sessionLog("SOULSEEK", `Batch download promise rejected: ${settled.reason}`, "ERROR");
-                }
-            }
-
-            sessionLog(
-                "SOULSEEK",
-                `Batch complete: ${results.successful} succeeded, ${results.failed} failed`
-            );
-
-            return results;
-        } finally {
-            signal?.removeEventListener('abort', onAbort);
+        const noMatchTracks = searchResults.filter(
+            (r) => !r.result.found || r.result.allMatches.length === 0
+        );
+        for (const { index, track } of noMatchTracks) {
+            fail(index, "No match found on Soulseek", track);
         }
+
+        const downloadPromises = tracksWithMatches.map(({ index, track, result }) =>
+            downloadQueue.add(async () => {
+                const downloadResult = await this.downloadWithRetry(
+                    track.artist,
+                    track.title,
+                    track.album,
+                    result.allMatches,
+                    musicPath,
+                    signal
+                );
+                if (downloadResult.success && downloadResult.filePath) {
+                    results.successful++;
+                    results.outcomes[index] = { downloaded: true };
+                    if (!downloadResult.replaced) results.files.push(downloadResult.filePath);
+                } else {
+                    const reason = downloadResult.error || "Unknown error";
+                    fail(index, reason, track);
+                }
+            }, signal ? { signal } : {})
+        );
+
+        const downloadSettled = await Promise.allSettled(downloadPromises);
+        downloadSettled.forEach((settled, i) => {
+            if (settled.status === "rejected") {
+                fail(tracksWithMatches[i].index, `Download rejected: ${settled.reason}`);
+                sessionLog("SOULSEEK", `Batch download promise rejected: ${settled.reason}`, "ERROR");
+            }
+        });
+
+        sessionLog(
+            "SOULSEEK",
+            `Batch complete: ${results.successful} succeeded, ${results.failed} failed`
+        );
+
+        // The stop rejects a running download's task at once; the task later records the end `downloadTrack` gives
+        // its cancelled transfer. The answer is what was true when the batch returned.
+        return {
+            ...results,
+            files: [...results.files],
+            errors: [...results.errors],
+            outcomes: results.outcomes.map((outcome) => ({ ...outcome })),
+        };
     }
 
     private async downloadWithRetry(
@@ -2319,13 +2349,12 @@ class SoulseekService {
     ): Promise<{ success: boolean; filePath?: string; replaced?: true; error?: string }> {
         const errors: string[] = [];
         const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
+        const stopped = { success: false, error: 'Import cancelled' };
 
         const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
         for (let attempt = 0; attempt < matchesToTry.length; attempt++) {
-            if (signal?.aborted) {
-                return { success: false, error: 'Import cancelled' };
-            }
+            if (signal?.aborted) return stopped;
             const match = matchesToTry[attempt];
 
             sessionLog(
@@ -2335,7 +2364,7 @@ class SoulseekService {
 
             const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
 
-            const result = await this.downloadTrack(match, destPath, attempt);
+            const result = await this.downloadTrack(match, destPath, attempt, false, { signal });
             if (result.success) {
                 if (attempt > 0) {
                     sessionLog(
@@ -2345,6 +2374,9 @@ class SoulseekService {
                 }
                 return { success: true, filePath: destPath, ...(result.replaced && { replaced: true as const }) };
             }
+
+            // A stop is not a peer's failure: no other source is tried and no pause is waited out.
+            if (signal?.aborted) return stopped;
 
             sessionLog(
                 "SOULSEEK",

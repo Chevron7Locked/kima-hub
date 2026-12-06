@@ -12,6 +12,9 @@ import { AcquisitionError } from "../lidarr";
 
 export const UNEXPECTED_FAILURE = "Something went wrong on the server; the log has the details";
 
+/** Why a Lidarr start that found its job settled or removed answers failure; acquisition reads it as a stop. */
+export const JOB_GONE = "The download was cancelled or removed while it was starting";
+
 const CONNECTION_FAULTS = new Set([
     "ECONNREFUSED",
     "ECONNRESET",

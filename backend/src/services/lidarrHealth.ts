@@ -10,7 +10,7 @@ import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { sourcePauseController } from "./sourcePauseController";
 import { notificationService } from "./notificationService";
-import { createLidarrClient, isLidarrConfigured } from "./lidarrClient";
+import { createLidarrClient, isLidarrConfigured, isNotLidarrsReply } from "./lidarrClient";
 import { configureLidarrWebhook } from "./lidarrWebhookSetup";
 import { lidarrService } from "./lidarr";
 import { simpleDownloadManager } from "./simpleDownloadManager";
@@ -145,6 +145,7 @@ class LidarrHealthMonitor {
             });
             records = data.records ?? [];
         } catch (error: any) {
+            if (isNotLidarrsReply(error)) return error.message;
             return error.response
                 ? `Lidarr answered ${error.response.status}`
                 : `Lidarr did not answer: ${error.message}`;

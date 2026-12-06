@@ -1,0 +1,837 @@
+{
+ "name": "album-let-go",
+ "recordedWith": "Lidarr 3.1.6.5079 (throwaway container), recorded through scripts/record-lidarr.ts; Brad Sucks added with Out of It and Naturally watched, their album ids set to 265 and 283 in its database to match junk-removed and nothing-found; an empty queue. Exchange 5, Naturally read while still watched, was recorded the same way on a second throwaway set up alike",
+ "exchanges": [
+  {
+   "seq": 1,
+   "at": "2026-12-06T02:50:08.106Z",
+   "method": "GET",
+   "path": "/api/v1/system/status",
+   "request": null,
+   "status": 200,
+   "response": {
+    "appName": "Lidarr",
+    "instanceName": "Lidarr",
+    "version": "3.1.6.5079",
+    "buildTime": "2026-09-14T15:55:49Z",
+    "isDebug": false,
+    "isProduction": true,
+    "isAdmin": false,
+    "isUserInteractive": true,
+    "startupPath": "/app/lidarr/bin",
+    "appData": "/config",
+    "osName": "alpine",
+    "osVersion": "3.24.4",
+    "isNetCore": true,
+    "isLinux": true,
+    "isOsx": false,
+    "isWindows": false,
+    "isDocker": true,
+    "isContainerized": true,
+    "mode": "console",
+    "branch": "master",
+    "databaseType": "sqLite",
+    "databaseVersion": "3.53.4",
+    "authentication": "none",
+    "migrationVersion": 81,
+    "urlBase": "",
+    "runtimeVersion": "8.0.27",
+    "runtimeName": "netcore",
+    "startTime": "2026-12-06T02:49:54Z",
+    "packageVersion": "3.1.6.5079-ls51",
+    "packageAuthor": "[linuxserver.io](https://linuxserver.io)",
+    "packageUpdateMechanism": "docker"
+   }
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-06T02:50:08.138Z",
+   "method": "PUT",
+   "path": "/api/v1/album/monitor",
+   "request": {
+    "albumIds": [
+     265
+    ],
+    "monitored": false
+   },
+   "status": 202,
+   "response": [
+    {
+     "title": "Out of It",
+     "disambiguation": "",
+     "overview": "",
+     "artistId": 1,
+     "foreignAlbumId": "16f30346-886a-3144-9377-cbfceb32fd34",
+     "monitored": false,
+     "anyReleaseOk": true,
+     "profileId": 1,
+     "duration": 2109490,
+     "albumType": "Album",
+     "secondaryTypes": [],
+     "ratings": {
+      "votes": 2,
+      "value": 8
+     },
+     "releaseDate": "2008-09-08T00:00:00Z",
+     "releases": [
+      {
+       "id": 6,
+       "albumId": 265,
+       "foreignReleaseId": "49f17519-45ae-4ad9-bc7a-28afd7e97141",
+       "title": "Out of It",
+       "status": "Official",
+       "duration": 2109490,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "CD"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "Canada"
+       ],
+       "label": [
+        "Magnatune"
+       ],
+       "format": "CD",
+       "monitored": true
+      },
+      {
+       "id": 7,
+       "albumId": 265,
+       "foreignReleaseId": "064dbf15-3ef8-3fe2-8b56-3b9287c61e17",
+       "title": "Out of It",
+       "status": "Official",
+       "duration": 2109490,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [],
+       "format": "Digital Media",
+       "monitored": false
+      },
+      {
+       "id": 8,
+       "albumId": 265,
+       "foreignReleaseId": "08fe1f6f-fcc3-394e-b27c-07d1a8e2edd9",
+       "title": "Out of It",
+       "status": "Official",
+       "duration": 2109490,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [
+        "[no label]"
+       ],
+       "format": "Digital Media",
+       "monitored": false
+      },
+      {
+       "id": 9,
+       "albumId": 265,
+       "foreignReleaseId": "516f82b8-7f57-49a9-adce-8815de24ed24",
+       "title": "Out of It",
+       "status": "Official",
+       "duration": 2109490,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [
+        "Magnatune"
+       ],
+       "format": "Digital Media",
+       "monitored": false
+      },
+      {
+       "id": 10,
+       "albumId": 265,
+       "foreignReleaseId": "4949426a-9aa2-48b5-909c-8a3283e5a917",
+       "title": "Out of It",
+       "status": "Official",
+       "duration": 2109490,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [
+        "[no label]"
+       ],
+       "format": "Digital Media",
+       "monitored": false
+      }
+     ],
+     "genres": [
+      "Rock",
+      "Alternative Rock",
+      "Electro",
+      "Indie Rock"
+     ],
+     "mediumCount": 1,
+     "media": [
+      {
+       "mediumNumber": 1,
+       "mediumName": "",
+       "mediumFormat": "CD"
+      }
+     ],
+     "artist": {
+      "status": "continuing",
+      "ended": false,
+      "artistName": "Brad Sucks",
+      "foreignArtistId": "9c070e4f-28c1-4b98-b371-d8514c31ba55",
+      "tadbId": 0,
+      "discogsId": 0,
+      "artistType": "Person",
+      "disambiguation": "",
+      "links": [
+       {
+        "url": "http://www.bradsucks.net/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "http://www.bradsucks.net/music/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "http://www.bradsucks.net/store/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "https://myspace.com/bradsucks",
+        "name": "myspace"
+       },
+       {
+        "url": "https://www.discogs.com/artist/368581",
+        "name": "discogs"
+       },
+       {
+        "url": "https://www.wikidata.org/wiki/Q896869",
+        "name": "wikidata"
+       },
+       {
+        "url": "https://soundcloud.com/bradsucks",
+        "name": "soundcloud"
+       },
+       {
+        "url": "http://brad.tumblr.com/",
+        "name": "tumblr"
+       },
+       {
+        "url": "https://twitter.com/bradsucks",
+        "name": "twitter"
+       },
+       {
+        "url": "https://www.facebook.com/pages/Brad-Sucks/5572237940",
+        "name": "facebook"
+       },
+       {
+        "url": "https://www.last.fm/music/Brad+Sucks",
+        "name": "last"
+       },
+       {
+        "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+        "name": "jamendo"
+       },
+       {
+        "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+        "name": "jamendo"
+       },
+       {
+        "url": "https://open.spotify.com/artist/13yy1c4aDXIWu2zfvtvGLn",
+        "name": "spotify"
+       },
+       {
+        "url": "https://www.deezer.com/artist/9610",
+        "name": "deezer"
+       },
+       {
+        "url": "https://www.patreon.com/bradsucks",
+        "name": "patreon"
+       },
+       {
+        "url": "https://www.youtube.com/user/bradsucks",
+        "name": "youtube"
+       },
+       {
+        "url": "https://www.instagram.com/bradsucks/",
+        "name": "instagram"
+       },
+       {
+        "url": "https://bradsucks.bandcamp.com/",
+        "name": "bandcamp"
+       },
+       {
+        "url": "https://www.allmusic.com/artist/mn0000306032",
+        "name": "allmusic"
+       },
+       {
+        "url": "https://www.imdb.com/name/nm9737510/",
+        "name": "imdb"
+       },
+       {
+        "url": "https://tidal.com/artist/6850645",
+        "name": "tidal"
+       }
+      ],
+      "nextAlbum": null,
+      "lastAlbum": null,
+      "images": [],
+      "path": "/music/Brad Sucks",
+      "qualityProfileId": 1,
+      "metadataProfileId": 1,
+      "monitored": false,
+      "monitorNewItems": "none",
+      "genres": [],
+      "cleanName": "bradsucks",
+      "sortName": "brad sucks",
+      "tags": [],
+      "added": "2026-12-06T02:49:34Z",
+      "ratings": {
+       "votes": 1,
+       "value": 10
+      },
+      "id": 1
+     },
+     "images": [
+      {
+       "coverType": "cover",
+       "url": "/MediaCover/Albums/265/cover.jpg",
+       "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/064dbf15-3ef8-3fe2-8b56-3b9287c61e17/4534500547-1200.jpg",
+       "extension": ".jpg"
+      }
+     ],
+     "links": [],
+     "statistics": {
+      "trackFileCount": 0,
+      "trackCount": 0,
+      "totalTrackCount": 10,
+      "sizeOnDisk": 0,
+      "percentOfTracks": 0
+     },
+     "id": 265
+    }
+   ]
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-06T02:50:08.162Z",
+   "method": "PUT",
+   "path": "/api/v1/album/monitor",
+   "request": {
+    "albumIds": [
+     283
+    ],
+    "monitored": false
+   },
+   "status": 202,
+   "response": [
+    {
+     "title": "Naturally",
+     "disambiguation": "",
+     "overview": "",
+     "artistId": 1,
+     "foreignAlbumId": "75947e63-09d5-4652-b6c7-55cebf2b5fee",
+     "monitored": false,
+     "anyReleaseOk": true,
+     "profileId": 1,
+     "duration": 2095000,
+     "albumType": "Album",
+     "secondaryTypes": [],
+     "ratings": {
+      "votes": 0,
+      "value": 0
+     },
+     "releaseDate": "2024-11-08T00:00:00Z",
+     "releases": [
+      {
+       "id": 16,
+       "albumId": 283,
+       "foreignReleaseId": "6e78c435-c0db-4e4e-a37f-a1024d084acd",
+       "title": "Naturally",
+       "status": "Official",
+       "duration": 2095000,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [
+        "[no label]"
+       ],
+       "format": "Digital Media",
+       "monitored": true
+      },
+      {
+       "id": 17,
+       "albumId": 283,
+       "foreignReleaseId": "f11a86e7-e882-4d9c-8922-f3f9e7db8191",
+       "title": "Naturally",
+       "status": "Official",
+       "duration": 2100239,
+       "trackCount": 10,
+       "mediumCount": 1,
+       "media": [
+        {
+         "mediumNumber": 1,
+         "mediumName": "",
+         "mediumFormat": "Digital Media"
+        }
+       ],
+       "disambiguation": "",
+       "country": [
+        "[Worldwide]"
+       ],
+       "label": [
+        "[no label]"
+       ],
+       "format": "Digital Media",
+       "monitored": false
+      }
+     ],
+     "genres": [
+      "Electronic Rock",
+      "Rock"
+     ],
+     "mediumCount": 1,
+     "media": [
+      {
+       "mediumNumber": 1,
+       "mediumName": "",
+       "mediumFormat": "Digital Media"
+      }
+     ],
+     "artist": {
+      "status": "continuing",
+      "ended": false,
+      "artistName": "Brad Sucks",
+      "foreignArtistId": "9c070e4f-28c1-4b98-b371-d8514c31ba55",
+      "tadbId": 0,
+      "discogsId": 0,
+      "artistType": "Person",
+      "disambiguation": "",
+      "links": [
+       {
+        "url": "http://www.bradsucks.net/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "http://www.bradsucks.net/music/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "http://www.bradsucks.net/store/",
+        "name": "bradsucks"
+       },
+       {
+        "url": "https://myspace.com/bradsucks",
+        "name": "myspace"
+       },
+       {
+        "url": "https://www.discogs.com/artist/368581",
+        "name": "discogs"
+       },
+       {
+        "url": "https://www.wikidata.org/wiki/Q896869",
+        "name": "wikidata"
+       },
+       {
+        "url": "https://soundcloud.com/bradsucks",
+        "name": "soundcloud"
+       },
+       {
+        "url": "http://brad.tumblr.com/",
+        "name": "tumblr"
+       },
+       {
+        "url": "https://twitter.com/bradsucks",
+        "name": "twitter"
+       },
+       {
+        "url": "https://www.facebook.com/pages/Brad-Sucks/5572237940",
+        "name": "facebook"
+       },
+       {
+        "url": "https://www.last.fm/music/Brad+Sucks",
+        "name": "last"
+       },
+       {
+        "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+        "name": "jamendo"
+       },
+       {
+        "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+        "name": "jamendo"
+       },
+       {
+        "url": "https://open.spotify.com/artist/13yy1c4aDXIWu2zfvtvGLn",
+        "name": "spotify"
+       },
+       {
+        "url": "https://www.deezer.com/artist/9610",
+        "name": "deezer"
+       },
+       {
+        "url": "https://www.patreon.com/bradsucks",
+        "name": "patreon"
+       },
+       {
+        "url": "https://www.youtube.com/user/bradsucks",
+        "name": "youtube"
+       },
+       {
+        "url": "https://www.instagram.com/bradsucks/",
+        "name": "instagram"
+       },
+       {
+        "url": "https://bradsucks.bandcamp.com/",
+        "name": "bandcamp"
+       },
+       {
+        "url": "https://www.allmusic.com/artist/mn0000306032",
+        "name": "allmusic"
+       },
+       {
+        "url": "https://www.imdb.com/name/nm9737510/",
+        "name": "imdb"
+       },
+       {
+        "url": "https://tidal.com/artist/6850645",
+        "name": "tidal"
+       }
+      ],
+      "nextAlbum": null,
+      "lastAlbum": null,
+      "images": [],
+      "path": "/music/Brad Sucks",
+      "qualityProfileId": 1,
+      "metadataProfileId": 1,
+      "monitored": false,
+      "monitorNewItems": "none",
+      "genres": [],
+      "cleanName": "bradsucks",
+      "sortName": "brad sucks",
+      "tags": [],
+      "added": "2026-12-06T02:49:34Z",
+      "ratings": {
+       "votes": 1,
+       "value": 10
+      },
+      "id": 1
+     },
+     "images": [
+      {
+       "coverType": "cover",
+       "url": "/MediaCover/Albums/283/cover.jpg",
+       "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/f11a86e7-e882-4d9c-8922-f3f9e7db8191/43120322211-1200.jpg",
+       "extension": ".jpg"
+      }
+     ],
+     "links": [],
+     "statistics": {
+      "trackFileCount": 0,
+      "trackCount": 0,
+      "totalTrackCount": 10,
+      "sizeOnDisk": 0,
+      "percentOfTracks": 0
+     },
+     "id": 283
+    }
+   ]
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-06T02:50:08.187Z",
+   "method": "GET",
+   "path": "/api/v1/queue?page=1&pageSize=1000&includeUnknownArtistItems=true",
+   "request": null,
+   "status": 200,
+   "response": {
+    "page": 1,
+    "pageSize": 1000,
+    "sortKey": "timeleft",
+    "sortDirection": "descending",
+    "totalRecords": 0,
+    "records": []
+   }
+  },
+  {
+   "seq": 5,
+   "at": "2026-12-06T03:26:57.884Z",
+   "method": "GET",
+   "path": "/api/v1/album/283",
+   "request": null,
+   "status": 200,
+   "response": {
+    "title": "Naturally",
+    "disambiguation": "",
+    "overview": "",
+    "artistId": 1,
+    "foreignAlbumId": "75947e63-09d5-4652-b6c7-55cebf2b5fee",
+    "monitored": true,
+    "anyReleaseOk": true,
+    "profileId": 1,
+    "duration": 2095000,
+    "albumType": "Album",
+    "secondaryTypes": [],
+    "ratings": {
+     "votes": 0,
+     "value": 0
+    },
+    "releaseDate": "2024-11-08T00:00:00Z",
+    "releases": [
+     {
+      "id": 16,
+      "albumId": 283,
+      "foreignReleaseId": "6e78c435-c0db-4e4e-a37f-a1024d084acd",
+      "title": "Naturally",
+      "status": "Official",
+      "duration": 2095000,
+      "trackCount": 10,
+      "mediumCount": 1,
+      "media": [
+       {
+        "mediumNumber": 1,
+        "mediumName": "",
+        "mediumFormat": "Digital Media"
+       }
+      ],
+      "disambiguation": "",
+      "country": [
+       "[Worldwide]"
+      ],
+      "label": [
+       "[no label]"
+      ],
+      "format": "Digital Media",
+      "monitored": true
+     },
+     {
+      "id": 17,
+      "albumId": 283,
+      "foreignReleaseId": "f11a86e7-e882-4d9c-8922-f3f9e7db8191",
+      "title": "Naturally",
+      "status": "Official",
+      "duration": 2100239,
+      "trackCount": 10,
+      "mediumCount": 1,
+      "media": [
+       {
+        "mediumNumber": 1,
+        "mediumName": "",
+        "mediumFormat": "Digital Media"
+       }
+      ],
+      "disambiguation": "",
+      "country": [
+       "[Worldwide]"
+      ],
+      "label": [
+       "[no label]"
+      ],
+      "format": "Digital Media",
+      "monitored": false
+     }
+    ],
+    "genres": [
+     "Electronic Rock",
+     "Rock"
+    ],
+    "mediumCount": 1,
+    "media": [
+     {
+      "mediumNumber": 1,
+      "mediumName": "",
+      "mediumFormat": "Digital Media"
+     }
+    ],
+    "artist": {
+     "status": "continuing",
+     "ended": false,
+     "artistName": "Brad Sucks",
+     "foreignArtistId": "9c070e4f-28c1-4b98-b371-d8514c31ba55",
+     "tadbId": 0,
+     "discogsId": 0,
+     "artistType": "Person",
+     "disambiguation": "",
+     "links": [
+      {
+       "url": "http://www.bradsucks.net/",
+       "name": "bradsucks"
+      },
+      {
+       "url": "http://www.bradsucks.net/music/",
+       "name": "bradsucks"
+      },
+      {
+       "url": "http://www.bradsucks.net/store/",
+       "name": "bradsucks"
+      },
+      {
+       "url": "https://myspace.com/bradsucks",
+       "name": "myspace"
+      },
+      {
+       "url": "https://www.discogs.com/artist/368581",
+       "name": "discogs"
+      },
+      {
+       "url": "https://www.wikidata.org/wiki/Q896869",
+       "name": "wikidata"
+      },
+      {
+       "url": "https://soundcloud.com/bradsucks",
+       "name": "soundcloud"
+      },
+      {
+       "url": "http://brad.tumblr.com/",
+       "name": "tumblr"
+      },
+      {
+       "url": "https://twitter.com/bradsucks",
+       "name": "twitter"
+      },
+      {
+       "url": "https://www.facebook.com/pages/Brad-Sucks/5572237940",
+       "name": "facebook"
+      },
+      {
+       "url": "https://www.last.fm/music/Brad+Sucks",
+       "name": "last"
+      },
+      {
+       "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+       "name": "jamendo"
+      },
+      {
+       "url": "http://www.jamendo.com/artist/1333/brad-sucks",
+       "name": "jamendo"
+      },
+      {
+       "url": "https://open.spotify.com/artist/13yy1c4aDXIWu2zfvtvGLn",
+       "name": "spotify"
+      },
+      {
+       "url": "https://www.deezer.com/artist/9610",
+       "name": "deezer"
+      },
+      {
+       "url": "https://www.patreon.com/bradsucks",
+       "name": "patreon"
+      },
+      {
+       "url": "https://www.youtube.com/user/bradsucks",
+       "name": "youtube"
+      },
+      {
+       "url": "https://www.instagram.com/bradsucks/",
+       "name": "instagram"
+      },
+      {
+       "url": "https://bradsucks.bandcamp.com/",
+       "name": "bandcamp"
+      },
+      {
+       "url": "https://www.allmusic.com/artist/mn0000306032",
+       "name": "allmusic"
+      },
+      {
+       "url": "https://www.imdb.com/name/nm9737510/",
+       "name": "imdb"
+      },
+      {
+       "url": "https://tidal.com/artist/6850645",
+       "name": "tidal"
+      }
+     ],
+     "nextAlbum": null,
+     "lastAlbum": null,
+     "images": [],
+     "path": "/music/Brad Sucks",
+     "qualityProfileId": 1,
+     "metadataProfileId": 1,
+     "monitored": false,
+     "monitorNewItems": "none",
+     "genres": [],
+     "cleanName": "bradsucks",
+     "sortName": "brad sucks",
+     "tags": [],
+     "added": "2026-12-06T03:26:27Z",
+     "ratings": {
+      "votes": 1,
+      "value": 10
+     },
+     "id": 1
+    },
+    "images": [
+     {
+      "coverType": "cover",
+      "url": "/MediaCover/Albums/283/cover.jpg",
+      "remoteUrl": "https://images.lidarr.audio/cache/https://coverartarchive.org/release/f11a86e7-e882-4d9c-8922-f3f9e7db8191/43120322211-1200.jpg",
+      "extension": ".jpg"
+     }
+    ],
+    "links": [],
+    "statistics": {
+     "trackFileCount": 0,
+     "trackCount": 10,
+     "totalTrackCount": 10,
+     "sizeOnDisk": 0,
+     "percentOfTracks": 0
+    },
+    "id": 283
+   }
+  }
+ ],
+ "webhooks": []
+}

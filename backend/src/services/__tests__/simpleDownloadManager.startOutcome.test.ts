@@ -6,7 +6,8 @@
  */
 
 import { prisma } from "../../utils/db";
-import { simpleDownloadManager, JOB_GONE } from "../simpleDownloadManager";
+import { simpleDownloadManager } from "../simpleDownloadManager";
+import { JOB_GONE } from "../downloads/failureReason";
 import { lidarrService, AcquisitionError, AcquisitionErrorType } from "../lidarr";
 import { musicBrainzService } from "../musicbrainz";
 import { sourcePauseController } from "../sourcePauseController";
@@ -83,6 +84,19 @@ it("says started when it joins the download another job already has running", as
 
     expect(await start("sdm_out_joined")).toMatchObject({ success: true, outcome: "started" });
     expect(add).not.toHaveBeenCalled();
+});
+
+it("keeps when Lidarr's search began beside its command id, and a job joining that download keeps both", async () => {
+    const began = new Date("2026-12-06T10:00:00.000Z");
+    await job("sdm_out_search");
+    addAlbum().mockResolvedValue({ album: { id: 7, foreignAlbumId: MBID } as any, searchCommandId: 41, searchStartedAt: began });
+
+    await start("sdm_out_search");
+    expect((await row("sdm_out_search")).metadata).toMatchObject({ searchCommandId: 41, searchStartedAt: began.toISOString() });
+
+    await job("sdm_out_search_joined", { userId: OTHER });
+    await start("sdm_out_search_joined");
+    expect((await row("sdm_out_search_joined")).metadata).toMatchObject({ searchCommandId: 41, searchStartedAt: began.toISOString() });
 });
 
 it("says held when Lidarr cannot be reached, leaving the job waiting", async () => {
@@ -249,7 +263,7 @@ it("stops Lidarr watching the album when the started job cannot be written, and 
     const unmonitor = jest.spyOn(lidarrService, "unmonitorAlbum").mockResolvedValue(true);
 
     expect(await start("sdm_out_unwritten")).toMatchObject({ success: false, error: UNEXPECTED_FAILURE });
-    expect(unmonitor).toHaveBeenCalledWith(7);
+    expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
     expect(await row("sdm_out_unwritten")).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
 });
 
@@ -267,7 +281,7 @@ describe("a start Lidarr took the album for and then failed", () => {
         tookThenFailed();
 
         expect(await start("sdm_took_failed")).toMatchObject({ success: false, error: "No releases" });
-        expect(unmonitor).toHaveBeenCalledWith(7);
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
         expect(await row("sdm_took_failed")).toMatchObject({ status: "failed", error: "No releases" });
     });
 
@@ -296,7 +310,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
         cancelledThen("sdm_add_cancelled");
 
         expect(await start("sdm_add_cancelled")).toEqual({ success: false, error: JOB_GONE });
-        expect(unmonitor).toHaveBeenCalledWith(7);
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
     });
 
     it("leaves the album watched when another active job wants it", async () => {
@@ -333,7 +347,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
         });
 
         expect(await start("sdm_add_cancelled_failed")).toEqual({ success: false, error: JOB_GONE });
-        expect(unmonitor).toHaveBeenCalledWith(7);
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
     });
 
     it("stops Lidarr watching the album an earlier try took, when the retry fails before reaching it", async () => {
@@ -351,7 +365,7 @@ describe("a job cancelled while Lidarr adds its album", () => {
             .mockRejectedValueOnce(new Error("Server error"));
 
         expect(await start("sdm_add_cancelled_retry")).toEqual({ success: false, error: JOB_GONE });
-        expect(unmonitor).toHaveBeenCalledWith(7);
+        expect(unmonitor).toHaveBeenCalledWith(7, expect.objectContaining({ silent: false }));
     }, 15_000);
 
     it("still answers gone when Lidarr will not stop watching", async () => {
@@ -410,6 +424,7 @@ describe("an album a start set Lidarr watching, that Lidarr will not stop watchi
     ])("is owed when %s, and let go on the next stuck-work pass", async (_label, arrange, answer = gone) => {
         await job("sdm_owed_release");
         replay().refuse("PUT", "/api/v1/album/monitor");
+        replay().refuse("GET", "/api/v1/album/7"); // nor says whether it still has the album
         const reached = arrange("sdm_owed_release");
 
         expect(await start("sdm_owed_release")).toMatchObject(answer);

@@ -6,7 +6,7 @@ import axios from "axios";
 import { getSystemSettings, readSystemSettingsFresh, saveSystemSettings, type SystemSettingsChanges, type SystemSettingsField } from "../utils/systemSettings";
 import { generateRefreshToken, generateToken, signedInUser } from "../middleware/auth";
 import { refusalMessage, signUp } from "../services/users/accounts";
-import { createLidarrClient } from "../services/lidarrClient";
+import { createLidarrClient, isNotLidarrsReply } from "../services/lidarrClient";
 import { runAsRequestWork } from "../utils/stopCheck";
 import { invalidRequest, refuseRequest } from "../utils/errors";
 
@@ -63,9 +63,11 @@ function serviceStep(name: string, fields: ServiceFields, connects: (url: string
                       [fields.apiKey]: config.apiKey ?? null,
                   }
                 : { [fields.enabled]: false };
+            let notLidarrMessage: string | null = null;
             const tested = config.enabled && !!config.url && !!config.apiKey
                 ? await connects(config.url!, config.apiKey!).catch((error) => {
                       logger.warn(`[ONBOARDING] ${name} connection test failed (saved anyway): ${error.message}`);
+                      if (isNotLidarrsReply(error)) notLidarrMessage = error.message;
                       return false;
                   })
                 : false;
@@ -76,7 +78,7 @@ function serviceStep(name: string, fields: ServiceFields, connects: (url: string
             res.json({
                 success: true,
                 tested,
-                warning: tested ? null : SAVED_UNTESTED,
+                warning: tested ? null : notLidarrMessage ? `${notLidarrMessage}. Settings saved.` : SAVED_UNTESTED,
             });
         } catch (err) {
             answerSaveError(req, res, name, err);

@@ -9,20 +9,21 @@ import { requestScan } from "../workers/scanRequest";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { whenDrained } from "../utils/async";
-import { webhookEventStore } from "./webhookEventStore";
+import { webhookEventStore, type StoredWebhookEvent } from "./webhookEventStore";
 import { webhookEventsTotal, webhookProcessingDuration } from "../utils/metrics";
 
 /**
  * Run the side effects for one webhook event and return the correlation id (download job id) when one was matched.
- * Event names are Lidarr's WebhookEventType; Health and Test events are no-ops.
+ * Event names are Lidarr's WebhookEventType; Health and Test events are no-ops. `heardAt` is when Kima received it.
  */
 export async function dispatchWebhookEvent(
     eventType: string,
-    payload: any
+    payload: any,
+    heardAt: Date = new Date()
 ): Promise<string | undefined> {
     switch (eventType) {
         case "Grab":
-            return handleGrab(payload);
+            return handleGrab(payload, heardAt);
 
         case "Download":
             return handleDownload(payload);
@@ -74,30 +75,31 @@ export function stopWebhookProcessing(): void {
     stopped = true;
 }
 
+type EventToProcess = Pick<StoredWebhookEvent, "id" | "eventType" | "payload" | "createdAt">;
+
 /** Dispatch a stored event and record the outcome on it; never throws. */
-export function processStoredEvent(id: string, eventType: string, payload: any): Promise<void> {
+export function processStoredEvent(event: EventToProcess): Promise<void> {
+    const { id, eventType } = event;
     if (stopped) {
         logger.debug(`[WEBHOOK] Shutting down; ${eventType} event ${id} is left for the next start`);
         return Promise.resolve();
     }
-    const run = processEvent(id, eventType, payload);
+    const run = processEvent(event);
     processing.add(run);
     const forget = () => void processing.delete(run);
     run.then(forget, forget);
     return run;
 }
 
-async function processEvent(
-    id: string,
-    eventType: string,
-    payload: any
-): Promise<void> {
+async function processEvent(event: EventToProcess): Promise<void> {
+    const { id, eventType } = event;
     const startTime = Date.now();
     let status = "success";
     try {
         let correlationId: string | undefined;
         try {
-            correlationId = await dispatchWebhookEvent(eventType, payload);
+            // Heard when stored: a replay must not count a removal made since as made before the grab.
+            correlationId = await dispatchWebhookEvent(eventType, event.payload, event.createdAt);
         } catch (error: any) {
             status = "failed";
             logger.error(`[WEBHOOK] ${eventType} event ${id} failed:`, error.message);
@@ -145,7 +147,7 @@ async function markProcessedOrLeaveForReplay(id: string, eventType: string, corr
  * Lidarr grabbed a release: every job on any album the release covers takes
  * the download (a bundle covers several), and the queue cleaner starts.
  */
-async function handleGrab(payload: any): Promise<string | undefined> {
+async function handleGrab(payload: any, heardAt: Date): Promise<string | undefined> {
     const downloadId = payload.downloadId;
     const albums: any[] = payload.albums ?? [];
 
@@ -167,7 +169,7 @@ async function handleGrab(payload: any): Promise<string | undefined> {
             album?.title || "",
             payload.artist?.name || "",
             album?.id || 0,
-            { bundle }
+            { bundle, heardAt }
         );
         if (result.matched) firstJobId ??= result.jobId;
     }

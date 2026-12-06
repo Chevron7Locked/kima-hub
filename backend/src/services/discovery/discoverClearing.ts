@@ -18,9 +18,10 @@ import { markLibraryChangedQuietly } from "../libraryChanged";
 import { notificationService } from "../notificationService";
 import { deleteAlbums } from "../library/albumDelete";
 import { LINKED_OUT_REFUSAL, isBehindLinkOut, resolveWithinMusicRoot } from "../../routes/library/trackPath";
-import { removeDiscoveryAlbum, type LidarrRemovalResult } from "./lidarrRemoval";
-import { NameIndex, RUNNING_BATCH, couldBeArtist, sameArtist, sameName } from "./discoverEvidence";
+import { isWeekKeep, otherWeekKeeps, removeDiscoveryAlbum, type LidarrRemovalResult } from "./lidarrRemoval";
+import { NameIndex, couldBeArtist, sameArtist, sameName } from "./discoverEvidence";
 import { forgetOwnedIndex } from "./ownedIndexVersion";
+import { RUNNING_BATCH_STATUSES } from "./optimisticBatchUpdate";
 
 /** A suggestion row's names and artist id, for comparing with a record's. */
 interface NamedRow {
@@ -298,13 +299,15 @@ async function isKnownSoulseekAlbum(ref: AlbumRef, rgMbids: string[]): Promise<b
 
 /**
  * Discover's finished download records for an album it has cleared. Gone with the album, they no longer say the album
- * is Discover's, so a copy the listener adds later is theirs.
+ * is Discover's, so a copy the listener adds later is theirs. A listener's week still running counts its own rows, so
+ * a clear by `weekOf` leaves another listener's running week its rows; no `weekOf` (the orphan sweep) forgets all.
  */
-async function forgetDiscoverDownloads(ref: AlbumRef, rgMbids: string[]): Promise<void> {
+async function forgetDiscoverDownloads(ref: AlbumRef, rgMbids: string[], weekOf?: string): Promise<void> {
     const jobs = await prisma.downloadJob.findMany({
         where: {
             discoveryBatchId: { not: null },
             status: { notIn: downloadJobs.ACTIVE_STATUSES },
+            ...(weekOf === undefined ? {} : { NOT: { userId: { not: weekOf }, discoveryBatch: { status: { in: RUNNING_BATCH_STATUSES } } } }),
             ...orArtistsJobs(ref, { targetMbid: { in: rgMbids } }, { targetMbid: null }),
         },
         select: { id: true, targetMbid: true, subject: true, metadata: true, artistMbid: true },
@@ -316,10 +319,14 @@ async function forgetDiscoverDownloads(ref: AlbumRef, rgMbids: string[]): Promis
     await downloadJobs.removeUnlessOwingStop(naming);
 }
 
-/** One Discover album to clear: its names, the Lidarr album id if known, and the listener's suggestion rows of it. */
+/**
+ * One Discover album to clear: its names, the Lidarr album id if known, and the listener's suggestion rows of it.
+ * `weekOf` is that listener; no one's, for the orphan sweep.
+ */
 interface ClearTarget extends AlbumRef {
     lidarrAlbumId: number | null;
     suggestionIds: string[];
+    weekOf?: string;
 }
 
 type ClearResult = { cleared: true } | { cleared: false; reason: string };
@@ -333,7 +340,7 @@ export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResu
     const rgMbids = [...new Set([target.rgMbid, ...(album ? [album.rgMbid] : [])])];
     if (album?.location === "LIBRARY") {
         await deleteAlbumRows(null, target.suggestionIds);
-        await forgetDiscoverDownloads(target, rgMbids);
+        await forgetDiscoverDownloads(target, rgMbids, target.weekOf);
         return { cleared: true };
     }
     const holding = await lidarrHolding(target, rgMbids);
@@ -344,6 +351,9 @@ export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResu
         if (kept) return kept;
     } else if (album) {
         if (!(await isKnownSoulseekAlbum(target, rgMbids))) return { cleared: false, reason: UNKNOWN_SOURCE };
+        const { artistName, albumTitle, artistMbid } = target;
+        const keep = await otherWeekKeeps({ lidarrAlbumIds: [], rgMbids, names: { artistName, albumTitle, artistMbid } }, target.weekOf);
+        if (keep) return { cleared: false, reason: keep };
         const failure = await deleteAlbumFiles(album.id);
         if (failure) return { cleared: false, reason: failure.failed };
     } else if (await isKnownSoulseekAlbum(target, rgMbids)) {
@@ -351,7 +361,7 @@ export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResu
         return { cleared: false, reason: NOT_SCANNED };
     }
     await deleteAlbumRows(album?.id ?? null, target.suggestionIds);
-    await forgetDiscoverDownloads(target, rgMbids);
+    await forgetDiscoverDownloads(target, rgMbids, target.weekOf);
     return { cleared: true };
 }
 
@@ -360,7 +370,7 @@ export async function clearDiscoverAlbum(target: ClearTarget): Promise<ClearResu
 // holds nowhere and Kima never scanned is gone, so its records go rather than being reported every clear. A scanned
 // copy stays reported, as its files are on disk.
 async function removeFromLidarr(held: LidarrHeld, target: ClearTarget, rgMbids: string[], scanned: boolean): Promise<ClearResult | null> {
-    const names = { rgMbids, artistName: target.artistName, artistMbid: target.artistMbid, albumTitle: target.albumTitle };
+    const names = { rgMbids, artistName: target.artistName, artistMbid: target.artistMbid, albumTitle: target.albumTitle, weekOf: target.weekOf };
     const keptBecause = (outcome: LidarrRemovalResult): ClearResult | null =>
         outcome.removed ? null : { cleared: false, reason: outcome.reason ?? "Lidarr did not delete the album" };
 
@@ -415,9 +425,11 @@ export async function takeAlbumClaimTurn(tx: Prisma.TransactionClient, userId: s
 // finds it gone. None is claimed while any suggestion of the album is liked; one with no release id is claimed alone.
 // When the album is kept, or anything throws, the claims go back to ACTIVE.
 export async function clearSuggestion(suggestion: SuggestionRow): Promise<SuggestionClear> {
+    let weekOf: string | undefined;
     const claimed = await prisma.$transaction(async (tx) => {
         const own = await tx.discoveryAlbum.findUnique({ where: { id: suggestion.id }, select: { userId: true, rgMbid: true } });
         if (!own) return [];
+        weekOf = own.userId;
         if (!own.rgMbid) {
             const one = await tx.discoveryAlbum.updateMany({ where: { id: suggestion.id, status: "ACTIVE" }, data: { status: "DELETED" } });
             return one.count > 0 ? [{ id: suggestion.id }] : [];
@@ -445,7 +457,7 @@ export async function clearSuggestion(suggestion: SuggestionRow): Promise<Sugges
     const ids = claimed.map((row) => row.id);
     const release = () =>
         prisma.discoveryAlbum.updateMany({ where: { id: { in: ids }, status: "DELETED" }, data: { status: "ACTIVE" } });
-    const result = await clearDiscoverAlbum({ ...suggestion, suggestionIds: ids }).catch(async (error) => {
+    const result = await clearDiscoverAlbum({ ...suggestion, suggestionIds: ids, weekOf }).catch(async (error) => {
         await release();
         throw error;
     });
@@ -478,7 +490,7 @@ export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFa
                 status: "completed",
                 lidarrAlbumId: { not: null },
                 targetMbid: { not: null },
-                discoveryBatch: { status: { notIn: RUNNING_BATCH } },
+                discoveryBatch: { status: { notIn: RUNNING_BATCH_STATUSES } },
             },
         }),
         prisma.discoveryAlbum.findMany({ where: { userId, status: { in: ["LIKED", "MOVED"] } }, select: { artistName: true, artistMbid: true } }),
@@ -514,7 +526,7 @@ export async function clearUnsuggestedDownloads(userId: string): Promise<ClearFa
         }
         if (await findDiscoverAlbum(ref)) continue;
 
-        const result = await clearOrReport({ ...ref, lidarrAlbumId: job.lidarrAlbumId, suggestionIds: [] });
+        const result = await clearOrReport({ ...ref, lidarrAlbumId: job.lidarrAlbumId, suggestionIds: [], weekOf: userId });
         if (!result.cleared) {
             logger.warn(`[DiscoverClear] Kept extra album ${ref.artistName} - ${ref.albumTitle}: ${result.reason}`);
             failures.push({ artistName: ref.artistName, albumTitle: ref.albumTitle, reason: result.reason });
@@ -644,13 +656,26 @@ export async function clearOrphanedDiscoverAlbums(): Promise<{ cleared: number; 
 
 const orphanFailureGroupKey = "discover-clear-orphans";
 
-/** The tray row for albums that were not deleted. */
+/**
+ * The tray row for albums that were not deleted. Albums another listener's week holds are listed apart: clearing again
+ * changes nothing while that week holds them, so they get no "try once more".
+ */
 function notDeletedRow(failures: ClearFailure[]) {
-    const listing = failures.map((f) => `${f.artistName} - ${f.albumTitle}: ${f.reason}`).join("; ");
+    const byWeek = failures.filter((f) => isWeekKeep(f.reason));
+    const retryable = failures.filter((f) => !isWeekKeep(f.reason));
+    const parts: string[] = [];
+    if (retryable.length > 0) {
+        const listing = retryable.map((f) => `${f.artistName} - ${f.albumTitle}: ${f.reason}`).join("; ");
+        parts.push(`These Discover albums were not deleted, so they stay as they are: ${listing}. Clear Discover again to try once more.`);
+    }
+    if (byWeek.length > 0) {
+        const listing = byWeek.map((f) => `${f.artistName} - ${f.albumTitle}`).join("; ");
+        parts.push(`These stay while another listener's Discover week holds them: ${listing}.`);
+    }
     return {
         type: "error" as const,
         title: `${failures.length} Discover album${failures.length === 1 ? "" : "s"} not deleted`,
-        message: `These Discover albums were not deleted, so they stay as they are: ${listing}. Clear Discover again to try once more.`,
+        message: parts.join(" "),
         metadata: { lidarrFailed: failures },
     };
 }

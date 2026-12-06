@@ -20,6 +20,7 @@ import { whenRequestWorkEnded } from "../../utils/stopCheck";
 import onboardingRoutes from "../onboarding";
 import authRoutes from "../auth";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
+import { LIDARR_3, PROXIES, recordedReply, startRecordedAddress } from "../../__tests__/helpers/lidarrAddresses";
 import { mountAsServer } from "./helpers/serverMount";
 
 const P = "zz-onboarding";
@@ -187,6 +188,49 @@ describe("the service steps", () => {
 
         expect(res.body).toMatchObject({ success: true, tested: false, warning: expect.stringMatching(/saved/) });
         expect(await settings()).toMatchObject(saved);
+    });
+
+    it("tests a Lidarr 3.1.6.5079 and reports it connected", async () => {
+        const lidarr = await startRecordedAddress(LIDARR_3);
+        try {
+            const res = await request(app).post("/onboarding/lidarr").set(asAdmin()).send({ url: lidarr.url, apiKey: "k", enabled: true }).expect(200);
+
+            expect(res.body).toEqual({ success: true, tested: true, warning: null });
+        } finally {
+            await lidarr.close();
+        }
+    });
+
+    it.each(PROXIES)("saves an address that %s answers, with a warning that it is not Lidarr", async (who) => {
+        expectLog("warn");
+        const proxy = await startRecordedAddress(who);
+        try {
+            const status = recordedReply(who, "GET", "/api/v1/system/status")!.status;
+            const res = await request(app).post("/onboarding/lidarr").set(asAdmin()).send({ url: proxy.url, apiKey: "k", enabled: true }).expect(200);
+
+            expect(res.body).toMatchObject({ success: true, tested: false });
+            expect(res.body.warning).toContain(`The address answered ${status}, but not as Lidarr`);
+            expect(await settings()).toMatchObject({ lidarrEnabled: true, lidarrUrl: proxy.url });
+        } finally {
+            await proxy.close();
+        }
+    });
+
+    it("saves a Lidarr that refuses the API key, with a warning that says so", async () => {
+        expectLog("warn");
+        const lidarr = await startRecordedAddress(LIDARR_3);
+        try {
+            const res = await request(app).post("/onboarding/lidarr").set(asAdmin()).send({ url: lidarr.url, apiKey: "wrong", enabled: true }).expect(200);
+
+            expect(res.body).toEqual({
+                success: true,
+                tested: false,
+                warning: "The address answered 401: check the Lidarr API key. Settings saved.",
+            });
+            expect(await settings()).toMatchObject({ lidarrEnabled: true, lidarrUrl: lidarr.url });
+        } finally {
+            await lidarr.close();
+        }
     });
 
     it("stores the API key encrypted", async () => {

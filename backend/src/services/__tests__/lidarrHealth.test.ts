@@ -68,6 +68,18 @@ it("pauses Lidarr with backoff and alerts admins once while it is down", async (
     expect(simpleDownloadManager.resumeHeldDownloads).not.toHaveBeenCalled();
 });
 
+it("names a refused API key as the reason, not as Lidarr being down", async () => {
+    const { AxiosError } = require("axios");
+    const { NOT_LIDARR } = require("../lidarrClient");
+    lidarr.get.mockRejectedValue(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
+    await lidarrHealthMonitor.check();
+
+    expect(lidarrHealthMonitor.getState()).toMatchObject({
+        status: "unhealthy",
+        reason: "The address answered 401: check the Lidarr API key",
+    });
+});
+
 it("recovers: lifts the pause, clears the alert, resumes held downloads", async () => {
     down();
     await lidarrHealthMonitor.check();

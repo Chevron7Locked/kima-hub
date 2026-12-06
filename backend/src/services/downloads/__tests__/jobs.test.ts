@@ -577,15 +577,25 @@ describe("a stop owed at Lidarr", () => {
         expect(downloadJobs.stopOwedOf(await row(bare.id))).toBeNull();
     });
 
-    it("answers a marked job and then nothing, through the pair of moves", async () => {
+    it("answers a marked job and then nothing once a remove has taken it off the list", async () => {
         const marked = await job("dl_owe_moves", { status: "processing" });
         await downloadJobs.markStopOwed([marked.id], { reason: "Removed", remove: true });
         expect((await downloadJobs.findOwingStop()).some((j) => j.id === marked.id)).toBe(true);
         expect(downloadJobs.stopOwedOf(await row(marked.id))).toEqual({ reason: "Removed", remove: true });
 
-        await downloadJobs.clearStopOwed(marked.id);
+        // The row a remove has hidden, its delete still to come.
+        await prisma.downloadJob.update({ where: { id: marked.id }, data: { cleared: true } });
+        await downloadJobs.clearStopOwedOfRemoved([marked.id]);
         expect((await downloadJobs.findOwingStop()).some((j) => j.id === marked.id)).toBe(false);
         expect(downloadJobs.stopOwedOf(await row(marked.id))).toBeNull();
+    });
+
+    it("keeps the mark of a job still on the list when asked to forget a removed row's stop", async () => {
+        const marked = await job("dl_owe_listed", { status: "failed", metadata: { stopOwed: { reason: "Removed", remove: true } } });
+
+        await downloadJobs.clearStopOwedOfRemoved([marked.id]);
+
+        expect(downloadJobs.stopOwedOf(await row(marked.id))).toEqual({ reason: "Removed", remove: true });
     });
 });
 
@@ -1552,7 +1562,10 @@ describe("withoutFailureMarks", () => {
     });
 
     it("names the marks retry clears, so a retried job and a copy of a failed one carry the same", async () => {
-        const marks = { notificationSent: true, failedAt: "t", cancelled: true, parked: "x", statusText: "boom" };
+        const marks = {
+            notificationSent: true, failedAt: "t", cancelled: true, parked: "x", statusText: "boom",
+            searchCheckFailing: { commandId: 5, since: 1, lastAt: 2 }, searchCommandId: 5, searchStartedAt: "2026-12-06T10:00:00.000Z",
+        };
         const j = await job("dl_marks", { status: "failed", metadata: { artistName: "Brad Sucks", ...marks } });
 
         await downloadJobs.retry([j]);
@@ -1562,6 +1575,7 @@ describe("withoutFailureMarks", () => {
         for (const mark of downloadJobs.FAILURE_MARKS) {
             if (mark !== "statusText") expect(kept).not.toHaveProperty(mark);
         }
+        expect(downloadJobs.FAILURE_MARKS).toEqual(expect.arrayContaining(["searchCheckFailing", "searchCommandId", "searchStartedAt"]));
     });
 });
 

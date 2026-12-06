@@ -1,10 +1,44 @@
 /**
  * The one way Kima connects to Lidarr. Every request is counted and timed, with
  * ids in the path folded so each album does not become its own metric series.
+ * A reply counts as Lidarr's only with its marks: a 2xx carries `X-Application-Version`, an error is a JSON
+ * object with a string `message` (or a validation 400's list of `errorMessage`). Any other reply (a proxy with no
+ * route to Lidarr, or a refused API key) is a fault with no `response`, as if nothing had answered, and counts as
+ * failed.
  */
 
-import axios, { AxiosInstance, InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { lidarrApiCallsTotal, lidarrApiDuration } from "../utils/metrics";
+
+export const NOT_LIDARR = "ERR_NOT_LIDARR";
+
+/**
+ * The fault for a reply that is not Lidarr's. It names the status only: the reply may echo the API key. A 401 or 403
+ * is read as a refused API key (Lidarr's own wrong-key 401 has no body); it still carries no `response`.
+ */
+function unmarkedReplyFault(response: AxiosResponse): AxiosError {
+    const keyRefused = response.status === 401 || response.status === 403;
+    return new AxiosError(
+        keyRefused
+            ? `The address answered ${response.status}: check the Lidarr API key`
+            : `The address answered ${response.status}, but not as Lidarr`,
+        NOT_LIDARR,
+        response.config,
+        response.request
+    );
+}
+
+/** Whether a call failed because the address answered without Lidarr's marks; its message says why, with the status. */
+export function isNotLidarrsReply(error: unknown): error is AxiosError {
+    return error instanceof AxiosError && error.code === NOT_LIDARR;
+}
+
+function hasLidarrsMessage(data: unknown): boolean {
+    const hasString = (value: unknown, key: string) =>
+        typeof value === "object" && value !== null && typeof (value as Record<string, unknown>)[key] === "string";
+    // Lidarr's validation 400s are a list of `{errorMessage}`; its other errors are one `{message}`.
+    return Array.isArray(data) ? data.length > 0 && data.every((item) => hasString(item, "errorMessage")) : hasString(data, "message");
+}
 
 export function isLidarrConfigured<
     T extends { lidarrEnabled?: boolean | null; lidarrUrl?: string | null; lidarrApiKey?: string | null }
@@ -32,11 +66,18 @@ export function createLidarrClient(baseURL: string, apiKey: string, timeout = 30
     });
     client.interceptors.response.use(
         (response) => {
+            if (!response.headers?.["x-application-version"]) {
+                record(response.config, "failed");
+                return Promise.reject(unmarkedReplyFault(response));
+            }
             record(response.config, "success");
             return response;
         },
         (error) => {
             record(error.config, "failed");
+            if (error.response && !hasLidarrsMessage(error.response.data)) {
+                return Promise.reject(unmarkedReplyFault(error.response));
+            }
             return Promise.reject(error);
         }
     );

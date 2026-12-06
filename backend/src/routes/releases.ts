@@ -176,9 +176,11 @@ router.post("/download/:albumMbid", requireAcquirePermission, async (req, res) =
             void acquisitionService
                 .acquireAlbum(
                     { albumTitle, artistName, mbid: albumMbid },
-                    { userId, existingJobId: jobId }
+                    { userId, existingJobId: jobId, stillOpen: () => downloadJobs.stillActive(jobId) }
                 )
                 .then((result) => {
+                    // A stopped answer's job is already settled with its reason: nothing is failed or logged here.
+                    if (result?.stopped) return;
                     if (!result?.success) {
                         logger.error(
                             `[Releases] Acquisition did not start for ${albumMbid}: ${

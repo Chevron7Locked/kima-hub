@@ -1,8 +1,13 @@
 /**
  * Discover's deletes from Lidarr. An album's files go only when Discover's own records name it (the Lidarr album id
  * Discover got back, or the MusicBrainz id it asked for) and nothing the user's library holds, the user liked or the
- * user requested; the artist's tag plays no part, as one album delete never removes the artist. A whole artist goes
- * only while it carries Discover's tag and every album with files is Discover's.
+ * user requested, and no other listener's Discover week holds it. A week holds an album by Lidarr id, release-group
+ * id, or artist and title (a download of it that still holds its album, or an ACTIVE suggestion of it while that week
+ * runs, is its listener's newest completed week under 8 days old, or the suggestion is newer than the stuck-week
+ * limit); the artist's tag plays no part, as one album delete never removes the artist. A kept album is unmonitored
+ * only when no active job not carried by Soulseek wants it; one another week's download holds stays watched unless
+ * every holder is such a Soulseek job. `otherWeekKeeps` gives the same keep to the Soulseek delete path. A whole
+ * artist goes only while it carries Discover's tag and every album with files is Discover's.
  */
 
 import { prisma } from "../../utils/db";
@@ -13,13 +18,16 @@ import * as downloadJobs from "../downloads/jobs";
 import { LIBRARY_LOCATION } from "../libraryFilters";
 import { artistNamed } from "../artistIdentity";
 import { couldBeArtist, sameArtist, sameName } from "./discoverEvidence";
+import { RUNNING_BATCH_STATUSES, STUCK_WEEK_LIMIT_MS } from "./optimisticBatchUpdate";
 import type { LidarrAlbum, LidarrArtist } from "../../types/lidarr";
 
 /**
  * What names the album being removed, beyond the id Lidarr was asked about: its title and the artist's MusicBrainz id
- * (null when known by name only), so no caller falls back to name-only matching by leaving the id out.
+ * (null when known by name only), so no caller falls back to name-only matching by leaving the id out. `weekOf` is the
+ * listener whose week is being cleared: that listener's own jobs and suggestions hold nothing. Left out, every
+ * listener's week counts.
  */
-export type RemovalNames = { rgMbids?: string[] } & (
+export type RemovalNames = { rgMbids?: string[]; weekOf?: string } & (
     | { artistName?: undefined; albumTitle?: undefined; artistMbid?: undefined }
     | { artistName: string; albumTitle: string; artistMbid: string | null }
 );
@@ -43,14 +51,30 @@ async function libraryHolds(rgMbids: string[], names: RemovalNames): Promise<boo
     return ofArtist.some((a) => sameName(a.title, albumTitle) && sameArtist({ artistMbid: a.artist.mbid, artistName }, { artistMbid, artistName }));
 }
 
+/** An album's artist and title, with the artist's MusicBrainz id (null when known by name only). */
+interface AlbumNames {
+    artistName: string;
+    albumTitle: string;
+    artistMbid: string | null;
+}
+
 /**
- * What Kima's records can name a Lidarr album by: the Lidarr id Discover got back when it added it, and MusicBrainz
- * ids.
+ * What Kima's records can name a Lidarr album by: the Lidarr id Discover got back when it added it, MusicBrainz ids,
+ * and, when the caller knows them, its artist and title (how another week's record names it with no id or another).
  */
-interface AlbumKeys {
+export interface AlbumKeys {
     lidarrAlbumIds: number[];
     rgMbids: string[];
+    names?: AlbumNames;
 }
+
+/** Whether a record's artist and title are the keys' names (`sameName`; `sameArtist` tells a namesake apart). */
+const namedBy = (keys: AlbumKeys, record: { artistName?: unknown; albumTitle?: unknown; artistMbid: string | null }): boolean =>
+    !!keys.names &&
+    typeof record.artistName === "string" &&
+    typeof record.albumTitle === "string" &&
+    sameName(record.albumTitle, keys.names.albumTitle) &&
+    sameArtist({ artistMbid: record.artistMbid, artistName: record.artistName }, keys.names);
 
 /** A Lidarr album's own keys: its id and, when Lidarr has one, its MusicBrainz id. */
 const keysOf = (album: { id: number; foreignAlbumId?: string }): AlbumKeys => ({
@@ -108,16 +132,124 @@ async function listenerClaims(keys: AlbumKeys): Promise<boolean> {
     return !!owned || !!liked || ownRequest;
 }
 
+const HELD_BY_WEEK = "Another Discover week holds this album";
+const SUGGESTED_BY_WEEK = "Another listener's Discover week suggests this album";
+
+/** Whether a keep reason is another listener's week holding the album, which clearing again cannot change. */
+export const isWeekKeep = (reason: string): boolean => reason === HELD_BY_WEEK || reason === SUGGESTED_BY_WEEK;
+
+/**
+ * The downloads of other listeners' Discover weeks that still hold the album (`findHoldingDiscoverAlbums`), by Lidarr
+ * id, release-group id, or the artist and title in the job's metadata. `weekOf`'s own jobs do not count.
+ */
+async function otherWeekHolders(keys: AlbumKeys, weekOf: string | undefined): Promise<downloadJobs.DiscoverHold[]> {
+    const holding = await downloadJobs.findHoldingDiscoverAlbums();
+    return holding.filter(
+        (j) =>
+            j.userId !== weekOf &&
+            ((j.lidarrAlbumId !== null && keys.lidarrAlbumIds.includes(j.lidarrAlbumId)) ||
+                (j.targetMbid !== null && keys.rgMbids.includes(j.targetMbid)) ||
+                namedBy(keys, { ...(j.metadata as { artistName?: unknown; albumTitle?: unknown } | null), artistMbid: j.artistMbid })),
+    );
+}
+
+/** Why Discover keeps an album, and whether Lidarr keeps watching it (a holding download still wants it). */
+type Keep = { reason: string; watched: boolean };
+
 /** Why Discover must keep this Lidarr album, or null when it is Discover's to delete. */
 async function keepReason(
     album: { id: number; foreignAlbumId?: string },
     claimKeys: AlbumKeys,
     names: RemovalNames,
-): Promise<string | null> {
-    if (!(await discoverNamed(keysOf(album)))(album)) return "Kima has no record of Discover fetching this album";
-    if (await listenerClaims(claimKeys)) return "A listener has made this album theirs";
-    if (await libraryHolds(claimKeys.rgMbids, names)) return "The library holds this album";
-    return null;
+): Promise<Keep | null> {
+    const unwatched = (reason: string): Keep => ({ reason, watched: false });
+    if (!(await discoverNamed(keysOf(album)))(album)) return unwatched("Kima has no record of Discover fetching this album");
+    const held = await weekHolds(claimKeys, names.weekOf);
+    if (held) return held;
+    if (await listenerClaims(claimKeys)) return unwatched("A listener has made this album theirs");
+    if (await libraryHolds(claimKeys.rgMbids, names)) return unwatched("The library holds this album");
+    const suggested = await weekSuggests(claimKeys, names.weekOf);
+    return suggested ? unwatched(suggested) : null;
+}
+
+async function weekHolds(keys: AlbumKeys, weekOf: string | undefined): Promise<Keep | null> {
+    const holders = await otherWeekHolders(keys, weekOf);
+    // A settled holder in a running week keeps the album watched; an active one Soulseek carries no longer wants it.
+    const wanting = holders.filter((j) => !(downloadJobs.isActive(j.status) && downloadJobs.isCarriedBySoulseek(j)));
+    return holders.length > 0 ? { reason: HELD_BY_WEEK, watched: wanting.length > 0 } : null;
+}
+
+// A week and a day, so a playlist is held until the next one has had time to replace it (Kevin, 2026-12-06).
+const LIVE_WEEK_MS = 8 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether one of these suggestions was made in a week still running, or in its listener's newest week, completed and
+ * begun under 8 days ago (a playlist they can still be playing). A week is the listener's batch with that `weekStart`.
+ * Narrower than what `resolveViewWeek` shows as current, by Kevin's ruling (2026-12-06).
+ */
+async function anyInLiveWeek(suggestions: { userId: string; weekStartDate: Date }[]): Promise<boolean> {
+    const earliest = Math.min(...suggestions.map((s) => s.weekStartDate.getTime()));
+    const batches = await prisma.discoveryBatch.findMany({
+        where: { userId: { in: suggestions.map((s) => s.userId) }, weekStart: { gte: new Date(earliest) } },
+        select: { userId: true, weekStart: true, status: true },
+    });
+    const liveSince = Date.now() - LIVE_WEEK_MS;
+    return suggestions.some((s) => {
+        const week = s.weekStartDate.getTime();
+        const own = batches.filter((b) => b.userId === s.userId && b.weekStart.getTime() === week);
+        if (own.some((b) => RUNNING_BATCH_STATUSES.includes(b.status))) return true;
+        const hasNewer = batches.some((b) => b.userId === s.userId && b.weekStart.getTime() > week);
+        return !hasNewer && week > liveSince && own.some((b) => b.status === "completed");
+    });
+}
+
+/**
+ * Another listener's ACTIVE suggestion, by Lidarr id, release-group id, or artist and title, keeps the album while it
+ * is newer than the stuck-week limit (a null `downloadedAt` is never new) or its week is live (`anyInLiveWeek`); one
+ * left by a failed or long-over week keeps none.
+ */
+async function weekSuggests(keys: AlbumKeys, weekOf: string | undefined): Promise<string | null> {
+    const others = await prisma.discoveryAlbum.findMany({
+        // The match is written once, below: ids and names (`sameName`) are compared in code, over every ACTIVE row.
+        where: { status: "ACTIVE", ...(weekOf ? { userId: { not: weekOf } } : {}) },
+        select: {
+            userId: true, weekStartDate: true, downloadedAt: true, lidarrAlbumId: true, rgMbid: true,
+            artistName: true, albumTitle: true, artistMbid: true,
+        },
+    });
+    const suggestions = others.filter(
+        (s) =>
+            (s.lidarrAlbumId !== null && keys.lidarrAlbumIds.includes(s.lidarrAlbumId)) ||
+            keys.rgMbids.includes(s.rgMbid) ||
+            namedBy(keys, s),
+    );
+    const newerThan = Date.now() - STUCK_WEEK_LIMIT_MS;
+    const isOld = (s: { downloadedAt: Date | null }) => !s.downloadedAt || s.downloadedAt.getTime() <= newerThan;
+    const old = suggestions.filter(isOld);
+    const anyNew = old.length < suggestions.length;
+    if (!anyNew && old.length === 0) return null;
+    const kept = anyNew || (await anyInLiveWeek(old));
+    return kept ? SUGGESTED_BY_WEEK : null;
+}
+
+/**
+ * Why another listener's Discover week keeps an album Discover would delete from disk itself (no Lidarr id): a download
+ * that still holds it, or an ACTIVE suggestion of it (see `weekSuggests`), matched by the keys the Lidarr path uses.
+ * `weekOf` is the listener whose week is cleared; left out, every listener counts. Null when none does.
+ */
+export async function otherWeekKeeps(keys: AlbumKeys, weekOf?: string): Promise<string | null> {
+    return (await weekHolds(keys, weekOf))?.reason ?? (await weekSuggests(keys, weekOf));
+}
+
+/**
+ * Lets Lidarr stop watching a kept album once no active job not carried by Soulseek wants it (the rule `releaseAlbum`
+ * uses). A job added before the recount has it watched again (ticket 121); one created after sends its own watch.
+ */
+async function unmonitorUnlessWanted(lidarrAlbumId: number, keys: AlbumKeys): Promise<void> {
+    const wanted = jobWithKeys(keys);
+    if ((await downloadJobs.countStillWanted(wanted)) > 0) return;
+    await lidarrService.unmonitorAlbum(lidarrAlbumId);
+    if ((await downloadJobs.countStillWanted(wanted)) > 0) await lidarrService.monitorAlbum(lidarrAlbumId);
 }
 
 /**
@@ -146,6 +278,22 @@ export interface LidarrRemovalResult {
     gone?: true;
 }
 
+/** A fault from a call to Lidarr, told apart from Kima's own (a database error) in `removeDiscoveryAlbum`. */
+class LidarrFault extends Error {
+    constructor(cause: unknown) {
+        super((cause as { message?: string } | null)?.message || "Lidarr gave no message", { cause });
+    }
+}
+
+/** A call to Lidarr whose failure is Lidarr's; unreadable settings keep their own error. */
+const ofLidarr = async <T>(call: () => Promise<T>): Promise<T> => {
+    try {
+        return await call();
+    } catch (error) {
+        throw error instanceof LidarrSettingsUnreadable ? error : new LidarrFault(error);
+    }
+};
+
 // Delete a Discover album and its files. Anything that fails the identity check is only unmonitored. Returns what
 // happened, so a caller can keep the album where Lidarr did not delete it; an album Lidarr no longer has is not
 // removed, as its files may still be on disk, and says so with `gone`.
@@ -155,11 +303,11 @@ export async function removeDiscoveryAlbum(
     names: RemovalNames = {}
 ): Promise<LidarrRemovalResult> {
     try {
-        if (!(await lidarrService.isEnabled())) {
+        if (!(await ofLidarr(() => lidarrService.isEnabled()))) {
             return { removed: false, reason: "Lidarr is turned off" };
         }
 
-        const album = await lidarrService.getAlbum(lidarrAlbumId);
+        const album = await ofLidarr(() => lidarrService.getAlbum(lidarrAlbumId));
         if (!album) {
             return {
                 removed: false,
@@ -170,26 +318,30 @@ export async function removeDiscoveryAlbum(
 
         // Lidarr's own id joins the caller's: untagged files leave Kima a placeholder where Lidarr has the real one.
         const own = keysOf(album);
-        const claimKeys = { lidarrAlbumIds: own.lidarrAlbumIds, rgMbids: [...new Set([rgMbid, ...(names.rgMbids ?? []), ...own.rgMbids])] };
+        const claimKeys: AlbumKeys = {
+            lidarrAlbumIds: own.lidarrAlbumIds,
+            rgMbids: [...new Set([rgMbid, ...(names.rgMbids ?? []), ...own.rgMbids])],
+            ...(names.artistName ? { names: { artistName: names.artistName, albumTitle: names.albumTitle, artistMbid: names.artistMbid } } : {}),
+        };
         const kept = await keepReason(album, claimKeys, names);
 
         if (kept) {
-            logger.warn(`[Discover] Keeping Lidarr files for "${album.title}" (${lidarrAlbumId}): ${kept}`);
-            await lidarrService.unmonitorAlbum(lidarrAlbumId);
-            return { removed: false, reason: kept };
+            logger.warn(`[Discover] Keeping Lidarr files for "${album.title}" (${lidarrAlbumId}): ${kept.reason}`);
+            if (!kept.watched) await unmonitorUnlessWanted(lidarrAlbumId, claimKeys);
+            return { removed: false, reason: kept.reason };
         }
 
         await restoreArtistTag(album);
-        await lidarrService.deleteAlbumById(lidarrAlbumId, true);
+        await ofLidarr(() => lidarrService.deleteAlbumById(lidarrAlbumId, true));
         return { removed: true, reason: null };
     } catch (error: any) {
-        const message = error?.message || "Lidarr gave no message";
+        const message = error?.message || "Kima gave no message";
         logger.warn(`[Discover] Lidarr album ${lidarrAlbumId} not removed: ${message}`);
         if (error instanceof LidarrSettingsUnreadable) return { removed: false, reason: message };
-        return {
-            removed: false,
-            reason: `Lidarr could not be reached or answered with an error: ${message}`,
-        };
+        if (error instanceof LidarrFault) {
+            return { removed: false, reason: `Lidarr could not be reached or answered with an error: ${message}` };
+        }
+        return { removed: false, reason: `Kima could not check this album: ${message}` };
     }
 }
 

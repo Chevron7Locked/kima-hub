@@ -91,7 +91,7 @@ export async function recoverMissedEvents(lidarrUrl: string, apiKey: string): Pr
         const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, payload);
         if (!created) continue;
         recovered++;
-        await processStoredEvent(event.id, eventType, payload);
+        await processStoredEvent(event);
     }
     return recovered;
 }

@@ -78,7 +78,7 @@ beforeEach(() => {
 
 afterEach(async () => {
     releaseHeld();
-    await queue().onIdle();
+    await queue().onAllSettled();
     queue().concurrency = concurrency;
     jest.restoreAllMocks();
     await prisma.notification.deleteMany({ where: { userId: USER } });
@@ -116,29 +116,13 @@ async function weekReadsOverAPoll(weekId: string) {
     return reads;
 }
 
-/** Makes the album queue race a running album against its signal, as p-queue 9.1.0 does and Jest's double does not. */
-function queueRacesTheStop() {
-    const add = queue().add.bind(queue());
-    jest.spyOn(queue(), "add").mockImplementation(((fn: () => Promise<unknown>, options: { signal?: AbortSignal } = {}) => {
-        const { signal } = options;
-        const ran = add(async () => { signal?.throwIfAborted(); return fn(); });
-        if (!signal) return ran;
-        return Promise.race([ran, new Promise((_resolve, reject) =>
-            signal.addEventListener("abort", () => reject(signal.reason), { once: true }))]);
-    }) as never);
-}
-
 /** The generation's answer, or "still running" once one poll interval and a margin have passed. */
 const withinOnePoll = <T>(generation: Promise<T>) => Promise.race([
     generation,
     new Promise<"still running">((resolve) => setTimeout(() => resolve("still running"), WEEK_END_POLL_MS + 2_000)),
 ]);
 
-it.each([
-    ["the attempt's own stopped answer", () => undefined],
-    ["the queue's rejection, as p-queue answers", queueRacesTheStop],
-])("a week that ends while an album is in its Soulseek search aborts the search; the album ends cancelled, with no next source (%s)", async (_how, queueAs) => {
-    queueAs();
+it("a week that ends while an album is in its Soulseek search aborts the search; the album ends cancelled, with no next source", async () => {
     const generation = run();
     await until(() => search.mock.calls.length === 1);
     const ended = await week();
@@ -149,7 +133,7 @@ it.each([
     expect(findRunning).toHaveBeenCalledWith([ended.id]);
 
     expect(await withinOnePoll(generation)).toEqual({ success: true, batchId: ended.id, downloadsQueued: 0 });
-    await queue().onIdle();
+    await queue().onAllSettled();
     expect(await weekJob()).toMatchObject({ status: "failed", error: "Import cancelled" });
     expect(startDownload).not.toHaveBeenCalled();
     const logs = (await week()).logs as Array<{ message: string }>;

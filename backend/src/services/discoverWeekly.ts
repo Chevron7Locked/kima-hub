@@ -23,7 +23,7 @@ import { IntegrationError } from "../utils/errors";
 import { musicBrainzService } from "./musicbrainz";
 import { failureCause, type Failure } from "../utils/outcome";
 import { sourcePauseController } from "./sourcePauseController";
-import { lockBatch, RUNNING_BATCH_STATUSES, updateBatchStatus } from "./discovery/optimisticBatchUpdate";
+import { lockBatch, RUNNING_BATCH_STATUSES, STUCK_WEEK_LIMIT_MS, updateBatchStatus } from "./discovery/optimisticBatchUpdate";
 import { removeDiscoverArtists, takeDiscoverArtistsTurn, type ArtistsTurn } from "./discovery/discoverArtistCleanup";
 import { lidarrService } from "./lidarr";
 import { isLidarrConfigured } from "./lidarrClient";
@@ -104,25 +104,11 @@ function discoveryAlbumDetails(
 
 /**
  * A stuck timeout fails a batch's waiting or running downloads with `error`, told as failures, stops their work here,
- * then asks Lidarr to let go of them. Each is failed owing that stop in the same write, unless it owes one (an earlier
- * stop, or a person's remove marked after the read, which the stop then carries out). A throw from Lidarr is logged.
+ * then asks Lidarr to let go of them (`failAndStopAtLidarr`). A throw from Lidarr is logged.
  */
 async function failBatchDownloads(batchId: string, error: string): Promise<void> {
     const active = await downloadJobs.findActiveInWeeks([batchId]);
-    const notOwing = active.filter((job) => !downloadJobs.stopOwedOf(job));
-    const owed: downloadJobs.StopOwed = { reason: error, remove: false };
-    const settled = await downloadJobs.failAndStop(active, error, owed);
-    // Each row as the fail left it (failed, owing a stop), with the Lidarr ids it was read with.
-    const toStop = notOwing.flatMap((j) => {
-        const row = settled.find((s) => s.id === j.id);
-        return row ? [{ ...j, status: row.status, metadata: row.metadata }] : [];
-    });
-    if (toStop.length === 0) return;
-    try {
-        await simpleDownloadManager.stopAtLidarr(toStop, owed);
-    } catch (e: any) {
-        logger.error(`[BATCH ${batchId}] The timed-out downloads still owe their stop at Lidarr:`, e.message);
-    }
+    await simpleDownloadManager.failAndStopAtLidarr(active, error, `[BATCH ${batchId}] timed out;`);
 }
 
 /** Set on a scanning batch whose scan was re-asked, so it is re-asked at most once. */
@@ -832,7 +818,7 @@ class DiscoverWeeklyService {
     private async checkStuckBatch(batch: StuckBatch): Promise<boolean> {
         const BATCH_TIMEOUT_WITH_COMPLETIONS = 30 * 60 * 1000; // 30 minutes
         const BATCH_TIMEOUT_NO_COMPLETIONS = 60 * 60 * 1000; // 60 minutes
-        const ABSOLUTE_MAX_TIMEOUT = 2 * 60 * 60 * 1000; // 2 hours - force fail any batch older than this
+        const ABSOLUTE_MAX_TIMEOUT = STUCK_WEEK_LIMIT_MS; // force fail any batch older than this
         const SCANNING_RETRY_TIMEOUT = 10 * 60 * 1000; // 10 minutes - retry scan
         const SCANNING_FAIL_TIMEOUT = 30 * 60 * 1000; // 30 minutes - force fail scanning batch
 

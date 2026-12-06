@@ -2,7 +2,8 @@
  * Records Kima's conversation with a Lidarr, for the download-pipeline tests:
  * a proxy that forwards every request to Lidarr and appends the exchange to
  * the recording named in <dir>/current (one JSON array per name). Headers are
- * not kept, so the API key never lands in a recording.
+ * not kept, so the API key never lands in a recording; Lidarr's `X-Application-Version` is passed on to Kima, which
+ * refuses any reply without it, and kept as `applicationVersion`.
  *
  *   node scripts/record-lidarr.ts <lidarr url> <port> <dir>
  *
@@ -55,8 +56,15 @@ createServer(async (req, res) => {
             body: body && req.method !== "GET" && req.method !== "HEAD" ? body : undefined,
         });
         const text = await upstream.text();
-        record({ seq: ++seq, at, method: req.method, path: req.url, request: parse(body), status: upstream.status, response: parse(text) });
-        res.writeHead(upstream.status, { "Content-Type": upstream.headers.get("content-type") ?? "application/json" });
+        const version = upstream.headers.get("x-application-version");
+        record({
+            seq: ++seq, at, method: req.method, path: req.url, request: parse(body),
+            status: upstream.status, applicationVersion: version, response: parse(text),
+        });
+        res.writeHead(upstream.status, {
+            "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+            ...(version ? { "X-Application-Version": version } : {}),
+        });
         res.end(text);
     } catch (error) {
         record({ seq: ++seq, at, method: req.method, path: req.url, request: parse(body), error: String(error) });

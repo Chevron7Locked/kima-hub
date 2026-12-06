@@ -46,6 +46,7 @@ const owed = () => prisma.lidarrReleaseOwed.findMany({ where: { mbids: { has: "r
 afterEach(async () => {
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [ALICE, BOB] } } });
     await prisma.lidarrReleaseOwed.deleteMany({ where: { mbids: { has: "rg-antics" } } });
+    await prisma.handledDownload.deleteMany({ where: { downloadId: { in: ["dl-removed", "dl-late"] } } });
 });
 
 afterAll(async () => {
@@ -101,6 +102,159 @@ it("owes a release for a grab Lidarr gave up on between the grab's read of the j
     }
 
     expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-race", lidarrAlbumId: ALBUM, mbids: ["rg-antics"] })]);
+});
+
+it.each([
+    ["before the job takes it", true],
+    ["just after the job took it", false],
+])("ties no job to a download Kima removed %s", async (_label, beforeTake) => {
+    for (const [status, bundle] of [["processing", false], ["pending", true]] as const) {
+        const before = { statusText: "Waiting", albumTitle: "Antics" };
+        const waiting = await job(`sdm_${status}`, ALICE, { status, metadata: before });
+        const grab = downloadJobs.grab;
+        const raced = jest.spyOn(downloadJobs, "grab").mockImplementationOnce(async (...args) => {
+            const claim = () => prisma.handledDownload.create({ data: { downloadId: "dl-removed", reason: "Cancelled" } });
+            if (beforeTake) await claim();
+            const taken = await grab(...args);
+            if (!beforeTake) await claim();
+            return taken;
+        });
+        try {
+            const heardAt = new Date(Date.now() - 1_000);
+            expect(await simpleDownloadManager.onDownloadGrabbed("dl-removed", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt, bundle }))
+                .toEqual({ matched: false });
+        } finally {
+            raced.mockRestore();
+        }
+
+        const after = await row(waiting.id);
+        expect(after).toMatchObject({ status, lidarrRef: null });
+        expect(after.metadata).toEqual(before);
+        await prisma.downloadJob.deleteMany({ where: { id: waiting.id } });
+        await prisma.handledDownload.deleteMany({ where: { downloadId: "dl-removed" } });
+    }
+});
+
+it("puts a job that started after the grab was heard back as running, not pending, when the grab is undone", async () => {
+    const waiting = await job("sdm_a", ALICE, { status: "pending" });
+    const grab = downloadJobs.grab;
+    const raced = jest.spyOn(downloadJobs, "grab").mockImplementationOnce(async (...args) => {
+        await downloadJobs.start(waiting.id, { correlationId: "corr", lidarrAlbumId: ALBUM });
+        const taken = await grab(...args);
+        await prisma.handledDownload.create({ data: { downloadId: "dl-removed", reason: "Cancelled" } });
+        return taken;
+    });
+    try {
+        const heardAt = new Date(Date.now() - 1_000);
+        await simpleDownloadManager.onDownloadGrabbed("dl-removed", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt });
+    } finally {
+        raced.mockRestore();
+    }
+
+    expect(await row(waiting.id)).toMatchObject({ status: "processing", lidarrRef: null });
+});
+
+it("records the late-grab release once for a refused grab of a job Lidarr gave up on", async () => {
+    const gaveUp = await job("sdm_a", ALICE, { lidarrRef: "dl-failed" });
+    await downloadJobs.fallBack([gaveUp], { reason: "Lidarr gave up" }, prisma);
+    // An unrelated caller (a failed-download sweep) removed the download after the grab was heard.
+    await prisma.handledDownload.create({ data: { downloadId: "dl-late", reason: "Sweep" } });
+    const heardAt = new Date(Date.now() - 1_000);
+
+    for (let replay = 0; replay < 2; replay++) {
+        expect(await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt }))
+            .toEqual({ matched: false });
+    }
+
+    expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-late", lidarrAlbumId: ALBUM, mbids: ["rg-antics"] })]);
+});
+
+it("records one release per album for a refused bundle grab, and none twice", async () => {
+    const other = 43;
+    const first = await job("sdm_a", ALICE, { lidarrRef: "dl-failed" });
+    const second = await job("sdm_b", BOB, { lidarrRef: "dl-failed-2", lidarrAlbumId: other, targetMbid: "rg-bright" });
+    await downloadJobs.fallBack([first, second], { reason: "Lidarr gave up" }, prisma);
+    await prisma.handledDownload.create({ data: { downloadId: "dl-late", reason: "Sweep" } });
+    const heardAt = new Date(Date.now() - 1_000);
+
+    for (let replay = 0; replay < 2; replay++) {
+        await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt, bundle: true });
+        await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-bright", "Bright Lights", "Interpol", other, { heardAt, bundle: true });
+    }
+
+    const rows = await prisma.lidarrReleaseOwed.findMany({ where: { lidarrRef: "dl-late" } });
+    expect(rows.map((r) => r.lidarrAlbumId).sort()).toEqual([ALBUM, other]);
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrRef: "dl-late" } });
+});
+
+it("records no second release for a refused grab whose download is already owed", async () => {
+    const gaveUp = await job("sdm_a", ALICE, { lidarrRef: "dl-failed" });
+    await downloadJobs.fallBack([gaveUp], { reason: "Lidarr gave up" }, prisma);
+    await prisma.handledDownload.create({ data: { downloadId: "dl-late", reason: "Cancelled" } });
+    await prisma.lidarrReleaseOwed.create({ data: { lidarrRef: "dl-late", lidarrAlbumId: ALBUM, mbids: ["rg-antics"], reason: "Cancelled" } });
+
+    await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt: new Date(Date.now() - 1_000) });
+
+    expect(await owed()).toHaveLength(1);
+});
+
+it("records nothing for a refused grab when no job Lidarr gave up on wants the album", async () => {
+    await job("sdm_a", ALICE);
+    await prisma.handledDownload.create({ data: { downloadId: "dl-late", reason: "Cancelled" } });
+
+    await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM, { heardAt: new Date(Date.now() - 1_000) });
+
+    expect(await owed()).toEqual([]);
+    expect((await row("sdm_a")).lidarrRef).toBeNull();
+});
+
+it("answers a replayed grab with the job still holding the download, and with none once the job settled", async () => {
+    await job("sdm_a", ALICE, { lidarrRef: "dl-1", metadata: { downloadId: "dl-1" } });
+    expect(await simpleDownloadManager.onDownloadGrabbed("dl-1", "rg-antics", "Antics", "Interpol", ALBUM))
+        .toEqual({ matched: true, jobId: "sdm_a" });
+
+    await prisma.downloadJob.update({ where: { id: "sdm_a" }, data: { status: "completed" } });
+    expect(await simpleDownloadManager.onDownloadGrabbed("dl-1", "rg-antics", "Antics", "Interpol", ALBUM))
+        .toEqual({ matched: false });
+});
+
+it("owes a release for a replayed grab of a download a job Lidarr gave up on once held", async () => {
+    const gaveUp = await job("sdm_a", ALICE, { lidarrRef: "dl-late", metadata: { downloadId: "dl-late" } });
+    await downloadJobs.fallBack([gaveUp], { reason: "Lidarr gave up" }, prisma);
+
+    const result = await simpleDownloadManager.onDownloadGrabbed("dl-late", "rg-antics", "Antics", "Interpol", ALBUM);
+
+    expect(result).toEqual({ matched: false });
+    expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-late", lidarrAlbumId: ALBUM })]);
+});
+
+it("takes a job held for Lidarr off the hold, and puts the hold back when the grab is undone", async () => {
+    const held = { albumTitle: "Antics", waitingForLidarr: true, statusText: "Waiting for Lidarr" };
+    await job("sdm_a", ALICE, { status: "pending", metadata: held });
+
+    await simpleDownloadManager.onDownloadGrabbed("dl-held", "rg-antics", "Antics", "Interpol", ALBUM);
+    const taken = await row("sdm_a");
+    expect(taken).toMatchObject({ status: "processing", lidarrRef: "dl-held" });
+    expect(taken.metadata).not.toHaveProperty("waitingForLidarr");
+
+    await prisma.downloadJob.update({ where: { id: "sdm_a" }, data: { status: "pending", lidarrRef: null, metadata: held } });
+    const grab = downloadJobs.grab;
+    const raced = jest.spyOn(downloadJobs, "grab").mockImplementationOnce(async (...args) => {
+        const took = await grab(...args);
+        await prisma.handledDownload.create({ data: { downloadId: "dl-removed", reason: "Cancelled" } });
+        return took;
+    });
+    try {
+        await simpleDownloadManager.onDownloadGrabbed("dl-removed", "rg-antics", "Antics", "Interpol", ALBUM, {
+            heardAt: new Date(Date.now() - 1_000),
+        });
+    } finally {
+        raced.mockRestore();
+    }
+
+    const undone = await row("sdm_a");
+    expect(undone).toMatchObject({ status: "pending", lidarrRef: null });
+    expect(undone.metadata).toEqual(held);
 });
 
 it("owes nothing for a grab of an album only a job that started on Soulseek wants", async () => {

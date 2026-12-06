@@ -1,0 +1,3358 @@
+{
+ "recordedOn": "2026-12-06",
+ "answers": {
+  "Lidarr 2.14.5.4836": {
+   "GET /api/v1/system/status": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "2.14.5.4836",
+    "body": {
+     "appName": "Lidarr",
+     "instanceName": "Lidarr",
+     "version": "2.14.5.4836",
+     "buildTime": "2025-10-08T14:56:46Z",
+     "isDebug": false,
+     "isProduction": true,
+     "isAdmin": false,
+     "isUserInteractive": true,
+     "startupPath": "/app/lidarr/bin",
+     "appData": "/config",
+     "osName": "alpine",
+     "osVersion": "3.22.2",
+     "isNetCore": true,
+     "isLinux": true,
+     "isOsx": false,
+     "isWindows": false,
+     "isDocker": true,
+     "mode": "console",
+     "branch": "master",
+     "databaseType": "sqLite",
+     "databaseVersion": "3.49.2",
+     "authentication": "none",
+     "migrationVersion": 80,
+     "urlBase": "",
+     "runtimeVersion": "6.0.35",
+     "runtimeName": "netcore",
+     "startTime": "2026-12-06T15:51:17Z",
+     "packageVersion": "2.14.5.4836-ls9",
+     "packageAuthor": "[linuxserver.io](https://linuxserver.io)",
+     "packageUpdateMechanism": "docker"
+    }
+   },
+   "GET /api/v1/album/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Album with ID 2147480000 does not exist",
+     "description": "NzbDrone.Core.Datastore.ModelNotFoundException: Album with ID 2147480000 does not exist\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(Int32 id) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 128\n   at NzbDrone.Core.Music.AlbumService.GetAlbum(Int32 albumId) in ./NzbDrone.Core/Music/Services/AlbumService.cs:line 173\n   at Lidarr.Api.V1.Albums.AlbumControllerWithSignalR.GetResourceById(Int32 id) in ./Lidarr.Api.V1/Albums/AlbumControllerWithSignalR.cs:line 35\n   at lambda_method40(Closure , Object , Object[] )\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncObjectResultExecutor.Execute(IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Routing.EndpointMiddleware.<Invoke>g__AwaitRequestTask|6_0(Endpoint endpoint, Task requestTask, ILogger logger)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.Policy.AuthorizationMiddlewareResultHandler.HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware.<Invoke>g__Awaited|6_0(ExceptionHandlerMiddleware middleware, HttpContext context, Task task)"
+    }
+   },
+   "PUT /api/v1/album/monitor": {
+    "status": 500,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Expected query to return 1 rows but returned 0",
+     "description": "System.ApplicationException: Expected query to return 1 rows but returned 0\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(IEnumerable`1 ids) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 145\n   at NzbDrone.Core.Music.AlbumService.SetMonitored(IEnumerable`1 ids, Boolean monitored) in ./NzbDrone.Core/Music/Services/AlbumService.cs:line 299\n   at Lidarr.Api.V1.Albums.AlbumController.SetAlbumsMonitored(AlbumsMonitoredResource resource) in ./Lidarr.Api.V1/Albums/AlbumController.cs:line 176\n   at lambda_method49(Closure , Object , Object[] )\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncActionResultExecutor.Execute(IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Routing.EndpointMiddleware.<Invoke>g__AwaitRequestTask|6_0(Endpoint endpoint, Task requestTask, ILogger logger)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.Policy.AuthorizationMiddlewareResultHandler.HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware.<Invoke>g__Awaited|6_0(ExceptionHandlerMiddleware middleware, HttpContext context, Task task)"
+    }
+   },
+   "DELETE /api/v1/queue/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "NotFound"
+    }
+   },
+   "GET /api/v1/artist/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Artist with ID 2147480000 does not exist",
+     "description": "NzbDrone.Core.Datastore.ModelNotFoundException: Artist with ID 2147480000 does not exist\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(Int32 id) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 128\n   at NzbDrone.Core.Music.ArtistService.GetArtist(Int32 artistId) in ./NzbDrone.Core/Music/Services/ArtistService.cs:line 206\n   at Lidarr.Api.V1.Artist.ArtistController.GetResourceById(Int32 id) in ./Lidarr.Api.V1/Artist/ArtistController.cs:line 110\n   at lambda_method53(Closure , Object , Object[] )\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncObjectResultExecutor.Execute(IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Routing.EndpointMiddleware.<Invoke>g__AwaitRequestTask|6_0(Endpoint endpoint, Task requestTask, ILogger logger)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.Policy.AuthorizationMiddlewareResultHandler.HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware.<Invoke>g__Awaited|6_0(ExceptionHandlerMiddleware middleware, HttpContext context, Task task)"
+    }
+   },
+   "GET /api/v1/nonexistent": {
+    "status": 404,
+    "contentType": null,
+    "applicationVersion": "2.14.5.4836",
+    "body": null
+   },
+   "POST /api/v1/tag": {
+    "status": 201,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "2.14.5.4836",
+    "body": {
+     "label": "k138b",
+     "id": 3
+    }
+   },
+   "DELETE /api/v1/tag/:id": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": "2.14.5.4836",
+    "body": null
+   },
+   "GET /api/v1/system/status with a wrong key": {
+    "status": 401,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/qualityprofile": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "2.14.5.4836",
+    "body": [
+     {
+      "name": "Any",
+      "upgradeAllowed": false,
+      "cutoff": 0,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": true
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 1
+     },
+     {
+      "name": "Lossless",
+      "upgradeAllowed": false,
+      "cutoff": 1005,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": false
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 2
+     },
+     {
+      "name": "Standard",
+      "upgradeAllowed": false,
+      "cutoff": 1002,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": false
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 3
+     }
+    ]
+   },
+   "GET /api/v1/metadataprofile": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "2.14.5.4836",
+    "body": [
+     {
+      "name": "Standard",
+      "primaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Single"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Other"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "EP"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Broadcast"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Album"
+        },
+        "allowed": true
+       }
+      ],
+      "secondaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Studio"
+        },
+        "allowed": true
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Spokenword"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Soundtrack"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 7,
+         "name": "Remix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 9,
+         "name": "Mixtape/Street"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 6,
+         "name": "Live"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Interview"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 8,
+         "name": "DJ-mix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 10,
+         "name": "Demo"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "Compilation"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 11,
+         "name": "Audio drama"
+        },
+        "allowed": false
+       }
+      ],
+      "releaseStatuses": [
+       {
+        "releaseStatus": {
+         "id": 3,
+         "name": "Pseudo-Release"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 1,
+         "name": "Promotion"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 0,
+         "name": "Official"
+        },
+        "allowed": true
+       },
+       {
+        "releaseStatus": {
+         "id": 2,
+         "name": "Bootleg"
+        },
+        "allowed": false
+       }
+      ],
+      "id": 1
+     },
+     {
+      "name": "None",
+      "primaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Single"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Other"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "EP"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Broadcast"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Album"
+        },
+        "allowed": false
+       }
+      ],
+      "secondaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Studio"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Spokenword"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Soundtrack"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 7,
+         "name": "Remix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 9,
+         "name": "Mixtape/Street"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 6,
+         "name": "Live"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Interview"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 8,
+         "name": "DJ-mix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 10,
+         "name": "Demo"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "Compilation"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 11,
+         "name": "Audio drama"
+        },
+        "allowed": false
+       }
+      ],
+      "releaseStatuses": [
+       {
+        "releaseStatus": {
+         "id": 3,
+         "name": "Pseudo-Release"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 1,
+         "name": "Promotion"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 0,
+         "name": "Official"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 2,
+         "name": "Bootleg"
+        },
+        "allowed": false
+       }
+      ],
+      "id": 2
+     }
+    ]
+   },
+   "POST /api/v1/artist": {
+    "status": 400,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": [
+     {
+      "propertyName": "QualityProfileId",
+      "errorMessage": "'Quality Profile Id' must be greater than '0'.",
+      "attemptedValue": 0,
+      "severity": "error",
+      "errorCode": "GreaterThanValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "comparisonValue": 0,
+       "comparisonProperty": "",
+       "propertyName": "Quality Profile Id",
+       "propertyValue": 0
+      }
+     },
+     {
+      "propertyName": "MetadataProfileId",
+      "errorMessage": "'Metadata Profile Id' must be greater than '0'.",
+      "attemptedValue": 0,
+      "severity": "error",
+      "errorCode": "GreaterThanValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "comparisonValue": 0,
+       "comparisonProperty": "",
+       "propertyName": "Metadata Profile Id",
+       "propertyValue": 0
+      }
+     },
+     {
+      "propertyName": "Path",
+      "errorMessage": "Invalid Path: '{path}'",
+      "severity": "error",
+      "errorCode": "PathValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Path",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "RootFolderPath",
+      "errorMessage": "Invalid Path: '{path}'",
+      "severity": "error",
+      "errorCode": "PathValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Root Folder Path",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "ArtistName",
+      "errorMessage": "'Artist Name' must not be empty.",
+      "severity": "error",
+      "errorCode": "NotEmptyValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Artist Name",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "ForeignArtistId",
+      "errorMessage": "'Foreign Artist Id' must not be empty.",
+      "severity": "error",
+      "errorCode": "NotEmptyValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Foreign Artist Id",
+       "propertyValue": null
+      }
+     }
+    ]
+   }
+  },
+  "Lidarr 3.1.6.5079": {
+   "GET /api/v1/system/status": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "3.1.6.5079",
+    "body": {
+     "appName": "Lidarr",
+     "instanceName": "Lidarr",
+     "version": "3.1.6.5079",
+     "buildTime": "2026-09-14T15:55:49Z",
+     "isDebug": false,
+     "isProduction": true,
+     "isAdmin": false,
+     "isUserInteractive": true,
+     "startupPath": "/app/lidarr/bin",
+     "appData": "/config",
+     "osName": "alpine",
+     "osVersion": "3.24.4",
+     "isNetCore": true,
+     "isLinux": true,
+     "isOsx": false,
+     "isWindows": false,
+     "isDocker": true,
+     "isContainerized": true,
+     "mode": "console",
+     "branch": "master",
+     "databaseType": "sqLite",
+     "databaseVersion": "3.53.4",
+     "authentication": "none",
+     "migrationVersion": 81,
+     "urlBase": "",
+     "runtimeVersion": "8.0.27",
+     "runtimeName": "netcore",
+     "startTime": "2026-12-06T15:51:17Z",
+     "packageVersion": "3.1.6.5079-ls51",
+     "packageAuthor": "[linuxserver.io](https://linuxserver.io)",
+     "packageUpdateMechanism": "docker"
+    }
+   },
+   "GET /api/v1/album/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Album with ID 2147480000 does not exist",
+     "description": "NzbDrone.Core.Datastore.ModelNotFoundException: Album with ID 2147480000 does not exist\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(Int32 id) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 128\n   at NzbDrone.Core.Music.AlbumService.GetAlbum(Int32 albumId) in ./NzbDrone.Core/Music/Services/AlbumService.cs:line 280\n   at Lidarr.Api.V1.Albums.AlbumControllerWithSignalR.GetResourceById(Int32 id) in ./Lidarr.Api.V1/Albums/AlbumControllerWithSignalR.cs:line 35\n   at lambda_method25(Closure, Object, Object[])\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncObjectResultExecutor.Execute(ActionContext actionContext, IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddlewareImpl.<Invoke>g__Awaited|10_0(ExceptionHandlerMiddlewareImpl middleware, HttpContext context, Task task)"
+    }
+   },
+   "PUT /api/v1/album/monitor": {
+    "status": 500,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Expected query to return 1 rows but returned 0",
+     "description": "System.ApplicationException: Expected query to return 1 rows but returned 0\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(IEnumerable`1 ids) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 145\n   at NzbDrone.Core.Music.AlbumService.SetMonitored(IEnumerable`1 ids, Boolean monitored) in ./NzbDrone.Core/Music/Services/AlbumService.cs:line 406\n   at Lidarr.Api.V1.Albums.AlbumController.SetAlbumsMonitored(AlbumsMonitoredResource resource) in ./Lidarr.Api.V1/Albums/AlbumController.cs:line 176\n   at lambda_method34(Closure, Object, Object[])\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncActionResultExecutor.Execute(ActionContext actionContext, IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddlewareImpl.<Invoke>g__Awaited|10_0(ExceptionHandlerMiddlewareImpl middleware, HttpContext context, Task task)"
+    }
+   },
+   "DELETE /api/v1/queue/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "NotFound"
+    }
+   },
+   "GET /api/v1/artist/2147480000": {
+    "status": 404,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": {
+     "message": "Artist with ID 2147480000 does not exist",
+     "description": "NzbDrone.Core.Datastore.ModelNotFoundException: Artist with ID 2147480000 does not exist\n   at NzbDrone.Core.Datastore.BasicRepository`1.Get(Int32 id) in ./NzbDrone.Core/Datastore/BasicRepository.cs:line 128\n   at NzbDrone.Core.Music.ArtistService.GetArtist(Int32 artistId) in ./NzbDrone.Core/Music/Services/ArtistService.cs:line 206\n   at Lidarr.Api.V1.Artist.ArtistController.GetResourceById(Int32 id) in ./Lidarr.Api.V1/Artist/ArtistController.cs:line 110\n   at lambda_method38(Closure, Object, Object[])\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncObjectResultExecutor.Execute(ActionContext actionContext, IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeActionMethodAsync()\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeNextActionFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.InvokeInnerFilterAsync()\n--- End of stack trace from previous location ---\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)\n   at Lidarr.Http.Middleware.BufferingMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/BufferingMiddleware.cs:line 27\n   at Lidarr.Http.Middleware.IfModifiedMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/IfModifiedMiddleware.cs:line 40\n   at Lidarr.Http.Middleware.CacheHeaderMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/CacheHeaderMiddleware.cs:line 32\n   at Lidarr.Http.Middleware.StartingUpMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/StartingUpMiddleware.cs:line 37\n   at Lidarr.Http.Middleware.UrlBaseMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/UrlBaseMiddleware.cs:line 28\n   at Lidarr.Http.Middleware.VersionMiddleware.InvokeAsync(HttpContext context) in ./Lidarr.Http/Middleware/VersionMiddleware.cs:line 28\n   at Microsoft.AspNetCore.ResponseCompression.ResponseCompressionMiddleware.InvokeCore(HttpContext context)\n   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)\n   at Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddlewareImpl.<Invoke>g__Awaited|10_0(ExceptionHandlerMiddlewareImpl middleware, HttpContext context, Task task)"
+    }
+   },
+   "GET /api/v1/nonexistent": {
+    "status": 404,
+    "contentType": null,
+    "applicationVersion": "3.1.6.5079",
+    "body": null
+   },
+   "POST /api/v1/tag": {
+    "status": 201,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "3.1.6.5079",
+    "body": {
+     "label": "k138b",
+     "id": 3
+    }
+   },
+   "DELETE /api/v1/tag/:id": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": "3.1.6.5079",
+    "body": null
+   },
+   "GET /api/v1/system/status with a wrong key": {
+    "status": 401,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/qualityprofile": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "3.1.6.5079",
+    "body": [
+     {
+      "name": "Any",
+      "upgradeAllowed": false,
+      "cutoff": 0,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": true
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 1
+     },
+     {
+      "name": "Lossless",
+      "upgradeAllowed": false,
+      "cutoff": 1005,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": false
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 2
+     },
+     {
+      "name": "Standard",
+      "upgradeAllowed": false,
+      "cutoff": 1002,
+      "items": [
+       {
+        "quality": {
+         "id": 0,
+         "name": "Unknown"
+        },
+        "items": [],
+        "allowed": false
+       },
+       {
+        "name": "Trash Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 32,
+           "name": "MP3-8"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 31,
+           "name": "MP3-16"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 30,
+           "name": "MP3-24"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 29,
+           "name": "MP3-32"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 28,
+           "name": "MP3-40"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 27,
+           "name": "MP3-48"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 26,
+           "name": "MP3-56"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 25,
+           "name": "MP3-64"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 24,
+           "name": "MP3-80"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1000
+       },
+       {
+        "name": "Poor Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 23,
+           "name": "MP3-96"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 33,
+           "name": "MP3-112"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 22,
+           "name": "MP3-128"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 19,
+           "name": "OGG Vorbis Q5"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 5,
+           "name": "MP3-160"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1001
+       },
+       {
+        "name": "Low Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 1,
+           "name": "MP3-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 18,
+           "name": "OGG Vorbis Q6"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 9,
+           "name": "AAC-192"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 20,
+           "name": "WMA"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 34,
+           "name": "MP3-224"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1002
+       },
+       {
+        "name": "Mid Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 17,
+           "name": "OGG Vorbis Q7"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 8,
+           "name": "MP3-VBR-V2"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 3,
+           "name": "MP3-256"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 16,
+           "name": "OGG Vorbis Q8"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 10,
+           "name": "AAC-256"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1003
+       },
+       {
+        "name": "High Quality Lossy",
+        "items": [
+         {
+          "quality": {
+           "id": 2,
+           "name": "MP3-VBR-V0"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 12,
+           "name": "AAC-VBR"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 4,
+           "name": "MP3-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 15,
+           "name": "OGG Vorbis Q9"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 11,
+           "name": "AAC-320"
+          },
+          "items": [],
+          "allowed": true
+         },
+         {
+          "quality": {
+           "id": 14,
+           "name": "OGG Vorbis Q10"
+          },
+          "items": [],
+          "allowed": true
+         }
+        ],
+        "allowed": true,
+        "id": 1004
+       },
+       {
+        "name": "Lossless",
+        "items": [
+         {
+          "quality": {
+           "id": 6,
+           "name": "FLAC"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 7,
+           "name": "ALAC"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 35,
+           "name": "APE"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 36,
+           "name": "WavPack"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 21,
+           "name": "FLAC 24bit"
+          },
+          "items": [],
+          "allowed": false
+         },
+         {
+          "quality": {
+           "id": 37,
+           "name": "ALAC 24bit"
+          },
+          "items": [],
+          "allowed": false
+         }
+        ],
+        "allowed": false,
+        "id": 1005
+       },
+       {
+        "quality": {
+         "id": 13,
+         "name": "WAV"
+        },
+        "items": [],
+        "allowed": false
+       }
+      ],
+      "minFormatScore": 0,
+      "cutoffFormatScore": 0,
+      "formatItems": [],
+      "id": 3
+     }
+    ]
+   },
+   "GET /api/v1/metadataprofile": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "applicationVersion": "3.1.6.5079",
+    "body": [
+     {
+      "name": "Standard",
+      "primaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Single"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Other"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "EP"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Broadcast"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Album"
+        },
+        "allowed": true
+       }
+      ],
+      "secondaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Studio"
+        },
+        "allowed": true
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Spokenword"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Soundtrack"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 7,
+         "name": "Remix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 9,
+         "name": "Mixtape/Street"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 6,
+         "name": "Live"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Interview"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 8,
+         "name": "DJ-mix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 10,
+         "name": "Demo"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "Compilation"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 11,
+         "name": "Audio drama"
+        },
+        "allowed": false
+       }
+      ],
+      "releaseStatuses": [
+       {
+        "releaseStatus": {
+         "id": 3,
+         "name": "Pseudo-Release"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 1,
+         "name": "Promotion"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 0,
+         "name": "Official"
+        },
+        "allowed": true
+       },
+       {
+        "releaseStatus": {
+         "id": 2,
+         "name": "Bootleg"
+        },
+        "allowed": false
+       }
+      ],
+      "id": 1
+     },
+     {
+      "name": "None",
+      "primaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Single"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Other"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "EP"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Broadcast"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Album"
+        },
+        "allowed": false
+       }
+      ],
+      "secondaryAlbumTypes": [
+       {
+        "albumType": {
+         "id": 0,
+         "name": "Studio"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 3,
+         "name": "Spokenword"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 2,
+         "name": "Soundtrack"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 7,
+         "name": "Remix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 9,
+         "name": "Mixtape/Street"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 6,
+         "name": "Live"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 4,
+         "name": "Interview"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 8,
+         "name": "DJ-mix"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 10,
+         "name": "Demo"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 1,
+         "name": "Compilation"
+        },
+        "allowed": false
+       },
+       {
+        "albumType": {
+         "id": 11,
+         "name": "Audio drama"
+        },
+        "allowed": false
+       }
+      ],
+      "releaseStatuses": [
+       {
+        "releaseStatus": {
+         "id": 3,
+         "name": "Pseudo-Release"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 1,
+         "name": "Promotion"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 0,
+         "name": "Official"
+        },
+        "allowed": false
+       },
+       {
+        "releaseStatus": {
+         "id": 2,
+         "name": "Bootleg"
+        },
+        "allowed": false
+       }
+      ],
+      "id": 2
+     }
+    ]
+   },
+   "POST /api/v1/artist": {
+    "status": 400,
+    "contentType": "application/json",
+    "applicationVersion": null,
+    "body": [
+     {
+      "propertyName": "QualityProfileId",
+      "errorMessage": "'Quality Profile Id' must be greater than '0'.",
+      "attemptedValue": 0,
+      "severity": "error",
+      "errorCode": "GreaterThanValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "comparisonValue": 0,
+       "comparisonProperty": "",
+       "propertyName": "Quality Profile Id",
+       "propertyValue": 0
+      }
+     },
+     {
+      "propertyName": "MetadataProfileId",
+      "errorMessage": "'Metadata Profile Id' must be greater than '0'.",
+      "attemptedValue": 0,
+      "severity": "error",
+      "errorCode": "GreaterThanValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "comparisonValue": 0,
+       "comparisonProperty": "",
+       "propertyName": "Metadata Profile Id",
+       "propertyValue": 0
+      }
+     },
+     {
+      "propertyName": "Path",
+      "errorMessage": "Invalid Path: '{path}'",
+      "severity": "error",
+      "errorCode": "PathValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Path",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "RootFolderPath",
+      "errorMessage": "Invalid Path: '{path}'",
+      "severity": "error",
+      "errorCode": "PathValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Root Folder Path",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "ArtistName",
+      "errorMessage": "'Artist Name' must not be empty.",
+      "severity": "error",
+      "errorCode": "NotEmptyValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Artist Name",
+       "propertyValue": null
+      }
+     },
+     {
+      "propertyName": "ForeignArtistId",
+      "errorMessage": "'Foreign Artist Id' must not be empty.",
+      "severity": "error",
+      "errorCode": "NotEmptyValidator",
+      "formattedMessageArguments": [],
+      "formattedMessagePlaceholderValues": {
+       "propertyName": "Foreign Artist Id",
+       "propertyValue": null
+      }
+     }
+    ]
+   }
+  },
+  "Traefik v3.1, no router": {
+   "GET /api/v1/system/status": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/album/2147480000": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "PUT /api/v1/album/monitor": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "DELETE /api/v1/queue/2147480000": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/artist/2147480000": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/nonexistent": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "POST /api/v1/tag": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "DELETE /api/v1/tag/:id": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/system/status with a wrong key": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/qualityprofile": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "GET /api/v1/metadataprofile": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   },
+   "POST /api/v1/artist": {
+    "status": 404,
+    "contentType": "text/plain; charset=utf-8",
+    "applicationVersion": null,
+    "body": "404 page not found\n"
+   }
+  },
+  "nginx 1.27, no route to Lidarr": {
+   "GET /api/v1/system/status": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/album/2147480000": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "PUT /api/v1/album/monitor": {
+    "status": 405,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "DELETE /api/v1/queue/2147480000": {
+    "status": 405,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/artist/2147480000": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/nonexistent": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "POST /api/v1/tag": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "DELETE /api/v1/tag/:id": {
+    "status": 405,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/system/status with a wrong key": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/qualityprofile": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "GET /api/v1/metadataprofile": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   },
+   "POST /api/v1/artist": {
+    "status": 404,
+    "contentType": "text/html",
+    "applicationVersion": null,
+    "body": "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx/1.27.5</center>\r\n</body>\r\n</html>\r\n"
+   }
+  },
+  "Caddy 2.8, no matching route": {
+   "GET /api/v1/system/status": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/album/2147480000": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "PUT /api/v1/album/monitor": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "DELETE /api/v1/queue/2147480000": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/artist/2147480000": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/nonexistent": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "POST /api/v1/tag": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "DELETE /api/v1/tag/:id": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/system/status with a wrong key": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/qualityprofile": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "GET /api/v1/metadataprofile": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   },
+   "POST /api/v1/artist": {
+    "status": 200,
+    "contentType": null,
+    "applicationVersion": null,
+    "body": null
+   }
+  }
+ }
+}

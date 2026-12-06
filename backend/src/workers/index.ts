@@ -242,8 +242,14 @@ async function runReconciliationCycle() {
         });
         if (activeJobs === 0) return;
 
-        const { lidarrService } = await import("../services/lidarr");
-        const snapshot = await withTimeout(lidarrService.getReconciliationSnapshot(), 30000, "Lidarr snapshot timed out");
+        const { lidarrService, QUEUE_READ_LONGEST_MS } = await import("../services/lidarr");
+        // A slow Lidarr may take a whole queue read (ticket 125), answered or failed within its asks' timeouts; this
+        // limit is that plus room for the settings read and the album list beside it.
+        const snapshot = await withTimeout(
+            lidarrService.getReconciliationSnapshot(),
+            QUEUE_READ_LONGEST_MS + 30000,
+            "Lidarr snapshot timed out"
+        );
         const steps: [string, () => Promise<unknown>][] = [
             ["complete from Lidarr", () => simpleDownloadManager.reconcileWithLidarr(snapshot)],
             ["complete from the library", () => queueCleaner.reconcileWithLocalLibrary()],

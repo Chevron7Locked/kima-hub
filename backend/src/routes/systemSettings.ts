@@ -15,7 +15,7 @@ import {
 } from "../services/gpuRuntime";
 import { configureLidarrWebhook } from "../services/lidarrWebhookSetup";
 import { config, musicFolderProblem, musicPathFixedByEnv, useMusicFolder } from "../config";
-import { createLidarrClient } from "../services/lidarrClient";
+import { createLidarrClient, isNotLidarrsReply } from "../services/lidarrClient";
 import { invalidRequest, refuseRequest, safeError } from "../utils/errors";
 
 const router = Router();
@@ -224,6 +224,12 @@ function connectionTestInput(req: Request, res: Response): { url: string; apiKey
   return null;
 }
 
+// An address that answers without Lidarr's marks (not Lidarr, or a refused key) is a 502 that says so.
+function lidarrCallFailed(res: Response, context: string, error: unknown) {
+  if (isNotLidarrsReply(error)) res.status(502).json({ error: error.message });
+  else safeError(res, context, error);
+}
+
 // POST /system-settings/test-lidarr
 router.post("/test-lidarr", async (req, res) => {
   try {
@@ -247,7 +253,7 @@ router.post("/test-lidarr", async (req, res) => {
       version: response.data.version,
     });
   } catch (error) {
-    safeError(res, "Lidarr connection test", error);
+    lidarrCallFailed(res, "Lidarr connection test", error);
   }
 });
 
@@ -269,7 +275,7 @@ router.post("/lidarr-profiles", async (req, res) => {
       metadataProfiles: (metadataRes.data || []).map((p: any) => ({ id: p.id, name: p.name })),
     });
   } catch (error) {
-    safeError(res, "Lidarr profile fetch", error);
+    lidarrCallFailed(res, "Lidarr profile fetch", error);
   }
 });
 
