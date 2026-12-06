@@ -14,7 +14,6 @@
     "start": "node dist/index.js",
     "db:migrate": "prisma migrate deploy",
     "db:studio": "prisma studio",
-    "seed:user": "tsx seeds/createUser.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "jest",
