@@ -3,7 +3,7 @@
 Vibe evaluation harness: score CLAP audio embeddings against human judgments.
 
     ./run.sh                                  # v1's shipped model, every set present
-    ./run.sh --models v1 engine --sets mtt_triplets   # head-to-head on the triplets
+    ./run.sh --sets mtt_triplets              # one set
     ./run.sh --list                           # which sets are present under the data root
 
 See README.md for the sets, their licences, and what each score means.
@@ -70,12 +70,10 @@ def score_set(es: D.EvalSet, emb: dict[str, np.ndarray]) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--models', nargs='+', default=['v1'], choices=['v1', 'engine'])
+    ap.add_argument('--models', nargs='+', default=['v1'], choices=['v1'])
     ap.add_argument('--sets', nargs='+', default=ALL_SETS, choices=ALL_SETS)
     ap.add_argument('--data', default=DEFAULT_DATA, help='data root (default $KIMA_EVAL_DATA or eval/.cache/data)')
     ap.add_argument('--cache', default=DEFAULT_CACHE)
-    ap.add_argument('--engine-dir', default=EM.DEFAULT_ENGINE_DIR,
-                    help='new vibe engine checkout (read-only), for --models engine')
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--threads', type=int, default=2, help='CPU threads per worker')
     ap.add_argument('--retry-failed', action='store_true', help='re-attempt clips that failed before')
@@ -103,9 +101,8 @@ def main() -> int:
 
     report: dict = {'generated': dt.datetime.now().isoformat(timespec='seconds'),
                     'data_root': os.path.abspath(args.data), 'missing_sets': missing, 'models': {}}
-    hits_by_model: dict[str, tuple[list[str], np.ndarray]] = {}
     for kind in args.models:
-        spec = EM.default_spec(kind, args.engine_dir)
+        spec = EM.default_spec(kind)
         print(f'[model] {kind}: {spec.model_path} sha256={spec.model_sha256[:16]}...')
         mrep: dict = {'embedder': spec.describe(), 'sets': {}}
         for name, es in loaded.items():
@@ -115,21 +112,10 @@ def main() -> int:
             res['failed_clips'] = len([k for k in es.ids if k in fails])
             if res['failed_clips']:
                 res['failed_examples'] = {k: fails[k] for k in list(fails)[:5]}
-            if '_hits' in res:
-                hits_by_model[kind] = (res.pop('_triplet_keys'), res.pop('_hits'))
+            res.pop('_hits', None)
+            res.pop('_triplet_keys', None)
             mrep['sets'][name] = res
         report['models'][kind] = mrep
-
-    if len(hits_by_model) == 2:
-        (ka, ha), (kb, hb) = hits_by_model['v1'], hits_by_model['engine']
-        common = sorted(set(ka) & set(kb))
-        ia = {k: i for i, k in enumerate(ka)}
-        ib = {k: i for i, k in enumerate(kb)}
-        a = np.array([ha[ia[k]] for k in common])
-        b = np.array([hb[ib[k]] for k in common])
-        report['head_to_head_triplets'] = {
-            'v1': M.triplet_score(a), 'engine': M.triplet_score(b),
-            'v1_minus_engine': M.paired_difference(a, b)}
 
     out = args.out or os.path.join(args.cache, f"results-{dt.datetime.now():%Y%m%d-%H%M%S}.json")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -165,13 +151,6 @@ def print_summary(rep: dict) -> None:
                     passed = sum(x['passes'] for x in r['blunt_test'])
                     print(f"{name} blunt test: {passed}/4 -- " + '; '.join(
                         f"{x['check']} {'PASS' if x['passes'] else 'fail'} (p={x['welch_p']:.2g})" for x in r['blunt_test']))
-    h = rep.get('head_to_head_triplets')
-    if h:
-        d = h['v1_minus_engine']
-        print(f"\nhead-to-head triplets (same {d['n']}): v1 {h['v1']['rate']:.3f} vs engine {h['engine']['rate']:.3f}; "
-              f"v1-engine {d['delta']:+.3f} [{d['ci95_bootstrap'][0]:+.3f}, {d['ci95_bootstrap'][1]:+.3f}], "
-              f"McNemar p={d['mcnemar_exact_p']:.3g} ({d['only_first_right']} only-v1 vs {d['only_second_right']} only-engine)")
-
 
 if __name__ == '__main__':
     sys.exit(main())

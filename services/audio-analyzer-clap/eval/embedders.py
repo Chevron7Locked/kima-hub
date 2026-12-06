@@ -1,7 +1,7 @@
 """
-Embedders under test, cached on disk. `v1` imports the shipped analyzer (ONNX,
-five 10 s windows, mean, L2); `engine` is vibe_engine's Ear. The cache key
-hashes the model and recipe source, so a change starts a fresh cache.
+The embedder under test, cached on disk. `v1` imports the shipped analyzer
+(ONNX, five 10 s windows, mean, L2). The cache key hashes the model and recipe
+source, so a change starts a fresh cache.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICE_DIR = os.path.dirname(HERE)
-DEFAULT_ENGINE_DIR = os.path.expanduser('~/projects/kima/kima-hub/services/vibe-engine')
 
 
 def _sha256(path: str) -> str:
@@ -30,19 +29,15 @@ def _sha256(path: str) -> str:
 class EmbedderSpec:
     """Picklable description of an embedder (sent to worker processes)."""
 
-    def __init__(self, kind: str, model_path: str, engine_dir: str = DEFAULT_ENGINE_DIR):
-        if kind not in ('v1', 'engine'):
+    def __init__(self, kind: str, model_path: str):
+        if kind != 'v1':
             raise ValueError(f'unknown embedder {kind!r}')
         self.kind = kind
         self.model_path = os.path.abspath(model_path)
-        self.engine_dir = os.path.abspath(engine_dir)
         if not os.path.isfile(self.model_path):
             raise FileNotFoundError(self.model_path)
-        if kind == 'v1':
-            self.recipe_files = [os.path.join(SERVICE_DIR, f)
-                                 for f in ('analyzer.py', 'onnx_backend.py', 'music_clap_mel.py')]
-        else:
-            self.recipe_files = [os.path.join(self.engine_dir, 'vibe_engine', 'ear', '__init__.py')]
+        self.recipe_files = [os.path.join(SERVICE_DIR, f)
+                             for f in ('analyzer.py', 'onnx_backend.py', 'music_clap_mel.py')]
         self.model_sha256 = _sha256(self.model_path)
         rh = hashlib.sha256()
         for f in self.recipe_files:
@@ -59,12 +54,10 @@ class EmbedderSpec:
                 'recipe_files': self.recipe_files, 'recipe_sha256': self.recipe_sha256}
 
 
-def default_spec(kind: str, engine_dir: str = DEFAULT_ENGINE_DIR) -> EmbedderSpec:
-    if kind == 'v1':
-        model = os.getenv('CLAP_ONNX_MODEL_PATH', os.path.join(SERVICE_DIR, 'models', 'hf_audio.onnx'))
-    else:
-        model = os.path.join(engine_dir, 'models', 'clap_audio_fp32.onnx')
-    return EmbedderSpec(kind, model, engine_dir)
+def default_spec(kind: str) -> EmbedderSpec:
+    """The shipped model, or the one CLAP_ONNX_MODEL_PATH names, as the analyzer reads it."""
+    model = os.getenv('CLAP_ONNX_MODEL_PATH', os.path.join(SERVICE_DIR, 'models', 'music_audio.onnx'))
+    return EmbedderSpec(kind, model)
 
 
 # ---- worker side ---------------------------------------------------------
@@ -76,29 +69,13 @@ def _init_worker(spec: EmbedderSpec, threads: int) -> None:
     for v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
               'NUMEXPR_MAX_THREADS', 'VECLIB_MAXIMUM_THREADS'):
         os.environ[v] = str(threads)
-    if spec.kind == 'v1':
-        os.environ['THREADS_PER_WORKER'] = str(threads)
-        os.environ['CLAP_ONNX_MODEL_PATH'] = spec.model_path
-        sys.path.insert(0, SERVICE_DIR)
-        import logging
-        import analyzer  # the shipped module, not a copy
-        logging.getLogger('clap-analyzer').setLevel(logging.WARNING)
-        a = analyzer.CLAPAnalyzer()
-
-        _embed_fn = a.get_audio_embedding
-    else:
-        os.environ['VIBE_ENGINE_CLAP_MODEL_PATH'] = spec.model_path
-        sys.path.insert(0, spec.engine_dir)
-        # vibe_engine's settings read a .env from the working directory; import
-        # from a neutral directory so no unrelated .env is picked up.
-        cwd = os.getcwd()
-        os.chdir(HERE)
-        try:
-            from vibe_engine.ear import Ear
-        finally:
-            os.chdir(cwd)
-        ear = Ear()
-        _embed_fn = lambda path: np.asarray(ear.embed(path), dtype=np.float32)  # noqa: E731
+    os.environ['THREADS_PER_WORKER'] = str(threads)
+    os.environ['CLAP_ONNX_MODEL_PATH'] = spec.model_path
+    sys.path.insert(0, SERVICE_DIR)
+    import logging
+    import analyzer  # the shipped module, not a copy
+    logging.getLogger('clap-analyzer').setLevel(logging.WARNING)
+    _embed_fn = analyzer.CLAPAnalyzer().get_audio_embedding
 
 
 def _embed_one(item: tuple[str, str]) -> tuple[str, Optional[np.ndarray], str]:

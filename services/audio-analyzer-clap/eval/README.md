@@ -4,7 +4,7 @@ Scores the CLAP audio embedding that powers the vibe map and "more like this"
 against **human judgments**, so every vibe change can be measured instead of
 eyeballed. It embeds each evaluation set's audio with the **shipped** analyzer
 code (`analyzer.CLAPAnalyzer.get_audio_embedding` on ONNX Runtime,
-`models/hf_audio.onnx`, five 10 s windows, mean, L2-normalise), caches the
+`models/music_audio.onnx` or `CLAP_ONNX_MODEL_PATH`, five 10 s windows, mean, L2-normalise), caches the
 vectors, and scores them.
 
 It lives here, next to the analyzer, because it imports the analyzer module
@@ -19,7 +19,6 @@ of this ships in an image.
 cd services/audio-analyzer-clap/eval
 ./fetch_data.sh                 # once: audio + non-redistributable labels, checksum-verified
 ./run.sh                        # v1's shipped model on every set present
-./run.sh --models v1 engine     # add the new vibe engine's model for a head-to-head
 ./run.sh --sets mtt_triplets    # just one set;  ./run.sh --list  shows what is present
 ```
 
@@ -33,10 +32,9 @@ which takes seconds. The cache key includes the sha256 of the model file and of
 re-embeds rather than reusing stale vectors. Results go to
 `eval/.cache/results-<timestamp>.json` (or `--out`).
 
-First full run on a 28-core Mac: about 45 min for v1 (all eight sets, 10,544
-clips), about 2 h for the new engine's larger model. `--models engine` needs a
-read-only checkout of the new engine (`--engine-dir`, default
-`~/projects/kima/kima-hub/services/vibe-engine`) and uses its own `Ear` code.
+First full run on a 28-core Mac (all eight sets, 10,544 clips): about 45 min
+for the retired HTSAT-tiny model, about 2 h for an HTSAT-base export of the
+checkpoint that ships now.
 
 ## The sets, where they come from, and what we may redistribute
 
@@ -69,20 +67,20 @@ Attribution for the vendored labels:
   (reproduces the committed file byte for byte).
 
 **Memo2496 trap:** the Figshare record also has `arousal_all_std.csv`, the
-per-second spread *between raters*, with the same shape. The copy the new
-engine's research used is byte-identical to that std file (md5 `7524b16f…`, Figshare file
+per-second spread *between raters*, with the same shape. The copy an earlier
+vibe engine study used is byte-identical to that std file (md5 `7524b16f…`, Figshare file
 52358366), not to the average (md5 `a582e8b6…`, file 52358360). Its
 "Memo2496 intensity labels are unusable" finding was measured against rater
 disagreement, not arousal. With the real average, arousal is the most
-predictable thing in the set (r = 0.84 below).
+predictable thing in the set (probe r = 0.84 in the 2026-09-24 baseline).
 
 ## What is scored
 
 - **Triplet agreement** (the similarity question itself). For each MTT triplet
   the model's odd one out is the clip whose removal leaves the most similar pair
   (highest cosine). Scored against the human majority; chance is 1/3. Same rule
-  as the new engine's 446-triplet "67.0%" measurement, which this harness
-  reproduces exactly (299/446 with the engine's model).
+  as the earlier vibe engine study's 446-triplet "67.0%" measurement, which
+  this harness reproduced exactly (299/446 with that study's model).
 - **kNN-10 neighbour agreement** (valence/arousal/energy/tension sets). Each
   clip's rating is predicted as the mean rating of its 10 nearest neighbours by
   cosine, never counting itself or clips from its own film/artist; Pearson r
@@ -92,11 +90,11 @@ predictable thing in the set (r = 0.84 below).
   regression, penalty picked by exact leave-one-out on the training folds only,
   5 folds, whole films/artists kept in one fold. Pearson r of the out-of-fold
   predictions.
-- **Soundtracks Set 1 blunt test**: the new engine's four checks (tender above
+- **Soundtracks Set 1 blunt test**: that study's four checks (tender above
   angry, tender above fearful, designed-positive above designed-negative, happy
   above sad), applied to the out-of-fold valence probe. Pass = right direction
   and Welch p < 0.05. Note this probe is trained *within* Soundtracks (other
-  films), so it is not the same experiment as the engine's cross-corpus model.
+  films), so it is not the same experiment as the study's cross-corpus model.
 - **IsoVAT medium-between-extremes**: for each composed low/medium/high trio, is
   the low-high pair the farthest apart? Chance 1/3. Ten trios per dimension.
 
@@ -106,83 +104,10 @@ bootstrap.
 
 ## Baseline (2026-09-24)
 
-v1 = `models/hf_audio.onnx` (sha256 `37df17af…`, laion/clap-htsat-unfused,
-HTSAT-tiny) through the shipped analyzer. Engine = the new vibe engine's
-`clap_audio_fp32.onnx` (sha256 `8233f5c3…`) through its own `Ear`. Every clip of
-every set embedded; 0 clips failed for either model (v1's analyzer dropped one
-unreadable 10 s window of one Memo2496 track and averaged the rest, which is its
-shipped behaviour). Full numbers: `results/baseline-2026-09-24.json`.
-
-**Triplets, same 446 judgments:**
-
-| | agreement [95% CI] |
-|---|---|
-| v1 | **0.655** [0.609, 0.697] (292/446) |
-| engine | **0.670** [0.625, 0.712] (299/446; reproduces the engine's published 67.0%) |
-| v1 minus engine | −0.016 [−0.058, +0.027]; McNemar p = 0.53 (42 triplets only v1 got right, 49 only the engine) |
-
-No measurable difference: the interval straddles zero and a gap this size
-would need about 14 times as many triplets (~6,500) to resolve at 80% power. (Wilson bounds and the
-McNemar p were re-checked in Wolfram|Alpha.)
-
-**Valence / arousal (Pearson r [95% CI]; n = clips):**
-
-| set (n) | dimension | v1 kNN-10 | v1 probe | engine kNN-10 | engine probe |
-|---|---|---|---|---|---|
-| Soundtracks 1 (360) | valence | 0.785 [0.742, 0.822] | 0.841 [0.808, 0.869] | 0.786 [0.743, 0.823] | 0.844 [0.811, 0.871] |
-| | energy | 0.783 [0.739, 0.820] | 0.856 [0.825, 0.881] | 0.775 [0.731, 0.814] | 0.850 [0.818, 0.876] |
-| | tension | 0.818 [0.781, 0.849] | 0.846 [0.814, 0.873] | 0.815 [0.777, 0.847] | 0.852 [0.821, 0.878] |
-| Soundtracks 2 (110) | valence | 0.612 [0.480, 0.717] | 0.775 [0.687, 0.840] | 0.748 [0.652, 0.820] | 0.796 [0.715, 0.856] |
-| | energy | 0.838 [0.772, 0.886] | 0.877 [0.826, 0.914] | 0.857 [0.798, 0.900] | 0.857 [0.798, 0.900] |
-| | tension | 0.725 [0.622, 0.803] | 0.820 [0.747, 0.873] | 0.786 [0.702, 0.848] | 0.837 [0.771, 0.886] |
-| DEAM (1,802) | valence | 0.714 [0.691, 0.736] | 0.754 [0.733, 0.773] | 0.725 [0.702, 0.746] | 0.762 [0.742, 0.781] |
-| | arousal | 0.766 [0.746, 0.784] | 0.807 [0.790, 0.822] | 0.791 [0.773, 0.807] | 0.822 [0.807, 0.837] |
-| MERGE (3,554) | valence | 0.619 [0.599, 0.639] | 0.632 [0.612, 0.651] | 0.664 [0.646, 0.682] | 0.685 [0.667, 0.702] |
-| | arousal | 0.703 [0.686, 0.719] | 0.713 [0.696, 0.729] | 0.721 [0.705, 0.737] | 0.748 [0.733, 0.762] |
-| Memo2496 (2,496) | valence | 0.667 [0.644, 0.688] | 0.690 [0.669, 0.710] | 0.680 [0.658, 0.701] | 0.698 [0.677, 0.718] |
-| | arousal | 0.817 [0.804, 0.830] | 0.838 [0.826, 0.850] | 0.826 [0.813, 0.838] | 0.843 [0.832, 0.854] |
-| PMEmo (767) | valence | 0.734 [0.699, 0.765] | 0.766 [0.735, 0.793] | 0.766 [0.736, 0.794] | 0.786 [0.757, 0.811] |
-| | arousal | 0.787 [0.758, 0.813] | 0.859 [0.839, 0.876] | 0.811 [0.786, 0.834] | 0.871 [0.853, 0.887] |
-
-The two intervals for one row are computed separately; overlapping intervals are
-not a paired test. They fail to overlap only for MERGE valence (both scores) and
-the MERGE arousal probe, engine ahead by about 0.04-0.05. Everywhere else the two
-models are within noise of each other.
-
-**Soundtracks Set 1 blunt test** (out-of-fold valence probe, 30 excerpts per group):
-both models pass 3 of 4. Tender above angry, tender above fearful and
-designed-positive above designed-negative all pass at p < 1e-13. Happy above sad
-fails for both, in the wrong direction (v1 −0.34 [−0.74, +0.05], p = 0.08; engine
-−0.41 [−0.81, −0.02], p = 0.04). The experts themselves separate happy from sad by only
-5.37 vs 5.04 on a 9-point scale.
-
-**IsoVAT medium-between-extremes** (chance 0.333): v1 17/30 = 0.567
-[0.392, 0.726] (valence 3/10, arousal 9/10, tension 5/10); engine 16/30 = 0.533
-[0.361, 0.698] (4/10, 7/10, 5/10). Only arousal is clearly above chance, and ten
-trios per dimension cannot tell the models apart.
-
-### Which checkpoint is the new engine's 285 MB model?
-
-It is the audio half of **`music_audioset_epoch_15_esc_90.14.pt`** from
-`lukewys/laion_clap` on Hugging Face (LAION-CLAP, HTSAT-base, licence CC0-1.0).
-Evidence: its graph is HTSAT-base (embed 128, depths 2/2/12/2, 71.1 M params,
-raw 480,000-sample waveform in, 512-d out, laion_clap tensor names), and all 167
-named weight tensors are **exactly equal** (max difference 0.0) to that
-checkpoint's, as are 75 of the 96 unnamed matrices; the other 21 are constants
-the exporter folded (all 18 relative-position biases equal
-`table[index]` from the checkpoint; 3 are shifted-window masks). It does **not**
-match any Hugging Face `laion/larger_clap_*` model: against `larger_clap_music`
-the batch-norm running mean differs by up to 59.8. (`larger_clap_general` matches
-`music_speech_audioset_epoch_15_esc_89.98.pt` and `larger_clap_music_and_speech`
-matches `music_speech_epoch_15_esc_89.25.pt` on the same probe tensors.)
-
-A matching **text encoder exists**: the same `.pt` file carries the text tower
-(200 `text_branch` RoBERTa tensors plus `text_projection`). No ONNX export of it
-is published (the Xenova ONNX ports cover `clap-htsat-unfused` and
-`larger_clap_general`, i.e. different weights), so using it for text search
-would need our own export plus a parity test. v1's `models/text_model.onnx` is
-Xenova's `clap-htsat-unfused` text model (sha256 `6df7c51f…`), the right partner
-for v1's audio model and not for the engine's.
+Measured on the retired v1 model (`hf_audio.onnx`, laion/clap-htsat-unfused,
+HTSAT-tiny, sha256 `37df17af…`) beside an export of the checkpoint that ships
+now; triplet agreement 0.655 [0.609, 0.697]. Every number is in
+`results/baseline-2026-09-24.json`. The experiments below scored those vectors.
 
 ## Post-processing experiments (2026-09-24): nothing beats plain cosine
 
@@ -323,7 +248,7 @@ effect on search would come through those norms.
 - `matching_parity_fixture.py`, `map_parity_fixture.py`: write the fixtures the backend's matching and map tests compare the TypeScript against (`parity.json`, `map-parity.json`).
 - `mert_bakeoff.py`: scores a Hugging Face music encoder against the shipped model on the human sets.
 - `run.sh`: the one-command runner from the section above.
-- `embedders.py`: the v1 and engine embedders and the cache.
+- `embedders.py`: the shipped analyzer's embedder and the cache.
 - `metrics.py`: every score and interval.
 - `fetch_data.sh`, `SHA256SUMS`: downloads and their checksums.
 - `labels/`: the redistributable labels (CC BY 4.0).

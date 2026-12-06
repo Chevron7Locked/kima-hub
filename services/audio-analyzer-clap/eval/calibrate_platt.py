@@ -185,12 +185,16 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument('--mtt-csv', required=True)
-    ap.add_argument('--cache-key', default='v1-model37df17afb988-*')
+    ap.add_argument('--cache-key', help="embedding cache to read (default: the shipped model's, any recipe)")
     ap.add_argument('--deam-ann', required=True,
                     help="DEAM song-level annotation directory (annotations averaged per song)")
     ap.add_argument('--fit-on', default='deam', choices=LABEL_SETS)
     ap.add_argument('--out', help='default: calibration/platt-<fit-on>.json')
     args = ap.parse_args()
+    if args.cache_key is None:
+        sys.path.insert(0, HERE)
+        import embedders
+        args.cache_key = f"v1-model{embedders.default_spec('v1').model_sha256[:12]}-*"
     out_path = args.out or os.path.join(HERE, 'calibration', f'platt-{args.fit_on}.json')
 
     text = OnnxTextCLAPBackend()
