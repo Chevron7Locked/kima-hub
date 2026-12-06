@@ -105,11 +105,11 @@ const nextConfig: NextConfig = {
     experimental: {
         proxyTimeout: 60_000,
     },
-    // /api/* goes to the backend. Images set NEXT_PUBLIC_BACKEND_URL; the
-    // fallback is the local dev backend (backend/.env PORT=3111). /api/events
-    // is excluded: app/api/events/route.ts streams it without buffering.
+    // /api/* goes to the backend, read in lib/backend-url.ts's order. A build fixes this address, so images pass
+    // NEXT_PUBLIC_BACKEND_URL at build; BACKEND_URL set later reaches only the route handlers. /api/events is
+    // excluded: app/api/events/route.ts streams it without buffering.
     async rewrites() {
-        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || "http://127.0.0.1:3111";
+        const backendUrl = process.env.BACKEND_URL || process.env.NEXT_PUBLIC_BACKEND_URL || "http://127.0.0.1:3111";
 
         return [
             {
