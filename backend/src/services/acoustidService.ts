@@ -109,7 +109,7 @@ class AcoustIDService {
                 `[AcoustID] Settings read failed, using config key: ${err?.message}`
             );
         }
-        return process.env.ACOUSTID_CLIENT_KEY || config.acoustid.clientKey;
+        return config.acoustid.clientKey;
     }
 
     /**
