@@ -12,9 +12,9 @@ if DEPLOY_RESULT=$(prisma migrate deploy 2>&1); then
   exit 0
 fi
 
-# P3005: the database has tables but no migration history (an install from before migrations were tracked). Its
-# tables are the init schema, so only init is marked applied and deploy runs every migration after it, as the
-# all-in-one image does. The few migrations dated before init check what exists, so running them again is safe.
+# Both images start through this. P3005: the database has tables but no migration history (an install from before
+# migrations were tracked). Its tables are the init schema, so only init is marked applied and deploy runs every
+# migration after it. The few migrations dated before init check what exists, so running them again is safe.
 if echo "$DEPLOY_RESULT" | grep -q "P3005"; then
   echo "[MIGRATE] Database exists without migration history (P3005); marking the init migration applied..."
   # P3008: another container starting at the same time marked it first.

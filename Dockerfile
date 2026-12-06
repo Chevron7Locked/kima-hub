@@ -275,7 +275,9 @@ RUN npx prisma generate
 # Copy backend source and build
 COPY backend/src ./src
 COPY backend/tsconfig.json ./
-RUN npm run build && \
+COPY backend/migrate-safe.sh ./
+RUN sed -i 's/\r$//' migrate-safe.sh && \
+    npm run build && \
     npm prune --production && \
     rm -rf src tsconfig*.json
 
@@ -511,12 +513,6 @@ cd /app/backend
 export DATABASE_URL="postgresql://kima:kima@localhost:5432/kima"
 echo "Running Prisma migrations..."
 
-# Check if _prisma_migrations table exists (indicates previous Prisma setup)
-MIGRATIONS_EXIST=$(gosu postgres psql -d kima -tAc "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = '_prisma_migrations')" 2>/dev/null || echo "f")
-
-# Check if User table exists (indicates existing data)
-USER_TABLE_EXIST=$(gosu postgres psql -d kima -tAc "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'User')" 2>/dev/null || echo "f")
-
 # Resolve the soulseekFallback column split before migrate deploy, idempotent:
 # on databases carrying legacy fake _prisma_migrations rows, deploy alone would
 # skip the corrective migration. `|| true` keeps this compat step off the
@@ -524,31 +520,10 @@ USER_TABLE_EXIST=$(gosu postgres psql -d kima -tAc "SELECT EXISTS (SELECT FROM i
 echo "Resolving soulseekFallback column split (idempotent)..."
 gosu postgres psql -d kima -f /app/backend/prisma/migrations/20260916000000_resolve_soulseek_fallback_split/migration.sql 2>&1 || true
 
-if [ "$MIGRATIONS_EXIST" = "t" ]; then
-    # Normal migration flow - migrations table exists
-    echo "Migration history found, running migrate deploy..."
-    if ! node node_modules/prisma/build/index.js migrate deploy 2>&1; then
-        echo "FATAL: Database migration failed! Check logs above."
-        exit 1
-    fi
-elif [ "$USER_TABLE_EXIST" = "t" ]; then
-    # Database has data but no migrations table - needs baseline
-    echo "Existing database detected without migration history."
-    echo "Creating baseline from current schema..."
-    # Mark the init migration as already applied (baseline)
-    node node_modules/prisma/build/index.js migrate resolve --applied 20251130000000_init 2>&1 || true
-    # Now run any subsequent migrations
-    if ! node node_modules/prisma/build/index.js migrate deploy 2>&1; then
-        echo "FATAL: Migration after baseline failed!"
-        exit 1
-    fi
-else
-    # Fresh database - run migrations normally
-    echo "Fresh database detected, running initial migrations..."
-    if ! node node_modules/prisma/build/index.js migrate deploy 2>&1; then
-        echo "FATAL: Initial migration failed. Check database connection and schema."
-        exit 1
-    fi
+# The split image's migration: deploy, and on a database with tables but no history, mark init applied first.
+if ! sh /app/backend/migrate-safe.sh; then
+    echo "FATAL: Database migration failed! Check logs above."
+    exit 1
 fi
 echo "✓ Migrations completed successfully"
 
