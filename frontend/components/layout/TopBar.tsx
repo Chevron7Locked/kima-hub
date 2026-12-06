@@ -18,6 +18,7 @@ import { useVersionChip } from "@/components/whats-new/useVersionChip";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { KimaMark } from "@/components/ui/KimaMark";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
+import { isTyping } from "@/lib/typing-target";
 
 const ROUND = "rounded-full";
 
@@ -113,10 +114,7 @@ export function TopBar() {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                const tag = (e.target as HTMLElement)?.tagName;
-                if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) {
-                    return;
-                }
+                if (isTyping(e.target)) return;
                 e.preventDefault();
                 searchInputRef.current?.focus();
             }

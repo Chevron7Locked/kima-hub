@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the radio page, the "by mood" note sits closer to its heading. On a podcast you don't follow, there is less space under the "latest episodes" note.
 
 ### Fixed
+- On a TV, space in a drop-down list or an editable field no longer plays or pauses, and on other screens keys pressed in a drop-down list (arrows, letters, space) work the list instead of seeking, changing the volume or skipping.
 - A download Kima removed the moment Lidarr grabbed it no longer ties itself to your album, a refused grab still releases the album when Soulseek had taken over, and a download waiting for Lidarr to come back is no longer marked as held once Lidarr grabs it.
 - A stopped playlist import, album download or Discover download now cancels the Soulseek transfers it had running and removes their partial files, instead of letting them finish and land files after the stop, even when the stop comes just as a song finishes; a manual Soulseek download stopped as it finishes no longer leaves its file behind either.
 - A download whose Lidarr search never leaves Lidarr's queue is now given up on after 15 minutes (the next source takes it, or it fails as 'search stuck in lidarr') instead of staying in progress forever; a Discover or bundle album that Lidarr no longer has now ends as 'not in lidarr' instead of 'no sources available'.

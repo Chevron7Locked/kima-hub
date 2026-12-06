@@ -8,14 +8,7 @@
 
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-
-/** Typing somewhere? Then a bare letter is text, not a command. */
-function isTyping(target: EventTarget | null): boolean {
-    const el = target as HTMLElement | null;
-    if (!el) return false;
-    const tag = el.tagName;
-    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
-}
+import { isTyping } from "@/lib/typing-target";
 
 export function Shortcuts({
     chapters,

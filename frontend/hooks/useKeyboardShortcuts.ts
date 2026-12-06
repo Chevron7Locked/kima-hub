@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useAudio } from "@/lib/audio-context";
 import { useIsTV } from '@/lib/tv-utils';
+import { isTyping } from "@/lib/typing-target";
 
 /** Global playback shortcuts; each key is listed at its case below. */
 export function useKeyboardShortcuts() {
@@ -72,15 +73,7 @@ export function useKeyboardShortcuts() {
     if (!playbackType) return;
 
     const handleKeyPress = (e: KeyboardEvent) => {
-      // Ignore if user is typing in an input/textarea
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+      if (isTyping(e.target)) return;
 
       // Prevent default for media keys to avoid conflicts
       if ([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {

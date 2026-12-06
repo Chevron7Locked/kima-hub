@@ -14,6 +14,7 @@ import { CachedImage } from "@/components/ui/CachedImage";
 import { KimaMark } from "@/components/ui/KimaMark";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { shownTitle } from "@/lib/track-title";
+import { isTyping } from "@/lib/typing-target";
 import { useLibrarySync } from "@/hooks/useLibrarySync";
 import { NAV, isCurrentNav } from "./navItems";
 
@@ -114,13 +115,7 @@ export function TVLayout({ children }: { children: React.ReactNode }) {
             switch (e.key) {
                 case DPAD_KEYS.PLAY_PAUSE:
                 case " ":
-                    // Only use space when not in an input field
-                    if (e.key === " ") {
-                        const target = e.target as HTMLElement;
-                        if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") {
-                            return;
-                        }
-                    }
+                    if (e.key === " " && isTyping(e.target)) return;
                     e.preventDefault();
                     if (isPlaying) { pause(); } else { resumeWithGesture(); }
                     return;
