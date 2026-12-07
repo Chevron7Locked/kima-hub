@@ -1171,8 +1171,14 @@ async function failWithNextStep(jobs: JobRow[], reason: string, still: Prisma.Sq
 // album or download) nor is waited on for it (held for Lidarr).
 const IN_PROCESS = Prisma.sql`"lidarrAlbumId" IS NULL AND "lidarrRef" IS NULL AND NOT ${HELD_FOR_LIDARR}`;
 
-// Run once at start, before anything can open a job: fails every active in-process job, whose work ran in the process
-// that stopped, so the person is told and the album or song can be tried again. Returns the jobs it failed.
+// A job `resume` claimed whose `start` has not yet written its Lidarr download: no longer held, still pending, with
+// the album or download the hold kept. Only a start in the stopped process was about to take it over.
+const RESUME_CLAIMED = Prisma.sql`status = 'pending' AND ("lidarrAlbumId" IS NOT NULL OR "lidarrRef" IS NOT NULL)
+    AND NOT ${HELD_FOR_LIDARR} AND metadata ? 'pendingSince'`;
+
+// Run once at start, before anything can open a job: fails every active in-process job, and every job a resume
+// claimed for a start that never came, whose work ran in the process that stopped, so the person is told and the
+// album or song can be tried again. Returns the jobs it failed.
 export const failInterrupted = () => failInProcessJobs(Prisma.sql`true`);
 
 /** When this process started, taken as its jobs' clock: work begun before it ran in a process that has stopped. */
@@ -1180,7 +1186,8 @@ export const PROCESS_STARTED_AT = new Date();
 
 // Run each cycle, for the start sweep that failed: fails every active in-process job begun (started, else opened)
 // before this process started, which no process is running. A job this process began, took over from Lidarr (it
-// records a start then) or resumed from a hold (`pendingSince`) is left. Returns the jobs it failed.
+// records a start then) or resumed from a hold (`pendingSince`) is left, as is any other job Lidarr holds. A claimed
+// resume owes the stop of what it held, as `failInterrupted`'s does. Returns the jobs it failed.
 export const failLeftBehind = () =>
     failInProcessJobs(Prisma.sql`coalesce("startedAt", "createdAt") < ${PROCESS_STARTED_AT}
         AND NOT coalesce(metadata->>'pendingSince' >= ${PROCESS_STARTED_AT.toISOString()}::text, false)`);
@@ -1191,7 +1198,14 @@ async function failInProcessJobs(which: Prisma.Sql): Promise<SettledJob[]> {
         SELECT id, type, metadata FROM "DownloadJob"
         WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${still}
     `;
-    return failWithNextStep(orphans, INTERRUPTED_REASON, still);
+    const claimed = await prisma.$queryRaw<JobRow[]>`
+        SELECT id, type, metadata FROM "DownloadJob" WHERE ${RESUME_CLAIMED} AND ${which}
+    `;
+    const reason = `${INTERRUPTED_REASON} - try again`;
+    return [
+        ...(await failWithNextStep(orphans, INTERRUPTED_REASON, still)),
+        ...(await failAndStop(claimed, reason, { reason, remove: false }, {}, Prisma.sql`AND ${RESUME_CLAIMED} AND ${which}`)),
+    ];
 }
 
 // A job running for over `STALLED_AFTER_MS` since it started (or opened, with no start recorded).

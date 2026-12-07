@@ -113,3 +113,17 @@ it("leaves a job held for Lidarr pending, and fails a Soulseek job that was unde
     expect(await statuses(week.id)).toEqual(["pending", "failed"]);
     expect((await batchRow(week.id)).status).toBe("downloading");
 });
+
+it("ends a week whose held job was resumed when the restart came, with nothing left for a sweep to find", async () => {
+    const week = await retryWeek(2);
+    const held = await albumJob(week.id, "Drukqs", "processing", { lidarrAlbumId: 41 });
+    await downloadJobs.hold([held]);
+    await downloadJobs.resume([held]);
+    await albumJob(week.id, "Windowlicker", "processing");
+
+    await restart();
+
+    expect(await statuses(week.id)).toEqual(["failed", "failed"]);
+    expect(await batchRow(week.id)).toMatchObject({ status: "failed", errorMessage: "All downloads failed", failedAlbums: 2 });
+    expect(await prisma.unavailableAlbum.count({ where: { userId: USER, weekStartDate: WEEK } })).toBe(2);
+});

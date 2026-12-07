@@ -1991,6 +1991,79 @@ const afterSelect = (change: () => Promise<unknown>) => {
     }) as typeof prisma.$queryRaw);
 };
 
+describe("a job the stopped process had resumed from a hold", () => {
+    const STOPPED = "Download stopped when Kima restarted - try again";
+    const beforeStart = new Date("2020-01-01T00:00:00.000Z");
+
+    /** The row a restart can find between `resume` and `start`: held at Lidarr (an album or a grab), then claimed. */
+    async function resumedHold(id: string, data: Record<string, unknown>) {
+        const held = await job(id, { status: "processing", metadata: { downloadType: "library", artistName: "Low" }, ...data });
+        await downloadJobs.hold([held]);
+        await downloadJobs.resume([held]);
+        const claimed = await row(held.id);
+        expect(claimed.status).toBe("pending");
+        expect(downloadJobs.isHeldForLidarr(claimed)).toBe(false);
+        expect(typeof (claimed.metadata as any).pendingSince).toBe("string");
+        return claimed;
+    }
+
+    it("is failed at start as one the restart stopped, owing Lidarr the let-go of what it held, with the person told", async () => {
+        const watching = await resumedHold("dl_resumed_album", { lidarrAlbumId: 51 });
+        const grabbed = await resumedHold("dl_resumed_ref", { lidarrAlbumId: 52, lidarrRef: "dl-ref-9" });
+
+        const failed = (await downloadJobs.failInterrupted()).map((j) => j.id);
+
+        expect(failed.sort()).toEqual([watching.id, grabbed.id].sort());
+        for (const stopped of [watching, grabbed]) {
+            expect(await row(stopped.id)).toMatchObject({ status: "failed", error: STOPPED });
+            expect(await meta(stopped.id)).toMatchObject({ stopOwed: { reason: STOPPED, remove: false } });
+        }
+        expect(await notices("download_failed")).toBe(2);
+    });
+
+    it("is failed by the later sweep too when it began before this process, and left when this process resumed it", async () => {
+        const left = await job("dl_resumed_left", {
+            status: "pending", lidarrAlbumId: 53, createdAt: beforeStart, metadata: { pendingSince: beforeStart.toISOString() },
+        });
+        const mine = await resumedHold("dl_resumed_mine", { lidarrAlbumId: 54, createdAt: beforeStart });
+
+        expect((await downloadJobs.failLeftBehind()).map((j) => j.id)).toEqual([left.id]);
+
+        expect(await row(left.id)).toMatchObject({ status: "failed", error: STOPPED });
+        expect(await meta(left.id)).toMatchObject({ stopOwed: { reason: STOPPED, remove: false } });
+        expect((await row(mine.id)).status).toBe("pending");
+    });
+
+    it("leaves a claimed job that a start took over between the sweep's select and its write", async () => {
+        const taken = await resumedHold("dl_resumed_taken", { lidarrAlbumId: 58 });
+        const real = prisma.$queryRaw.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        jest.spyOn(prisma, "$queryRaw")
+            .mockImplementationOnce(((...args: unknown[]) => real(...args)) as typeof prisma.$queryRaw)
+            .mockImplementationOnce((async (...args: unknown[]) => {
+                const rows = await real(...args);
+                await prisma.downloadJob.update({ where: { id: taken.id }, data: { status: "processing" } });
+                return rows;
+            }) as typeof prisma.$queryRaw);
+
+        expect(await downloadJobs.failInterrupted()).toEqual([]);
+
+        expect((await row(taken.id)).status).toBe("processing");
+        expect(downloadJobs.stopOwedOf(await row(taken.id))).toBeNull();
+        expect(await notices("download_failed")).toBe(0);
+    });
+
+    it("leaves a held job, and a Lidarr job that is processing, to reconciliation", async () => {
+        const held = await job("dl_resumed_still_held", { status: "processing", lidarrAlbumId: 55 });
+        await downloadJobs.hold([held]);
+        const searching = await job("dl_resumed_searching", { lidarrAlbumId: 56, metadata: { pendingSince: beforeStart.toISOString() } });
+
+        expect(await downloadJobs.failInterrupted()).toEqual([]);
+
+        expect((await row(held.id)).status).toBe("pending");
+        expect((await row(searching.id)).status).toBe("processing");
+    });
+});
+
 describe("failLeftBehind", () => {
     const STOPPED = "Download stopped when Kima restarted - try again";
     const beforeStart = new Date("2020-01-01T00:00:00.000Z");
