@@ -14,7 +14,8 @@ import { webhookEventsTotal, webhookProcessingDuration } from "../utils/metrics"
 
 /**
  * Run the side effects for one webhook event and return the correlation id (download job id) when one was matched.
- * Event names are Lidarr's WebhookEventType; Health and Test events are no-ops. `heardAt` is when Kima received it.
+ * Event names are Lidarr's WebhookEventType; Health and Test events are no-ops.
+ * `heardAt` is when Kima heard it (`heardAtOf`).
  */
 export async function dispatchWebhookEvent(
     eventType: string,
@@ -91,6 +92,16 @@ export function processStoredEvent(event: EventToProcess): Promise<void> {
     return run;
 }
 
+/**
+ * When Kima heard the event: when it was stored, so a replay must not count a removal made since as made before the
+ * grab; for one recovered from Lidarr's history, when Lidarr recorded it (`payload.heardAt`), never later than stored.
+ */
+function heardAtOf(event: EventToProcess): Date {
+    const { heardAt } = event.payload;
+    const recorded = new Date(typeof heardAt === "string" ? heardAt : NaN);
+    return recorded.getTime() < event.createdAt.getTime() ? recorded : event.createdAt;
+}
+
 async function processEvent(event: EventToProcess): Promise<void> {
     const { id, eventType } = event;
     const startTime = Date.now();
@@ -98,8 +109,7 @@ async function processEvent(event: EventToProcess): Promise<void> {
     try {
         let correlationId: string | undefined;
         try {
-            // Heard when stored: a replay must not count a removal made since as made before the grab.
-            correlationId = await dispatchWebhookEvent(eventType, event.payload, event.createdAt);
+            correlationId = await dispatchWebhookEvent(eventType, event.payload, heardAtOf(event));
         } catch (error: any) {
             status = "failed";
             logger.error(`[WEBHOOK] ${eventType} event ${id} failed:`, error.message);

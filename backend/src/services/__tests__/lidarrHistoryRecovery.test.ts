@@ -3,13 +3,16 @@
  * bundle runs), on the real test database: a missed grab links its job once under the webhook's own
  * event id; a delivered event is left alone; an import-incomplete record counts no attempt; the read
  * reaches back to the oldest active download; a two-album grab is recovered as one grab listing both;
- * each import carries the files history shows for its album; file history is read only for new imports.
+ * each import carries the files history shows for its album; file history is read only for new imports;
+ * a recovered grab is judged against removals as of the history record's date, also when replayed.
  */
 
 import { prisma } from "../../utils/db";
 import { loadScenario, startLidarrReplay, type LidarrReplay } from "../../__tests__/helpers/lidarrReplay";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { recoverMissedEvents } from "../lidarrHistoryRecovery";
+import { webhookEventStore } from "../webhookEventStore";
+import { processStoredEvent } from "../webhookHandlers";
 
 const USER = "history_recovery_user";
 const recorded = loadScenario("missing-tracks");
@@ -32,6 +35,7 @@ beforeEach(async () => {
 afterEach(async () => {
     await lidarr.close();
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+    await prisma.handledDownload.deleteMany({ where: { downloadId: grab.downloadId } });
 });
 
 afterAll(async () => {
@@ -80,6 +84,62 @@ it("reads back to the oldest active download when it started before the newest e
     const read = lidarr.asked.find((a) => a.path.includes("/history/since"))!;
     const since = new Date(new URLSearchParams(read.path.split("?")[1]).get("date")!);
     expect(since.getTime()).toBeLessThanOrEqual(started.getTime());
+});
+
+describe("a recovered grab is heard when Lidarr grabbed it", () => {
+    const grabbedAt = new Date("2026-10-09T21:11:26Z");
+    const claim = (createdAt: Date) =>
+        prisma.handledDownload.create({ data: { downloadId: grab.downloadId, reason: "cancelled", createdAt } });
+    const refOf = async (id: string) => (await prisma.downloadJob.findUniqueOrThrow({ where: { id } })).lidarrRef;
+
+    it("is refused when Kima removed the download after the grab and before recovery", async () => {
+        const job = await waitingJob();
+        await claim(new Date(grabbedAt.getTime() + 3600_000));
+
+        await recoverMissedEvents(lidarr.url, "key");
+
+        expect(await refOf(job.id)).toBeNull();
+        expect(await prisma.handledDownload.count({ where: { downloadId: grab.downloadId } })).toBe(1);
+    });
+
+    it("is taken when the removal was of an earlier grab, and that claim is forgotten", async () => {
+        const job = await waitingJob();
+        await claim(new Date(grabbedAt.getTime() - 3600_000));
+
+        await recoverMissedEvents(lidarr.url, "key");
+
+        expect(await refOf(job.id)).toBe(grab.downloadId);
+        expect(await prisma.handledDownload.count({ where: { downloadId: grab.downloadId } })).toBe(0);
+    });
+
+    it("is judged at the same time when reconciliation replays the stored event", async () => {
+        const job = await waitingJob();
+        await claim(new Date(grabbedAt.getTime() + 3600_000));
+        await recoverMissedEvents(lidarr.url, "key");
+        await prisma.webhookEvent.update({ where: { eventId: `lidarr-Grab-${grab.downloadId}` }, data: { processed: false } });
+
+        for (const event of await webhookEventStore.getUnprocessedEvents("lidarr")) await processStoredEvent(event);
+
+        expect(await refOf(job.id)).toBeNull();
+    });
+
+    it.each([["later than it was stored", "2099-01-01T00:00:00Z"], ["not a date", "yesterday"], ["not text", 0 as any]])(
+        "is heard when stored if its recorded time is %s",
+        async (_why, heardAt) => {
+            const job = await waitingJob();
+            const event = await prisma.webhookEvent.create({
+                data: {
+                    eventId: `lidarr-Grab-${grab.downloadId}`, source: "lidarr", eventType: "Grab",
+                    payload: { ...grab, heardAt },
+                },
+            });
+            await claim(new Date(event.createdAt.getTime() + 1000));
+
+            await processStoredEvent(event as any);
+
+            expect(await refOf(job.id)).toBeNull();
+        }
+    );
 });
 
 describe("a bundle's history", () => {

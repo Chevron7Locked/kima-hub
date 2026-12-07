@@ -1,7 +1,8 @@
 /**
  * Recovers Lidarr events whose webhook never arrived. Each history record is
  * stored as the webhook payload Lidarr would have sent, under the same event id,
- * so an event is handled once whichever way it reached Kima.
+ * so an event is handled once whichever way it reached Kima. A recovered grab carries the history record's date as
+ * `heardAt`, so a removal Kima made after Lidarr grabbed it is judged to have come after the grab.
  */
 
 import { prisma } from "../utils/db";
@@ -34,7 +35,14 @@ function toWebhookPayload(eventType: string, record: LidarrHistoryRecord, sameDo
     };
     if (eventType === "Grab") {
         const albums = new Map(sameDownload.map((grab) => [grab.albumId, albumOf(grab)]));
-        return { ...base, albums: [...albums.values()].filter(Boolean), release: { releaseTitle: record.sourceTitle } };
+        // When Lidarr grabbed it, which is when Kima counts the grab as heard (`heardAtOf`).
+        const heardAt = new Date(record.date);
+        return {
+            ...base,
+            ...(!isNaN(heardAt.getTime()) && { heardAt: heardAt.toISOString() }),
+            albums: [...albums.values()].filter(Boolean),
+            release: { releaseTitle: record.sourceTitle },
+        };
     }
     if (eventType === "Download") {
         const trackFiles = sameDownload.filter((f) => f.albumId === record.albumId).map((f) => ({ path: f.data?.importedPath }));
