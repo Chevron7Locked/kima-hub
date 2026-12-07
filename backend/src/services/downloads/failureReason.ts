@@ -4,11 +4,13 @@
  * of this machine (a full, read-only or refused disk, a folder where the file goes, no file handles left, a file name
  * too long) says so. With the source named, a connection fault says
  * the source could not be reached, an aborted request that it took too long, and an HTTP error gives its status.
+ * An address that answered but is not Lidarr keeps the Lidarr client's own text: the status, never the reply.
  * Anything else is `UNEXPECTED_FAILURE`.
  * The raw error is not kept, so a caller logs it before it calls `failureReason`.
  */
 import { ConfigurationError, IntegrationError, UserFacingError } from "../../utils/errors";
 import { AcquisitionError } from "../lidarr";
+import { isNotLidarrsReply } from "../lidarrClient";
 
 export const UNEXPECTED_FAILURE = "Something went wrong on the server; the log has the details";
 
@@ -46,7 +48,8 @@ export function failureReason(error: unknown, source?: SourceLabel): string {
         error instanceof UserFacingError ||
         error instanceof ConfigurationError ||
         error instanceof IntegrationError ||
-        error instanceof AcquisitionError
+        error instanceof AcquisitionError ||
+        isNotLidarrsReply(error)
     ) {
         return error.message;
     }

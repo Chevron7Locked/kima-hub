@@ -1,6 +1,8 @@
 import { failureReason, UNEXPECTED_FAILURE } from "../failureReason";
 import { ConfigurationError, IntegrationError, UserFacingError } from "../../../utils/errors";
 import { AcquisitionError, AcquisitionErrorType } from "../../lidarr";
+import { NOT_LIDARR } from "../../lidarrClient";
+import { AxiosError } from "axios";
 
 describe("failureReason", () => {
     it("keeps the text of an error written for a person", () => {
@@ -35,6 +37,14 @@ describe("failureReason", () => {
             response: { status: 401, data: { message: "secret detail" } },
         });
         expect(failureReason(answered, "Lidarr")).toBe("Lidarr answered with an error (HTTP 401)");
+    });
+
+    it("tells a person to check the address when it answered but is not Lidarr, whatever the source label", () => {
+        const wrongKey = new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR);
+        const notLidarr = new AxiosError("The address answered 200, but not as Lidarr", NOT_LIDARR);
+        expect(failureReason(wrongKey, "Lidarr")).toBe("The address answered 401: check the Lidarr API key");
+        expect(failureReason(notLidarr, "Lidarr")).toBe("The address answered 200, but not as Lidarr");
+        expect(failureReason(notLidarr)).toBe("The address answered 200, but not as Lidarr");
     });
 
     it("says the source took too long when its request was aborted", () => {
