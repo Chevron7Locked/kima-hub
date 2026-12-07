@@ -8,6 +8,8 @@
 
 import { AcquisitionErrorType, lidarrService } from "../lidarr";
 import { sourcePauseController } from "../sourcePauseController";
+import { NOT_LIDARR } from "../lidarrClient";
+import { AxiosError } from "axios";
 
 // Lidarr's module never imports the removal module (which imports it): the caller hands the tag check in.
 const ensureTag = jest.fn();
@@ -227,6 +229,16 @@ describe("a search that grabs nothing", () => {
         client.post.mockRejectedValue(Object.assign(new Error("socket hang up"), { isAxiosError: true }));
 
         await expect(addForLibrary()).rejects.toMatchObject({ type: AcquisitionErrorType.LIDARR_UNAVAILABLE });
+    });
+
+    it("keeps the address's own words when it answered but is not Lidarr, still as Lidarr being unavailable", async () => {
+        client.post.mockRejectedValue(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
+
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.LIDARR_UNAVAILABLE,
+            isRecoverable: true,
+            message: "Lidarr unavailable: The address answered 401: check the Lidarr API key",
+        });
     });
 
     it("names the album it took when the search then finds nothing, or Lidarr drops out", async () => {

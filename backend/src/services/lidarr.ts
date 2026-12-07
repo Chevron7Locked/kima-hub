@@ -3,7 +3,7 @@ import { logger } from "../utils/logger";
 import { config } from "../config";
 import { getSystemSettings } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
-import { createLidarrClient } from "./lidarrClient";
+import { createLidarrClient, isNotLidarrsReply } from "./lidarrClient";
 import { sourcePauseController } from "./sourcePauseController";
 import { IntegrationError, LidarrSettingsUnreadable, UserFacingError } from "../utils/errors";
 import type {
@@ -718,8 +718,12 @@ class LidarrService {
             if (error instanceof AcquisitionError) throw error;
             logger.error("Lidarr add album error:", error.response?.data || error.message);
             if (isTransient(error)) {
+                // An address that is not Lidarr says why in its own words, so a person reads what to check.
+                const detail = isNotLidarrsReply(error)
+                    ? `: ${error.message}`
+                    : error.response?.status ? ` (HTTP ${error.response.status})` : "";
                 const unavailable = new AcquisitionError(
-                    `Lidarr unavailable${error.response?.status ? ` (HTTP ${error.response.status})` : ""}`,
+                    `Lidarr unavailable${detail}`,
                     AcquisitionErrorType.LIDARR_UNAVAILABLE,
                     true,
                     error

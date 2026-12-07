@@ -11,6 +11,8 @@ import { JOB_GONE } from "../downloads/failureReason";
 import { lidarrService, AcquisitionError, AcquisitionErrorType } from "../lidarr";
 import { musicBrainzService } from "../musicbrainz";
 import { sourcePauseController } from "../sourcePauseController";
+import { NOT_LIDARR } from "../lidarrClient";
+import { AxiosError } from "axios";
 import * as downloadJobs from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { config, useMusicFolder } from "../../config";
@@ -110,6 +112,34 @@ it("says held when Lidarr cannot be reached, leaving the job waiting", async () 
     expect(await row("sdm_out_held")).toMatchObject({
         status: "pending",
         metadata: expect.objectContaining({ waitingForLidarr: true }),
+    });
+});
+
+describe("an address that answers but is not Lidarr", () => {
+    const WRONG_KEY = "Lidarr unavailable: The address answered 401: check the Lidarr API key";
+    // The real `addAlbum` runs against a client every call of which is refused as not Lidarr's.
+    const notLidarr = (paused: boolean) => {
+        const refused = () => Promise.reject(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
+        jest.spyOn(lidarrService as any, "requireClient").mockResolvedValue({ get: refused, post: refused, put: refused });
+        // `addAlbum` asks once before it calls Lidarr; its retries ask again, and a pause stops them.
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValueOnce(false).mockResolvedValue(paused);
+    };
+
+    it("is held as an outage is", async () => {
+        await job("sdm_wrong_held");
+        notLidarr(true);
+
+        expect(await start("sdm_wrong_held")).toMatchObject({ success: true, outcome: "held" });
+    });
+
+    it("fails a start with the address's own words as its reason", async () => {
+        await job("sdm_wrong_failed");
+        notLidarr(true);
+        const failed = await simpleDownloadManager.startDownload(
+            "sdm_wrong_failed", "Brad Sucks", "Guess Who’s a Mess", MBID, false, { soulseekNext: true }
+        );
+        expect(failed).toMatchObject({ success: false, error: WRONG_KEY, errorType: AcquisitionErrorType.LIDARR_UNAVAILABLE });
+        expect(await row("sdm_wrong_failed")).toMatchObject({ status: "failed" });
     });
 });
 
