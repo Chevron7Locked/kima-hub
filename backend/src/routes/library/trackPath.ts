@@ -1,5 +1,7 @@
-// A deleted song's file on disk: resolving its stored path inside the music root, removing it, and tidying the folders
-// it leaves. Every library delete goes through here.
+// Song files off disk for the library's track, album and artist deletes: resolving a stored path inside the music root,
+// removing the file (album and artist deletes also tidy the folders it leaves). `resolveWithinMusicRoot` also serves
+// reads. Not through here: a Discover clear (its own removal, using the resolver and link check) and the files a
+// download attempt leaves (`songFiles.ts`).
 import fs from "fs";
 import path from "path";
 import { config } from "../../config";
