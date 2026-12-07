@@ -79,6 +79,24 @@ it('cancels what slskd queued when its reply to the queue request fails, and rep
   expect(errors.map((e) => e.message)).toEqual(['slskd could not queue the download'])
 })
 
+it('leaves a live transfer of the same file alone when another download of it fails to queue', async () => {
+  const first = await client.download(PEER, FILE)
+  try {
+    await listed()
+    const id = fake.transfers[0].id
+    fake.enqueueStatus = 409
+
+    const second = await client.download(PEER, FILE)
+    await second.released
+
+    expect(deletes()).toEqual([])
+    expect(stateOf(id)).toBe('Queued, Remotely')
+  } finally {
+    first.stream.destroy()
+    await first.released
+  }
+})
+
 it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
   const slow = new SlskdClient({ pollMs: 5_000, maxPolls: 10 })
   try {

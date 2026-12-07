@@ -1461,9 +1461,8 @@ class SoulseekService {
             const pendingDownload = client.download(match.username, match.fullPath);
             const download = await unlessStopped(pendingDownload, signal);
             if (download === STOPPED) {
-                // The peer may still hand the download over; it is let go of when it does.
-                // Only the P2P client can hand over after a stop: slskd's hands over in the same tick, after the
-                // stop check above. The P2P client has no transfer of its own to wait out, so the stop does not wait.
+                // `unlessStopped` stopped waiting, but the client may still hand the download over: `letGoOf`
+                // closes it when it arrives. Nothing transfers before then, so the stop does not wait for it.
                 pendingDownload.then((late) => this.letGoOf(late, client)).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
                 return cancelled();
             }

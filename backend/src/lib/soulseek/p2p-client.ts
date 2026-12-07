@@ -243,12 +243,16 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
 
     this.fileTransferConnections.push(conn)
 
+    // No download is tied to the connection until its token arrives, so no download's time limit reaches it:
+    // one that has not brought its token in time, connected or not, is dropped.
+    const tokenTimeout = setTimeout(() => conn.destroy(), DEFAULT_CONNECT_TO_PEER_TIMEOUT)
+
     const reader = new FileTransferReader({
       findDownload: (token) => {
+        clearTimeout(tokenTimeout)
         const found = findAwaitingDownload(this.downloads, msg.username, token)
-        if (!found) {
-          logger.error(`[Soulseek] No download found for ${JSON.stringify(msg)}`)
-        }
+        // A token after its download was let go of (cancelled, timed out) is routine
+        if (!found) logger.debug(`[Soulseek] A file connection's token matches no download: ${JSON.stringify(msg)}`)
         return found
       },
       reply: (data) => conn.write(data),
@@ -275,6 +279,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       reader.fail(error)
     })
     conn.on('close', () => {
+      clearTimeout(tokenTimeout)
       cannotReach()
       reader.close()
       this.fileTransferConnections = this.fileTransferConnections.filter((c) => c !== conn)

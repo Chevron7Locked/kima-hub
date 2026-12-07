@@ -3,7 +3,9 @@
  * is forwarded while open and gone from the client once it closes. The server and listen connections are
  * stand-in emitters; the peer sockets are real loopback sockets.
  */
+import { EventEmitter } from "events";
 import net from "net";
+import { PassThrough } from "stream";
 
 import { ConnectionType } from "../messages/common";
 import { toPeerMessage } from "../messages/to/peer";
@@ -375,6 +377,106 @@ describe("a peer the server asked us to connect to", () => {
     expect(client.server.send).not.toHaveBeenCalledWith("cantConnectToPeer", expect.anything());
     expect(errors).toEqual([failure]);
     far.destroy();
+  });
+});
+
+describe("a file transfer connection the server asked for", () => {
+  const TOKEN = "deadbeef";
+
+  const askForFile = (port = 1) =>
+    client.server.emit("message", {
+      kind: "connectToPeer",
+      type: ConnectionType.FileTransfer,
+      username: "peer",
+      host: "127.0.0.1",
+      port,
+      token: "abcd1234",
+    });
+
+  // A download the peer has offered, waiting for its file connection to bring `TOKEN`.
+  function awaitingDownload() {
+    const download = {
+      username: "peer",
+      filename: "a.flac",
+      status: "connected",
+      token: TOKEN,
+      receivedBytes: 0n,
+      totalBytes: 100n,
+      stream: new PassThrough(),
+      events: new EventEmitter(),
+    };
+    download.events.on("error", () => undefined);
+    client.downloads.push(download as never);
+    return download;
+  }
+
+  describe("that brings no token", () => {
+    let stalled: net.Socket;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      stalled = new net.Socket();
+      jest.spyOn(stalled, "write").mockReturnValue(true);
+      jest.spyOn(net, "createConnection").mockReturnValue(stalled);
+      askForFile();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+      stalled.destroy();
+    });
+
+    it("is dropped after a while when it never connected", () => {
+      jest.advanceTimersByTime(9_000);
+      expect(stalled.destroyed).toBe(false);
+
+      jest.advanceTimersByTime(2_000);
+
+      expect(stalled.destroyed).toBe(true);
+    });
+
+    it("is dropped after a while when it connected", () => {
+      stalled.emit("connect");
+
+      jest.advanceTimersByTime(11_000);
+
+      expect(stalled.destroyed).toBe(true);
+    });
+
+    it("is kept once its token has matched a download", () => {
+      awaitingDownload();
+      stalled.emit("connect");
+      stalled.emit("data", Buffer.from(TOKEN, "hex"));
+
+      jest.advanceTimersByTime(60_000);
+
+      expect(stalled.destroyed).toBe(false);
+    });
+  });
+
+  it("drops its socket at once when the download is let go of mid-transfer", async () => {
+    const created = jest.spyOn(net, "createConnection");
+    const accepted = nextRemoteSocket();
+    askForFile(remotePort());
+    const near = created.mock.results[0].value as net.Socket;
+    created.mockRestore();
+    const far = await accepted;
+    far.on("error", () => undefined);
+    const download = awaitingDownload();
+
+    far.write(Buffer.from(TOKEN, "hex"));
+    await until(() => download.status === "downloading");
+    far.write(Buffer.from("abc"));
+    await until(() => download.receivedBytes === 3n);
+
+    let destroyedAtClose: boolean | undefined;
+    download.stream.once("close", () => (destroyedAtClose = near.destroyed));
+    download.stream.destroy();
+    await until(() => destroyedAtClose !== undefined);
+
+    expect(destroyedAtClose).toBe(true);
+    expect(client.downloads).not.toContain(download);
   });
 });
 
