@@ -77,8 +77,15 @@ interface DownloadResult {
     replaced?: true;
 }
 
+/**
+ * What a caller hears of its songs' downloads: each change adds to a count of songs waiting for a free download
+ * and of songs downloading. An album that is told can tell its own time from the time it waits on other albums.
+ */
+export type TransferWatch = (change: { waiting?: number; running?: number }) => void;
+
 type DownloadOptions = {
     signal?: AbortSignal;
+    watch?: TransferWatch;
     /**
      * Asked just before the file is moved into place: true keeps the file already at the destination, and the download
      * removes its own and succeeds with no `landed`.
@@ -102,6 +109,18 @@ function unlessStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | t
         if (signal.aborted) return stop();
         signal.addEventListener("abort", stop, { once: true });
         work.finally(() => signal.removeEventListener("abort", stop)).then(resolve, reject);
+    });
+}
+
+/** Settles with STOPPED when `signal` fires before the work `started`; never otherwise. */
+function stoppedWhileWaiting(work: Promise<unknown>, signal: AbortSignal | undefined, started: () => boolean) {
+    work.catch(() => undefined);
+    return new Promise<typeof STOPPED>((resolve) => {
+        if (!signal) return;
+        const stop = () => { if (!started()) resolve(STOPPED); };
+        if (signal.aborted) return stop();
+        signal.addEventListener("abort", stop, { once: true });
+        work.finally(() => signal.removeEventListener("abort", stop)).catch(() => undefined);
     });
 }
 
@@ -1338,16 +1357,27 @@ class SoulseekService {
         slots?: number
     ): Promise<DownloadResult> {
         this.transferSlots.concurrency = slots ?? (await this.concurrentDownloads());
-        const { signal } = options;
+        const { signal, watch } = options;
+        let taken = false;
+        watch?.({ waiting: 1 });
         try {
-            const result = await this.transferSlots.add(
-                () => this.downloadTrack(match, destPath, attemptNumber, skipCooldown, options),
-                signal ? { signal } : {}
-            );
-            return result ?? cancelled();
+            const queued = this.transferSlots.add(async () => {
+                taken = true;
+                watch?.({ waiting: -1, running: 1 });
+                try {
+                    return await this.downloadTrack(match, destPath, attemptNumber, skipCooldown, options);
+                } finally {
+                    watch?.({ running: -1 });
+                }
+            }, signal ? { signal } : {});
+            // The queue drops an aborted waiting add only at its turn; one running is ended by its own stop.
+            const result = await Promise.race([queued, stoppedWhileWaiting(queued, signal, () => taken)]);
+            return result === STOPPED || !result ? cancelled() : result;
         } catch (err) {
             if (signal?.aborted) return cancelled();
             throw err;
+        } finally {
+            if (!taken) watch?.({ waiting: -1 });
         }
     }
 
@@ -1794,7 +1824,8 @@ class SoulseekService {
         albumName: string,
         tracks: Array<{ title: string; position?: number }>,
         musicPath: string,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        watch?: TransferWatch
     ): Promise<{ successful: number; failed: number; files: string[]; errors: string[] }> {
         const results = { successful: 0, failed: 0, files: [] as string[], errors: [] as string[] };
 
@@ -1824,7 +1855,8 @@ class SoulseekService {
                 tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
                 musicPath,
                 signal,
-                concurrency
+                concurrency,
+                watch
             );
 
         const audioExtensions = [".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac"];
@@ -2098,7 +2130,7 @@ class SoulseekService {
                                 score: 100,
                             };
 
-                            const downloadResult = await this.downloadInSlot(match, destPath, 0, true, { signal }, concurrency);
+                            const downloadResult = await this.downloadInSlot(match, destPath, 0, true, { signal, watch }, concurrency);
                             if (downloadResult.success) {
                                 landed = true;
                                 results.successful++;
@@ -2166,7 +2198,7 @@ class SoulseekService {
                 album: albumName,
             }));
 
-            const fallbackResult = await this.searchAndDownloadBatch(fallbackTracks, musicPath, signal, concurrency);
+            const fallbackResult = await this.searchAndDownloadBatch(fallbackTracks, musicPath, signal, concurrency, watch);
             results.successful += fallbackResult.successful;
             results.failed += fallbackResult.failed;
             results.files.push(...fallbackResult.files);
@@ -2189,7 +2221,8 @@ class SoulseekService {
         tracks: Array<{ artist: string; title: string; album: string }>,
         musicPath: string,
         signal?: AbortSignal,
-        concurrency?: number
+        concurrency?: number,
+        watch?: TransferWatch
     ): Promise<{
         successful: number;
         failed: number;
@@ -2274,7 +2307,8 @@ class SoulseekService {
                     result.allMatches,
                     musicPath,
                     signal,
-                    atOnce
+                    atOnce,
+                    watch
                 );
                 if (downloadResult.success && downloadResult.filePath) {
                     results.successful++;
@@ -2317,7 +2351,8 @@ class SoulseekService {
         allMatches: TrackMatch[],
         musicPath: string,
         signal?: AbortSignal,
-        slots?: number
+        slots?: number,
+        watch?: TransferWatch
     ): Promise<{ success: boolean; filePath?: string; replaced?: true; error?: string }> {
         const errors: string[] = [];
         const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
@@ -2336,7 +2371,7 @@ class SoulseekService {
 
             const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
 
-            const result = await this.downloadInSlot(match, destPath, attempt, false, { signal }, slots);
+            const result = await this.downloadInSlot(match, destPath, attempt, false, { signal, watch }, slots);
             if (result.success) {
                 if (attempt > 0) {
                     sessionLog(

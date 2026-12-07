@@ -815,19 +815,118 @@ describe("a fallback after the first source fails", () => {
                 expire();
                 return stalled;
             });
+        // The limit's timers still running, by the time each was set for: a limit that is paused has none.
+        let limitTimers: Map<unknown, number>;
         beforeEach(() => {
             expire = () => { throw new Error("the limit was never set"); };
+            limitTimers = new Map();
             const realSetTimeout = global.setTimeout;
+            const realClearTimeout = global.clearTimeout;
             jest.spyOn(global, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
-                if (ms !== MAX_ACQUISITION_MS) return (realSetTimeout as any)(fn, ms, ...rest);
+                if (ms === undefined || ms > MAX_ACQUISITION_MS || ms < MAX_ACQUISITION_MS - 120_000) {
+                    return (realSetTimeout as any)(fn, ms, ...rest);
+                }
                 expire = fn;
-                return realSetTimeout(() => undefined, 0);
+                const handle = realSetTimeout(() => undefined, 0);
+                limitTimers.set(handle, ms);
+                return handle;
+            }) as any);
+            jest.spyOn(global, "clearTimeout").mockImplementation(((handle: any) => {
+                limitTimers.delete(handle);
+                return realClearTimeout(handle);
             }) as any);
         });
         afterEach(async () => {
             // A queued attempt that skips its slot after a stop still takes the slot for a tick.
             await (acquisitionService as any).albumQueue.onAllSettled();
             (global.setTimeout as unknown as jest.SpyInstance).mockRestore();
+            (global.clearTimeout as unknown as jest.SpyInstance).mockRestore();
+        });
+
+        describe("while its songs wait for a free download that other albums hold", () => {
+            type Watch = (change: { waiting?: number; running?: number }) => void;
+            const searchWatching = (steps: (watch: Watch) => void) =>
+                search.mockImplementation(async (...args: unknown[]) => {
+                    steps(args[5] as Watch);
+                    return { successful: 4, files: [] };
+                });
+
+            it("does not run, so the wait is not part of the album's time", async () => {
+                useSources("soulseek", "none");
+                const job = await newLibraryJob("processing");
+                const timers: number[] = [];
+                searchWatching((watch) => {
+                    watch({ waiting: 4 });
+                    timers.push(limitTimers.size);
+                    watch({ waiting: -1, running: 1 });
+                    timers.push(limitTimers.size);
+                    watch({ running: -1, waiting: -3 });
+                });
+
+                const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+                await downloadJobs.whenIdle();
+
+                expect(result).toMatchObject({ success: true, tracksDownloaded: 4 });
+                expect(timers).toEqual([0, 1]);
+                expect(limitTimers.size).toBe(0);
+            });
+
+            it("starts again with the time it had left once a song of it downloads", async () => {
+                useSources("soulseek", "none");
+                const job = await newLibraryJob("processing");
+                const realNow = Date.now.bind(Date);
+                let skew = 0;
+                jest.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+                let resumedFor: number | undefined;
+                searchWatching((watch) => {
+                    skew = 100_000;
+                    watch({ waiting: 1 });
+                    skew = 900_000;
+                    watch({ waiting: -1, running: 1 });
+                    resumedFor = [...limitTimers.values()][0];
+                    watch({ running: -1 });
+                });
+
+                try {
+                    await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+                } finally {
+                    (Date.now as unknown as jest.SpyInstance).mockRestore();
+                }
+
+                expect(resumedFor).toBeLessThanOrEqual(MAX_ACQUISITION_MS - 100_000);
+                expect(resumedFor).toBeGreaterThan(MAX_ACQUISITION_MS - 100_000 - 5_000);
+            });
+
+            it("keeps running while another of its songs downloads, so a stuck download still ends the album", async () => {
+                useSources("soulseek", "none");
+                const job = await newLibraryJob("processing");
+                let running = -1;
+                searchWatching((watch) => {
+                    watch({ running: 1, waiting: 3 });
+                    running = limitTimers.size;
+                    watch({ running: -1, waiting: -3 });
+                });
+
+                await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+
+                expect(running).toBe(1);
+            });
+
+            it("starts no timer when a song's download unwinds after the album has ended", async () => {
+                useSources("soulseek", "none");
+                const job = await newLibraryJob("processing");
+                let late!: Watch;
+                searchWatching((watch) => {
+                    late = watch;
+                    watch({ waiting: 1 });
+                });
+
+                await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+                late({ waiting: -1, running: 1 });
+                late({ running: -1 });
+
+                expect(limitTimers.size).toBe(0);
+            });
         });
 
         it("stops, tries no further source, and fails the job it carries on once with the timeout", async () => {

@@ -93,9 +93,9 @@ it("at start, clears the partial files left in the folders of the downloads a re
 
 it("given a time, clears only the partial files written before it, so a download running now keeps its own", async () => {
     let finish!: (result: { success: boolean }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadInSlot.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     await ask();
-    while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+    while (mockDownloadInSlot.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
     const before = new Date("2026-12-01T00:00:00.000Z");
 
     try {

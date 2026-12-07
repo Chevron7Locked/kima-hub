@@ -90,10 +90,14 @@ const slskdPost = (p: string, b?: unknown) => slskdRequest('POST', p, b)
 const slskdDelete = (p: string) => slskdRequest('DELETE', p)
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** Failed reads of slskd's state, one after another, that count its connection as lost. */
+const HEALTH_READS_TO_DROP = 3
+
 class FakeServerConn extends EventEmitter {
   destroyed = false
   writable = true
   private _healthInterval: ReturnType<typeof setInterval> | null = null
+  private _failedReads = 0
 
   markConnected(): void {
     this.destroyed = false
@@ -112,13 +116,19 @@ class FakeServerConn extends EventEmitter {
 
   private _startHealthPoll(): void {
     this._stopHealthPoll()
+    this._failedReads = 0
     this._healthInterval = setInterval(async () => {
       try {
         const app = await slskdGet('/api/v0/application')
+        this._failedReads = 0
         if (!app.server || !app.server.isConnected) this.markDisconnected()
       } catch (error: any) {
-        logger.warn(`[slskd] could not read its connection state, so it counts as disconnected: ${error?.message ?? error}`)
-        this.markDisconnected()
+        this._failedReads++
+        logger.warn(
+          `[slskd] could not read its connection state (${this._failedReads} of ${HEALTH_READS_TO_DROP} in a row): ${error?.message ?? error}`
+        )
+        // One failed read says nothing of the connection, and dropping it would end every download in flight.
+        if (this._failedReads >= HEALTH_READS_TO_DROP) this.markDisconnected()
       }
     }, 30000)
     if (this._healthInterval.unref) this._healthInterval.unref()

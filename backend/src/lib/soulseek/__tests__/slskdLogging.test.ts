@@ -1,7 +1,7 @@
 /**
  * What the slskd client swallows is still logged, so a person reading the log can see why a search ended
  * early or a connection was dropped: a reply that is not JSON and a search whose progress cannot be read (debug), and
- * a health poll that cannot reach slskd (warn).
+ * a health poll that cannot reach slskd (warn), which only drops the connection on the third read in a row.
  */
 import http from 'http'
 import type { AddressInfo } from 'net'
@@ -73,22 +73,66 @@ it('logs a reply that is not JSON, and reads it as text', async () => {
   expect(debug).toHaveBeenCalledWith(expect.stringContaining('/api/v0/application answered with a body that is not JSON'))
 })
 
-it('logs a health poll that cannot reach slskd, and counts the connection as lost', async () => {
+/** Runs `polls` health reads against the given slskd address, and puts the real one back. */
+async function pollAgainst(poll: () => unknown, url: string, polls: number) {
+  const config = peekSlskdConfig()
+  configureSlskd({ url, apiKey: config.apiKey, downloads: config.downloads })
+  try {
+    for (let i = 0; i < polls; i++) await poll()
+  } finally {
+    configureSlskd(config)
+  }
+}
+
+it('logs a health poll that cannot reach slskd, and counts the connection as lost after the third in a row', async () => {
   const warned = expectLog('warn')
   route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: true } }) })
   const { client, poll } = await clientWithCapturedTimer()
   const closed = jest.fn()
   client.server.conn.on('close', closed)
-  const { url, apiKey, downloads } = peekSlskdConfig()
-  configureSlskd({ url: 'http://127.0.0.1:1', apiKey, downloads })
 
   try {
-    await poll()
+    await pollAgainst(poll, 'http://127.0.0.1:1', 2)
+    expect(closed).not.toHaveBeenCalled()
+    await pollAgainst(poll, 'http://127.0.0.1:1', 1)
   } finally {
-    configureSlskd({ url, apiKey, downloads })
     client.destroy()
   }
 
   expect(closed).toHaveBeenCalled()
-  expect(warned).toHaveBeenCalledWith(expect.stringContaining('could not read its connection state, so it counts as disconnected'))
+  expect(warned).toHaveBeenCalledWith(expect.stringContaining('could not read its connection state (3 of 3 in a row)'))
+})
+
+it('keeps the connection through failed reads that a good read breaks up, so one blip never drops downloads', async () => {
+  const warned = expectLog('warn')
+  route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: true } }) })
+  const { client, poll } = await clientWithCapturedTimer()
+  const closed = jest.fn()
+  client.server.conn.on('close', closed)
+  const { url } = peekSlskdConfig()
+
+  try {
+    for (let round = 0; round < 3; round++) {
+      await pollAgainst(poll, 'http://127.0.0.1:1', 2)
+      await pollAgainst(poll, url, 1)
+    }
+    expect(closed).not.toHaveBeenCalled()
+  } finally {
+    client.destroy()
+  }
+
+  expect(warned).toHaveBeenCalled()
+})
+
+it('counts the connection as lost at once when slskd answers that it is not connected to the server', async () => {
+  route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: true } }) })
+  const { client, poll } = await clientWithCapturedTimer()
+  const closed = jest.fn()
+  client.server.conn.on('close', closed)
+  route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: false } }) })
+
+  await poll()
+
+  expect(closed).toHaveBeenCalledTimes(1)
+  client.destroy()
 })

@@ -9,7 +9,7 @@ import { prisma } from "../utils/db";
 import * as downloadJobs from "./downloads/jobs";
 import { failureReason, JOB_GONE } from "./downloads/failureReason";
 import { getSystemSettings, soulseekConcurrentDownloads, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
-import { soulseekService } from "./soulseek";
+import { soulseekService, type TransferWatch } from "./soulseek";
 import { simpleDownloadManager, type StartOutcome } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
 import { isLidarrConfigured } from "./lidarrClient";
@@ -30,8 +30,51 @@ import {
 /** What a stopped import answers, and the reason a job it carried on fails with. */
 const IMPORT_CANCELLED = "Import cancelled";
 
-/** How long an album acquisition may run once it has a queue slot. */
+/** How long an album acquisition may run once it has a queue slot, not counting the time all its songs wait for a free
+ * download that other albums hold. */
 export const MAX_ACQUISITION_MS = 5 * 60 * 1000;
+
+/**
+ * An album's time limit, running from now. It stops running while every song of the album waits for a free download
+ * (`watch` hears the changes), and starts again with the time it had left, so an album is not timed out for the time
+ * other albums hold the downloads. It keeps running while any song of the album downloads.
+ */
+function startLimit(limitMs: number, onExpire: () => void): { watch: TransferWatch; end: () => void } {
+    let left = limitMs;
+    let waiting = 0;
+    let running = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let since = 0;
+    let over = false;
+    const run = () => {
+        if (timer || over) return;
+        since = Date.now();
+        timer = setTimeout(() => {
+            timer = undefined;
+            over = true;
+            onExpire();
+        }, left);
+    };
+    const pause = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = undefined;
+        left = Math.max(0, left - (Date.now() - since));
+    };
+    run();
+    return {
+        watch: (change) => {
+            waiting += change.waiting ?? 0;
+            running += change.running ?? 0;
+            if (waiting > 0 && running === 0) pause();
+            else run();
+        },
+        end: () => {
+            over = true;
+            pause();
+        },
+    };
+}
 
 /** The reason an album acquisition's signal aborts when it outlasts its limit. */
 class AcquisitionTimeout extends Error {
@@ -105,6 +148,8 @@ interface AcquisitionContext {
     signal?: AbortSignal;
     /** Set by the album queue: the caller's own stop, and the time limit's, which `signal` is made of. */
     stops?: { caller?: AbortSignal; limit: AbortSignal };
+    /** Set by the album queue: how the attempt tells its time limit that its songs wait for a free download. */
+    watch?: TransferWatch;
     /** The Lidarr give-up this attempt carries on from: a failed job then says both sources' reasons. */
     carriedFrom?: LidarrGaveUp;
     /**
@@ -369,7 +414,7 @@ class AcquisitionService {
     ): Promise<AcquisitionResult> {
         await this.updateQueueConcurrency();
 
-        // The limit counts from the queue slot, not the wait for one. It aborts the attempt as the caller's stop does.
+        // The limit counts from the queue slot, not the wait for one or for a free download, and aborts as a stop does.
         // A caller's stop while the album waits for its slot answers at once, and the slot then skips the attempt. A
         // stop once it runs is answered when the attempt ends, so the slot is held and the songs' fate is settled.
         const caller = context.signal;
@@ -378,12 +423,12 @@ class AcquisitionService {
             caller?.throwIfAborted();
             started = true;
             const limit = new AbortController();
-            const timer = setTimeout(() => limit.abort(new AcquisitionTimeout(MAX_ACQUISITION_MS)), MAX_ACQUISITION_MS);
+            const clock = startLimit(MAX_ACQUISITION_MS, () => limit.abort(new AcquisitionTimeout(MAX_ACQUISITION_MS)));
             const signal = caller ? AbortSignal.any([caller, limit.signal]) : limit.signal;
             try {
-                return await attempt({ ...context, signal, stops: { caller, limit: limit.signal } });
+                return await attempt({ ...context, signal, stops: { caller, limit: limit.signal }, watch: clock.watch });
             } finally {
-                clearTimeout(timer);
+                clock.end();
             }
         });
 
@@ -744,7 +789,8 @@ class AcquisitionService {
                 request.albumTitle,
                 tracks,
                 musicPath,
-                context.signal
+                context.signal,
+                context.watch
             );
 
             // The whole album came another way, so every song this download left goes.

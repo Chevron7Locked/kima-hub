@@ -28,6 +28,7 @@ import { soulseekDownloadsTotal } from "../../utils/metrics";
 import { logger } from "../../utils/logger";
 import { config, useMusicFolder } from "../../config";
 import { simpleDownloadManager } from "../simpleDownloadManager";
+import { acquisitionService, MAX_ACQUISITION_MS } from "../acquisitionService";
 import { lidarrService } from "../lidarr";
 import { UNEXPECTED_FAILURE } from "../downloads/failureReason";
 import { musicBrainzService } from "../musicbrainz";
@@ -1238,9 +1239,10 @@ describe("an album search with groups to try", () => {
         const fellBack = async () => {
             const signal = new AbortController().signal;
             const batch = jest.spyOn(service(), "searchAndDownloadBatch");
-            await service().searchAndDownloadAlbum("artist", "album", wanted, dir, signal);
+            const watch = jest.fn();
+            await service().searchAndDownloadAlbum("artist", "album", wanted, dir, signal, watch);
             expect(batch).toHaveBeenCalledTimes(1);
-            expect(batch).toHaveBeenCalledWith(perSong, dir, signal, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT);
+            expect(batch).toHaveBeenCalledWith(perSong, dir, signal, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, watch);
         };
 
         it("when the search finds no audio", async () => {
@@ -1857,6 +1859,109 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
             expect(downloadTrack).toHaveBeenCalledTimes(1);
         });
 
+        it("tells an album's watch when its songs wait for a free download, take it and give it back", async () => {
+            await setConcurrency(1);
+            jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [], outcomes: [] });
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => (release = resolve));
+            jest.spyOn(service(), "downloadTrack").mockImplementation((() => held.then(() => ({ success: true }))) as any);
+            const heard = { waiting: 0, running: 0 };
+            const watch = (change: { waiting?: number; running?: number }) => {
+                heard.waiting += change.waiting ?? 0;
+                heard.running += change.running ?? 0;
+            };
+            const holding = service().searchAndDownloadAlbum("artist", "holder", wanted.slice(0, 1), dir);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            const waiting = service().searchAndDownloadAlbum("artist", "waiter", wanted.slice(0, 1), dir, undefined, watch);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const whileWaiting = { ...heard };
+            release();
+            await Promise.all([holding, waiting]);
+
+            expect(whileWaiting).toEqual({ waiting: 1, running: 0 });
+            expect(heard).toEqual({ waiting: 0, running: 0 });
+        });
+
+        it("tells the watch nothing is waiting when the album is stopped while it waits", async () => {
+            await setConcurrency(1);
+            jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [], outcomes: [] });
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => (release = resolve));
+            jest.spyOn(service(), "downloadTrack").mockImplementation((() => held.then(() => ({ success: true }))) as any);
+            const heard = { waiting: 0, running: 0 };
+            const watch = (change: { waiting?: number; running?: number }) => {
+                heard.waiting += change.waiting ?? 0;
+                heard.running += change.running ?? 0;
+            };
+            const holding = service().searchAndDownloadAlbum("artist", "holder", wanted.slice(0, 1), dir);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const controller = new AbortController();
+            const waiting = service().searchAndDownloadAlbum("artist", "waiter", wanted.slice(0, 1), dir, controller.signal, watch);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            controller.abort();
+            await waiting;
+            // Read while the other album still holds the only transfer: the stop did not wait for its turn.
+            expect(heard).toEqual({ waiting: 0, running: 0 });
+            release();
+            await holding;
+        });
+
+        it("does not count an album's wait for free downloads against its time limit, while a download holding one still does", async () => {
+            expectLog("error"); // the stopped album's downloads reject with its time limit
+            await setConcurrency(2);
+            const limits = new Map<unknown, () => void>();
+            const realSetTimeout = global.setTimeout;
+            const realClearTimeout = global.clearTimeout;
+            jest.spyOn(global, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+                if (ms === undefined || ms > MAX_ACQUISITION_MS || ms < MAX_ACQUISITION_MS - 120_000) {
+                    return (realSetTimeout as any)(fn, ms, ...rest);
+                }
+                const handle = realSetTimeout(() => undefined, 0);
+                limits.set(handle, fn);
+                return handle;
+            }) as any);
+            jest.spyOn(global, "clearTimeout").mockImplementation(((handle: any) => {
+                limits.delete(handle);
+                return realClearTimeout(handle);
+            }) as any);
+            // The first album's two downloads hold both until its limit stops them; every later one lands at once.
+            let started = 0;
+            jest.spyOn(service(), "downloadTrack").mockImplementation(((...args: any[]) => {
+                if (started++ >= 2) return Promise.resolve({ success: true });
+                const signal: AbortSignal = args[4].signal;
+                return new Promise((resolve) => signal.addEventListener("abort", () => resolve({ success: false, error: "Cancelled" })));
+            }) as any);
+            const heard = { waiting: 0 };
+            const album = (name: string, tap?: typeof heard) =>
+                (acquisitionService as any).runUnderAlbumLimit({ userId: "u" }, async (context: any) => {
+                    const watch = (change: { waiting?: number; running?: number }) => {
+                        if (tap) tap.waiting += change.waiting ?? 0;
+                        context.watch(change);
+                    };
+                    const result = await service().searchAndDownloadAlbum("artist", name, wanted.slice(0, 2), dir, context.signal, watch);
+                    return { ...result, limitEndedIt: context.stops.limit.aborted };
+                });
+
+            try {
+                const first = album("holder");
+                while (started < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+                const second = album("waiter", heard);
+                while (heard.waiting < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+                expect(limits.size).toBe(1);
+
+                [...limits.values()][0]();
+                const [firstResult, secondResult] = await Promise.all([first, second]);
+
+                expect(firstResult).toMatchObject({ limitEndedIt: true, successful: 0 });
+                expect(secondResult).toMatchObject({ limitEndedIt: false, successful: 2 });
+            } finally {
+                (global.setTimeout as unknown as jest.SpyInstance).mockRestore();
+                (global.clearTimeout as unknown as jest.SpyInstance).mockRestore();
+            }
+        });
+
         it("searches the songs it fell back to as many at a time as the setting says", async () => {
             await setConcurrency(3);
             jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([]);
@@ -1867,7 +1972,7 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
 
             await service().searchAndDownloadAlbum("artist", "album", wanted.slice(0, 2), dir, signal);
 
-            expect(batch).toHaveBeenCalledWith(expect.any(Array), dir, signal, 3);
+            expect(batch).toHaveBeenCalledWith(expect.any(Array), dir, signal, 3, undefined);
         });
     });
 });

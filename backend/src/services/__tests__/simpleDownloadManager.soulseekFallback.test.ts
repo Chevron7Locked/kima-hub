@@ -143,7 +143,7 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
         const r = await removedInLidarr(gone.id);
 
         expect(r).toMatchObject({ status: "completed", error: null });
-        expect(soulseekDownload).toHaveBeenCalledWith(ARTIST, OUT_OF_IT.title, TRACKS, expect.any(String), expect.anything());
+        expect(soulseekDownload).toHaveBeenCalledWith(ARTIST, OUT_OF_IT.title, TRACKS, expect.any(String), expect.anything(), expect.any(Function));
         expect((r.metadata as any).currentSource).toBe("soulseek");
         await expectLetGo(OUT_OF_IT, gone.id);
         expect(await prisma.downloadJob.count({ where: { userId: USER } })).toBe(1);
@@ -547,7 +547,7 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
 
         await removedInLidarr(gone.id);
 
-        expect(soulseekDownload).toHaveBeenCalledWith(ARTIST, OUT_OF_IT.title, wanted, expect.any(String), expect.anything());
+        expect(soulseekDownload).toHaveBeenCalledWith(ARTIST, OUT_OF_IT.title, wanted, expect.any(String), expect.anything(), expect.any(Function));
     });
 
     it("downloads held for Lidarr go to Soulseek when Lidarr is turned off", async () => {
