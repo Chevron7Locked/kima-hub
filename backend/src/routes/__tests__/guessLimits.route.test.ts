@@ -210,7 +210,7 @@ describe("Subsonic", () => {
         const locked = await subsonic({ u: username, p: PASSWORD });
 
         expect(locked.status).toBe(200);
-        expect(reply(locked).error).toEqual({ code: 40, message: expect.stringMatching(/too many wrong passwords/i) });
+        expect(reply(locked).error).toEqual({ code: 40, message: expect.stringMatching(/too many wrong sign-in tries/i) });
 
         passTime(FIFTEEN_MINUTES + 1);
         expect(reply(await subsonic({ u: username, p: PASSWORD })).status).toBe("ok");
@@ -283,7 +283,7 @@ describe("counted per account, not per typed name", () => {
         const { leading, trailing } = await twoPaddedAccounts();
 
         await times(20, async () => expect(reply(await subsonic({ u: trailing.username, p: "wrong" })).error.code).toBe(40));
-        expect(reply(await subsonic({ u: trailing.username, p: PASSWORD })).error.message).toMatch(/too many wrong passwords/i);
+        expect(reply(await subsonic({ u: trailing.username, p: PASSWORD })).error.message).toMatch(/too many wrong sign-in tries/i);
 
         expect(reply(await subsonic({ u: leading.username, p: PASSWORD })).status).toBe("ok");
     });
@@ -303,7 +303,7 @@ describe("counted per account, not per typed name", () => {
         await times(10, () => subsonic({ u: username, p: "wrong" }));
         await times(10, () => subsonic({ u: `${username} `, p: "wrong" }));
 
-        expect(reply(await subsonic({ u: ` ${username}`, p: PASSWORD })).error.message).toMatch(/too many wrong passwords/i);
+        expect(reply(await subsonic({ u: ` ${username}`, p: PASSWORD })).error.message).toMatch(/too many wrong sign-in tries/i);
     });
 
     it("keeps each sign-in surface's own count for an account", async () => {
@@ -328,7 +328,7 @@ describe("counted per account, not per typed name", () => {
         await times(10, () => subsonic({ u: unknown, p: "wrong" }));
         await times(10, () => subsonic({ u: `${unknown}  `, p: "wrong" }));
 
-        expect(reply(await subsonic({ u: ` ${unknown}`, p: "wrong" })).error.message).toMatch(/too many wrong passwords/i);
+        expect(reply(await subsonic({ u: ` ${unknown}`, p: "wrong" })).error.message).toMatch(/too many wrong sign-in tries/i);
     });
 });
 

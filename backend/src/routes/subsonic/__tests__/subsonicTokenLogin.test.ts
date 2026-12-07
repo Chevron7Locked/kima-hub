@@ -151,12 +151,13 @@ describe("subsonic token login refusals", () => {
         expect(triesCounted(user.username, user)).toBe(1);
     });
 
-    it("does not count a try whose check failed with an error", async () => {
+    it("does not count a try when reading the keys failed with an error", async () => {
         const user = await mkUser();
         await createApiKey(user.id, "tempo");
         const broken = jest.spyOn(prisma.apiKey, "findMany").mockRejectedValueOnce(new Error("database gone"));
 
         const res = await ping({ u: user.username, t: md5("not the key" + SALT), s: SALT });
+        expect(broken).toHaveBeenCalledTimes(1);
         broken.mockRestore();
 
         expect(reply(res).error).toEqual({ code: 0, message: "Authentication error" });
@@ -196,6 +197,7 @@ describe("subsonic token login refusals", () => {
         await prisma.apiKey.create({ data: { userId: user.id, name: "old", keyHash: hashApiKey(key) } });
 
         expect(reply(await byToken(user.username, key)).error.code).toBe(40);
+        expect(triesCounted(user.username, user)).toBe(0);
         expect(reply(await ping({ u: user.username, p: key })).status).toBe("ok");
         expect(reply(await ping({ u: user.username, apiKey: key })).status).toBe("ok");
     });
@@ -256,7 +258,7 @@ describe("subsonic token login refusals", () => {
 
         const res = await byToken(user.username, key);
 
-        expect(reply(res).error).toEqual({ code: 40, message: expect.stringMatching(/too many wrong passwords/i) });
+        expect(reply(res).error).toEqual({ code: 40, message: expect.stringMatching(/too many wrong sign-in tries/i) });
     });
 
     it("shares its count with wrong passwords on the same account", async () => {
@@ -266,7 +268,103 @@ describe("subsonic token login refusals", () => {
 
         const res = await byToken(user.username, key);
 
-        expect(reply(res).error.message).toMatch(/too many wrong passwords/i);
+        expect(reply(res).error.message).toMatch(/too many wrong sign-in tries/i);
+    });
+
+    it("answers a password try after 20 wrong tokens with the same sign-in tries message", async () => {
+        const user = await mkUser();
+        await createApiKey(user.id, "tempo");
+        for (let i = 0; i < 20; i++) await ping({ u: user.username, t: md5(`wrong${i}`), s: SALT });
+
+        const res = await ping({ u: user.username, p: PASSWORD });
+
+        expect(reply(res).error).toEqual({
+            code: 40,
+            message: "Too many wrong sign-in tries. Try again in 15 minutes, or use an app key.",
+        });
+    });
+});
+
+describe("an account with no app key that token login can read", () => {
+    const NEEDS_KEY = {
+        code: 40,
+        message:
+            "Token login needs an app key this server can read, made in this version. Make a new app key in Kima Settings.",
+    };
+    const oldKey = async (userId: string) => {
+        const key = crypto.randomBytes(32).toString("hex");
+        await prisma.apiKey.create({ data: { userId, name: "old", keyHash: hashApiKey(key) } });
+        return key;
+    };
+
+    it("says so, and spends no try, however often an app polls with an old key", async () => {
+        const user = await mkUser();
+        const key = await oldKey(user.id);
+
+        for (let i = 0; i < 25; i++) expect(reply(await byToken(user.username, key)).error).toEqual(NEEDS_KEY);
+
+        expect(triesCounted(user.username, user)).toBe(0);
+    });
+
+    it("leaves password login working after an app polled with an old key", async () => {
+        const user = await mkUser();
+        const key = await oldKey(user.id);
+        for (let i = 0; i < 25; i++) await byToken(user.username, key);
+
+        expect(reply(await ping({ u: user.username, p: PASSWORD })).status).toBe("ok");
+    });
+
+    it("reads keys once for a try, whether the name is an account or not", async () => {
+        const user = await mkUser();
+        const key = await oldKey(user.id);
+        const reads = jest.spyOn(prisma.apiKey, "findMany");
+
+        await byToken(user.username, key);
+        await byToken(`subtoken_nobody_${user.username}`, key);
+        const readCount = reads.mock.calls.length;
+        reads.mockRestore();
+
+        expect(readCount).toBe(2);
+    });
+
+    it("says the same for an account with no keys at all", async () => {
+        const user = await mkUser();
+
+        expect(reply(await byToken(user.username, "anything")).error).toEqual(NEEDS_KEY);
+        expect(triesCounted(user.username, user)).toBe(0);
+    });
+
+    it("says the same when the only copy is one this server's key cannot read, and keeps the row", async () => {
+        const user = await mkUser();
+        const foreignKey = crypto.randomBytes(32).toString("hex");
+        const unreadable = encrypt(foreignKey).slice(0, -4) + "AAAA";
+        const row = await prisma.apiKey.create({
+            data: { userId: user.id, name: "foreign", keyHash: hashApiKey(foreignKey), keyEncrypted: unreadable },
+        });
+
+        expect(reply(await byToken(user.username, foreignKey)).error).toEqual(NEEDS_KEY);
+
+        expect(triesCounted(user.username, user)).toBe(0);
+        expect((await prisma.apiKey.findUniqueOrThrow({ where: { id: row.id } })).keyEncrypted).toBe(unreadable);
+    });
+
+    it("says so even when the count is already spent by wrong passwords", async () => {
+        const user = await mkUser();
+        const key = await oldKey(user.id);
+        for (let i = 0; i < 20; i++) await ping({ u: user.username, p: "wrong" });
+
+        expect(reply(await byToken(user.username, key)).error).toEqual(NEEDS_KEY);
+    });
+
+    it("counts a wrong token once the account has a readable key beside the old one", async () => {
+        const user = await mkUser();
+        const old = await oldKey(user.id);
+        await createApiKey(user.id, "new");
+
+        const res = await byToken(user.username, old);
+
+        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
+        expect(triesCounted(user.username, user)).toBe(1);
     });
 });
 

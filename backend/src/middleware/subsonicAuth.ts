@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import bcrypt from "bcrypt";
 import { NO_ACCOUNT_PASSWORD_HASH } from "../services/users/credentials";
 import { subsonicError, SubsonicError, missingParam } from "../utils/subsonicResponse";
-import { findApiKeyUser, matchesAppKeyToken } from "../services/users/apiKeyStore";
+import { findApiKeyUser, matchesAppKeyToken, tokenLoginKeys } from "../services/users/apiKeyStore";
 import { passwordGuessSubject, subsonicGuesses } from "../services/users/guessLimits";
 import { findUserByUsername, normalizeUsername } from "../services/users/accounts";
 import { one } from "../utils/subsonicParams";
@@ -17,7 +17,7 @@ async function namesKeyOwner(given: string, keyOwner: { id: string; username: st
     return (await findUserByUsername(given, { id: true }))?.id === keyOwner.id;
 }
 
-/** The shared password-guess step of the token and password paths, counted per account on one Subsonic count. Answers
+/** The shared guess step of the token and password paths, counted per account on one Subsonic count. Answers
  * the request itself and returns null when the count is spent or the secret is wrong; the try is given back on a right
  * one. Subsonic reports failures inside HTTP 200 replies, so this is counted here, not from a status code. */
 async function checkGuess<U extends { id: string }>(
@@ -33,7 +33,7 @@ async function checkGuess<U extends { id: string }>(
             req,
             res,
             SubsonicError.WRONG_CREDENTIALS,
-            "Too many wrong passwords. Try again in 15 minutes, or use an app key.",
+            "Too many wrong sign-in tries. Try again in 15 minutes, or use an app key.",
         );
         return null;
     }
@@ -98,8 +98,21 @@ export async function subsonicAuth(
 
             const user = await findUserByUsername(given, { id: true, username: true, role: true });
 
+            // An unknown name reads the same way an account does, so the reply's timing does not tell them apart.
+            const keys = await tokenLoginKeys(user?.id ?? "");
+            // With no key a token can match, a try guesses no secret, so it is not counted and the reply says why.
+            if (user && !keys) {
+                subsonicError(
+                    req,
+                    res,
+                    SubsonicError.WRONG_CREDENTIALS,
+                    "Token login needs an app key this server can read, made in this version. Make a new app key in Kima Settings.",
+                );
+                return;
+            }
+
             const checked = await checkGuess(req, res, given, user, async () =>
-                user ? matchesAppKeyToken(user.id, token, salt) : false,
+                keys ? matchesAppKeyToken(keys, token, salt) : false,
             );
             if (!checked) return;
 

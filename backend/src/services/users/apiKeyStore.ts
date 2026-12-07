@@ -138,32 +138,47 @@ export async function findApiKeyUser(
 /** Keys whose unreadable copy has been logged, so a client retrying every few seconds does not flood the log. */
 const reportedUnreadable = new Set<string>();
 
-// Whether `token` is `md5(key + salt)` for one of this person's keys that has a readable copy. A match records the key
-// as used. Keys made before the copy existed have none and never match. A copy this server's key cannot decrypt is an
-// unreadable credential: skipped here, never rewritten or cleared, and logged without its value.
-export async function matchesAppKeyToken(userId: string, token: string, salt: string): Promise<boolean> {
-    // md5 is 32 hex characters; anything else cannot match, and the length check keeps the compare below constant-time.
-    if (!/^[0-9a-f]{32}$/i.test(token)) return false;
-    const wanted = Buffer.from(token, "hex");
+/** A key whose copy this server can read, as held for one token check. */
+export interface TokenLoginKey {
+    id: string;
+    key: string;
+}
 
+/**
+ * This person's keys that Subsonic token login could match, or null when there is none: keys made before the copy
+ * existed, and keys whose copy this server cannot read, never match. An unreadable copy is an unreadable credential:
+ * never rewritten or cleared, and logged once without its value.
+ */
+export async function tokenLoginKeys(userId: string): Promise<TokenLoginKey[] | null> {
     const rows = await prisma.apiKey.findMany({
         where: { userId, keyEncrypted: { not: null } },
         select: { id: true, keyEncrypted: true, keyHash: true },
     });
 
-    let matched: string | null = null;
+    const readable: TokenLoginKey[] = [];
     for (const row of rows) {
         const key = readCopy(row);
-        if (key === null) {
-            if (row.keyEncrypted && !reportedUnreadable.has(row.id)) {
-                reportedUnreadable.add(row.id);
-                logger.warn(`[Subsonic] App key ${row.id} has a copy this server's encryption key cannot read; skipped for token login`);
-            }
-            continue;
+        if (key !== null) {
+            readable.push({ id: row.id, key });
+        } else if (row.keyEncrypted && !reportedUnreadable.has(row.id)) {
+            reportedUnreadable.add(row.id);
+            logger.warn(`[Subsonic] App key ${row.id} has a copy this server's encryption key cannot read; skipped for token login`);
         }
+    }
+    return readable.length > 0 ? readable : null;
+}
+
+// Whether `token` is `md5(key + salt)` for one of `keys`, read by `tokenLoginKeys`. A match records the key as used.
+export function matchesAppKeyToken(keys: TokenLoginKey[], token: string, salt: string): boolean {
+    // md5 is 32 hex characters; anything else cannot match, and the length check keeps the compare below constant-time.
+    if (!/^[0-9a-f]{32}$/i.test(token)) return false;
+    const wanted = Buffer.from(token, "hex");
+
+    let matched: string | null = null;
+    for (const { id, key } of keys) {
         const expected = crypto.createHash("md5").update(key + salt).digest();
         // Every readable copy is compared, so the time taken does not say which key matched.
-        if (crypto.timingSafeEqual(expected, wanted) && matched === null) matched = row.id;
+        if (crypto.timingSafeEqual(expected, wanted) && matched === null) matched = id;
     }
 
     if (matched === null) return false;

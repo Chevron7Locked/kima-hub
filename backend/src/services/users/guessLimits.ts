@@ -127,5 +127,5 @@ const FIFTEEN_MINUTES = 15 * 60 * 1000;
 /** Passwords and two-factor codes at web login, per account. */
 export const webLoginGuesses = new GuessLimit(20, FIFTEEN_MINUTES);
 
-/** Passwords over Subsonic, per account: its own count, apart from web login. */
+/** Passwords and app key tokens over Subsonic, per account: its own count, apart from web login. */
 export const subsonicGuesses = new GuessLimit(20, FIFTEEN_MINUTES);
