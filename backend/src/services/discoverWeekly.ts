@@ -162,6 +162,12 @@ class WeekEnded extends Error {
     }
 }
 
+/** What an acquisition answers when its week's own stop aborted it: its job is already settled with the reason. */
+const weekStopped = (weekEnded: AbortSignal, error: unknown) => {
+    if (!weekEnded.aborted || error !== weekEnded.reason) throw error;
+    return { success: false, stopped: true as const, error: "Discover week ended" };
+};
+
 /** A retry's tally lands only while the week is still downloading: one that has left it (a cancel, a timeout, or the
  * completion check's move to scanning) keeps the counts it left with. Progress only: no caller fails on it. */
 function writeRetryCounts(batchId: string, completedAlbums: number, failedAlbums: number) {
@@ -635,11 +641,6 @@ class DiscoverWeeklyService {
                             failed++;
                         }
                     } catch (error) {
-                        if (weekEnded.aborted && error === weekEnded.reason) {
-                            // The week's own stop, as in `acquireWeekAlbums`: its job is already settled.
-                            logger.info(`[Discover Retry] Stopped (week ended): ${metadata.artistName} - ${metadata.albumTitle}`);
-                            continue;
-                        }
                         logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
                         failed++;
                         await downloadJobs.fail([job], failureReason(error))
@@ -665,20 +666,58 @@ class DiscoverWeeklyService {
 
     /**
      * Acquires one job's album for its week. `weekEnded` stops it, and `stillOpen` is asked once the album has its
-     * turn: a cancel of the week or of this job alone ends it.
+     * turn: a cancel of the week or of this job alone ends it. The week's own stop answers `stopped`, the job already
+     * settled; any other error is thrown.
      */
-    private acquireJobAlbum(batch: { id: string; userId: string }, job: { id: string; metadata: unknown }, weekEnded: AbortSignal) {
-        const metadata = job.metadata as any;
-        return acquisitionService.acquireAlbum(
-            { albumTitle: metadata.albumTitle, artistName: metadata.artistName, mbid: metadata.albumMbid },
-            {
-                userId: batch.userId,
-                discoveryBatchId: batch.id,
+    private async acquireForWeek(
+        week: { id: string; userId: string },
+        job: { id: string },
+        album: { albumTitle: string; artistName: string; mbid?: string },
+        weekEnded: AbortSignal
+    ) {
+        try {
+            return await acquisitionService.acquireAlbum(album, {
+                userId: week.userId,
+                discoveryBatchId: week.id,
                 existingJobId: job.id,
                 signal: weekEnded,
                 stillOpen: () => downloadJobs.stillActive(job.id),
+            });
+        } catch (error) {
+            return weekStopped(weekEnded, error);
+        }
+    }
+
+    private acquireJobAlbum(batch: { id: string; userId: string }, job: { id: string; metadata: unknown }, weekEnded: AbortSignal) {
+        const metadata = job.metadata as any;
+        return this.acquireForWeek(
+            batch, job, { albumTitle: metadata.albumTitle, artistName: metadata.artistName, mbid: metadata.albumMbid }, weekEnded);
+    }
+
+    /**
+     * Acquires the replacement a tray retry made of a week's album, under that week's stop: the week leaving running
+     * answers `stopped` at once, from a queue wait or a search, and the replacement is already settled by the ending.
+     */
+    retryWeekAlbum(
+        job: { id: string; userId: string; discoveryBatchId: string },
+        album: { albumTitle: string; artistName: string; mbid?: string }
+    ) {
+        const week = { id: job.discoveryBatchId, userId: job.userId };
+        return this.whileWeekRuns(week.id, (weekEnded) => this.acquireForWeek(week, job, album, weekEnded));
+    }
+
+    /** Soulseek's carry-on of a week's album Lidarr gave up on, under the week's stop as the first try was. */
+    carryOnWeekAlbum(
+        job: Parameters<typeof acquisitionService.carryOnFromLidarr>[0] & { discoveryBatchId: string },
+        lidarr: Parameters<typeof acquisitionService.carryOnFromLidarr>[1]
+    ) {
+        return this.whileWeekRuns(job.discoveryBatchId, async (weekEnded) => {
+            try {
+                return await acquisitionService.carryOnFromLidarr(job, lidarr, weekEnded);
+            } catch (error) {
+                return weekStopped(weekEnded, error);
             }
-        );
+        });
     }
 
     // Acquires the albums this try claimed; `weekEnded` aborts them once the week ends.
@@ -739,12 +778,6 @@ class DiscoverWeeklyService {
                     );
                 }
             } catch (error: any) {
-                if (weekEnded.aborted && error === weekEnded.reason) {
-                    // The album's stop: `acquireAlbum`'s `stopJob` failed its job as cancelled, or `failBatch` stopped
-                    // it with the week. It neither started nor failed; any other throw is the album's own failure.
-                    discoveryLogger.info(`Stopped (week ended): ${metadata.artistName} - ${metadata.albumTitle}`, 1);
-                    return;
-                }
                 downloadsFailed++;
                 const errorMsg = error?.message || String(error);
                 discoveryLogger.error(

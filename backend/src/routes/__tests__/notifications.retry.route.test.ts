@@ -28,6 +28,7 @@ jest.mock("../../services/simpleDownloadManager", () => ({
     simpleDownloadManager: { startDownload: (...a: unknown[]) => mockStartDownload(...a), onLidarrGaveUp: jest.fn() },
 }));
 const mockAcquireAlbum = jest.fn();
+const mockRetryWeekAlbum = jest.fn();
 jest.mock("../../services/acquisitionService", () => ({
     acquisitionService: { acquireAlbum: (...a: unknown[]) => mockAcquireAlbum(...a) },
 }));
@@ -36,7 +37,7 @@ jest.mock("../../services/playlistImport", () => ({
     playlistImportService: { checkImportCompletion: (...a: unknown[]) => mockCheckImportCompletion(...a) },
 }));
 jest.mock("../../services/discoverWeekly", () => ({
-    discoverWeeklyService: { checkBatchCompletion: jest.fn() },
+    discoverWeeklyService: { checkBatchCompletion: jest.fn(), retryWeekAlbum: (...a: unknown[]) => mockRetryWeekAlbum(...a) },
 }));
 
 import express from "express";
@@ -106,6 +107,9 @@ beforeEach(() => {
     mockSearchAndDownloadBatch.mockReset();
     mockStartDownload.mockReset();
     mockAcquireAlbum.mockReset();
+    // The week module's own stop is proved in notifications.retryWeek.route.test.ts; here it only carries the album on.
+    mockRetryWeekAlbum.mockReset().mockImplementation((job: { id: string }, album: unknown) =>
+        mockAcquireAlbum(album, { existingJobId: job.id }));
     mockRequestScan.mockReset().mockResolvedValue({ queued: true });
     mockCheckImportCompletion.mockReset().mockResolvedValue(undefined);
 });
@@ -394,9 +398,9 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
 
         const res = await retry(old.id).expect(200);
 
-        expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
-            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id, stillOpen: expect.any(Function),
-        });
+        expect(mockRetryWeekAlbum).toHaveBeenCalledWith(
+            { id: res.body.newJobId, userId: USER, discoveryBatchId: week.id }, expect.objectContaining({ albumTitle: expect.any(String) }));
+        expect(mockAcquireAlbum.mock.calls[0][1]).not.toHaveProperty("stillOpen");
     });
 });
 
@@ -431,9 +435,9 @@ describe("a retry of a Discover download", () => {
 
         expect(res.body).toEqual({ success: true, newJobId: expect.any(String) });
         expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "pending", discoveryBatchId: week.id });
-        expect(mockAcquireAlbum).toHaveBeenCalledWith(expect.anything(), {
-            userId: USER, existingJobId: res.body.newJobId, discoveryBatchId: week.id, stillOpen: expect.any(Function),
-        });
+        expect(mockRetryWeekAlbum).toHaveBeenCalledWith(
+            { id: res.body.newJobId, userId: USER, discoveryBatchId: week.id }, expect.objectContaining({ albumTitle: expect.any(String) }));
+        expect(mockAcquireAlbum.mock.calls[0][1]).not.toHaveProperty("stillOpen");
     });
 });
 

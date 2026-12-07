@@ -458,17 +458,17 @@ router.post(
             const fail = (message: string) =>
                 downloadJobs.fail([newJobRecord], message).catch((failError) => logger.error(`[Retry] Could not fail job ${newJobRecord.id}:`, failError));
             const { acquisitionService } = await import("../services/acquisitionService");
-            void acquisitionService
-                .acquireAlbum(
-                    { artistName, albumTitle, mbid: targetMbid },
-                    {
-                        userId: req.user!.id,
-                        existingJobId: newJobRecord.id,
-                        ...(failedJob.discoveryBatchId ? { discoveryBatchId: failedJob.discoveryBatchId } : {}),
-                        // A replacement settled before its turn (its week ended, or the person cancelled) never starts.
-                        stillOpen: () => downloadJobs.stillActive(newJobRecord.id),
-                    }
-                )
+            const album = { artistName, albumTitle, mbid: targetMbid };
+            // A week's album is worked under its week's stop; a replacement settled before its turn never starts.
+            const acquired = failedJob.discoveryBatchId
+                ? (await import("../services/discoverWeekly")).discoverWeeklyService.retryWeekAlbum(
+                      { id: newJobRecord.id, userId: req.user!.id, discoveryBatchId: failedJob.discoveryBatchId }, album)
+                : acquisitionService.acquireAlbum(album, {
+                      userId: req.user!.id,
+                      existingJobId: newJobRecord.id,
+                      stillOpen: () => downloadJobs.stillActive(newJobRecord.id),
+                  });
+            void acquired
                 .then((result) => {
                     if (result?.stopped) return;
                     if (!result?.success) return fail(result?.error || "Download failed");

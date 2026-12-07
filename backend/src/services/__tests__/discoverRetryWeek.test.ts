@@ -134,6 +134,7 @@ const withinOnePoll = <T>(work: Promise<T>) => Promise.race([
 ]);
 
 it("a week that ends while its first album is in its Soulseek search aborts the search and starts no later album", async () => {
+    const infoLogged = jest.spyOn(logger, "info");
     const week = await retryWeek();
     const work = discoverWeeklyService.workRetryWeek(week);
     await until(() => search.mock.calls.length === 1);
@@ -147,6 +148,8 @@ it("a week that ends while its first album is in its Soulseek search aborts the 
     expect(jobs.map((job) => job.status)).toEqual(["failed", "failed"]);
     expect(await batchRow(week.id)).toMatchObject({ status: "failed", errorMessage: "Cancelled by user", completedAlbums: 0, failedAlbums: 0 });
     expect(handedOff).toHaveBeenCalledWith(week.id);
+    // The aborted album is counted neither as done nor as failed.
+    expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("handed to completion flow: 0 ok, 0 failed"));
 });
 
 it("a week that ends while its first album waits for a queue slot never starts either album, and logs no failure", async () => {
@@ -171,7 +174,8 @@ it("a week that ends while its first album waits for a queue slot never starts e
     expect((await jobsOf(week.id)).map((job) => job.status)).toEqual(["failed", "failed"]);
     // The week's own stop is neither a failed album nor an error worth logging.
     expect(logged).not.toHaveBeenCalledWith(expect.stringContaining("Error acquiring"), expect.anything());
-    expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("Stopped (week ended): Aphex Twin - Drukqs"));
+    expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("Stopped (Discover week ended): Aphex Twin - Drukqs"));
+    expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("handed to completion flow: 0 ok, 0 failed"));
 });
 
 it("a week that stays running gets every album, with the tally saved, and the watch asks no more once done", async () => {

@@ -336,17 +336,19 @@ class AcquisitionService {
 
     /**
      * Soulseek carries on an album job Lidarr gave up on (`downloadJobs.fallBack` claimed it), in the album queue
-     * under the same limit. When Soulseek fails too, the job fails once with both reasons and Lidarr's status text. An
-     * error that escapes fails the job the same way, if still active, and is thrown on.
+     * under the same limit; a `signal` aborts it, its job stopped. When Soulseek fails too, the job fails once with
+     * both reasons and Lidarr's status text. An error that escapes fails the job the same way, if still active, and
+     * is thrown on.
      */
     async carryOnFromLidarr(
         job: { id: string; userId: string } & downloadJobs.AlbumJobFields,
-        lidarr: LidarrGaveUp
+        lidarr: LidarrGaveUp,
+        signal?: AbortSignal
     ): Promise<AcquisitionResult> {
         const { artistName = "", albumTitle = "", ...album } = downloadJobs.albumRequestOf(job);
         const request = { artistName, albumTitle, ...album };
         try {
-            return await this.runUnderAlbumLimit({ userId: job.userId, existingJobId: job.id, carriedFrom: lidarr }, async (context) => {
+            return await this.runUnderAlbumLimit({ userId: job.userId, existingJobId: job.id, carriedFrom: lidarr, signal }, async (context) => {
                 const result = await this.acquireAlbumViaSoulseek(request, context, true);
                 if (!result.success && !result.stopped) {
                     const { reason, patch } = failureOf(result.error || "unknown error", lidarr);
