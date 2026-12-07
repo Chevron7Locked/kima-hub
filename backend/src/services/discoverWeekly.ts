@@ -573,9 +573,10 @@ class DiscoverWeeklyService {
 
     /**
      * Aborts `signal` once the week no longer reads running (or is gone), asking every `WEEK_END_POLL_MS` until
-     * `stop`. A read that throws is not an ending: the next one asks again.
+     * `stop`, which every caller must call. A read that throws is not an ending: the next one asks again. An
+     * album can run on for up to one poll after the week ends.
      */
-    private watchWeekEnding(batchId: string): { signal: AbortSignal; stop: () => void } {
+    watchWeekEnding(batchId: string): { signal: AbortSignal; stop: () => void } {
         const ending = new AbortController();
         let stopped = false;
         let timer: NodeJS.Timeout | undefined;

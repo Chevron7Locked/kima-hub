@@ -846,41 +846,48 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
             let completed = 0;
             let failed = 0;
 
-            for (const job of jobs) {
-                const metadata = job.metadata as any;
-                try {
-                    const result = await acquisitionService.acquireAlbum(
-                        {
-                            albumTitle: metadata.albumTitle,
-                            artistName: metadata.artistName,
-                            mbid: metadata.albumMbid,
-                        },
-                        {
-                            userId,
-                            discoveryBatchId: batch.id,
-                            existingJobId: job.id,
-                            // A cancelled week's album still waiting for its turn is never started.
-                            stillOpen: () => downloadJobs.stillActive(job.id),
+            // The week's ending aborts the album being fetched, within one watch poll; the watch stops with the loop.
+            const weekWatch = discoverWeeklyService.watchWeekEnding(batch.id);
+            try {
+                for (const job of jobs) {
+                    const metadata = job.metadata as any;
+                    try {
+                        const result = await acquisitionService.acquireAlbum(
+                            {
+                                albumTitle: metadata.albumTitle,
+                                artistName: metadata.artistName,
+                                mbid: metadata.albumMbid,
+                            },
+                            {
+                                userId,
+                                discoveryBatchId: batch.id,
+                                existingJobId: job.id,
+                                signal: weekWatch.signal,
+                                // A cancelled week's album still waiting for its turn is never started.
+                                stillOpen: () => downloadJobs.stillActive(job.id),
+                            }
+                        );
+
+                        // A stopped answer's job is already settled with its reason: no success or failure of its own.
+                        if (result.stopped) {
+                            logger.info(`[Discover Retry] Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`);
+                        } else if (result.success) {
+                            completed++;
+                        } else {
+                            failed++;
                         }
-                    );
-
-                    // A stopped answer's job is already settled with its reason: no success or failure of its own.
-                    if (result.stopped) {
-                        logger.info(`[Discover Retry] Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`);
-                    } else if (result.success) {
-                        completed++;
-                    } else {
+                    } catch (error) {
+                        logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
                         failed++;
+                        await downloadJobs.fail([job], failureReason(error))
+                            .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
                     }
-                } catch (error) {
-                    logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
-                    failed++;
-                    await downloadJobs.fail([job], failureReason(error))
-                        .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
-                }
 
-                await writeRetryCounts(batch.id, completed, failed)
-                    .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
+                    await writeRetryCounts(batch.id, completed, failed)
+                        .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
+                }
+            } finally {
+                weekWatch.stop();
             }
 
             // checkBatchCompletion owns the rest: the Lidarr import wait, the completion

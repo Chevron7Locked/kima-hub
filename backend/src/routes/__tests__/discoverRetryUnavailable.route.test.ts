@@ -65,8 +65,8 @@ const WEEK = addWeeks(startOfWeek(new Date(), { weekStartsOn: WEEK_STARTS_ON }),
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The background work runs after the response, so poll until `predicate` holds. */
-async function waitFor(predicate: () => boolean | Promise<boolean>, label: string): Promise<void> {
-    for (let i = 0; i < 300; i++) {
+async function waitFor(predicate: () => boolean | Promise<boolean>, label: string, timeoutMs = 3_000): Promise<void> {
+    for (let i = 0; i < timeoutMs / 10; i++) {
         if (await predicate()) return;
         await sleep(10);
     }
@@ -374,6 +374,35 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
             refusal.mockRestore();
         }
     });
+
+    it("aborts the album being acquired when the week is cancelled mid-acquisition, and starts no later one", async () => {
+        await seed(TWO);
+        mockCheckBatchCompletion.mockResolvedValue(undefined);
+        const contexts: Array<{ signal?: AbortSignal; stillOpen?: () => Promise<boolean> }> = [];
+        mockAcquireAlbum.mockImplementation(async (_album: unknown, context: (typeof contexts)[number]) => {
+            contexts.push(context);
+            // The first album is in flight until its signal aborts, as an acquisition under way would be.
+            if (contexts.length === 1 && context.signal) {
+                await new Promise<void>((resolve) => context.signal?.addEventListener("abort", () => resolve(), { once: true }));
+            }
+            return { success: false, stopped: true, error: "week ended" };
+        });
+
+        const res = await retry();
+        await waitFor(() => contexts.length > 0, "first album in flight");
+        await prisma.discoveryBatch.updateMany({
+            where: { id: res.body.batchId },
+            data: { status: "failed", completedAt: new Date(), errorMessage: "Cancelled by user" },
+        });
+        await waitFor(handedOff, "checkBatchCompletion invoked", 8_000);
+
+        // The watch aborted the album's signal once the week ended; the next album is handed that same signal and an
+        // open check. The stubbed acquireAlbum, not this route, is what honours them.
+        expect(contexts).toHaveLength(2);
+        expect(contexts[0].signal?.aborted).toBe(true);
+        expect(contexts[1].signal).toBe(contexts[0].signal);
+        expect(contexts[1].stillOpen).toEqual(expect.any(Function));
+    }, 20_000);
 
     it("leaves the counts of a week the completion check moved on to scanning", async () => {
         await seed(TWO);
