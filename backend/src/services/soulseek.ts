@@ -1361,7 +1361,9 @@ class SoulseekService {
         let taken = false;
         watch?.({ waiting: 1 });
         try {
+            // No signal to the queue: on a stop it lets go of a running task at once, and frees its slot early.
             const queued = this.transferSlots.add(async () => {
+                if (signal?.aborted) return cancelled();
                 taken = true;
                 watch?.({ waiting: -1, running: 1 });
                 try {
@@ -1369,8 +1371,8 @@ class SoulseekService {
                 } finally {
                     watch?.({ running: -1 });
                 }
-            }, signal ? { signal } : {});
-            // The queue drops an aborted waiting add only at its turn; one running is ended by its own stop.
+            });
+            // A stopped wait answers now and its turn is skipped; a running download is answered when its stop ends it.
             const result = await Promise.race([queued, stoppedWhileWaiting(queued, signal, () => taken)]);
             return result === STOPPED || !result ? cancelled() : result;
         } catch (err) {

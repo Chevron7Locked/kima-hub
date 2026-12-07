@@ -1837,6 +1837,32 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
             expect(downloads.seen.most).toBe(2);
         });
 
+        it("answers a stop of a running download once the download has ended, and holds its slot until then", async () => {
+            await setConcurrency(1);
+            let end!: () => void;
+            const ending = new Promise<void>((resolve) => (end = resolve));
+            const downloadTrack = jest.spyOn(service(), "downloadTrack")
+                .mockImplementationOnce((() => ending.then(() => ({ success: false, error: "Cancelled" }))) as any)
+                .mockImplementation((() => Promise.resolve({ success: true })) as any);
+            const file = { username: "u", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 };
+            const controller = new AbortController();
+            let answered = false;
+            const stopped = service().downloadInSlot(file, path.join(dir, "a.flac"), 0, false, { signal: controller.signal })
+                .then((result: unknown) => { answered = true; return result; });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            const next = service().downloadInSlot(file, path.join(dir, "b.flac"), 0, false, {});
+
+            controller.abort();
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(answered).toBe(false);
+            expect(downloadTrack).toHaveBeenCalledTimes(1);
+            end();
+
+            expect(await stopped).toMatchObject({ success: false });
+            expect(await next).toMatchObject({ success: true });
+            expect(downloadTrack).toHaveBeenCalledTimes(2);
+        });
+
         it("stops an album that is waiting for a free download when its signal aborts", async () => {
             await setConcurrency(1);
             jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [], outcomes: [] });
