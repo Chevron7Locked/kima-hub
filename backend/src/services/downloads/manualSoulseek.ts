@@ -23,7 +23,11 @@ import { logger } from "../../utils/logger";
 import { failureReason } from "./failureReason";
 import { placeInMusicFolder, placeKey } from "../../utils/musicFolderPath";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
-import { getSystemSettings, onSystemSettingsChange } from "../../utils/systemSettings";
+import {
+    getSystemSettings,
+    onSystemSettingsChange,
+    SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+} from "../../utils/systemSettings";
 import { soulseekService, type FileIdentity } from "../soulseek";
 import * as downloadJobs from "./jobs";
 
@@ -51,14 +55,14 @@ export type ManualDownloadOutcome =
 /** A retry's outcome: as a request's, or `alreadyRetried` when another retry took the failed job first. */
 export type ManualRetryOutcome = ManualDownloadOutcome | { kind: "alreadyRetried" };
 
-const DEFAULT_CONCURRENT_DOWNLOADS = 4;
-const queue = new PQueue({ concurrency: DEFAULT_CONCURRENT_DOWNLOADS });
+const queue = new PQueue({ concurrency: SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT });
 let concurrencyReads = 0;
 
 /** Sets the queue from the stored setting. Of reads that overlap, only the last one begun is applied. */
 async function followConcurrencySetting() {
     const thisRead = ++concurrencyReads;
-    const concurrency = (await getSystemSettings())?.soulseekConcurrentDownloads ?? DEFAULT_CONCURRENT_DOWNLOADS;
+    const settings = await getSystemSettings();
+    const concurrency = settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
     if (thisRead === concurrencyReads) queue.concurrency = concurrency;
 }
 onSystemSettingsChange("manual soulseek downloads", ["soulseekConcurrentDownloads"], followConcurrencySetting);

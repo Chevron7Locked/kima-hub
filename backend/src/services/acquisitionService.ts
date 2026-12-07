@@ -8,7 +8,7 @@ import { config } from "../config";
 import { prisma } from "../utils/db";
 import * as downloadJobs from "./downloads/jobs";
 import { failureReason, JOB_GONE } from "./downloads/failureReason";
-import { getSystemSettings } from "../utils/systemSettings";
+import { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
 import { soulseekService } from "./soulseek";
 import { simpleDownloadManager, type StartOutcome } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
@@ -154,19 +154,19 @@ interface DownloadBehavior {
 
 class AcquisitionService {
     private albumQueue: PQueue;
-    private lastConcurrency: number = 4;
+    private lastConcurrency: number = SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
 
     constructor() {
-        this.albumQueue = new PQueue({ concurrency: 4 });
+        this.albumQueue = new PQueue({ concurrency: SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT });
         logger.debug(
-            "[Acquisition] Initialized album queue with default concurrency=4"
+            `[Acquisition] Initialized album queue with default concurrency=${SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT}`
         );
     }
 
     /** Applies the user's concurrency setting to the album queue before it is used. */
     private async updateQueueConcurrency(): Promise<void> {
         const settings = await getSystemSettings();
-        const concurrency = settings?.soulseekConcurrentDownloads ?? 1;
+        const concurrency = settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
 
         if (concurrency !== this.lastConcurrency) {
             this.albumQueue.concurrency = concurrency;
@@ -587,7 +587,7 @@ class AcquisitionService {
             const batchResult = await soulseekService.searchAndDownloadBatch(
                 tracksToDownload,
                 musicPath,
-                settings?.soulseekConcurrentDownloads ?? 4, // concurrency
+                settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, // concurrency
                 context.signal
             );
 

@@ -666,6 +666,7 @@ model SystemSettings {
   lidarrWebhookSecret         String?
   audioAnalyzerWorkers        Int       @default(2)
   acoustidApiKey              String?
+  /// The default is also SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT in utils/systemSettings.ts, used before a row exists.
   soulseekConcurrentDownloads Int       @default(4)
   clapWorkers                 Int       @default(2)
   /// Audio analysis and sound vectors run side by side instead of one after the other. Off by default: both share

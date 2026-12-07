@@ -193,3 +193,24 @@ describe("the tracks of an import that was stopped meanwhile", () => {
         expect(logged.debug?.some(([line]) => String(line).startsWith("[Spotify Import] Stopped: "))).toBe(true);
     });
 });
+
+describe("an import run before any settings were stored", () => {
+    it("downloads albums at the stored default of 4 at a time, not one", async () => {
+        jest.spyOn(systemSettings, "getSystemSettings").mockResolvedValue(null as never);
+        const running = await importRow();
+        handsOnAfterDownloads(running.id);
+        let inFlight = 0;
+        let widest = 0;
+        jest.spyOn(acquisitionService, "acquireAlbum").mockImplementation((async () => {
+            widest = Math.max(widest, ++inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            inFlight--;
+            return { success: true };
+        }) as never);
+        const albums = [0, 1, 2, 3, 4].map((n) => album(`Album ${n}`, `d0484284-1ee7-4157-951a-50f003cbcf0${n}`));
+
+        await run(running.id, albums);
+
+        expect(widest).toBe(4);
+    });
+});

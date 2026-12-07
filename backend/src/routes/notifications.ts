@@ -346,7 +346,7 @@ router.post(
                     const { soulseekService } = await import(
                         "../services/soulseek"
                     );
-                    const { getSystemSettings } = await import(
+                    const { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } = await import(
                         "../utils/systemSettings"
                     );
 
@@ -368,7 +368,11 @@ router.post(
 
                     // Run Soulseek search async
                     soulseekService
-                        .searchAndDownloadBatch(tracks, musicPath, settings?.soulseekConcurrentDownloads ?? 4)
+                        .searchAndDownloadBatch(
+                            tracks,
+                            musicPath,
+                            settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+                        )
                         .then(async (result) => {
                             if (result.successful > 0) {
                                 // The scan is asked for before the job reads completed, so nobody who sees it completed

@@ -4,7 +4,7 @@ import { logger } from "../../utils/logger";
 import { deezerService } from "../deezer";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
 import { notificationService } from "../notificationService";
-import { getSystemSettings } from "../../utils/systemSettings";
+import { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../../utils/systemSettings";
 import { mayAcquire } from "../../utils/acquirePermission";
 import { prisma, Prisma } from "../../utils/db";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
@@ -229,7 +229,7 @@ class PlaylistImportService {
           // Process albums in parallel with concurrency limit from settings
           const settings = await getSystemSettings();
           const albumQueue = new PQueue({
-            concurrency: settings?.soulseekConcurrentDownloads ?? 1,
+            concurrency: settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
           });
 
           signal.addEventListener('abort', () => { albumQueue.clear(); }, { once: true });

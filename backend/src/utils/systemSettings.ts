@@ -34,6 +34,9 @@ export function invalidateSystemSettingsCache() {
 /** The queue length limit an operator may set (the schema's default is 10000). */
 export const QUEUE_LENGTH = { min: 100, max: 100000, default: 10000 } as const;
 
+/** Soulseek downloads at a time before any settings are stored (the schema default of the setting). */
+export const SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT = 4;
+
 // Saves between their start and the moment they have dropped the cache.
 let savesOpen = 0;
 

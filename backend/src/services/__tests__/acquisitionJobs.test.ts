@@ -1313,3 +1313,23 @@ describe("a job asked to carry on that no longer exists", () => {
         expect(startDownload).not.toHaveBeenCalled();
     });
 });
+
+describe("the album queue with no settings stored", () => {
+    it("runs at the stored default of 4", async () => {
+        const settings = getSystemSettings as unknown as jest.Mock;
+        const queue = (acquisitionService as any).albumQueue;
+        try {
+            settings.mockResolvedValue(null);
+            queue.concurrency = 2;
+            (acquisitionService as any).lastConcurrency = 2;
+
+            await (acquisitionService as any).updateQueueConcurrency();
+
+            expect(queue.concurrency).toBe(4);
+        } finally {
+            settings.mockImplementation(jest.requireActual("../../utils/systemSettings").getSystemSettings);
+            queue.concurrency = 4;
+            (acquisitionService as any).lastConcurrency = 4;
+        }
+    });
+});
