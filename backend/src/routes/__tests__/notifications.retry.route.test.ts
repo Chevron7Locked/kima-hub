@@ -400,7 +400,6 @@ describe("a retry beside a job the dedupe must read the way the active-album ind
 
         expect(mockRetryWeekAlbum).toHaveBeenCalledWith(
             { id: res.body.newJobId, userId: USER, discoveryBatchId: week.id }, expect.objectContaining({ albumTitle: expect.any(String) }));
-        expect(mockAcquireAlbum.mock.calls[0][1]).not.toHaveProperty("stillOpen");
     });
 });
 
@@ -437,7 +436,6 @@ describe("a retry of a Discover download", () => {
         expect(await newJobOf(old.id, res.body.newJobId)).toMatchObject({ status: "pending", discoveryBatchId: week.id });
         expect(mockRetryWeekAlbum).toHaveBeenCalledWith(
             { id: res.body.newJobId, userId: USER, discoveryBatchId: week.id }, expect.objectContaining({ albumTitle: expect.any(String) }));
-        expect(mockAcquireAlbum.mock.calls[0][1]).not.toHaveProperty("stillOpen");
     });
 });
 

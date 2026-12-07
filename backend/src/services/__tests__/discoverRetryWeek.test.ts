@@ -149,6 +149,7 @@ it("a week that ends while its first album is in its Soulseek search aborts the 
     expect(await batchRow(week.id)).toMatchObject({ status: "failed", errorMessage: "Cancelled by user", completedAlbums: 0, failedAlbums: 0 });
     expect(handedOff).toHaveBeenCalledWith(week.id);
     // The aborted album is counted neither as done nor as failed.
+    // The log line carries the tally: the saved one refuses a week that has left downloading.
     expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("handed to completion flow: 0 ok, 0 failed"));
 });
 
@@ -175,6 +176,7 @@ it("a week that ends while its first album waits for a queue slot never starts e
     // The week's own stop is neither a failed album nor an error worth logging.
     expect(logged).not.toHaveBeenCalledWith(expect.stringContaining("Error acquiring"), expect.anything());
     expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("Stopped (Discover week ended): Aphex Twin - Drukqs"));
+    // The log line carries the tally: the saved one refuses a week that has left downloading.
     expect(infoLogged).toHaveBeenCalledWith(expect.stringContaining("handed to completion flow: 0 ok, 0 failed"));
 });
 
