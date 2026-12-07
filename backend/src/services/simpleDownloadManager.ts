@@ -36,6 +36,9 @@ type CompletableJob = {
 /** What a job asks Lidarr to let go of: its queue download and album, with the album's MusicBrainz id. */
 type LidarrHold = Omit<downloadJobs.CancellableJob, "status">;
 
+/** A job `onImportFailed` counted a failed release against that is still under its limit, with its Lidarr album. */
+type RetryingJob = { id: string; lidarrAlbumId: number };
+
 /** A download or album Lidarr would not let go of, owed with no job to owe it; `mbids` name the album. */
 type OwedRelease = { lidarrRef?: string | null; lidarrAlbumId?: number | null; mbids: (string | null)[] };
 
@@ -694,7 +697,7 @@ class SimpleDownloadManager {
     // bundle is left alone) and each album under its retry limit is searched again; one at the limit is not, because
     // Lidarr's album search ignores monitoring.
     private async onFailedRelease(
-        jobs: { id: string; userId: string; subject: string; discoveryBatchId: string | null; metadata: Prisma.JsonValue; lidarrAlbumId: number | null }[],
+        jobs: { id: string; userId: string; subject: string; discoveryBatchId: string | null; metadata: Prisma.JsonValue }[],
         downloadId: string,
         reason: string
     ): Promise<void> {
@@ -707,25 +710,41 @@ class SimpleDownloadManager {
             await this.giveUpOnLidarr(reread.filter((j) => !downloadJobs.isCarriedBySoulseek(j)), reason);
             return;
         }
-        const { retryingAlbumIds } = await this.onImportFailed(downloadId, reason, undefined, jobs.map((j) => j.id));
-        if (retryingAlbumIds.length === 0) return;
+        const { retryingJobs } = await this.onImportFailed(downloadId, reason, undefined, jobs.map((j) => j.id));
+        if (retryingJobs.length === 0) return;
         await failImportedDownload(downloadId, reason);
-        for (const albumId of retryingAlbumIds) {
-            // An album with no active job is not searched; a settled job is never written. A job settling between
-            // this read and the search still sends it, so that search is recorded nowhere (ticket 12, accepted cost).
-            const active = await prisma.downloadJob.findMany({
-                where: {
-                    id: { in: jobs.filter((j) => j.lidarrAlbumId === albumId).map((j) => j.id) },
-                    status: { in: downloadJobs.ACTIVE_STATUSES },
-                },
-                select: { id: true },
-            });
-            if (active.length === 0) continue;
-            const searchCommandId = await lidarrService.startAlbumSearch(albumId);
-            const searchStartedAt = new Date().toISOString();
-            for (const job of active) {
-                await downloadJobs.mergeActiveMetadata(job.id, { searchCommandId, searchStartedAt });
+        // One album's fault does not starve the others; the first is rethrown after, so the event ends failed and its
+        // replay searches only the albums not yet searched (the count is once per download id).
+        let fault: unknown;
+        for (const albumId of new Set(retryingJobs.map((j) => j.lidarrAlbumId))) {
+            try {
+                await this.searchAlbumAgain(albumId, retryingJobs.filter((j) => j.lidarrAlbumId === albumId).map((j) => j.id), downloadId);
+            } catch (error) {
+                logger.warn(`[COMPLETE] ${downloadId}: album ${albumId} was not searched again: ${(error as Error).message}`);
+                fault ??= error;
             }
+        }
+        if (fault) throw fault;
+    }
+
+    // The album is searched for the jobs counted on it that are active, hold no download (Lidarr grabbed it again),
+    // are not on Soulseek and were not already searched for this failed download (`searchedFor`, so a replay does not
+    // repeat it). A job settling between this read and the search still gets it sent, with nothing recorded: closing
+    // that needs a lock held across the Lidarr call.
+    private async searchAlbumAgain(albumId: number, countedIds: string[], downloadId: string): Promise<void> {
+        const active = (
+            await prisma.downloadJob.findMany({
+                where: { id: { in: countedIds }, status: { in: downloadJobs.ACTIVE_STATUSES } },
+                select: { id: true, metadata: true, lidarrRef: true },
+            })
+        ).filter(
+            (j) => !j.lidarrRef && !downloadJobs.isCarriedBySoulseek(j) && (j.metadata as { searchedFor?: string } | null)?.searchedFor !== downloadId
+        );
+        if (active.length === 0) return;
+        const searchCommandId = await lidarrService.startAlbumSearch(albumId);
+        const searchStartedAt = new Date().toISOString();
+        for (const job of active) {
+            await downloadJobs.mergeActiveMetadata(job.id, { searchCommandId, searchStartedAt, searchedFor: downloadId });
         }
     }
 
@@ -738,19 +757,19 @@ class SimpleDownloadManager {
         reason: string,
         albumMbid?: string,
         onlyJobs?: string[]
-    ): Promise<{ jobId?: string; searchAgain: boolean; retryingAlbumIds: number[] }> {
+    ): Promise<{ jobId?: string; searchAgain: boolean; retryingJobs: RetryingJob[] }> {
         logger.debug(`[RETRY] Download failed: ${downloadId} (${reason})`);
 
         if (isRateLimited({ message: reason })) {
             await sourcePauseController.handleRateLimit("lidarr", { message: reason });
-            return { searchAgain: false, retryingAlbumIds: [] };
+            return { searchAgain: false, retryingJobs: [] };
         }
 
         // Lidarr's report of a download Kima itself removed or marked failed is not
         // counted; Kima's own finding about some of a download's albums is.
         if (!onlyJobs && (await prisma.handledDownload.findUnique({ where: { downloadId } }))) {
             logger.debug(`   Kima removed this download itself, not counting it`);
-            return { searchAgain: false, retryingAlbumIds: [] };
+            return { searchAgain: false, retryingJobs: [] };
         }
 
         const counted = await this.withTransaction(
@@ -804,7 +823,7 @@ class SimpleDownloadManager {
             { logPrefix: "[FAIL-TX]" }
         );
 
-        if (counted.length === 0) return { searchAgain: false, retryingAlbumIds: [] };
+        if (counted.length === 0) return { searchAgain: false, retryingJobs: [] };
         const searchAgain = counted.some((c) => !c.exhausted);
 
         // As the rows now are: the count let go of the failed download. Giving up releases each album once, unless a
@@ -819,10 +838,10 @@ class SimpleDownloadManager {
             if (!(await this.completeFromDuplicate(job, giveUpReason, run))) givenUp.push(job);
         }
         if (givenUp.length > 0) await this.giveUpOnLidarr(givenUp, giveUpReason, {}, run);
-        const retryingAlbumIds = [
-            ...new Set(counted.filter((c) => !c.exhausted).map((c) => c.job.lidarrAlbumId).filter((id): id is number => !!id)),
-        ];
-        return { jobId: counted[0].job.id, searchAgain, retryingAlbumIds };
+        const retryingJobs = counted.flatMap((c) =>
+            !c.exhausted && c.job.lidarrAlbumId ? [{ id: c.job.id, lidarrAlbumId: c.job.lidarrAlbumId }] : []
+        );
+        return { jobId: counted[0].job.id, searchAgain, retryingJobs };
     }
 
     /**

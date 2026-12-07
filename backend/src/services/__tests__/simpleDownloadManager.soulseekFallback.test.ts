@@ -179,7 +179,7 @@ describe("an exit where Lidarr gave up, with Soulseek as fallback", () => {
 
         const answer = await manager.onImportFailed("DL-1", "Download failed", OUT_OF_IT.mbid);
 
-        expect(answer).toEqual({ searchAgain: false, retryingAlbumIds: [] });
+        expect(answer).toEqual({ searchAgain: false, retryingJobs: [] });
         expect(await row(carried.id)).toMatchObject({ status: "processing", attempts: 1 });
     });
 

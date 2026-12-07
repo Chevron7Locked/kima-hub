@@ -65,7 +65,7 @@ describe("onImportFailed", () => {
 
         const result = await simpleDownloadManager.onImportFailed("dl-b", "missing tracks");
 
-        expect(result).toEqual({ searchAgain: true, jobId: "sdm_b", retryingAlbumIds: [] });
+        expect(result).toEqual({ searchAgain: true, jobId: "sdm_b", retryingJobs: [] });
         expect(await meta("sdm_b")).toMatchObject({ previousDownloadIds: ["dl-b"] });
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_b" } })).attempts).toBe(2);
         expect(await meta("sdm_a")).toEqual({});
@@ -79,8 +79,8 @@ describe("onImportFailed", () => {
         const repeat = await simpleDownloadManager.onImportFailed("dl-1", "Manually marked as failed");
         const next = await simpleDownloadManager.onImportFailed("dl-2", "Import failed");
 
-        expect(repeat).toEqual({ searchAgain: true, jobId: "sdm_a", retryingAlbumIds: [] });
-        expect(next).toEqual({ searchAgain: true, jobId: "sdm_a", retryingAlbumIds: [] });
+        expect(repeat).toEqual({ searchAgain: true, jobId: "sdm_a", retryingJobs: [] });
+        expect(next).toEqual({ searchAgain: true, jobId: "sdm_a", retryingJobs: [] });
         expect(await meta("sdm_a")).toMatchObject({ previousDownloadIds: ["dl-1", "dl-2"] });
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).attempts).toBe(3);
     });
@@ -91,7 +91,7 @@ describe("onImportFailed", () => {
 
         const result = await simpleDownloadManager.onImportFailed("dl-1", "Manually marked as failed");
 
-        expect(result).toEqual({ searchAgain: false, retryingAlbumIds: [] });
+        expect(result).toEqual({ searchAgain: false, retryingJobs: [] });
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).attempts).toBe(1);
     });
 
@@ -100,7 +100,7 @@ describe("onImportFailed", () => {
 
         const result = await simpleDownloadManager.onImportFailed("dl-x", "Import failed", "mbid-a");
 
-        expect(result).toEqual({ searchAgain: true, jobId: "sdm_a", retryingAlbumIds: [] });
+        expect(result).toEqual({ searchAgain: true, jobId: "sdm_a", retryingJobs: [] });
     });
 
     it("stops Lidarr and fails the job at the default limit of three releases", async () => {
@@ -108,7 +108,7 @@ describe("onImportFailed", () => {
 
         const result = await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
 
-        expect(result).toEqual({ searchAgain: false, jobId: "sdm_a", retryingAlbumIds: [] });
+        expect(result).toEqual({ searchAgain: false, jobId: "sdm_a", retryingJobs: [] });
         expect(unmonitored()).toEqual([[42]]);
         const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } });
         expect(row.status).toBe("failed");
@@ -271,7 +271,7 @@ describe("onImportFailed", () => {
 
         const result = await simpleDownloadManager.onImportFailed("dl-1", "No tracks of it came", undefined, ["sdm_a", "sdm_b"]);
 
-        expect(result.retryingAlbumIds).toEqual([41]);
+        expect(result.retryingJobs).toEqual([{ id: "sdm_a", lidarrAlbumId: 41 }]);
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_b" } })).status).toBe("failed");
         expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_c" } })).attempts).toBe(1);
         expect(unmonitored()).toEqual([[42]]);

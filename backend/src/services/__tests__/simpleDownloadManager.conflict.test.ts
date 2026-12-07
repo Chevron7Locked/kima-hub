@@ -122,7 +122,7 @@ describe("onImportFailed meeting another transaction's write", () => {
         const result = await outcome;
 
         expect(runs()).toBe(2);
-        expect(result).toEqual({ searchAgain: true, jobId: JOB, retryingAlbumIds: [] });
+        expect(result).toEqual({ searchAgain: true, jobId: JOB, retryingJobs: [] });
         const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: JOB } });
         expect(row.attempts).toBe(2);
         expect((row.metadata as any).previousDownloadIds).toEqual(["dl-c"]);

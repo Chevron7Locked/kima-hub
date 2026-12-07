@@ -461,7 +461,7 @@ describe("a bundle whose one album is at its retry limit while the other retries
 
         const answer = await manager.onImportFailed(grab.payload.downloadId, "Download failed");
 
-        expect(answer.retryingAlbumIds).toEqual([gwamAlbum.id]);
+        expect(answer.retryingJobs).toEqual([{ id: gwam.id, lidarrAlbumId: gwamAlbum.id }]);
         const r = await row(idkJob.id);
         expect(r).toMatchObject({ status: "failed", error: "Every release failed: Download failed" });
         expect(meta(r).stopOwed).toBeUndefined();
