@@ -123,7 +123,7 @@ export const weekDownloadsLockKey = (batchId: string) => `discover:week-download
 const WEEK_DOWNLOADS_LOCK_TTL_MS = 30_000;
 /** Longer than the TTL, so a rerun outlasts the lock of a try that died holding it. */
 const WEEK_DOWNLOADS_LOCK_WAIT_MS = 45_000;
-/** How often a try starting a week's downloads asks whether the week is still running. */
+/** How often the work of a week (its downloads, or a tray retry's albums) asks whether the week is still running. */
 export const WEEK_END_POLL_MS = 3_000;
 
 /**
@@ -160,6 +160,15 @@ class WeekEnded extends Error {
         super(`Discover week ${batchId} ended`);
         this.name = "WeekEnded";
     }
+}
+
+/** A retry's tally lands only while the week is still downloading: one that has left it (a cancel, a timeout, or the
+ * completion check's move to scanning) keeps the counts it left with. Progress only: no caller fails on it. */
+function writeRetryCounts(batchId: string, completedAlbums: number, failedAlbums: number) {
+    return prisma.discoveryBatch.updateMany({
+        where: { id: batchId, status: "downloading" },
+        data: { completedAlbums, failedAlbums },
+    });
 }
 
 const CANCELLED_GENERATION = { success: false, cancelled: true, batchId: null, downloadsQueued: 0 } as const;
@@ -562,21 +571,15 @@ class DiscoverWeeklyService {
         // whose reply is lost leaves its albums pending for the stuck-week timeout.
         const claimToken = randomUUID();
         const jobs = await downloadJobs.claimWeekPending(batch.id, claimToken);
-        // A week that stops reading running meanwhile (ended or gone) aborts the albums waiting or being acquired.
-        const weekWatch = this.watchWeekEnding(batch.id);
-        try {
-            return await this.acquireWeekAlbums(batch, jobs, claimToken, weekWatch.signal);
-        } finally {
-            weekWatch.stop();
-        }
+        return this.whileWeekRuns(batch.id, (weekEnded) => this.acquireWeekAlbums(batch, jobs, claimToken, weekEnded));
     }
 
     /**
-     * Aborts `signal` once the week no longer reads running (or is gone), asking every `WEEK_END_POLL_MS` until
-     * `stop`, which every caller must call. A read that throws is not an ending: the next one asks again. An
+     * Runs `work` with a signal that aborts once the week no longer reads running (or is gone), asked every
+     * `WEEK_END_POLL_MS` until `work` settles. A read that throws is not an ending: the next one asks again. An
      * album can run on for up to one poll after the week ends.
      */
-    watchWeekEnding(batchId: string): { signal: AbortSignal; stop: () => void } {
+    private async whileWeekRuns<T>(batchId: string, work: (weekEnded: AbortSignal) => Promise<T>): Promise<T> {
         const ending = new AbortController();
         let stopped = false;
         let timer: NodeJS.Timeout | undefined;
@@ -594,13 +597,88 @@ class DiscoverWeeklyService {
             if (!stopped) timer = setTimeout(ask, WEEK_END_POLL_MS);
         };
         timer = setTimeout(ask, WEEK_END_POLL_MS);
-        return {
-            signal: ending.signal,
-            stop: () => {
-                stopped = true;
-                clearTimeout(timer);
-            },
-        };
+        try {
+            return await work(ending.signal);
+        } finally {
+            stopped = true;
+            clearTimeout(timer);
+        }
+    }
+
+    /**
+     * Works the week a tray retry made, once the route has answered: acquires its albums one after another, each with
+     * the week's own signal (so the week's ending stops the one in flight and the rest never start), saves the tally
+     * while the week is downloading, and hands it to `checkBatchCompletion`. Never throws: a failure it cannot
+     * absorb ends the week through `failBatch`.
+     */
+    async workRetryWeek(batch: { id: string; userId: string }): Promise<void> {
+        try {
+            const jobs = await prisma.downloadJob.findMany({ where: { discoveryBatchId: batch.id }, orderBy: { createdAt: "asc" } });
+            let completed = 0;
+            let failed = 0;
+            const saveTally = () =>
+                writeRetryCounts(batch.id, completed, failed).catch((countError) =>
+                    logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
+
+            await this.whileWeekRuns(batch.id, async (weekEnded) => {
+                for (const job of jobs) {
+                    const metadata = job.metadata as any;
+                    try {
+                        const result = await this.acquireJobAlbum(batch, job, weekEnded);
+
+                        // A stopped answer's job is already settled with its reason: no success or failure of its own.
+                        if (result.stopped) {
+                            logger.info(`[Discover Retry] Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`);
+                        } else if (result.success) {
+                            completed++;
+                        } else {
+                            failed++;
+                        }
+                    } catch (error) {
+                        if (weekEnded.aborted && error === weekEnded.reason) {
+                            // The week's own stop, as in `acquireWeekAlbums`: its job is already settled.
+                            logger.info(`[Discover Retry] Stopped (week ended): ${metadata.artistName} - ${metadata.albumTitle}`);
+                            continue;
+                        }
+                        logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
+                        failed++;
+                        await downloadJobs.fail([job], failureReason(error))
+                            .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
+                    }
+
+                    await saveTally();
+                }
+            });
+
+            // checkBatchCompletion owns the rest: the Lidarr import wait, the completion
+            // scan, buildFinalPlaylist, reconcile and the final status. If a job is still
+            // pending, the batch waits for the webhook, scan or the 30-min stuck sweep.
+            await saveTally();
+            await this.checkBatchCompletion(batch.id);
+            logger.info(`[Discover Retry] Batch ${batch.id} handed to completion flow: ${completed} ok, ${failed} failed`);
+        } catch (bgError) {
+            logger.error(`[Discover Retry] Background processing crashed for batch ${batch.id}:`, bgError);
+            await this.failBatch(batch.id, "Retry processing crashed")
+                .catch((endError) => logger.error(`[Discover Retry] Could not end batch ${batch.id} after the crash:`, endError));
+        }
+    }
+
+    /**
+     * Acquires one job's album for its week. `weekEnded` stops it, and `stillOpen` is asked once the album has its
+     * turn: a cancel of the week or of this job alone ends it.
+     */
+    private acquireJobAlbum(batch: { id: string; userId: string }, job: { id: string; metadata: unknown }, weekEnded: AbortSignal) {
+        const metadata = job.metadata as any;
+        return acquisitionService.acquireAlbum(
+            { albumTitle: metadata.albumTitle, artistName: metadata.artistName, mbid: metadata.albumMbid },
+            {
+                userId: batch.userId,
+                discoveryBatchId: batch.id,
+                existingJobId: job.id,
+                signal: weekEnded,
+                stillOpen: () => downloadJobs.stillActive(job.id),
+            }
+        );
     }
 
     // Acquires the albums this try claimed; `weekEnded` aborts them once the week ends.
@@ -610,7 +688,6 @@ class DiscoverWeeklyService {
         claimToken: string,
         weekEnded: AbortSignal
     ) {
-        const userId = batch.userId;
         let downloadsStarted = 0;
         let downloadsFailed = 0;
 
@@ -629,21 +706,7 @@ class DiscoverWeeklyService {
             );
 
             try {
-                const result = await acquisitionService.acquireAlbum(
-                    {
-                        albumTitle: metadata.albumTitle,
-                        artistName: metadata.artistName,
-                        mbid: metadata.albumMbid,
-                    },
-                    {
-                        userId: userId,
-                        discoveryBatchId: batch.id,
-                        existingJobId: job.id,
-                        signal: weekEnded,
-                        // Asked once the album has its turn: a cancel (the week's, or this one's) ends the job.
-                        stillOpen: () => downloadJobs.stillActive(job.id),
-                    }
-                );
+                const result = await this.acquireJobAlbum(batch, job, weekEnded);
 
                 if (result.stopped) {
                     // Acquisition has already ended the job, with its reason.

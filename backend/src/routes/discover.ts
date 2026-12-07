@@ -26,7 +26,6 @@ import { limitField } from "./library/paging";
 import { config } from "../config";
 import { simpleDownloadManager } from "../services/simpleDownloadManager";
 import * as downloadJobs from "../services/downloads/jobs";
-import { failureReason } from "../services/downloads/failureReason";
 import type { Prisma } from "@prisma/client";
 import { PLAYABLE_DISCOVER_SONG, PLAYABLE_SONG } from "../utils/playableSong";
 import { invalidRequest } from "../utils/errors";
@@ -703,15 +702,6 @@ router.delete("/unlike", async (req, res) => {
     }
 });
 
-// A retry's tally lands only while the week is still downloading: one that has left it (a cancel, a timeout, or the
-// completion check's move to scanning) keeps the counts it left with. Progress only: no caller fails on it.
-function writeRetryCounts(batchId: string, completedAlbums: number, failedAlbums: number) {
-    return prisma.discoveryBatch.updateMany({
-        where: { id: batchId, status: "downloading" },
-        data: { completedAlbums, failedAlbums },
-    });
-}
-
 router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -836,73 +826,9 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
             message: `Retrying ${retriableAlbums.length} unavailable albums`,
         });
 
-        // Everything after the reply is the background function's, so a failure in it marks the batch failed below
-        // instead of reaching this route's catch, which would answer a second time.
-        (async () => {
-            const { acquisitionService } = await import("../services/acquisitionService");
-            const jobs = await prisma.downloadJob.findMany({
-                where: { discoveryBatchId: batch.id },
-            });
-            let completed = 0;
-            let failed = 0;
-
-            // The week's ending aborts the album being fetched, within one watch poll; the watch stops with the loop.
-            const weekWatch = discoverWeeklyService.watchWeekEnding(batch.id);
-            try {
-                for (const job of jobs) {
-                    const metadata = job.metadata as any;
-                    try {
-                        const result = await acquisitionService.acquireAlbum(
-                            {
-                                albumTitle: metadata.albumTitle,
-                                artistName: metadata.artistName,
-                                mbid: metadata.albumMbid,
-                            },
-                            {
-                                userId,
-                                discoveryBatchId: batch.id,
-                                existingJobId: job.id,
-                                signal: weekWatch.signal,
-                                // A cancelled week's album still waiting for its turn is never started.
-                                stillOpen: () => downloadJobs.stillActive(job.id),
-                            }
-                        );
-
-                        // A stopped answer's job is already settled with its reason: no success or failure of its own.
-                        if (result.stopped) {
-                            logger.info(`[Discover Retry] Stopped (${result.error}): ${metadata.artistName} - ${metadata.albumTitle}`);
-                        } else if (result.success) {
-                            completed++;
-                        } else {
-                            failed++;
-                        }
-                    } catch (error) {
-                        logger.error(`[Discover Retry] Error acquiring ${metadata.albumTitle}:`, error);
-                        failed++;
-                        await downloadJobs.fail([job], failureReason(error))
-                            .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
-                    }
-
-                    await writeRetryCounts(batch.id, completed, failed)
-                        .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
-                }
-            } finally {
-                weekWatch.stop();
-            }
-
-            // checkBatchCompletion owns the rest: the Lidarr import wait, the completion
-            // scan, buildFinalPlaylist, reconcile and the final status. If a job is still
-            // pending, the batch waits for the webhook, scan or the 30-min stuck sweep.
-            await writeRetryCounts(batch.id, completed, failed)
-                .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
-            await discoverWeeklyService.checkBatchCompletion(batch.id);
-            logger.info(`[Discover Retry] Batch ${batch.id} handed to completion flow: ${completed} ok, ${failed} failed`);
-        })().catch(async (bgError) => {
-            logger.error(`[Discover Retry] Background processing crashed for batch ${batch.id}:`, bgError);
-            await discoverWeeklyService
-                .failBatch(batch.id, "Retry processing crashed")
-                .catch((endError) => logger.error(`[Discover Retry] Could not end batch ${batch.id} after the crash:`, endError));
-        });
+        // Everything after the reply is the module's: it ends the week itself on a failure, so none reaches the
+        // route's catch, which would answer a second time.
+        void discoverWeeklyService.workRetryWeek(batch);
     } catch (error) {
         if (answerLockError(res, error, "[Discover Retry]", {
             held: "A discovery batch is already in progress",

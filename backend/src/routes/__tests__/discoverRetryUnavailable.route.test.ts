@@ -375,7 +375,7 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         }
     });
 
-    it("aborts the album being acquired when the week is cancelled mid-acquisition, and starts no later one", async () => {
+    it("hands every album the week's stop: one signal, aborted when the week is cancelled, and an open check", async () => {
         await seed(TWO);
         mockCheckBatchCompletion.mockResolvedValue(undefined);
         const contexts: Array<{ signal?: AbortSignal; stillOpen?: () => Promise<boolean> }> = [];
@@ -396,8 +396,7 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         });
         await waitFor(handedOff, "checkBatchCompletion invoked", 8_000);
 
-        // The watch aborted the album's signal once the week ended; the next album is handed that same signal and an
-        // open check. The stubbed acquireAlbum, not this route, is what honours them.
+        // That acquireAlbum honours them, and starts no later album, is shown in discoverRetryWeek.test.ts.
         expect(contexts).toHaveLength(2);
         expect(contexts[0].signal?.aborted).toBe(true);
         expect(contexts[1].signal).toBe(contexts[0].signal);
