@@ -711,10 +711,20 @@ class SimpleDownloadManager {
         if (retryingAlbumIds.length === 0) return;
         await failImportedDownload(downloadId, reason);
         for (const albumId of retryingAlbumIds) {
+            // An album with no active job is not searched; a settled job is never written. A job settling between
+            // this read and the search still sends it, so that search is recorded nowhere (ticket 12, accepted cost).
+            const active = await prisma.downloadJob.findMany({
+                where: {
+                    id: { in: jobs.filter((j) => j.lidarrAlbumId === albumId).map((j) => j.id) },
+                    status: { in: downloadJobs.ACTIVE_STATUSES },
+                },
+                select: { id: true },
+            });
+            if (active.length === 0) continue;
             const searchCommandId = await lidarrService.startAlbumSearch(albumId);
             const searchStartedAt = new Date().toISOString();
-            for (const job of jobs.filter((j) => j.lidarrAlbumId === albumId)) {
-                await downloadJobs.mergeMetadata(job.id, { searchCommandId, searchStartedAt });
+            for (const job of active) {
+                await downloadJobs.mergeActiveMetadata(job.id, { searchCommandId, searchStartedAt });
             }
         }
     }
