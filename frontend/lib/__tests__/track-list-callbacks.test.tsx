@@ -301,9 +301,73 @@ describe("the album's song list, the other buttons of a row", () => {
         const second = vi.fn();
         render({ source: "discovery", onPreview: first });
         render({ source: "discovery", onPreview: second });
-        await act(async () => button("play preview").click());
+        await act(async () => button("play preview of Song b").click());
         expect(first).not.toHaveBeenCalled();
+        expect(second).toHaveBeenCalledTimes(1);
         expect(second.mock.calls[0][0]).toMatchObject({ id: "b" });
+    });
+
+    describe("a song with only a preview", () => {
+        const rowButtons = (place = 1) =>
+            [...dom.host.querySelectorAll<HTMLElement>("[data-track-index]")[place].querySelectorAll("button")];
+        const labelsOf = (place = 1) => rowButtons(place).map((b) => b.getAttribute("aria-label"));
+
+        it("has one button for the preview, named for it, and no second preview button", () => {
+            render({ source: "discovery" });
+            expect(labelsOf()).toEqual(["play preview of Song b"]);
+        });
+
+        it("names that button for pausing, and shows pause, while its own preview plays", () => {
+            render({ source: "discovery", previewTrack: "b", previewPlaying: true });
+            expect(labelsOf()).toEqual(["pause preview of Song b"]);
+            expect(labelsOf(0)).toEqual(["play preview of Song a"]);
+        });
+
+        it("keeps play wording when only the library player is sounding that id", () => {
+            audio.isPlaying = true;
+            render({ source: "discovery", currentTrackId: "b" });
+            expect(labelsOf()).toEqual(["play preview of Song b"]);
+        });
+
+        it("previews once when the row button is pressed", async () => {
+            const onPreview = vi.fn();
+            const onPlayTrack = vi.fn();
+            render({ source: "discovery", onPreview, onPlayTrack });
+            await act(async () => rowButtons()[0].click());
+            expect(onPreview).toHaveBeenCalledTimes(1);
+            expect(onPreview.mock.calls[0][0]).toMatchObject({ id: "b" });
+            expect(onPlayTrack).not.toHaveBeenCalled();
+        });
+
+        it("is one tab stop, and Enter on the row previews", async () => {
+            const onPreview = vi.fn();
+            render({ source: "discovery", onPreview });
+            expect(rowButtons().filter((b) => b.tabIndex >= 0)).toHaveLength(1);
+            const row = dom.host.querySelectorAll<HTMLElement>("[data-track-index]")[1];
+            await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+            expect(onPreview).toHaveBeenCalledTimes(1);
+        });
+
+        it("covers a missing song on a library album, while its library neighbours are unchanged", () => {
+            act(() =>
+                dom.root.render(
+                    <AlbumTrackList
+                        tracks={[albumTrack("a"), { ...albumTrack("b"), isMissing: true }] as never}
+                        album={{ id: "al", title: "Album", artist: { name: "Artist" } } as never}
+                        source="library"
+                        currentTrackId={undefined}
+                        onPlayTrack={() => {}}
+                        onAddToQueue={() => {}}
+                        onAddToPlaylist={() => {}}
+                        previewTrack={null}
+                        previewPlaying={false}
+                        onPreview={() => {}}
+                    />,
+                ),
+            );
+            expect(labelsOf(0)).toEqual(["play Song a", "add to queue", "add to playlist"]);
+            expect(labelsOf(1)).toEqual(["play preview of Song b"]);
+        });
     });
 
     it("a song edited in place shows its new title and hands the new song to a callback", async () => {

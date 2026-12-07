@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useMemo } from "react";
-import { Play, Pause, Volume2, ListPlus, Plus } from "lucide-react";
+import { Play, ListPlus, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { Track, Album, AlbumSource } from "../types";
 import { formatNumber } from "@/lib/format";
@@ -72,14 +72,6 @@ const SongRow = memo(
             [track.id, onAddToPlaylist]
         );
 
-        const handlePreview = useCallback(
-            (e: React.MouseEvent) => {
-                e.stopPropagation();
-                onPreview(track);
-            },
-            [track, onPreview]
-        );
-
         const handleRowClick = useCallback(() => {
             if (isPreviewOnly) onPreview(track);
             else onPlayTrack(track, index);
@@ -109,9 +101,18 @@ const SongRow = memo(
                 columns="grid-cols-[40px_minmax(0,1fr)_auto] md:grid-cols-[40px_minmax(0,2fr)_96px_236px]"
                 index={index}
                 trackNumber={displayTrackNumber}
-                current={isPlaying}
-                playing={isSounding}
+                // A preview-only song has the preview's own state: the library player says nothing about it.
+                current={isPreviewOnly ? isPreviewPlaying : isPlaying}
+                playing={isPreviewOnly ? isPreviewPlaying : isSounding}
                 onPlay={handleRowClick}
+                playLabels={
+                    isPreviewOnly
+                        ? {
+                              play: `play preview of ${shownTitle(track)}`,
+                              pause: `pause preview of ${shownTitle(track)}`,
+                          }
+                        : undefined
+                }
                 title={shownTitle(track)}
                 titleBadge={
                     <>
@@ -157,15 +158,6 @@ const SongRow = memo(
                                     <Plus className="w-4 h-4" />
                                 </button>
                             </>
-                        ) : null}
-                        {isPreviewOnly ? (
-                            <button
-                                onClick={handlePreview}
-                                className="p-1.5 rounded-lg bg-[var(--bg-hover)] hover:bg-white/10 transition-colors text-white"
-                                aria-label={isPreviewPlaying ? "pause preview" : "play preview"}
-                            >
-                                {isPreviewPlaying ? <Pause className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                            </button>
                         ) : null}
                     </>
                 }

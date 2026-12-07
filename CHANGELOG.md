@@ -87,7 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An album, artist, playlist, mix or Discover play button whose queue is loaded and paused now says "resume", including after a reload, because pressing it picks the queue up where it was, with any songs you added. Before, the album, artist, mix and Discover buttons said "play" but resumed anyway.
 - A server error while checking a password, on the web or in a Subsonic app, no longer counts as one of the 20 wrong tries that lock an account for 15 minutes.
 - Podcast episodes from some hosts (such as The Daily) no longer sit at 0:00 the first time they play: those hosts refused the name Kima asked under.
-- Song lists are one tab stop per song (the play button) instead of two.
+- Song lists are one tab stop per song (the play button) instead of two. On an album page, a song you can only preview now has that one button too, named for its preview and showing pause while the preview plays; the separate preview button is gone.
 - Pressing Enter on a focused song row (the TV remote) plays it on the artist page's popular songs, as it already did on albums.
 - On the search page, the TV remote can now select a song row to play it.
 - Dialog titles are now read out in lowercase by screen readers, matching the rest of the interface.

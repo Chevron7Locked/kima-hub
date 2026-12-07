@@ -73,7 +73,7 @@ describe("accessible names", () => {
             ),
         );
         const found = labels();
-        expect(found.length).toBeGreaterThan(1);
+        expect(found.length).toBeGreaterThan(0);
         expect(withoutTitles(found, "Song").filter((label) => label !== label.toLowerCase())).toEqual([]);
     });
 });
