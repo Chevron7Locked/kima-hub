@@ -89,6 +89,18 @@ const slskdGet = (p: string) => slskdRequest('GET', p)
 const slskdPost = (p: string, b?: unknown) => slskdRequest('POST', p, b)
 const slskdDelete = (p: string) => slskdRequest('DELETE', p)
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+/** Waits `ms`, or less when the stream closes first, so a download let go of is cancelled at once. */
+const pause = (ms: number, stream: PassThrough) =>
+  new Promise<void>((resolve) => {
+    if (stream.destroyed) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      stream.off('close', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    stream.once('close', done)
+  })
 
 /** Failed reads of slskd's state, one after another, that count its connection as lost. */
 const HEALTH_READS_TO_DROP = 3
@@ -348,7 +360,7 @@ export class SlskdClient extends EventEmitter {
     }
     this.downloads.push(dl)
 
-    this._runDownload(dl, username, filename).catch((err) => {
+    dl.released = this._runDownload(dl, username, filename).catch((err) => {
       events.emit('error', err)
     })
 
@@ -374,7 +386,7 @@ export class SlskdClient extends EventEmitter {
     let transferId: string | undefined
 
     for (let i = 0; i < this._maxPolls; i++) {
-      await sleep(this._pollMs)
+      await pause(this._pollMs, dl.stream)
       if (dl.stream.destroyed) {
         await this._cancelTransfer(username, filename, transferId)
         return

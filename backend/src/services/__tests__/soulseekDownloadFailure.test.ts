@@ -1494,6 +1494,21 @@ describe("a download its caller stops", () => {
         expect(cooledDown).toBe(false);
     });
 
+    it("mid-transfer is answered only once the client holds nothing more of it", async () => {
+        const stop = new AbortController();
+        const order: string[] = [];
+        const { result } = await runEarly("stop-released", (d) => {
+            (d as any).released = new Promise<void>((resolve) => setTimeout(() => {
+                order.push("released");
+                resolve();
+            }, 300));
+            stop.abort();
+        }, { signal: stop.signal });
+        order.push("answered");
+        expect(result).toEqual({ success: false, error: "Cancelled" });
+        expect(order).toEqual(["released", "answered"]);
+    });
+
     it("while its last bytes land ends cancelled, with nothing moved into place", async () => {
         const stop = new AbortController();
         const stat = fs.promises.stat;
@@ -1767,15 +1782,16 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
         });
     });
 
-    it("keeps the songs of a batch within the shared limit when it is told the count", async () => {
+    it("keeps a batch told an older count within the setting as it is now", async () => {
+        await setConcurrency(2);
+        jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
+        jest.spyOn(service(), "searchTrack").mockResolvedValue(found);
         const downloads = overlap();
         jest.spyOn(service(), "downloadTrack").mockImplementation((() => downloads.run({ success: true })) as any);
-        const match = { username: "u", filename: "f.flac", fullPath: "u\\f.flac", size: 10, quality: "FLAC", score: 90 };
-        const one = (title: string) => service().downloadWithRetry("X", title, "b", [match], dir, undefined, 2);
 
-        const all = await Promise.all(["a", "b", "c", "d", "e"].map(one));
+        const result = await service().searchAndDownloadBatch(["a", "b", "c", "d", "e"].map(track), dir, undefined, 4);
 
-        expect(all.every((r) => r.success)).toBe(true);
+        expect(result.successful).toBe(5);
         expect(downloads.seen.most).toBe(2);
     });
 
@@ -1854,9 +1870,12 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
 
             controller.abort();
             await new Promise((resolve) => setTimeout(resolve, 50));
-            expect(answered).toBe(false);
-            expect(downloadTrack).toHaveBeenCalledTimes(1);
-            end();
+            try {
+                expect(answered).toBe(false);
+                expect(downloadTrack).toHaveBeenCalledTimes(1);
+            } finally {
+                end();
+            }
 
             expect(await stopped).toMatchObject({ success: false });
             expect(await next).toMatchObject({ success: true });

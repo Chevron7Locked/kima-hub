@@ -62,6 +62,26 @@ it('cancels a queued transfer by its id when the download is destroyed', async (
   expect(stateOf(id)).toBe('Completed, Cancelled')
 })
 
+it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
+  const slow = new SlskdClient({ pollMs: 5_000, maxPolls: 10 })
+  try {
+    fake.enqueueState = null
+    const dl = await slow.download(PEER, FILE)
+    await fake.waitForRequest((r) => r.method === 'POST')
+    const id = '0b6c8f9e-2a41-4d7e-9c35-5e1d2f3a4b6c'
+    fake.transfers.push({ id, username: PEER, filename: FILE, size: 0, state: 'Queued, Remotely', bytesTransferred: 0 })
+    const began = Date.now()
+
+    dl.stream.destroy()
+    await dl.released
+
+    expect(stateOf(id)).toBe('Completed, Cancelled')
+    expect(Date.now() - began).toBeLessThan(1_000)
+  } finally {
+    slow.destroy()
+  }
+})
+
 it('looks the transfer up once and cancels it by id when destroyed before it was listed', async () => {
   fake.enqueueState = null
   const dl = await client.download(PEER, FILE)
