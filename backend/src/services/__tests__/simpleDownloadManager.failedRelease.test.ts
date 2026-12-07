@@ -51,6 +51,7 @@ afterEach(async () => {
     jest.restoreAllMocks();
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.userDiscoverConfig.deleteMany({ where: { userId: USER } });
+    await prisma.lidarrReleaseOwed.deleteMany({ where: { lidarrAlbumId: ALBUM_ID } });
 });
 
 afterAll(async () => {
@@ -140,6 +141,67 @@ it("sends no search for a job Soulseek took after the count", async () => {
     expect(search).not.toHaveBeenCalled();
     expect((await row("sdm_fr_soulseek")).metadata).toMatchObject({ currentSource: "soulseek" });
     expect((await row("sdm_fr_soulseek")).metadata).not.toHaveProperty("searchCommandId");
+});
+
+it("records the search on no job Soulseek took after the search was sent, and its grab is owed a release", async () => {
+    await make("sdm_fr_taken", "processing", ALBUM_ID, { targetMbid: "mbid-taken" });
+    search.mockImplementation(async () => {
+        await downloadJobs.fallBack([{ id: "sdm_fr_taken" }], { reason: "x" }, prisma);
+        return 77;
+    });
+
+    await failedRelease(["sdm_fr_taken"]);
+
+    const m = (await row("sdm_fr_taken")).metadata as Record<string, unknown>;
+    expect(m).toMatchObject({ currentSource: "soulseek" });
+    for (const field of ["searchCommandId", "searchStartedAt", "searchedFor"]) expect(m).not.toHaveProperty(field);
+    const grabbed = await simpleDownloadManager.onDownloadGrabbed("dl-after", "mbid-taken", "Naturally", "Brad Sucks", ALBUM_ID);
+    expect(grabbed).toEqual({ matched: false });
+    expect(await prisma.lidarrReleaseOwed.findMany({ where: { lidarrRef: "dl-after" } })).toEqual([
+        expect.objectContaining({ lidarrAlbumId: ALBUM_ID, mbids: ["mbid-taken"] }),
+    ]);
+});
+
+describe("a grab caused by a search sent for a job that settled meanwhile", () => {
+    const owingStop = { stopOwed: { reason: "Removed", remove: true } };
+
+    it.each([
+        ["failed", {}],
+        ["completed", {}],
+        ["failed", owingStop],
+    ])("is Lidarr's own: no job takes it, nothing is owed and the %s job (%p) is as it was", async (status, extra) => {
+        await make("sdm_fr_late_grab", "processing", ALBUM_ID, { targetMbid: "mbid-late" });
+        search.mockImplementation(async () => {
+            await prisma.downloadJob.update({ where: { id: "sdm_fr_late_grab" }, data: { status } });
+            if ("stopOwed" in extra) await downloadJobs.mergeMetadata("sdm_fr_late_grab", extra);
+            return 77;
+        });
+        await failedRelease(["sdm_fr_late_grab"]);
+        const before = await row("sdm_fr_late_grab");
+
+        const grabbed = await simpleDownloadManager.onDownloadGrabbed("dl-late", "mbid-late", "Naturally", "Brad Sucks", ALBUM_ID);
+
+        expect(grabbed).toEqual({ matched: false });
+        expect(await row("sdm_fr_late_grab")).toEqual(before);
+        expect(before).toMatchObject({ status, lidarrRef: null });
+        expect(before.metadata).not.toHaveProperty("searchCommandId");
+        expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: ALBUM_ID } })).toBe(0);
+    });
+
+    it("is also Lidarr's own when Soulseek took the job after the search and settled it before the grab", async () => {
+        await make("sdm_fr_taken_done", "processing", ALBUM_ID, { targetMbid: "mbid-done" });
+        search.mockImplementation(async () => {
+            await downloadJobs.fallBack([{ id: "sdm_fr_taken_done" }], { reason: "x" }, prisma);
+            await prisma.downloadJob.update({ where: { id: "sdm_fr_taken_done" }, data: { status: "completed" } });
+            return 77;
+        });
+        await failedRelease(["sdm_fr_taken_done"]);
+
+        const grabbed = await simpleDownloadManager.onDownloadGrabbed("dl-done", "mbid-done", "Naturally", "Brad Sucks", ALBUM_ID);
+
+        expect(grabbed).toEqual({ matched: false });
+        expect(await prisma.lidarrReleaseOwed.count({ where: { lidarrAlbumId: ALBUM_ID } })).toBe(0);
+    });
 });
 
 describe("with the real count of failed releases", () => {

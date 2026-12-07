@@ -8,6 +8,7 @@ import { useLidarrCancelScenario } from "../../__tests__/helpers/lidarrCancelSce
 import { loadScenario } from "../../__tests__/helpers/lidarrReplay";
 import { lidarrService } from "../lidarr";
 import { simpleDownloadManager } from "../simpleDownloadManager";
+import * as downloadJobs from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const { unmonitored, replay } = useLidarrCancelScenario();
@@ -113,6 +114,27 @@ describe("onImportFailed", () => {
         const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } });
         expect(row.status).toBe("failed");
         expect(row.attempts).toBe(3);
+    });
+
+    it("on a replay, finishes a job whose last release was counted but not given up on, and searches nothing for it", async () => {
+        await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 42, targetMbid: "sdm-mbid-42" });
+        await downloadJobs.countFailedRelease({ id: "sdm_a", userId: USER }, { downloadId: "dl-3", reason: "Import failed" });
+
+        const result = await simpleDownloadManager.onImportFailed("dl-3", "Import failed");
+
+        expect(result).toEqual({ searchAgain: false, jobId: "sdm_a", retryingJobs: [] });
+        expect(unmonitored()).toEqual([[42]]);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("failed");
+    });
+
+    it("on a replay, still searches for a job whose counted release was not its last", async () => {
+        await job("sdm_a", { lidarrRef: "dl-1", attempts: 1, lidarrAlbumId: 42, targetMbid: "sdm-mbid-42" });
+        await downloadJobs.countFailedRelease({ id: "sdm_a", userId: USER }, { downloadId: "dl-1", reason: "Import failed" });
+
+        const result = await simpleDownloadManager.onImportFailed("dl-1", "Import failed");
+
+        expect(result).toEqual({ searchAgain: true, jobId: "sdm_a", retryingJobs: [{ id: "sdm_a", lidarrAlbumId: 42 }] });
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).status).toBe("processing");
     });
 
     it("leaves the job failed and owing its stop when Lidarr will not stop watching the album at the limit", async () => {

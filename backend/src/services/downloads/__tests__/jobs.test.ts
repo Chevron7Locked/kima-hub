@@ -883,6 +883,52 @@ describe("fallBack", () => {
     });
 });
 
+describe("fallBack and a Lidarr search", () => {
+    const search = { searchCommandId: 9, searchStartedAt: "2026-12-01T00:00:00.000Z", searchCheckFailing: { commandId: 9, since: 1, lastAt: 2 } };
+    const searchRecord = { searchFinishedAt: "2026-12-01T00:01:00.000Z", searchedFor: "DL-0" };
+
+    it("takes the search with it: the command, its times, its fault clock and the release it searched for are cleared", async () => {
+        const j = await job("dl_fallback_search", { lidarrRef: "DL-1", lidarrAlbumId: 42, metadata: { keep: "me", ...searchRecord, ...search } });
+
+        await downloadJobs.fallBack([j], { reason: "Lidarr gave up" }, prisma);
+
+        const m = await meta(j.id);
+        expect(m).toMatchObject({ keep: "me", currentSource: "soulseek" });
+        for (const field of [...Object.keys(search), ...Object.keys(searchRecord)]) expect(m).not.toHaveProperty(field);
+    });
+
+    it.each([
+        ["a job waiting on Lidarr", "processing", {}, true],
+        ["a pending job", "pending", {}, true],
+        ["a settled job", "failed", {}, false],
+        ["a job Lidarr gave up on", "processing", { lidarrGaveUp: { reason: "x" } }, false],
+        ["a job Soulseek carries", "processing", { currentSource: "soulseek" }, false],
+        ["a job Lidarr carries", "processing", { currentSource: "lidarr" }, true],
+        ["a source that is not text", "processing", { currentSource: 5 }, true],
+        ["a source that is null", "processing", { currentSource: null }, true],
+        ["metadata as a list", "processing", [{ currentSource: "soulseek" }], true],
+        ["metadata as text", "processing", "soulseek", true],
+    ])("records a search on %s only while Lidarr still has it (%s: %p), as the predicates say", async (_n, status, metadata, takes) => {
+        const j = await job("dl_record_search", { status, metadata });
+        const gone = downloadJobs.lidarrGaveUpOn(j) || downloadJobs.isCarriedBySoulseek(j);
+
+        expect(await downloadJobs.recordSearch(j.id, { searchCommandId: 11 })).toBe(takes);
+
+        expect(downloadJobs.isActive(status) && !gone).toBe(takes);
+        expect(((await row(j.id)).metadata as Record<string, unknown> | null)?.searchCommandId === 11).toBe(takes);
+    });
+
+    it("clears a search field the same way, and merges beside what the row holds", async () => {
+        const j = await job("dl_record_search_clear", { metadata: { keep: "me", ...search } });
+
+        expect(await downloadJobs.recordSearch(j.id, { searchCheckFailing: null })).toBe(true);
+
+        const m = await meta(j.id);
+        expect(m).toMatchObject({ keep: "me", searchCommandId: 9 });
+        expect(m).not.toHaveProperty("searchCheckFailing");
+    });
+});
+
 describe("a job Lidarr gave up on", () => {
     it.each([
         ["the mark fallBack writes", { lidarrGaveUp: { reason: "Lidarr gave up" } }, true],
@@ -1009,6 +1055,48 @@ describe("countFailedRelease", () => {
         expect(again).toMatchObject({ attempts: 3, exhausted: false, counted: false });
         expect(await row("dl_count_twice")).toMatchObject({ attempts: 3 });
         expect((await meta("dl_count_twice")).previousDownloadIds).toEqual(["dl-1"]);
+    });
+
+    it("answers a repeated report of the job's last release as exhausted, and one of an earlier release as not", async () => {
+        await job("dl_count_again_last", { lidarrRef: "dl-1", attempts: 3, metadata: {} });
+        await job("dl_count_again_next", { lidarrRef: "dl-1", attempts: 2, metadata: {} });
+
+        expect(await downloadJobs.countFailedRelease(await of("dl_count_again_last"), counted)).toMatchObject({ exhausted: true, counted: true });
+        expect(await downloadJobs.countFailedRelease(await of("dl_count_again_next"), counted)).toMatchObject({ exhausted: false, counted: true });
+
+        expect(await downloadJobs.countFailedRelease(await of("dl_count_again_last"), counted)).toMatchObject({ attempts: 3, exhausted: true, counted: false });
+        expect(await downloadJobs.countFailedRelease(await of("dl_count_again_next"), counted)).toMatchObject({ attempts: 3, exhausted: false, counted: false });
+    });
+
+    it("answers a repeated report as exhausted once a later release spent the job's last, whichever release is reported", async () => {
+        await job("dl_count_again_later", { lidarrRef: "dl-1", attempts: 2, metadata: {} });
+        const target = await of("dl_count_again_later");
+
+        expect(await downloadJobs.countFailedRelease(target, counted)).toMatchObject({ attempts: 3, exhausted: false });
+        expect(await downloadJobs.countFailedRelease(target, { downloadId: "dl-2", reason: "again" })).toMatchObject({ attempts: 3, exhausted: true });
+
+        expect(await downloadJobs.countFailedRelease(target, counted)).toMatchObject({ exhausted: true, counted: false });
+    });
+
+    it("forgets that a job was exhausted when its limit was raised and a later release is counted", async () => {
+        await job("dl_count_again_raised", { lidarrRef: "dl-1", attempts: 3, metadata: {} });
+        const target = await of("dl_count_again_raised");
+        await downloadJobs.countFailedRelease(target, counted);
+        await prisma.userDiscoverConfig.create({ data: { userId: USER, maxRetryAttempts: 5 } });
+
+        expect(await downloadJobs.countFailedRelease(target, { downloadId: "dl-2", reason: "again" })).toMatchObject({ attempts: 4, exhausted: false });
+        expect(await downloadJobs.countFailedRelease(target, counted)).toMatchObject({ exhausted: false, counted: false });
+    });
+
+    it("forgets that a job was exhausted when it is retried", async () => {
+        await job("dl_count_again_retried", { lidarrRef: "dl-1", attempts: 3, metadata: {} });
+        const target = await of("dl_count_again_retried");
+        await downloadJobs.countFailedRelease(target, counted);
+        await prisma.downloadJob.update({ where: { id: target.id }, data: { status: "failed" } });
+
+        await downloadJobs.retry([target]);
+
+        expect(await meta(target.id)).not.toHaveProperty("releasesExhausted");
     });
 
     it("lets only one of two releases failing at once take the last attempt", async () => {
@@ -1218,6 +1306,25 @@ describe("retryAlbum", () => {
         expect(m).not.toHaveProperty("lidarrGaveUp");
         expect(m).not.toHaveProperty("currentSource");
         expect((await row(failed.id)).cleared).toBe(true);
+    });
+
+    it("starts a copy's Lidarr search afresh: the finished search and the exhausted mark go, the searched release stays", async () => {
+        const failed = await job("dl_ra_search", {
+            status: "failed", targetMbid: "rg-ra-search",
+            metadata: {
+                downloadType: "library", keep: "me", searchFinishedAt: "2026-01-01T00:00:00.000Z", searchedFor: "dl-0", releasesExhausted: true,
+                searchCommandId: 9, searchStartedAt: "2026-01-01T00:00:00.000Z", searchCheckFailing: { commandId: 9, since: 1, lastAt: 2 },
+            },
+        });
+
+        const outcome = await downloadJobs.retryAlbum(failed, albumPlanOf(failed));
+
+        const m = await meta((outcome as { replacement: { id: string } }).replacement.id);
+        expect(m).toMatchObject({ keep: "me" });
+        for (const field of ["searchFinishedAt", "releasesExhausted", "searchCommandId", "searchStartedAt", "searchCheckFailing"]) {
+            expect(m).not.toHaveProperty(field);
+        }
+        expect(m).toMatchObject({ searchedFor: "dl-0" });
     });
 
     it("makes a running copy of a failed Spotify import album, marked as a retry, under a placeholder id when it had none", async () => {
@@ -1588,17 +1695,20 @@ describe("withoutFailureMarks", () => {
         const marks = {
             notificationSent: true, failedAt: "t", cancelled: true, parked: "x", statusText: "boom",
             searchCheckFailing: { commandId: 5, since: 1, lastAt: 2 }, searchCommandId: 5, searchStartedAt: "2026-12-06T10:00:00.000Z",
+            searchFinishedAt: "2026-12-06T10:01:00.000Z", releasesExhausted: true, searchedFor: "dl-0",
         };
         const j = await job("dl_marks", { status: "failed", metadata: { artistName: "Brad Sucks", ...marks } });
 
         await downloadJobs.retry([j]);
 
         const kept = await meta(j.id);
-        expect(kept).toMatchObject({ artistName: "Brad Sucks", statusText: "Retrying" });
+        expect(kept).toMatchObject({ artistName: "Brad Sucks", statusText: "Retrying", searchedFor: "dl-0" });
         for (const mark of downloadJobs.FAILURE_MARKS) {
             if (mark !== "statusText") expect(kept).not.toHaveProperty(mark);
         }
-        expect(downloadJobs.FAILURE_MARKS).toEqual(expect.arrayContaining(["searchCheckFailing", "searchCommandId", "searchStartedAt"]));
+        expect(downloadJobs.FAILURE_MARKS).toEqual(
+            expect.arrayContaining(["searchCheckFailing", "searchCommandId", "searchStartedAt", "searchFinishedAt", "releasesExhausted"])
+        );
     });
 });
 

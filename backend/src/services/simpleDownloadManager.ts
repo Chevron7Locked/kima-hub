@@ -718,10 +718,10 @@ class SimpleDownloadManager {
         if (fault) throw fault;
     }
 
-    // The album is searched for the jobs counted on it that are active, hold no download (Lidarr grabbed it again),
-    // are not on Soulseek and were not already searched for this failed download (`searchedFor`, so a replay does not
-    // repeat it). A job settling between this read and the search still gets it sent, with nothing recorded: closing
-    // that needs a lock held across the Lidarr call.
+    // Searches the album for its counted jobs still on Lidarr and not searched for this failed download.
+    // No lock spans the read and the call, so a job may leave Lidarr between them: the search cannot be unsent and
+    // `recordSearch` writes it to no such job. Its grab is untracked, or a late grab while the job `fallBack` took
+    // is still active.
     private async searchAlbumAgain(albumId: number, countedIds: string[], downloadId: string): Promise<void> {
         const active = (
             await prisma.downloadJob.findMany({
@@ -735,7 +735,7 @@ class SimpleDownloadManager {
         const searchCommandId = await lidarrService.startAlbumSearch(albumId);
         const searchStartedAt = new Date().toISOString();
         for (const job of active) {
-            await downloadJobs.mergeActiveMetadata(job.id, { searchCommandId, searchStartedAt, searchedFor: downloadId });
+            await downloadJobs.recordSearch(job.id, { searchCommandId, searchStartedAt, searchedFor: downloadId });
         }
     }
 
@@ -1449,7 +1449,7 @@ class SimpleDownloadManager {
                             const since = continuing ? failing.since : now;
                             if (now - since < this.GRAB_WAIT_MS) {
                                 logger.warn(`[DOWNLOAD] Search of job ${job.id} left for the next cycle: ${error.message}`);
-                                await downloadJobs.mergeActiveMetadata(job.id, {
+                                await downloadJobs.recordSearch(job.id, {
                                     searchCheckFailing: { commandId: meta.searchCommandId, since, lastAt: now },
                                 });
                                 continue;
@@ -1467,7 +1467,7 @@ class SimpleDownloadManager {
                         failed += await this.holdRunningSearch(job, meta, now, run);
                         continue;
                     }
-                    await downloadJobs.mergeMetadata(job.id, {
+                    await downloadJobs.recordSearch(job.id, {
                         searchCommandId: null,
                         searchStartedAt: null,
                         searchCheckFailing: null,
@@ -1505,11 +1505,11 @@ class SimpleDownloadManager {
     private async holdRunningSearch(job: DownloadJob, meta: any, now: number, run: LidarrRun): Promise<number> {
         const started = Date.parse(meta.searchStartedAt);
         if (Number.isNaN(started)) {
-            await downloadJobs.mergeActiveMetadata(job.id, { searchStartedAt: new Date(now).toISOString(), searchCheckFailing: null });
+            await downloadJobs.recordSearch(job.id, { searchStartedAt: new Date(now).toISOString(), searchCheckFailing: null });
             return 0;
         }
         if (now - started < this.GRAB_WAIT_MS) {
-            if (meta.searchCheckFailing) await downloadJobs.mergeActiveMetadata(job.id, { searchCheckFailing: null });
+            if (meta.searchCheckFailing) await downloadJobs.recordSearch(job.id, { searchCheckFailing: null });
             return 0;
         }
         const reason = `Lidarr's search never finished: still queued or running ${this.GRAB_WAIT_MS / 60000} minutes after it started`;

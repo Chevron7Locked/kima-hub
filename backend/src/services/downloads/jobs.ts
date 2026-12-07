@@ -189,6 +189,12 @@ const OWES_REMOVE = Prisma.sql`(${OWES_STOP} AND coalesce(metadata -> 'stopOwed'
  *  `grab` and `hold` pass it by. */
 const LIDARR_GAVE_UP = Prisma.sql`coalesce(jsonb_typeof(metadata -> 'lidarrGaveUp') = 'object', false)`;
 
+/** SQL test for a job still on Lidarr's side: active and not given up on (`fallBack`). */
+const STILL_WITH_LIDARR = Prisma.sql`(status = ANY(${ACTIVE_STATUSES}::text[]) AND NOT ${LIDARR_GAVE_UP})`;
+
+/** SQL test for a job Soulseek carries (`isCarriedBySoulseek` in TS): its source is the text "soulseek". */
+const CARRIED_BY_SOULSEEK = Prisma.sql`coalesce(metadata->>'currentSource', '') = 'soulseek'`;
+
 /** SQL test for a job that still holds its album at Lidarr, whatever its week: it is active or owes a stop. */
 const HOLDS_ALBUM = Prisma.sql`(status = ANY(${ACTIVE_STATUSES}::text[]) OR ${OWES_STOP})`;
 
@@ -545,6 +551,27 @@ export async function mergeActiveMetadata(id: string, patch: Record<string, unkn
     return count > 0;
 }
 
+/** The fields a job's Lidarr search leaves in its metadata; null clears one. */
+export type SearchFields = Partial<{
+    searchCommandId: number | string | null;
+    searchStartedAt: string | null;
+    searchFinishedAt: string | null;
+    searchedFor: string | null;
+    searchCheckFailing: { commandId: number | string; since: number; lastAt: number } | null;
+}>;
+
+/**
+ * Merges search fields into a job still on Lidarr's side and not carried by Soulseek. False when it is not, and
+ * nothing is written, so a search sent for a job that has since left Lidarr leaves no command on it.
+ */
+export async function recordSearch(id: string, fields: SearchFields): Promise<boolean> {
+    const count = await prisma.$executeRaw`
+        UPDATE "DownloadJob" SET metadata = ${mergedMetadata(fields)}
+        WHERE id = ${id} AND ${STILL_WITH_LIDARR} AND NOT ${CARRIED_BY_SOULSEEK}
+    `;
+    return count > 0;
+}
+
 /**
  * Records the stop these jobs owe at Lidarr, active or settled, in one statement; a settled job keeps its outcome.
  * A remove replaces any stop already owed; a cancel never does, so a person's earlier remove stands.
@@ -642,7 +669,7 @@ export async function start(id: string, started: StartInput):Promise<boolean> {
                 patch,
                 Prisma.sql`jsonb_build_object('downloadType', coalesce(nullif(metadata->>'downloadType', ''), 'library'))`
             )}
-        WHERE id = ${id} AND status = ANY(${ACTIVE_STATUSES}::text[]) AND NOT ${LIDARR_GAVE_UP}
+        WHERE id = ${id} AND ${STILL_WITH_LIDARR}
     `;
     return count > 0;
 }
@@ -718,8 +745,9 @@ export type FallenBackJob = SettledJob & { targetMbid: string | null; heldRef: s
 
 /**
  * Each job leaves Lidarr once, for Soulseek to carry on in this process; `lidarr` (why) is kept for a double failure.
- * Nobody is told. Each comes back with what Lidarr held of it, read under the row's lock: a `start` or `grab` committed
- * before the lock is in it, and one after passes the job by (`LIDARR_GAVE_UP`). `db` owes it in the same transaction.
+ * Its Lidarr search is forgotten whole (`recordSearch` writes none after). Nobody is told. Each comes back with what
+ * Lidarr held of it, read under the row's lock: a `start` or `grab` committed before the lock is in it, and one after
+ * passes the job by (`LIDARR_GAVE_UP`). `db` owes it in the same transaction.
  */
 export async function fallBack(
     jobs: JobRef[],
@@ -735,6 +763,9 @@ export async function fallBack(
         parked: null,
         searchCommandId: null,
         searchStartedAt: null,
+        searchCheckFailing: null,
+        searchFinishedAt: null,
+        searchedFor: null,
         statusText: "Trying Soulseek",
     };
     return db.$queryRaw<FallenBackJob[]>`
@@ -745,7 +776,7 @@ export async function fallBack(
             SELECT id AS "heldId", "lidarrRef" AS "heldRef", "lidarrAlbumId" AS "heldAlbumId"
             FROM "DownloadJob" WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE
         ) held
-        WHERE id = held."heldId" AND status = ANY(${ACTIVE_STATUSES}::text[]) AND NOT ${LIDARR_GAVE_UP}
+        WHERE id = held."heldId" AND ${STILL_WITH_LIDARR}
         RETURNING ${SETTLED_COLUMNS}, "targetMbid", held."heldRef", held."heldAlbumId"
     `;
 }
@@ -873,13 +904,13 @@ export async function ungrab(taken: GrabbedJob[], downloadId: string): Promise<n
     return restored;
 }
 
-/** What `countFailedRelease` found: the job as the row now has it, and whether this was the last release it may try. */
+/** What `countFailedRelease` found: the job as the row now has it, and whether it has used its last release. */
 export type ReleaseCount = { attempts: number; metadata: Prisma.JsonValue; exhausted: boolean; counted: boolean };
 
-// Counts a failed release against a running job: it lets go of the download (`downloadId`, kept in its history),
-// uses one attempt, says why in its status and keeps its start time. A job at the person's limit (`attemptLimit`)
-// keeps its count and answers `exhausted`. One locked statement judges it, so two failed releases cannot both take
-// the last attempt. A counted release writes nothing (`counted: false`); a stopped job answers null.
+// Counts a failed release against a running job: it lets go of the download (`downloadId`, kept in its history) and
+// uses one attempt. A job at the person's limit keeps its count and is marked `releasesExhausted`. A release reported
+// again writes nothing (`counted: false`) and answers the job's standing. One locked statement judges it, so two
+// failed releases cannot both take the last attempt. A job not running answers null.
 export async function countFailedRelease(
     job: { id: string; userId: string },
     release: { downloadId: string; reason: string },
@@ -905,7 +936,8 @@ export async function countFailedRelease(
                 { parked: null, lastError: reason },
                 Prisma.sql`jsonb_build_object(
                     'previousDownloadIds', coalesce(j.metadata->'previousDownloadIds', '[]'::jsonb) || to_jsonb(${downloadId}::text),
-                    'statusText', ${SOURCE_LABEL.lidarr}::text || ' #' || (${attempts})
+                    'statusText', ${SOURCE_LABEL.lidarr}::text || ' #' || (${attempts}),
+                    'releasesExhausted', ${spent}
                 ) || (CASE WHEN ${spent} THEN '{}'::jsonb ELSE jsonb_build_object('startedAt', ${new Date().toISOString()}::text) END)`
             )}
         FROM cur
@@ -913,11 +945,12 @@ export async function countFailedRelease(
         RETURNING j.attempts, j.metadata, ${spent} AS exhausted
     `;
     if (rows[0]) return { ...rows[0], counted: true };
-    const already = await db.$queryRaw<{ attempts: number; metadata: Prisma.JsonValue }[]>`
-        SELECT attempts, metadata FROM "DownloadJob"
+    const already = await db.$queryRaw<{ attempts: number; metadata: Prisma.JsonValue; exhausted: boolean }[]>`
+        SELECT attempts, metadata, coalesce(metadata -> 'releasesExhausted' = 'true'::jsonb, false) AS exhausted
+        FROM "DownloadJob"
         WHERE id = ${job.id} AND status = 'processing' AND coalesce(metadata->'previousDownloadIds', '[]'::jsonb) ? ${downloadId}
     `;
-    return already[0] ? { ...already[0], exhausted: false, counted: false } : null;
+    return already[0] ? { ...already[0], counted: false } : null;
 }
 
 /**
@@ -976,7 +1009,7 @@ export function settleCompleted(
         Prisma.sql`status = 'completed', error = NULL, "completedAt" = ${completedAt}`,
         { ...extra, parked: null, completedAt: completedAt.toISOString() },
         unlessCarried
-            ? Prisma.sql`AND ("lidarrAlbumId" IS NULL OR ${HELD_FOR_LIDARR}) AND coalesce(metadata->>'currentSource', '') <> 'soulseek'`
+            ? Prisma.sql`AND ("lidarrAlbumId" IS NULL OR ${HELD_FOR_LIDARR}) AND NOT ${CARRIED_BY_SOULSEEK}`
             : Prisma.empty,
         undefined,
         db
@@ -1350,13 +1383,13 @@ export async function retry(jobs: JobRef[], patch: Record<string, unknown> = {})
 
 /**
  * What a finished stretch of a job leaves on it: a failure, Lidarr giving up, each source's tries, the source
- * last holding it, the search Lidarr ran, and a stop still owed at Lidarr. A retry clears them, so it starts
- * afresh: its next outcome is new, every source can be tried again, and an owed stop is revoked (the person
- * asked for the download again).
+ * last holding it, the search Lidarr ran, the last release it used, and a stop still owed at Lidarr. A retry clears
+ * them, so its next outcome is new, every source can be tried again and an owed stop is revoked. `searchedFor`
+ * stays: with `previousDownloadIds` it keeps a replayed failed release from searching again.
  */
 export const FAILURE_MARKS = [
     "notificationSent", "failedAt", "cancelled", "parked", "lidarrGaveUp", "soulseekAttempts", "lidarrAttempts", "currentSource",
-    "statusText", "stopOwed", "searchCheckFailing", "searchCommandId", "searchStartedAt",
+    "statusText", "stopOwed", "searchCheckFailing", "searchCommandId", "searchStartedAt", "searchFinishedAt", "releasesExhausted",
 ] as const;
 
 /**
