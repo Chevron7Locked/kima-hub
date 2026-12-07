@@ -497,7 +497,10 @@ class AcquisitionService {
                 break;
             }
             // A job the user cancelled or removed meanwhile is not tried again.
-            if (index > 0 && albumJob.id && !(await downloadJobs.stillActive(albumJob.id))) break;
+            if (index > 0 && albumJob.id && !(await downloadJobs.stillActive(albumJob.id))) {
+                result = this.jobStopped(albumJob.id);
+                break;
+            }
             const attemptContext = albumJob.id ? { ...context, existingJobId: albumJob.id } : context;
             result = source === "soulseek"
                 ? await this.acquireAlbumViaSoulseek(request, attemptContext, leaveJobOpen)

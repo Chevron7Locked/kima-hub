@@ -561,8 +561,13 @@ describe("a fallback after the first source fails", () => {
             return { success: false, error: "Lidarr has no such album" };
         });
 
-        await acquire();
+        const counted = countFailures();
 
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: false, stopped: true, error: "Download stopped" });
+        expect(result.downloadJobId).toBe((await jobs())[0].id);
+        expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
         expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
     });
@@ -587,8 +592,12 @@ describe("a fallback after the first source fails", () => {
             return { success: false, error: "The download was cancelled or removed while it was starting" };
         });
 
-        await acquire();
+        const counted = countFailures();
 
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: false, stopped: true, error: "Download stopped" });
+        expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
         expect(await jobs()).toHaveLength(0);
     });
@@ -1298,9 +1307,12 @@ describe("a job asked to carry on that no longer exists", () => {
         });
         (soulseekService.isSetUp as unknown as jest.Mock).mockResolvedValue(true);
 
+        const counted = countFailures();
+
         const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: gone.id });
 
-        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: gone.id, error: "Download stopped" });
+        expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
         expect(startDownload).not.toHaveBeenCalled();
         settings.mockImplementation(jest.requireActual("../../utils/systemSettings").getSystemSettings);
