@@ -12,7 +12,7 @@ import os from "os";
 import path from "path";
 import { randomUUID } from "crypto";
 import { config, useMusicFolder } from "../../config";
-import { MANUAL_SOULSEEK_TYPE, PROCESS_STARTED_AT, stopOwedOf } from "../downloads/jobs";
+import { MANUAL_SOULSEEK_TYPE, PROCESS_STARTED_AT, planRetry, retryAlbum, stopOwedOf } from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "sdm_life_user";
@@ -76,6 +76,21 @@ it("fails a job that never started after ten minutes, unless it is held for Lida
     expect(await status("sdm_life_stale")).toBe("failed");
     expect(await status("sdm_life_held")).toBe("pending");
     expect(await status("sdm_life_new")).toBe("pending");
+});
+
+it("counts a retry's replacement from its own creation, not from the resume mark of the job it copies", async () => {
+    const failed = await job("sdm_life_failed_resumed", {
+        status: "failed",
+        metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess", pendingSince: new Date(Date.now() - 3_600_000).toISOString() },
+    });
+    const plan = planRetry({ ...failed, discoveryBatch: null });
+    if (!("kind" in plan) || plan.kind === "pending-track" || plan.kind === "manual") throw new Error("expected an album plan");
+
+    const outcome = await retryAlbum(failed, plan);
+
+    const made = (outcome as { replacement: { id: string } }).replacement;
+    expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(0);
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: made.id } })).status).toBe("pending");
 });
 
 it("fails a job that never started holding a Lidarr album owing its stop, so the stuck-work check lets the album go", async () => {

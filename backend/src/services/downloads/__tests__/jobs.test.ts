@@ -1635,6 +1635,7 @@ describe("withoutFailureMarks", () => {
         expect(
             downloadJobs.withoutFailureMarks({
                 artistName: "Brad Sucks", notificationSent: true, failedAt: "t", cancelled: true, parked: "x", statusText: "boom",
+                pendingSince: "2020-01-01T00:00:00.000Z",
             })
         ).toEqual({ artistName: "Brad Sucks" });
         expect(downloadJobs.withoutFailureMarks(null)).toEqual({});
@@ -1646,6 +1647,7 @@ describe("withoutFailureMarks", () => {
             searchCheckFailing: { commandId: 5, since: 1, lastAt: 2 }, searchCommandId: 5, searchStartedAt: "2026-12-06T10:00:00.000Z",
             searchFinishedAt: "2026-12-06T10:01:00.000Z", releasesExhausted: true,
             stopOwed: { reason: "r", remove: false }, lidarrGaveUp: true, soulseekAttempts: 1, lidarrAttempts: 1, currentSource: "lidarr",
+            pendingSince: "2020-01-01T00:00:00.000Z",
         };
 
         const kept = downloadJobs.withoutFailureMarks({ artistName: "Brad Sucks", searchedFor: "dl-0", ...marks });

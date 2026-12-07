@@ -30,8 +30,8 @@
  * 60 s for Lidarr), one at a time per batch and per import, with a failure logged. This module imports neither: each
  * owner registers its check through `onOwnerSettled` at start (`owners.ts`). `whenIdle` waits for them, and for any
  * move that tells (park, complete, fail, cancel) still writing or telling, for tests and shutdown.
- * `withoutFailureMarks` is the metadata of a job with what a failure left on it, and its week claim, removed, for a
- * retry's replacement or a re-queue.
+ * `withoutFailureMarks` is the metadata of a job with what a failure left on it, its resume mark and its week claim
+ * removed, for a retry's replacement or a re-queue.
  * `failAndStop` is `fail` for downloads whose stop Lidarr is asked next (a timeout, a Lidarr give-up), each owing the
  * stop unless it owes one.
  * `onStopped` and `onCompleted` tell work running in this process (a Soulseek download) which jobs a cancel, a stall,
@@ -1412,14 +1412,14 @@ export async function remove(jobs: JobRef[], { unlessOwingStop = false, whileRem
 }
 
 /**
- * What a finished stretch of a job leaves on it: a failure, Lidarr giving up, each source's tries, the source
- * last holding it, the search Lidarr ran, the last release it used, and a stop still owed at Lidarr. A retry's
- * replacement carries none, so its next outcome is new, every source can be tried again and an owed stop is revoked.
- * `searchedFor` stays: with `previousDownloadIds` it keeps a replayed failed release from searching again.
+ * What a finished stretch of a job leaves on it: a failure, Lidarr's give-up, each source's tries and holder, a search,
+ * last release, owed stop and resume mark (`pendingSince`). A replacement carries none, so it starts afresh and an
+ * owed stop is revoked. `searchedFor` stays: with `previousDownloadIds` it keeps a replayed release from searching.
  */
 export const FAILURE_MARKS = [
     "notificationSent", "failedAt", "cancelled", "parked", "lidarrGaveUp", "soulseekAttempts", "lidarrAttempts", "currentSource",
     "statusText", "stopOwed", "searchCheckFailing", "searchCommandId", "searchStartedAt", "searchFinishedAt", "releasesExhausted",
+    "pendingSince",
 ] as const;
 
 /**
