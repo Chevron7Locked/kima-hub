@@ -741,6 +741,41 @@ describe("askAgain, which records it takes", () => {
         expect((await record(tid("o2"), "analysis"))?.status).toBe("pending");
         expect((await record(tid("o3"), "analysis"))?.status).toBe("failed");
     });
+
+    it("moves at most `limit` records when another transaction changes a picked one and the pick is re-read per record", async () => {
+        const ids = [tid("r1"), tid("r2"), tid("r3"), tid("r4")];
+        for (const id of ids) {
+            await seedTrack(id.slice(PREFIX.length + 1));
+            await put(id, "analysis", "failed");
+            await setColumns(id, "failed", "pending");
+        }
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        let locked!: () => void;
+        const held = new Promise<void>((resolve) => { locked = resolve; });
+        const changing = prisma.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(`UPDATE "TrackStage" SET attempt = attempt + 1 WHERE "trackId" = $1`, ids[0]);
+            locked();
+            await gate;
+        });
+        await held;
+        const asking = prisma.$transaction(async (tx) => {
+            // With sorting and hashing priced out, the planner runs the pick again for each record it visits,
+            // as it can on a table it thinks is tiny.
+            for (const setting of ["hashagg", "hashjoin", "mergejoin", "material", "sort"]) {
+                await tx.$executeRawUnsafe(`SET LOCAL enable_${setting} = off`);
+            }
+            return stageRecords.askAgain({ stages: ["analysis"], trackIds: ids, limit: 2 }, tx);
+        });
+        await waitUntilBlocked();
+        release();
+        await changing;
+
+        expect(await asking).toBe(2);
+        const reopened = await prisma.trackStage.count({ where: { trackId: { in: ids }, stage: "analysis", status: "pending" } });
+        expect(reopened).toBe(2);
+        for (const id of ids) await expectColumnsMatch(id);
+    });
 });
 
 describe("askAgain, as the writers around it use it", () => {

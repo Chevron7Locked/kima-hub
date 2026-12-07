@@ -1092,8 +1092,8 @@ export interface AskAgainSpec {
 }
 
 // Opens questions again from the start: owed now, no failures counted, no claim, no error kept, the status columns
-// pending. Set-based: one statement however many songs. Joins the caller's transaction when given one (a reset that
-// also clears answers commits or rolls back as one). Returns how many records it reopened.
+// pending. Set-based: a pick and an update in one transaction, however many songs. Joins the caller's transaction
+// when given one (a reset that also clears answers commits or rolls back as one). Returns how many it reopened.
 export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number> {
     const params: unknown[] = [spec.stages];
     const p = (value: unknown): string => {
@@ -1124,7 +1124,8 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
     }
     const evidenceSql = spec.evidence === undefined
         ? ""
-        : `, evidence = ${spec.evidence === null ? "NULL" : `${p(JSON.stringify(spec.evidence))}::jsonb`}`;
+        : `, evidence = ${spec.evidence === null ? "NULL" : "$2::jsonb"}`;
+    const updateParams = (ids: string[]): unknown[] => (spec.evidence ? [ids, JSON.stringify(spec.evidence)] : [ids]);
     const picked = `SELECT ts.id FROM "TrackStage" ts
               WHERE ${where.join("\n                AND ")}
               ORDER BY ts."trackId", ts.stage${spec.limit !== undefined ? `\n              LIMIT ${Math.max(0, Math.floor(spec.limit))}` : ""}
@@ -1132,12 +1133,16 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
     // Locks the picked rows in song order, as every move does; a record claimed meanwhile is kept.
 
     const run = async (tx: Tx): Promise<number> => {
+        // A statement of its own: inside the UPDATE the planner may run the pick again for each record it visits,
+        // and every run takes `limit` more.
+        const pickedIds = (await tx.$queryRawUnsafe<Array<{ id: string }>>(picked, ...params)).map((row) => row.id);
+        if (pickedIds.length === 0) return 0;
         const reopened = await tx.$queryRawUnsafe<Array<{ trackId: string; stage: string }>>(
             `UPDATE "TrackStage" target
                 SET ${ASKED_AGAIN_SQL}${spec.clearDecision ? `, "decidedAt" = NULL, "decidedBy" = NULL` : ""}${evidenceSql}
-              WHERE target.id IN (${picked})
+              WHERE target.id = ANY($1::text[])
           RETURNING target."trackId", target.stage`,
-            ...params,
+            ...updateParams(pickedIds),
         );
         await mirrorMoved(tx, reopened);
         return reopened.length;
