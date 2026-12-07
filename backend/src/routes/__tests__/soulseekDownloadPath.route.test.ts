@@ -3,9 +3,9 @@
  * peer chose made safe: never outside the music folder, and real names (an ellipsis, a leading dot) kept as they are.
  * Real database, router and tokens; the Soulseek client and settings are stood in for.
  */
-const mockDownloadTrack = jest.fn();
+const mockDownloadInSlot = jest.fn();
 jest.mock("../../services/soulseek", () => ({
-    soulseekService: { isAvailable: jest.fn().mockResolvedValue(true), downloadTrack: (...a: unknown[]) => mockDownloadTrack(...a) },
+    soulseekService: { isAvailable: jest.fn().mockResolvedValue(true), downloadInSlot: (...a: unknown[]) => mockDownloadInSlot(...a) },
 }));
 jest.mock("../../workers/scanRequest", () => ({ requestScan: jest.fn().mockResolvedValue({ queued: true }) }));
 
@@ -31,7 +31,7 @@ beforeAll(async () => {
     await prisma.user.create({ data: { id: ADMIN, username: ADMIN, passwordHash: "x", role: "admin", tokenVersion: 0 } });
 });
 
-beforeEach(() => mockDownloadTrack.mockReset().mockResolvedValue({ success: false, error: "stand-in" }));
+beforeEach(() => mockDownloadInSlot.mockReset().mockResolvedValue({ success: false, error: "stand-in" }));
 
 // The download ends in the background: wait for its job to settle, then remove it, so each test starts with no jobs.
 afterEach(async () => {
@@ -52,8 +52,8 @@ const download = (body: Record<string, unknown>) =>
     request(app).post("/soulseek/download").set("Authorization", asAdmin).send({ username: "peer", ...body });
 /** The peer file and destination of the download, once it starts in the background. */
 const started = async () => {
-    while (mockDownloadTrack.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 10));
-    return mockDownloadTrack.mock.calls[0] as [Record<string, unknown>, string];
+    while (mockDownloadInSlot.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 10));
+    return mockDownloadInSlot.mock.calls[0] as [Record<string, unknown>, string];
 };
 const savedTo = async () => (await started())[1];
 
@@ -91,5 +91,5 @@ it.each(["artist", "title", "album", "filename"])("refuses a %s that is not text
     const res = await download({ filepath: "share\\Low\\Things\\03 Sunflower.flac", artist: "Low", [field]: {} });
     expect(res.status).toBe(400);
     expect(await prisma.downloadJob.count({ where: { userId: ADMIN } })).toBe(0);
-    expect(mockDownloadTrack).not.toHaveBeenCalled();
+    expect(mockDownloadInSlot).not.toHaveBeenCalled();
 });

@@ -4,6 +4,7 @@ import { config } from "../config";
 import { getSystemSettings } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
 import { createLidarrClient, isNotLidarrsReply } from "./lidarrClient";
+import { isUnreachableCode } from "../lib/soulseek/errors";
 import { sourcePauseController } from "./sourcePauseController";
 import { IntegrationError, LidarrSettingsUnreadable, UserFacingError } from "../utils/errors";
 import type {
@@ -178,23 +179,11 @@ function isTransient(error: any): boolean {
     return error?.isAxiosError === true || /database is locked/i.test(error?.message ?? "");
 }
 
-/** Node error codes of a request that never got an answer from its address. */
-export const CONNECTION_FAULTS: ReadonlySet<string> = new Set([
-    "ECONNREFUSED",
-    "ECONNRESET",
-    "ECONNABORTED",
-    "ETIMEDOUT",
-    "ENOTFOUND",
-    "EHOSTUNREACH",
-    "ENETUNREACH",
-    "EAI_AGAIN",
-]);
-
 /** The cause of an outage in the person's words, for the end of "Lidarr unavailable"; empty when none is known. */
 export function outageDetail(error: any): string {
     if (isNotLidarrsReply(error)) return `: ${error.message}`;
     if (error?.response?.status) return ` (HTTP ${error.response.status})`;
-    if (CONNECTION_FAULTS.has(error?.code)) return " (could not be reached)";
+    if (isUnreachableCode(error?.code)) return " (could not be reached)";
     if (/database is locked/i.test(error?.message ?? "")) return " (its database is locked)";
     return "";
 }

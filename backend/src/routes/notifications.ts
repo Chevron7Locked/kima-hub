@@ -346,11 +346,6 @@ router.post(
                     const { soulseekService } = await import(
                         "../services/soulseek"
                     );
-                    const { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } = await import(
-                        "../utils/systemSettings"
-                    );
-
-                    const settings = await getSystemSettings();
                     const musicPath = config.music.musicPath;
 
                     // Build track from album info (single track search using album as title)
@@ -371,7 +366,6 @@ router.post(
                         .searchAndDownloadBatch(
                             tracks,
                             musicPath,
-                            settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
                         )
                         .then(async (result) => {
                             if (result.successful > 0) {

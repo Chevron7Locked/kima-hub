@@ -37,6 +37,13 @@ export const QUEUE_LENGTH = { min: 100, max: 100000, default: 10000 } as const;
 /** Soulseek downloads at a time before any settings are stored (the schema default of the setting). */
 export const SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT = 4;
 
+/** How many Soulseek downloads run at once: the stored setting, or the default when none is stored. */
+export function soulseekConcurrentDownloads(
+    settings: { soulseekConcurrentDownloads?: number | null } | null | undefined,
+): number {
+    return settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
+}
+
 // Saves between their start and the moment they have dropped the cache.
 let savesOpen = 0;
 

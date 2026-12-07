@@ -69,6 +69,7 @@ function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<
         try {
           resolve(JSON.parse(data))
         } catch {
+          logger.debug(`[slskd] ${method} ${urlPath} answered with a body that is not JSON; read as text`)
           resolve(data)
         }
       })
@@ -115,7 +116,8 @@ class FakeServerConn extends EventEmitter {
       try {
         const app = await slskdGet('/api/v0/application')
         if (!app.server || !app.server.isConnected) this.markDisconnected()
-      } catch {
+      } catch (error: any) {
+        logger.warn(`[slskd] could not read its connection state, so it counts as disconnected: ${error?.message ?? error}`)
         this.markDisconnected()
       }
     }, 30000)
@@ -273,8 +275,8 @@ export class SlskdClient extends EventEmitter {
         try {
           const meta = await slskdGet(`/api/v0/searches/${searchId}`)
           if (meta.isComplete) break
-        } catch {
-          /* keep polling */
+        } catch (error: any) {
+          logger.debug(`[slskd] could not read search ${searchId}'s progress, polling on: ${error?.message ?? error}`)
         }
 
         if (results.length >= maxResponses) break

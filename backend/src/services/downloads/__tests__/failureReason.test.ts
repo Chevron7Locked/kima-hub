@@ -31,6 +31,19 @@ describe("failureReason", () => {
         expect(failureReason(hungUp, "Lidarr")).toBe("Lidarr could not be reached");
     });
 
+    it("reads every socket code the Soulseek peer faults know, and a failed name lookup, as not reached", () => {
+        for (const code of [
+            "ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "EHOSTUNREACH", "ENETUNREACH",
+            "ENOTFOUND", "EAI_AGAIN",
+        ]) {
+            expect(failureReason(Object.assign(new Error(code), { code }), "Soulseek")).toBe(
+                "Soulseek could not be reached"
+            );
+        }
+        const inherited = Object.assign(new Error("odd"), { code: "constructor" });
+        expect(failureReason(inherited, "Soulseek")).toBe(UNEXPECTED_FAILURE);
+    });
+
     it("says the source answered with an error, by its HTTP status", () => {
         const answered = Object.assign(new Error("Request failed with status code 401"), {
             isAxiosError: true,

@@ -10,7 +10,7 @@ import type TypedEventEmitter from 'typed-emitter'
 import type { Address } from './common'
 import type { Download, RequestedDownload, SlskDownloadEventEmitter } from './downloads'
 import { makeDownloadStatusData } from './downloads'
-import { PeerFaultError, peerFaultKindOfAll } from './errors'
+import { PeerFaultError, peerFaultKind, peerFaultKindOfAll } from './errors'
 import {
   acceptTransferRequest,
   canBeDenied,
@@ -652,28 +652,35 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     const peerA = getByConnectToPeer()
     const peerB = getByPeerInit()
 
+    // The peer that lost the race (or both, when the lookup fails) is closed so its socket does not leak.
+    const cleanupLosers = (winner?: SlskPeer) => {
+      for (const attempt of [peerA, peerB]) {
+        attempt.then(
+          (loser) => {
+            if (loser !== winner) loser.destroy()
+          },
+          () => undefined
+        )
+      }
+    }
+
+    // An offline answer settles the lookup at once: no other way reaches a peer the server says is offline.
+    const offline = peerB.then(
+      () => new Promise<never>(() => undefined),
+      (error) => (peerFaultKind(error) === 'offline' ? Promise.reject(error) : new Promise<never>(() => undefined))
+    )
+
     let peer: SlskPeer
     try {
-      peer = await Promise.any([peerA, peerB])
+      peer = await Promise.race([Promise.any([peerA, peerB]), offline])
     } catch (error) {
-      const kind = peerFaultKindOfAll(error)
+      cleanupLosers()
+      const kind = peerFaultKind(error) ?? peerFaultKindOfAll(error)
       if (kind) throw new PeerFaultError(`Could not connect to ${username}`, kind)
       throw new IntegrationError(`Could not connect to ${username}`, 'soulseek', true)
     }
 
-    // The peer that lost the race is closed so its socket does not leak.
-    const cleanupLoser = async (loserPromise: Promise<SlskPeer>) => {
-      try {
-        const loser = await loserPromise
-        if (loser !== peer) {
-          loser.destroy()
-        }
-      } catch {
-        // Already failed, nothing to clean up
-      }
-    }
-    void cleanupLoser(peerA)
-    void cleanupLoser(peerB)
+    cleanupLosers(peer)
 
     if (!this.adoptPeer(peer)) {
       // Another connection to this user was held first, and is the one to use.

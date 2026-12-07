@@ -4,7 +4,7 @@ import { logger } from "../../utils/logger";
 import { deezerService } from "../deezer";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
 import { notificationService } from "../notificationService";
-import { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../../utils/systemSettings";
+import { getSystemSettings, soulseekConcurrentDownloads } from "../../utils/systemSettings";
 import { mayAcquire } from "../../utils/acquirePermission";
 import { prisma, Prisma } from "../../utils/db";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
@@ -21,6 +21,7 @@ import { requireMusicLink, MusicPlatform } from "../musicLink";
 import { eventBus } from "../eventBus";
 import { announcePlaylistChange } from "../playlistEvents";
 import type { ImportJob, ImportPreview } from "./types";
+import { isUnreachableCode } from "../../lib/soulseek/errors";
 import { chosenAlbums } from "./albumChoice";
 import { readMusicLink, musicLinkName, M3UEntry, M3UNothingMatched } from "./reading";
 import { previewOfTracklist, pendingTracksOf, matchEntries, matchM3UEntries } from "./matching";
@@ -229,7 +230,7 @@ class PlaylistImportService {
           // Process albums in parallel with concurrency limit from settings
           const settings = await getSystemSettings();
           const albumQueue = new PQueue({
-            concurrency: settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+            concurrency: soulseekConcurrentDownloads(settings),
           });
 
           signal.addEventListener('abort', () => { albumQueue.clear(); }, { once: true });
@@ -802,8 +803,9 @@ class PlaylistImportService {
                 track.artist,
                 track.title,
               );
-            } catch {
+            } catch (error) {
               // Preview not critical, continue without it
+              logger.debug(`[Import] No Deezer preview for ${track.artist} - ${track.title}: ${(error as Error).message}`);
             }
             return {
               ...track,
@@ -1361,7 +1363,7 @@ class PlaylistImportService {
         });
       } catch (error: any) {
         logger.error("[Preview Job] Failed:", error);
-        const isNetworkError = ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED"].includes(error.code);
+        const isNetworkError = isUnreachableCode(error.code);
         const userMessage = isNetworkError
             ? "Service temporarily unavailable. Please try again in a moment."
             : (error.message || "Import failed");
@@ -1386,8 +1388,9 @@ class PlaylistImportService {
       const raw = await redisClient.get(PREVIEW_JOB_KEY(jobId));
       if (!raw) return null;
       return JSON.parse(raw);
-    } catch {
+    } catch (error) {
       // A failed cache read counts as no preview yet.
+      logger.debug(`[Import] Could not read preview job ${jobId}: ${(error as Error).message}`);
       return null;
     }
   }
@@ -1585,8 +1588,9 @@ class PlaylistImportService {
     if (!resolvedName) {
       try {
         resolvedName = await musicLinkName(link);
-      } catch {
+      } catch (error) {
         // Non-critical -- fall back to hint
+        logger.debug(`[Import] Could not fetch the playlist name of ${url}: ${(error as Error).message}`);
       }
     }
 

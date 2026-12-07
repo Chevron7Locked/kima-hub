@@ -11,7 +11,7 @@ import path from "path";
 import stream from "stream";
 
 import { prisma } from "../../utils/db";
-import { invalidateSystemSettingsCache } from "../../utils/systemSettings";
+import { invalidateSystemSettingsCache, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../../utils/systemSettings";
 import { redisClient } from "../../utils/redis";
 import { closeClient } from "../../utils/closeRedisClient";
 import { queues } from "../../workers/queues";
@@ -736,7 +736,7 @@ describe("a stop that comes after the last stop check", () => {
         jest.spyOn(service, "markUserFailed").mockResolvedValue(undefined);
 
         const result = await service.searchAndDownloadBatch(
-            [{ artist: "Batch Artist", title: "t", album: "b" }], folder, 1, controller.signal);
+            [{ artist: "Batch Artist", title: "t", album: "b" }], folder, controller.signal, 1);
         await new Promise((resolve) => setTimeout(resolve, 200));
 
         expect(result.successful).toBe(0);
@@ -895,7 +895,9 @@ describe("an album search on a full disk", () => {
         const service = soulseekService as any;
         // the test double starts everything at once; the real queue starts the rest as earlier ones end
         let chain: Promise<unknown> = Promise.resolve();
-        jest.spyOn(PQueue.prototype, "add").mockImplementation(((fn: () => Promise<unknown>) => {
+        jest.spyOn(PQueue.prototype, "add").mockImplementation((function (this: unknown, fn: () => Promise<unknown>) {
+            // the limit shared by every album is nested inside a song's task, so it must not wait behind it
+            if (this === service.transferSlots) return fn();
             const run = chain.then(fn);
             chain = run.then(() => undefined, () => undefined);
             return run;
@@ -1108,7 +1110,7 @@ describe("abort listeners on a batch of tracks", () => {
         jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: false, bestMatch: null, allMatches: [] });
         const signal = new AbortController().signal;
         const { added, removed } = watchAbortListeners(signal);
-        await service().searchAndDownloadBatch([{ artist: "a", title: "t", album: "b" }], dir, 2, signal);
+        await service().searchAndDownloadBatch([{ artist: "a", title: "t", album: "b" }], dir, signal, 2);
         expect(added.length).toBeGreaterThan(0);
         expect(removed).toEqual(expect.arrayContaining(added));
     });
@@ -1133,7 +1135,7 @@ describe("a batch of tracks says what became of each", () => {
             return title === "Intro" ? { success: true, filePath: "/m/intro.flac" } : { success: false, error: "peer gone" };
         }) as any);
 
-        const result = await service().searchAndDownloadBatch(titles.map(track), dir, 3);
+        const result = await service().searchAndDownloadBatch(titles.map(track), dir, undefined, 3);
 
         expect(result.outcomes).toEqual([
             { downloaded: true },
@@ -1154,7 +1156,7 @@ describe("a batch of tracks says what became of each", () => {
             return { success: true, filePath: "/m/one.flac" };
         }) as any);
 
-        const result = await service().searchAndDownloadBatch([track("One"), track("Two")], dir, 2);
+        const result = await service().searchAndDownloadBatch([track("One"), track("Two")], dir, undefined, 2);
 
         expect(result.outcomes[0]).toEqual({ downloaded: true });
         expect(result.outcomes[1]).toEqual({ downloaded: false, error: expect.stringContaining("queue task threw") });
@@ -1169,7 +1171,7 @@ describe("a batch of tracks says what became of each", () => {
         }) as any);
 
         const result = await service().searchAndDownloadBatch(
-            ["One", "Two", "Three", "Four", "Five"].map(track), dir, 2, controller.signal);
+            ["One", "Two", "Three", "Four", "Five"].map(track), dir, controller.signal, 2);
 
         expect(result.outcomes.map((o: { downloaded: boolean }) => o.downloaded)).toEqual([false, false, false, false, false]);
         expect(result.successful).toBe(0);
@@ -1185,7 +1187,7 @@ describe("a batch of tracks says what became of each", () => {
             return new Promise((resolve) => { land = resolve; });
         }) as any);
 
-        const result = await service().searchAndDownloadBatch([track("One")], dir, 2, controller.signal);
+        const result = await service().searchAndDownloadBatch([track("One")], dir, controller.signal, 2);
         land({ success: true, filePath: "/m/one.flac" });
         await new Promise((resolve) => setImmediate(resolve));
 
@@ -1199,7 +1201,7 @@ describe("a batch of tracks says what became of each", () => {
         const controller = new AbortController();
         controller.abort();
 
-        const result = await service().searchAndDownloadBatch([track("One")], dir, 2, controller.signal);
+        const result = await service().searchAndDownloadBatch([track("One")], dir, controller.signal, 2);
 
         expect(result.outcomes).toEqual([{ downloaded: false, error: "Not attempted" }]);
     });
@@ -1238,7 +1240,7 @@ describe("an album search with groups to try", () => {
             const batch = jest.spyOn(service(), "searchAndDownloadBatch");
             await service().searchAndDownloadAlbum("artist", "album", wanted, dir, signal);
             expect(batch).toHaveBeenCalledTimes(1);
-            expect(batch).toHaveBeenCalledWith(perSong, dir, 2, signal);
+            expect(batch).toHaveBeenCalledWith(perSong, dir, signal, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT);
         };
 
         it("when the search finds no audio", async () => {
@@ -1434,7 +1436,8 @@ describe("an album search with groups to try", () => {
             controller.signal,
         );
         // the first group's two tracks were queued; the second group never was
-        expect(add).toHaveBeenCalledTimes(2);
+        const queued = add.mock.instances.filter((queue) => queue !== (soulseekService as any).transferSlots);
+        expect(queued).toHaveLength(2);
     });
 });
 
@@ -1598,7 +1601,7 @@ describe("a stop reaches the transfers a batch or an album download is running",
             jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: true, bestMatch: hit, allMatches: [hit] });
             const stop = new AbortController();
 
-            const batch = service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], music, 2, stop.signal);
+            const batch = service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], music, stop.signal, 2);
             await t.started();
             expect(filesUnder(music)).not.toEqual([]);
             stop.abort();
@@ -1667,7 +1670,7 @@ describe("a stop reaches the transfers a batch or an album download is running",
         jest.spyOn(service(), "searchTrack").mockResolvedValue({ found: true, bestMatch: matches[0], allMatches: matches });
 
         const answer: any = await Promise.race([
-            service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], dir, 2, stop.signal),
+            service().searchAndDownloadBatch([{ artist: "X", title: "One", album: "b" }], dir, stop.signal, 2),
             new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300)),
         ]);
 
@@ -1691,5 +1694,180 @@ describe("isPeerFault", () => {
         expect(isPeerFault(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))).toBe(false);
         expect(isPeerFault("connection closed")).toBe(false);
         expect(isPeerFault(undefined)).toBe(false);
+    });
+});
+
+describe("what the Soulseek status reads swallow", () => {
+    const service = () => soulseekService as any;
+
+    it("logs a settings read that fails, and still answers not set up", async () => {
+        const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+        jest.spyOn(service(), "isSetUp").mockRejectedValue(new Error("db down"));
+
+        await expect(soulseekService.isAvailable()).resolves.toBe(false);
+
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining("Soulseek counts as not set up: db down"));
+    });
+
+    it("logs a settings read that fails, and still answers the connection without a username", async () => {
+        const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+        jest.spyOn(service(), "getSettings").mockRejectedValue(new Error("db down"));
+
+        await expect(soulseekService.getStatus()).resolves.toEqual({ connected: false, username: null });
+
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining("settings for the status: db down"));
+    });
+});
+
+describe("the number of Soulseek downloads at once is the one setting", () => {
+    const service = () => soulseekService as any;
+    const track = (title: string) => ({ artist: "X", title, album: "b" });
+    const hit = { username: "u", filename: "f.flac", fullPath: "u\\f.flac", size: 10, quality: "FLAC", score: 90 };
+    const found = { found: true, bestMatch: hit, allMatches: [hit] };
+
+    const setConcurrency = async (soulseekConcurrentDownloads: number) => {
+        await prisma.systemSettings.update({ where: { id: "default" }, data: { soulseekConcurrentDownloads } });
+        invalidateSystemSettingsCache();
+    };
+
+    /** A mock body that counts how many calls overlap, and the most that ever did. */
+    const overlap = () => {
+        const seen = { now: 0, most: 0 };
+        const run = async <T>(result: T): Promise<T> => {
+            seen.now++;
+            seen.most = Math.max(seen.most, seen.now);
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            seen.now--;
+            return result;
+        };
+        return { seen, run };
+    };
+
+    afterEach(() => setConcurrency(SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT));
+
+    describe("for a batch of tracks that is given no count", () => {
+        beforeEach(() => {
+            jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
+        });
+
+        it.each([2, 3])("searches and downloads %i at a time when the setting says so", async (setting) => {
+            await setConcurrency(setting);
+            const searches = overlap();
+            const downloads = overlap();
+            jest.spyOn(service(), "searchTrack").mockImplementation((() => searches.run(found)) as any);
+            jest.spyOn(service(), "downloadWithRetry").mockImplementation((() =>
+                downloads.run({ success: true, filePath: "/m/a.flac" })) as any);
+
+            await service().searchAndDownloadBatch(["a", "b", "c", "d", "e", "f"].map(track), dir);
+
+            expect(searches.seen.most).toBe(setting);
+            expect(downloads.seen.most).toBe(setting);
+        });
+    });
+
+    it("keeps the songs of a batch within the shared limit when it is told the count", async () => {
+        const downloads = overlap();
+        jest.spyOn(service(), "downloadTrack").mockImplementation((() => downloads.run({ success: true })) as any);
+        const match = { username: "u", filename: "f.flac", fullPath: "u\\f.flac", size: 10, quality: "FLAC", score: 90 };
+        const one = (title: string) => service().downloadWithRetry("X", title, "b", [match], dir, undefined, 2);
+
+        const all = await Promise.all(["a", "b", "c", "d", "e"].map(one));
+
+        expect(all.every((r) => r.success)).toBe(true);
+        expect(downloads.seen.most).toBe(2);
+    });
+
+    describe("for an album's songs", () => {
+        const file = (user: string, n: number) => ({
+            filename: `${user}\\album\\0${n} - song ${n}.flac`,
+            size: 10n,
+            attrs: new Map(),
+        });
+        const titles = [1, 2, 3, 4, 5, 6].map((n) => `song ${n}`);
+        const wanted = titles.map((title, i) => ({ title, position: i + 1 }));
+
+        beforeEach(() => {
+            jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
+            jest.spyOn(service(), "isUserBlocked").mockResolvedValue(false);
+            jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([
+                { username: "u1", slotsFree: true, files: titles.map((_, i) => file("u1", i + 1)) },
+            ]);
+        });
+
+        it.each([2, 3, 5])("downloads %i of its songs at a time when the setting says so", async (setting) => {
+            await setConcurrency(setting);
+            const downloads = overlap();
+            jest.spyOn(service(), "downloadTrack").mockImplementation((() => downloads.run({ success: true })) as any);
+
+            const result = await service().searchAndDownloadAlbum("artist", "album", wanted, dir);
+
+            expect(result.successful).toBe(6);
+            expect(downloads.seen.most).toBe(setting);
+        });
+
+        it("downloads no more than the setting says in all, whatever the number of albums at once", async () => {
+            await setConcurrency(2);
+            const downloads = overlap();
+            jest.spyOn(service(), "downloadTrack").mockImplementation((() => downloads.run({ success: true })) as any);
+
+            const both = await Promise.all([
+                service().searchAndDownloadAlbum("artist", "album", wanted, dir),
+                service().searchAndDownloadAlbum("artist", "album two", wanted, dir),
+            ]);
+
+            expect(both.map((r) => r.successful)).toEqual([6, 6]);
+            expect(downloads.seen.most).toBe(2);
+        });
+
+        it("counts single-song retries and manual downloads in the same total as the albums", async () => {
+            await setConcurrency(2);
+            const downloads = overlap();
+            jest.spyOn(service(), "downloadTrack").mockImplementation((() => downloads.run({ success: true })) as any);
+            const file = { username: "u", filename: "a.flac", fullPath: "a.flac", size: 10, quality: "flac", score: 10 };
+
+            await Promise.all([
+                service().searchAndDownloadAlbum("artist", "album", wanted, dir),
+                service().downloadBestMatch("artist", "one", "album", [file], dir),
+                service().downloadBestMatch("artist", "two", "album", [file], dir),
+                service().downloadInSlot(file, path.join(dir, "manual.flac"), 0, false, {}),
+            ]);
+
+            expect(downloads.seen.most).toBe(2);
+        });
+
+        it("stops an album that is waiting for a free download when its signal aborts", async () => {
+            await setConcurrency(1);
+            jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [], outcomes: [] });
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => (release = resolve));
+            const downloadTrack = jest.spyOn(service(), "downloadTrack").mockImplementation((() =>
+                held.then(() => ({ success: true }))) as any);
+            const holding = service().searchAndDownloadAlbum("artist", "holder", wanted.slice(0, 1), dir);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const controller = new AbortController();
+            const waiting = service().searchAndDownloadAlbum("artist", "waiter", wanted.slice(0, 1), dir, controller.signal);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            controller.abort();
+            const result = await waiting;
+            release();
+            await holding;
+
+            expect(result.successful).toBe(0);
+            expect(downloadTrack).toHaveBeenCalledTimes(1);
+        });
+
+        it("searches the songs it fell back to as many at a time as the setting says", async () => {
+            await setConcurrency(3);
+            jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([]);
+            const batch = jest
+                .spyOn(service(), "searchAndDownloadBatch")
+                .mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [], outcomes: [] });
+            const signal = new AbortController().signal;
+
+            await service().searchAndDownloadAlbum("artist", "album", wanted.slice(0, 2), dir, signal);
+
+            expect(batch).toHaveBeenCalledWith(expect.any(Array), dir, signal, 3);
+        });
     });
 });

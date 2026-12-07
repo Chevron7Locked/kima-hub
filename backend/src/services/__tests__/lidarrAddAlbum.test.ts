@@ -6,7 +6,8 @@
  * release list; a Lidarr outage is reported as one, never as "not found".
  */
 
-import { AcquisitionErrorType, CONNECTION_FAULTS, lidarrService } from "../lidarr";
+import { AcquisitionErrorType, lidarrService } from "../lidarr";
+import { UNREACHABLE_CODES } from "../../lib/soulseek/errors";
 import { sourcePauseController } from "../sourcePauseController";
 import { NOT_LIDARR } from "../lidarrClient";
 import { AxiosError } from "axios";
@@ -251,7 +252,7 @@ describe("a search that grabs nothing", () => {
         expect(read).toHaveBeenCalledWith("lidarr");
     });
 
-    it.each([...CONNECTION_FAULTS])("says Lidarr could not be reached after %s", async (code) => {
+    it.each(UNREACHABLE_CODES)("says Lidarr could not be reached after %s", async (code) => {
         client.post.mockRejectedValue(Object.assign(new Error("x"), { isAxiosError: true, code }));
 
         await expect(addForLibrary()).rejects.toMatchObject({

@@ -5,11 +5,11 @@
  * the place is in `soulseekDownloadJob.route.test.ts`. Real database and folder; the Soulseek client stands in.
  * Its whole lifecycle through the route is in `soulseekDownloadJob.route.test.ts`.
  */
-const mockDownloadTrack = jest.fn();
+const mockDownloadInSlot = jest.fn();
 const mockRemovePartFilesIn = jest.fn();
 jest.mock("../../soulseek", () => ({
     soulseekService: {
-        downloadTrack: (...a: unknown[]) => mockDownloadTrack(...a),
+        downloadInSlot: (...a: unknown[]) => mockDownloadInSlot(...a),
         removePartFilesIn: (...a: unknown[]) => mockRemovePartFilesIn(...a),
     },
 }));
@@ -44,7 +44,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
     await downloadJobs.whenIdle();
-    mockDownloadTrack.mockReset();
+    mockDownloadInSlot.mockReset();
     mockRemovePartFilesIn.mockReset();
     fs.rmSync(path.join(folder, "Low"), { recursive: true, force: true });
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [USER, OTHER] } } });
@@ -60,7 +60,7 @@ afterAll(async () => {
 
 it("opens a manual job and queues its download; the same peer file again answers that job", async () => {
     let finish!: (result: { success: boolean; error?: string }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadInSlot.mockReturnValue(new Promise((resolve) => (finish = resolve)));
 
     const first = await ask();
     const second = await ask();
@@ -70,8 +70,8 @@ it("opens a manual job and queues its download; the same peer file again answers
     expect(second).toEqual({ kind: "alreadyRunning", jobId });
     const job = await prisma.downloadJob.findUniqueOrThrow({ where: { id: jobId } });
     expect(job).toMatchObject({ type: downloadJobs.MANUAL_SOULSEEK_TYPE, subject: "Low - Sunflower" });
-    while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
-    expect(mockDownloadTrack.mock.calls[0][0]).toEqual(peerFile);
+    while (mockDownloadInSlot.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+    expect(mockDownloadInSlot.mock.calls[0][0]).toEqual(peerFile);
     finish({ success: false, error: "peer refused" });
     while (await downloadJobs.stillActive(jobId)) await new Promise((r) => setTimeout(r, 20));
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: jobId } })).error).toBe("peer refused");
@@ -79,9 +79,9 @@ it("opens a manual job and queues its download; the same peer file again answers
 
 it("at start, clears the partial files left in the folders of the downloads a restart stopped", async () => {
     let finish!: (result: { success: boolean }) => void;
-    mockDownloadTrack.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    mockDownloadInSlot.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     await ask();
-    while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+    while (mockDownloadInSlot.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
 
     try {
         await removeInterruptedPartFiles(await downloadJobs.failInterrupted());
@@ -118,16 +118,16 @@ describe("the cap of 200 waiting downloads", () => {
     beforeEach(async () => {
         jest.spyOn(systemSettings, "getSystemSettings")
             .mockResolvedValue({ soulseekConcurrentDownloads: 1 } as Awaited<ReturnType<typeof systemSettings.getSystemSettings>>);
-        mockDownloadTrack.mockImplementation((_file, _dest, _a, _b, { signal }: { signal: AbortSignal }) =>
+        mockDownloadInSlot.mockImplementation((_file, _dest, _a, _b, { signal }: { signal: AbortSignal }) =>
             new Promise((resolve) => signal.addEventListener("abort", () => resolve({ success: false, error: "stopped" }))));
         expect((await askFor(0)).kind).toBe("started");
-        while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+        while (mockDownloadInSlot.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
     });
 
     afterEach(async () => {
         await downloadJobs.cancel(await prisma.downloadJob.findMany({ where: { userId: USER }, select: { id: true } }));
         jest.restoreAllMocks();
-        mockDownloadTrack.mockReset();
+        mockDownloadInSlot.mockReset();
     });
 
     it("lets exactly 200 wait when 250 arrive together", async () => {
@@ -185,14 +185,14 @@ describe("one transfer per file in the music folder", () => {
         return jobOf(outcome);
     };
     const transferStarted = async () => {
-        while (mockDownloadTrack.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
+        while (mockDownloadInSlot.mock.calls.length < 1) await new Promise((r) => setTimeout(r, 20));
     };
     afterEach(() => jest.restoreAllMocks());
 
     /** Each transfer is held until `land` writes its file (answering it as the service does) or `refuse` fails it. */
     const holdTransfers = () => {
         const held: Array<{ land: () => void; refuse: (error: string) => void }> = [];
-        mockDownloadTrack.mockImplementation((_file: unknown, dest: string, _a: unknown, _b: unknown, options: { signal: AbortSignal }) =>
+        mockDownloadInSlot.mockImplementation((_file: unknown, dest: string, _a: unknown, _b: unknown, options: { signal: AbortSignal }) =>
             new Promise((resolve) => {
                 options.signal.addEventListener("abort", () => resolve({ success: false, error: "Cancelled" }), { once: true });
                 held.push({
@@ -218,7 +218,7 @@ describe("one transfer per file in the music folder", () => {
         await transferStarted();
         held[0].land();
         expect((await settled(started)).status).toBe("completed");
-        expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
+        expect(mockDownloadInSlot).toHaveBeenCalledTimes(1);
         expect(await prisma.downloadJob.count({ where: { userId: { in: [USER, OTHER] } } })).toBe(1);
     });
 
@@ -235,7 +235,7 @@ describe("one transfer per file in the music folder", () => {
         await transferStarted();
         held[0].land();
         await settled(outcomes.find((o) => o.kind === "started")!);
-        expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
+        expect(mockDownloadInSlot).toHaveBeenCalledTimes(1);
     });
 
     it("the same person asking twice at once, from two peers, gets one download", async () => {
@@ -249,7 +249,7 @@ describe("one transfer per file in the music folder", () => {
         await transferStarted();
         held[0].land();
         await settled(first);
-        expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
+        expect(mockDownloadInSlot).toHaveBeenCalledTimes(1);
     });
 
     it("the same person asking for the same song from another peer is answered with the download already running", async () => {
@@ -262,7 +262,7 @@ describe("one transfer per file in the music folder", () => {
         await transferStarted();
         held[0].land();
         await settled(first);
-        expect(mockDownloadTrack).toHaveBeenCalledTimes(1);
+        expect(mockDownloadInSlot).toHaveBeenCalledTimes(1);
     });
 
     it("once the first person's download is cancelled, another person asking gets their own", async () => {
@@ -278,7 +278,7 @@ describe("one transfer per file in the music folder", () => {
         while (held.length < 2) await new Promise((r) => setTimeout(r, 20));
         held[1].land();
         expect((await settled(theirs)).status).toBe("completed");
-        expect(mockDownloadTrack).toHaveBeenCalledTimes(2);
+        expect(mockDownloadInSlot).toHaveBeenCalledTimes(2);
     });
 
     it("another person asking while the first person's job fails to open gets their own download", async () => {

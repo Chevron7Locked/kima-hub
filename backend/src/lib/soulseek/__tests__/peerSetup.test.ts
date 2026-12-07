@@ -605,14 +605,47 @@ describe("peers looked up by username, racing", () => {
       expect((error as Error).message).toBe("Could not connect to peer");
     });
 
-    it("is a timeout when its address refuses us and the other way never answers", async () => {
+    it("is a refused connection, not a timeout, when its address refuses us and the other way never answers", async () => {
       client.username = "me";
       answerAddress("127.0.0.1", await closedPort());
 
       const error = await failure(client.getPeerByUsername("peer", 150));
 
       expect(error).toBeInstanceOf(PeerFaultError);
-      expect((error as PeerFaultError).kind).toBe("timeout");
+      expect((error as PeerFaultError).kind).toBe("connection");
+    });
+
+    it("answers offline at once, without waiting out the other way's timeout", async () => {
+      client.username = "me";
+      answerAddress("0.0.0.0", 0);
+      const began = Date.now();
+
+      const error = await failure(client.getPeerByUsername("peer", 5000));
+
+      expect((error as PeerFaultError).kind).toBe("offline");
+      expect(Date.now() - began).toBeLessThan(1000);
+    });
+
+    it("closes a socket the other way delivers after the offline answer", async () => {
+      client.username = "me";
+      answerAddress("0.0.0.0", 0);
+      const error = await failure(client.getPeerByUsername("peer", 5000));
+      expect((error as PeerFaultError).kind).toBe("offline");
+      const sent = (client.server.send as jest.Mock).mock.calls.find(([kind]) => kind === "connectToPeer")![1];
+      const accepted = nextRemoteSocket();
+      const far = net.connect(remotePort(), "127.0.0.1");
+      const near = await accepted;
+
+      client.listen.emit(
+        "message",
+        { kind: "pierceFirewall", token: sent.token } as never,
+        { host: "127.0.0.1", port: 1 },
+        near
+      );
+      await new Promise<void>((resolve) => far.once("close", () => resolve()));
+
+      expect(near.destroyed).toBe(true);
+      expect(client.peers.has("peer")).toBe(false);
     });
 
     it("stays a plain could-not-connect when a failure is not the peer's", async () => {

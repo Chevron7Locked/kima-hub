@@ -13,9 +13,11 @@ import { notificationService } from "../notificationService";
 import { eventBus, type SSEEvent } from "../eventBus";
 import * as downloadJobs from "../downloads/jobs";
 import * as jobState from "../playlistImport/jobState";
+import * as reading from "../playlistImport/reading";
 import { distributedLock } from "../../utils/distributedLock";
 import { LockUnavailableError } from "../../utils/lockErrors";
 import { logger } from "../../utils/logger";
+import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "zz-keep-preview-user";
@@ -137,6 +139,40 @@ it("fails a quick import at once, and tells the person once, when it cannot be q
     expect(retried.jobId).not.toBe(refused.jobId);
     expect(retried.status).toBe("pending");
     expect(mockQueueAdd).toHaveBeenCalledTimes(2);
+});
+
+it("starts a quick import with the site's own name for the list when the name cannot be fetched, and logs why", async () => {
+    const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+    jest.spyOn(reading, "musicLinkName").mockRejectedValue(new Error("deezer is down"));
+
+    const started = await playlistImportService.quickImport("https://www.deezer.com/playlist/90213", USER);
+
+    expect(started.status).toBe("pending");
+    expect((await prisma.spotifyImportJob.findUniqueOrThrow({ where: { id: started.jobId } })).playlistName).toBe("Deezer Playlist");
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining("Could not fetch the playlist name of https://www.deezer.com/playlist/90213: deezer is down"));
+});
+
+it("counts a preview it cannot read as not made yet, and logs why", async () => {
+    const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+    jest.spyOn(redisClient, "get").mockRejectedValue(new Error("redis down"));
+
+    await expect(playlistImportService.getPreviewResult("zz-keep-preview-job")).resolves.toBeNull();
+
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining("Could not read preview job zz-keep-preview-job: redis down"));
+});
+
+it.each(["ECONNRESET", "ENOTFOUND", "EHOSTUNREACH"])("tells a preview that failed on %s to try again in a moment", async (code) => {
+    expectLog("error");
+    jest.spyOn(reading, "readMusicLink").mockRejectedValue(Object.assign(new Error(`socket ${code}`), { code }));
+
+    const { jobId } = await playlistImportService.startPreviewJob("https://www.deezer.com/playlist/90214", USER);
+    let result = await playlistImportService.getPreviewResult(jobId);
+    for (let waited = 0; result?.status !== "failed" && waited < 50; waited++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        result = await playlistImportService.getPreviewResult(jobId);
+    }
+
+    expect(result).toMatchObject({ status: "failed", error: "Service temporarily unavailable. Please try again in a moment." });
 });
 
 describe("a start whose failure cannot be written", () => {

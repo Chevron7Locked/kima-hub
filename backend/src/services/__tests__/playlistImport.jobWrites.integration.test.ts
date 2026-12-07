@@ -105,6 +105,18 @@ describe("building the playlist", () => {
         expect((await row()).createdPlaylistId).toBe(playlist.id);
     });
 
+    it("saves a waiting song whose Deezer preview cannot be fetched, without one, and logs why", async () => {
+        const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+        (deezerService.getTrackPreview as jest.Mock).mockRejectedValue(new Error("deezer is down"));
+        const job = importJob([matched(), waiting(1)]);
+
+        await playlistImportService.buildPlaylist(job as never);
+
+        expect((await row()).status).toBe("completed");
+        expect(await prisma.playlistPendingTrack.count({ where: { playlist: { userId: USER } } })).toBe(1);
+        expect(debug).toHaveBeenCalledWith(expect.stringContaining(`No Deezer preview for ${GHOST} - ${GHOST_TITLE}1: deezer is down`));
+    });
+
     it("completes the job with the counts it matched and keeps the listing it saved", async () => {
         const entries = [matched(), waiting(1), waiting(2)];
         const job = importJob(entries);

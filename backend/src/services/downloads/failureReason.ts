@@ -9,7 +9,8 @@
  * The raw error is not kept, so a caller logs it before it calls `failureReason`.
  */
 import { ConfigurationError, IntegrationError, UserFacingError } from "../../utils/errors";
-import { AcquisitionError, CONNECTION_FAULTS } from "../lidarr";
+import { isUnreachableCode } from "../../lib/soulseek/errors";
+import { AcquisitionError } from "../lidarr";
 import { isNotLidarrsReply } from "../lidarrClient";
 
 export const UNEXPECTED_FAILURE = "Something went wrong on the server; the log has the details";
@@ -56,7 +57,7 @@ export function failureReason(error: unknown, source?: SourceLabel): string {
     if (isAxiosError === true && typeof response?.status === "number") {
         return `${source} answered with an error (HTTP ${response.status})`;
     }
-    if (typeof code === "string" && CONNECTION_FAULTS.has(code)) return `${source} could not be reached`;
+    if (isUnreachableCode(code)) return `${source} could not be reached`;
     if (name === "AbortError" || name === "TimeoutError") return `${source} took too long to answer`;
     return UNEXPECTED_FAILURE;
 }

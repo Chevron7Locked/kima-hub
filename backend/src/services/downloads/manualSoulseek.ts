@@ -27,6 +27,7 @@ import {
     getSystemSettings,
     onSystemSettingsChange,
     SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+    soulseekConcurrentDownloads,
 } from "../../utils/systemSettings";
 import { soulseekService, type FileIdentity } from "../soulseek";
 import * as downloadJobs from "./jobs";
@@ -62,8 +63,7 @@ let concurrencyReads = 0;
 async function followConcurrencySetting() {
     const thisRead = ++concurrencyReads;
     const settings = await getSystemSettings();
-    const concurrency = settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
-    if (thisRead === concurrencyReads) queue.concurrency = concurrency;
+    if (thisRead === concurrencyReads) queue.concurrency = soulseekConcurrentDownloads(settings);
 }
 onSystemSettingsChange("manual soulseek downloads", ["soulseekConcurrentDownloads"], followConcurrencySetting);
 
@@ -352,7 +352,7 @@ async function runTransfer(transfer: Transfer, job: downloadJobs.JobRef) {
     };
     try {
         if (!(await downloadJobs.startInProcess(job.id)) || stop.aborted) return;
-        const result = await soulseekService.downloadTrack(peerFile, destPath, 0, false, {
+        const result = await soulseekService.downloadInSlot(peerFile, destPath, 0, false, {
             signal: stop,
             keep: () => playableSongAt(destPath),
         });

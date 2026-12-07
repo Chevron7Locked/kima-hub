@@ -8,7 +8,7 @@ import { config } from "../config";
 import { prisma } from "../utils/db";
 import * as downloadJobs from "./downloads/jobs";
 import { failureReason, JOB_GONE } from "./downloads/failureReason";
-import { getSystemSettings, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
+import { getSystemSettings, soulseekConcurrentDownloads, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
 import { soulseekService } from "./soulseek";
 import { simpleDownloadManager, type StartOutcome } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
@@ -168,7 +168,7 @@ class AcquisitionService {
     /** Applies the user's concurrency setting to the album queue before it is used. */
     private async updateQueueConcurrency(): Promise<void> {
         const settings = await getSystemSettings();
-        const concurrency = settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
+        const concurrency = soulseekConcurrentDownloads(settings);
 
         if (concurrency !== this.lastConcurrency) {
             this.albumQueue.concurrency = concurrency;
@@ -611,7 +611,6 @@ class AcquisitionService {
             }));
         }
 
-        const settings = await getSystemSettings();
         const musicPath = config.music.musicPath;
 
         const tracksToDownload = requests.map((req) => ({
@@ -624,7 +623,6 @@ class AcquisitionService {
             const batchResult = await soulseekService.searchAndDownloadBatch(
                 tracksToDownload,
                 musicPath,
-                settings?.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, // concurrency
                 context.signal
             );
 

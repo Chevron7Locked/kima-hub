@@ -15,7 +15,7 @@ import type { Download } from "../lib/soulseek/downloads";
 import { configureSlskd } from "../lib/soulseek/slskd-client";
 import type { FileSearchResponse } from "../lib/soulseek/messages/from/peer";
 import { FileAttribute } from "../lib/soulseek/messages/common";
-import { getSystemSettings } from "../utils/systemSettings";
+import { getSystemSettings, soulseekConcurrentDownloads, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
 import { sessionLog } from "../utils/playlistLogger";
 import { logger } from "../utils/logger";
@@ -325,6 +325,8 @@ class SoulseekService {
     private readonly FAILED_USER_TTL = 86400;
 
     private activeDownloads = 0;
+    // The one limit on transfers that albums and batches share, so the setting is the total and not per album.
+    private readonly transferSlots = new PQueue({ concurrency: SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT });
     private maxConcurrentDownloads = 0;
 
     private userConnectionCooldowns = new Map<string, number>();
@@ -818,9 +820,22 @@ class SoulseekService {
         });
     }
 
+    /** How many downloads run at once: the setting, or the default when the settings cannot be read. */
+    private async concurrentDownloads(): Promise<number> {
+        try {
+            return soulseekConcurrentDownloads(await getSystemSettings());
+        } catch (err) {
+            logger.debug(`[Soulseek] Could not read the settings for the download count, using ${SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT}: ${(err as Error).message}`);
+            return SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT;
+        }
+    }
+
     async isAvailable(): Promise<boolean> {
         // A settings read failure counts as not configured.
-        return this.isSetUp().catch(() => false);
+        return this.isSetUp().catch((err) => {
+            logger.debug(`[Soulseek] Could not read the settings, so Soulseek counts as not set up: ${err?.message ?? err}`);
+            return false;
+        });
     }
 
     async getStatus(): Promise<{
@@ -833,8 +848,9 @@ class SoulseekService {
                 connected: this.client !== null && this.client.loggedIn,
                 username: settings.username || null,
             };
-        } catch {
+        } catch (err) {
             // A settings read failure still reports the connection, just without the username.
+            logger.debug(`[Soulseek] Could not read the settings for the status: ${(err as Error).message}`);
             return {
                 connected: this.client !== null && this.client.loggedIn,
                 username: null,
@@ -1309,6 +1325,32 @@ class SoulseekService {
         }
     }
 
+    /**
+     * `downloadTrack` once one of the transfers every album, batch, retry and manual download shares is free. The
+     * shared number is `slots`, or the setting when the caller has not read it.
+     */
+    async downloadInSlot(
+        match: TrackMatch,
+        destPath: string,
+        attemptNumber: number,
+        skipCooldown: boolean,
+        options: DownloadOptions,
+        slots?: number
+    ): Promise<DownloadResult> {
+        this.transferSlots.concurrency = slots ?? (await this.concurrentDownloads());
+        const { signal } = options;
+        try {
+            const result = await this.transferSlots.add(
+                () => this.downloadTrack(match, destPath, attemptNumber, skipCooldown, options),
+                signal ? { signal } : {}
+            );
+            return result ?? cancelled();
+        } catch (err) {
+            if (signal?.aborted) return cancelled();
+            throw err;
+        }
+    }
+
     private async runDownload(
         match: TrackMatch,
         destPath: string,
@@ -1774,12 +1816,15 @@ class SoulseekService {
 
         sessionLog("SOULSEEK", `[Album Search] "${query}" (${tracks.length} tracks, VA=${isVA})`);
 
+        // Songs of the album run as many at once as the setting says, whether found as a folder or song by song.
+        const concurrency = await this.concurrentDownloads();
+
         const searchPerSong = () =>
             this.searchAndDownloadBatch(
                 tracks.map(t => ({ artist: artistName, title: t.title, album: albumName })),
                 musicPath,
-                2,
-                signal
+                signal,
+                concurrency
             );
 
         const audioExtensions = [".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac"];
@@ -2027,8 +2072,7 @@ class SoulseekService {
 
             if (tracksToDownload.size === 0) continue;
 
-            // Parallel downloads with PQueue (concurrency 3)
-            const downloadQueue = new PQueue({ concurrency: 3 });
+            const downloadQueue = new PQueue({ concurrency });
             let groupFailures = 0;
 
             const onAbort = () => { downloadQueue.clear(); };
@@ -2054,7 +2098,7 @@ class SoulseekService {
                                 score: 100,
                             };
 
-                            const downloadResult = await this.downloadTrack(match, destPath, 0, true, { signal });
+                            const downloadResult = await this.downloadInSlot(match, destPath, 0, true, { signal }, concurrency);
                             if (downloadResult.success) {
                                 landed = true;
                                 results.successful++;
@@ -2122,7 +2166,7 @@ class SoulseekService {
                 album: albumName,
             }));
 
-            const fallbackResult = await this.searchAndDownloadBatch(fallbackTracks, musicPath, 2, signal);
+            const fallbackResult = await this.searchAndDownloadBatch(fallbackTracks, musicPath, signal, concurrency);
             results.successful += fallbackResult.successful;
             results.failed += fallbackResult.failed;
             results.files.push(...fallbackResult.files);
@@ -2144,8 +2188,8 @@ class SoulseekService {
     async searchAndDownloadBatch(
         tracks: Array<{ artist: string; title: string; album: string }>,
         musicPath: string,
-        concurrency?: number,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        concurrency?: number
     ): Promise<{
         successful: number;
         failed: number;
@@ -2178,12 +2222,13 @@ class SoulseekService {
 
         await this.sweepStalePartFiles(musicPath);
 
-        const downloadQueue = new PQueue({ concurrency: concurrency ?? 2 });
-        const searchQueue = new PQueue({ concurrency: concurrency ?? 2 });
+        const atOnce = concurrency ?? (await this.concurrentDownloads());
+        const downloadQueue = new PQueue({ concurrency: atOnce });
+        const searchQueue = new PQueue({ concurrency: atOnce });
 
         sessionLog(
             "SOULSEEK",
-            `Searching for ${tracks.length} tracks with concurrency ${concurrency ?? 2}...`
+            `Searching for ${tracks.length} tracks with concurrency ${atOnce}...`
         );
         const searchPromises = tracks.map((track) =>
             searchQueue.add(() =>
@@ -2210,7 +2255,7 @@ class SoulseekService {
         );
         sessionLog(
             "SOULSEEK",
-            `Found matches for ${tracksWithMatches.length}/${tracks.length} tracks, downloading with concurrency ${concurrency ?? 2}...`
+            `Found matches for ${tracksWithMatches.length}/${tracks.length} tracks, downloading with concurrency ${atOnce}...`
         );
 
         const noMatchTracks = searchResults.filter(
@@ -2228,7 +2273,8 @@ class SoulseekService {
                     track.album,
                     result.allMatches,
                     musicPath,
-                    signal
+                    signal,
+                    atOnce
                 );
                 if (downloadResult.success && downloadResult.filePath) {
                     results.successful++;
@@ -2270,7 +2316,8 @@ class SoulseekService {
         albumName: string,
         allMatches: TrackMatch[],
         musicPath: string,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        slots?: number
     ): Promise<{ success: boolean; filePath?: string; replaced?: true; error?: string }> {
         const errors: string[] = [];
         const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
@@ -2289,7 +2336,7 @@ class SoulseekService {
 
             const destPath = await singlesPath(musicPath, artistName, albumName, match.filename);
 
-            const result = await this.downloadTrack(match, destPath, attempt, false, { signal });
+            const result = await this.downloadInSlot(match, destPath, attempt, false, { signal }, slots);
             if (result.success) {
                 if (attempt > 0) {
                     sessionLog(
