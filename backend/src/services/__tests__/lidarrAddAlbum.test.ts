@@ -6,7 +6,7 @@
  * release list; a Lidarr outage is reported as one, never as "not found".
  */
 
-import { AcquisitionErrorType, lidarrService } from "../lidarr";
+import { AcquisitionErrorType, CONNECTION_FAULTS, lidarrService } from "../lidarr";
 import { sourcePauseController } from "../sourcePauseController";
 import { NOT_LIDARR } from "../lidarrClient";
 import { AxiosError } from "axios";
@@ -229,6 +229,47 @@ describe("a search that grabs nothing", () => {
         client.post.mockRejectedValue(Object.assign(new Error("socket hang up"), { isAxiosError: true }));
 
         await expect(addForLibrary()).rejects.toMatchObject({ type: AcquisitionErrorType.LIDARR_UNAVAILABLE });
+    });
+
+    it("says what it is waiting for when Lidarr is paused, in the pause's own words", async () => {
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+        jest.spyOn(sourcePauseController, "getPause").mockResolvedValue({
+            source: "lidarr", until: new Date(), code: "LIDARR_UNHEALTHY", message: "Lidarr did not answer: timeout",
+        });
+
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.LIDARR_UNAVAILABLE,
+            message: "Lidarr is paused: Lidarr did not answer: timeout",
+        });
+    });
+
+    it("still says Lidarr is paused when the pause's reason cannot be read", async () => {
+        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+        const read = jest.spyOn(sourcePauseController, "getPause").mockRejectedValue(new Error("db down"));
+
+        await expect(addForLibrary()).rejects.toMatchObject({ message: "Lidarr is paused" });
+        expect(read).toHaveBeenCalledWith("lidarr");
+    });
+
+    it.each([...CONNECTION_FAULTS])("says Lidarr could not be reached after %s", async (code) => {
+        client.post.mockRejectedValue(Object.assign(new Error("x"), { isAxiosError: true, code }));
+
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.LIDARR_UNAVAILABLE,
+            message: "Lidarr unavailable (could not be reached)",
+        });
+    });
+
+    it("says only that Lidarr is unavailable when the fault has no known cause", async () => {
+        client.post.mockRejectedValue(Object.assign(new Error("socket hang up"), { isAxiosError: true }));
+
+        await expect(addForLibrary()).rejects.toMatchObject({ message: "Lidarr unavailable" });
+    });
+
+    it("says Lidarr's database is locked when it is", async () => {
+        client.post.mockRejectedValue(new Error("SQLite error: database is locked"));
+
+        await expect(addForLibrary()).rejects.toMatchObject({ message: "Lidarr unavailable (its database is locked)" });
     });
 
     it("keeps the address's own words when it answered but is not Lidarr, still as Lidarr being unavailable", async () => {

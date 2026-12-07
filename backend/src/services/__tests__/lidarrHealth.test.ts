@@ -68,6 +68,19 @@ it("pauses Lidarr with backoff and alerts admins once while it is down", async (
     expect(simpleDownloadManager.resumeHeldDownloads).not.toHaveBeenCalled();
 });
 
+it("pauses with a reason free of the error's raw text, which holds the host and port", async () => {
+    lidarr.get.mockRejectedValue(
+        Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:8686"), { isAxiosError: true, code: "ECONNREFUSED" })
+    );
+    await lidarrHealthMonitor.check();
+
+    expect(sourcePauseController.pause).toHaveBeenLastCalledWith(
+        "lidarr",
+        expect.objectContaining({ message: "Lidarr did not answer (could not be reached)" })
+    );
+    expect(lidarrHealthMonitor.getState()).toMatchObject({ reason: "Lidarr did not answer: connect ECONNREFUSED 10.0.0.5:8686" });
+});
+
 it("names a refused API key as the reason, not as Lidarr being down", async () => {
     const { AxiosError } = require("axios");
     const { NOT_LIDARR } = require("../lidarrClient");

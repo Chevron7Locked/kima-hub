@@ -12,7 +12,7 @@ import { sourcePauseController } from "./sourcePauseController";
 import { notificationService } from "./notificationService";
 import { createLidarrClient, isLidarrConfigured, isNotLidarrsReply } from "./lidarrClient";
 import { configureLidarrWebhook } from "./lidarrWebhookSetup";
-import { lidarrService } from "./lidarr";
+import { lidarrService, outageDetail } from "./lidarr";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 
 const LIDARR_UNHEALTHY = "LIDARR_UNHEALTHY";
@@ -83,9 +83,9 @@ class LidarrHealthMonitor {
                 await simpleDownloadManager.failHeldDownloads();
                 return delay;
             }
-            const reason = await this.probe(settings.lidarrUrl, settings.lidarrApiKey);
-            if (reason) {
-                delay = await this.degrade(reason);
+            const fault = await this.probe(settings.lidarrUrl, settings.lidarrApiKey);
+            if (fault) {
+                delay = await this.degrade(fault.reason, fault.shown);
             } else {
                 await this.recover("ok");
                 await simpleDownloadManager.resumeHeldDownloads();
@@ -134,8 +134,8 @@ class LidarrHealthMonitor {
         }
     }
 
-    /** Why Lidarr is unhealthy, or null when it is fine. */
-    private async probe(url: string, apiKey: string): Promise<string | null> {
+    /** Why Lidarr is unhealthy, or null when it is fine. `shown` is the reason without raw error text, for jobs. */
+    private async probe(url: string, apiKey: string): Promise<{ reason: string; shown: string } | null> {
         const client = createLidarrClient(url, apiKey, 10_000);
         let records: LidarrLogRecord[];
         try {
@@ -145,19 +145,26 @@ class LidarrHealthMonitor {
             });
             records = data.records ?? [];
         } catch (error: any) {
-            if (isNotLidarrsReply(error)) return error.message;
-            return error.response
-                ? `Lidarr answered ${error.response.status}`
-                : `Lidarr did not answer: ${error.message}`;
+            if (isNotLidarrsReply(error)) return { reason: error.message, shown: error.message };
+            if (error.response) {
+                const reason = `Lidarr answered ${error.response.status}`;
+                return { reason, shown: reason };
+            }
+            return {
+                reason: `Lidarr did not answer: ${error.message}`,
+                shown: `Lidarr did not answer${outageDetail(error)}`,
+            };
         }
 
         const unseen = records.filter((r) => Date.parse(r.time) > this.logSeenUntil);
         this.logSeenUntil = Math.max(this.logSeenUntil, ...unseen.map((r) => Date.parse(r.time)));
         const dbError = unseen.find((r) => DATABASE_ERROR.test(`${r.message} ${r.exception ?? ""}`));
-        return dbError ? `Lidarr's database is failing: ${dbError.message}` : null;
+        return dbError
+            ? { reason: `Lidarr's database is failing: ${dbError.message}`, shown: "Lidarr's database is failing" }
+            : null;
     }
 
-    private async degrade(reason: string): Promise<number> {
+    private async degrade(reason: string, shown: string): Promise<number> {
         if (this.healthySince && Date.now() - this.healthySince >= STABLE_MS) this.failures = 0;
         this.healthySince = undefined;
         const delay = BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)];
@@ -166,7 +173,7 @@ class LidarrHealthMonitor {
         await sourcePauseController.pause("lidarr", {
             until: new Date(Date.now() + delay + CHECK_INTERVAL_MS),
             code: LIDARR_UNHEALTHY,
-            message: reason,
+            message: shown,
         });
         if (this.state.status !== "unhealthy") {
             logger.warn(`[LIDARR-HEALTH] ${reason}; pausing downloads`);

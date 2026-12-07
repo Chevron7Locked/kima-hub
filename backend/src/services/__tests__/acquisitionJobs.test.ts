@@ -545,6 +545,18 @@ describe("a fallback after the first source fails", () => {
             expect((await read(result.downloadJobId!)).metadata).toMatchObject({ statusText: "Not in Lidarr" });
         });
 
+        it("reads Lidarr not answering when Lidarr was down", async () => {
+            useSources("lidarr", "soulseek");
+            startDownload.mockResolvedValue({
+                success: false, error: "Lidarr unavailable", errorType: AcquisitionErrorType.LIDARR_UNAVAILABLE,
+            });
+            search.mockResolvedValue({ successful: 0 });
+
+            const result = await acquire();
+
+            expect((await read(result.downloadJobId!)).metadata).toMatchObject({ statusText: "Lidarr not answering" });
+        });
+
         it("reads failed to start when Lidarr failed without a known reason", async () => {
             useSources("lidarr", "soulseek");
             startDownload.mockRejectedValue(new Error("socket hang up"));

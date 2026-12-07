@@ -9,24 +9,13 @@
  * The raw error is not kept, so a caller logs it before it calls `failureReason`.
  */
 import { ConfigurationError, IntegrationError, UserFacingError } from "../../utils/errors";
-import { AcquisitionError } from "../lidarr";
+import { AcquisitionError, CONNECTION_FAULTS } from "../lidarr";
 import { isNotLidarrsReply } from "../lidarrClient";
 
 export const UNEXPECTED_FAILURE = "Something went wrong on the server; the log has the details";
 
 /** Why a Lidarr start that found its job settled or removed answers failure; acquisition reads it as a stop. */
 export const JOB_GONE = "The download was cancelled or removed while it was starting";
-
-const CONNECTION_FAULTS = new Set([
-    "ECONNREFUSED",
-    "ECONNRESET",
-    "ECONNABORTED",
-    "ETIMEDOUT",
-    "ENOTFOUND",
-    "EHOSTUNREACH",
-    "ENETUNREACH",
-    "EAI_AGAIN",
-]);
 
 const LOCAL_FAULTS = new Map<string, string>([
     ["ENOSPC", "The disk is full"],

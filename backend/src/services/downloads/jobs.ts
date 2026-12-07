@@ -714,6 +714,9 @@ export function park(jobs: JobRef[], reason: string): Promise<SettledJob[]> {
 // Held for Lidarr: `hold` set it and no `resume` has claimed it. The SQL and the predicate are one rule.
 const HELD_FOR_LIDARR = Prisma.sql`coalesce(metadata @> '{"waitingForLidarr": true}'::jsonb, false)`;
 
+/** What a held job's status text starts with; a reason may follow it. */
+export const HELD_LABEL = "Waiting for Lidarr";
+
 /**
  * Lidarr is down or unhealthy: the jobs wait as pending until the health monitor resumes them. `patch` joins their
  * metadata; `watched`, an album Lidarr was set watching before it failed, is kept so a stop lets it go. A job already
@@ -722,7 +725,7 @@ const HELD_FOR_LIDARR = Prisma.sql`coalesce(metadata @> '{"waitingForLidarr": tr
 export async function hold(jobs: JobRef[], patch: Record<string, unknown> = {}, watched?: number): Promise<SettledJob[]> {
     const columns = Prisma.sql`status = 'pending', "lidarrAlbumId" = coalesce(${watched ?? null}::int, "lidarrAlbumId")`;
     return settle(jobs, ACTIVE_STATUSES, columns, {
-        statusText: "Waiting for Lidarr",
+        statusText: HELD_LABEL,
         ...patch,
         waitingForLidarr: true,
     }, Prisma.sql`AND NOT ${LIDARR_GAVE_UP}`);

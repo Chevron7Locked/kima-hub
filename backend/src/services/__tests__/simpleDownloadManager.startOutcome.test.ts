@@ -115,6 +115,35 @@ it("says held when Lidarr cannot be reached, leaving the job waiting", async () 
     });
 });
 
+it("shows why a held job waits in its status text", async () => {
+    await job("sdm_out_held_why");
+    jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+    addAlbum().mockRejectedValue(
+        new AcquisitionError("Lidarr unavailable (HTTP 503)", AcquisitionErrorType.LIDARR_UNAVAILABLE, true)
+    );
+
+    await start("sdm_out_held_why");
+
+    expect((await row("sdm_out_held_why")).metadata).toMatchObject({
+        statusText: "Waiting for Lidarr: Lidarr unavailable (HTTP 503)",
+    });
+});
+
+it("reads Lidarr not answering, not failed to start, when a start fails because Lidarr is down", async () => {
+    await job("sdm_out_down_failed");
+    // A pause ends the retries at once; the failed start is not a hold because Soulseek is next.
+    jest.spyOn(sourcePauseController, "isPaused").mockResolvedValue(true);
+    addAlbum().mockRejectedValue(
+        new AcquisitionError("Lidarr unavailable (HTTP 503)", AcquisitionErrorType.LIDARR_UNAVAILABLE, true)
+    );
+
+    await simpleDownloadManager.startDownload(
+        "sdm_out_down_failed", "Brad Sucks", "Guess Who’s a Mess", MBID, false, { soulseekNext: true }
+    );
+
+    expect((await row("sdm_out_down_failed")).metadata).toMatchObject({ statusText: "Lidarr not answering" });
+});
+
 describe("an address that answers but is not Lidarr", () => {
     const WRONG_KEY = "Lidarr unavailable: The address answered 401: check the Lidarr API key";
     // The real `addAlbum` runs against a client every call of which is refused as not Lidarr's.

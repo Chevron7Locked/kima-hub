@@ -362,7 +362,8 @@ class SimpleDownloadManager {
 
     /**
      * Lidarr is down or unhealthy: the job waits as pending until the health monitor resumes it, keeping an album
-     * Lidarr was set watching (`watched`) for a stop to let go. False if settled or Lidarr gave up on it.
+     * Lidarr was set watching (`watched`) for a stop to let go. Its status text says why it waits. False if settled
+     * or Lidarr gave up on it.
      */
     private async holdForLidarr(
         job: { id: string },
@@ -370,7 +371,12 @@ class SimpleDownloadManager {
         watched: number | undefined
     ): Promise<boolean> {
         logger.warn(`   ${reason}; waiting for Lidarr`);
-        const patch = { artistName, albumTitle, ...(partialFiles.length > 0 && { partialFiles }) };
+        const patch = {
+            artistName,
+            albumTitle,
+            statusText: `${downloadJobs.HELD_LABEL}: ${reason}`,
+            ...(partialFiles.length > 0 && { partialFiles }),
+        };
         return (await downloadJobs.hold([job], patch, watched)).length > 0;
     }
 
@@ -1438,7 +1444,7 @@ class SimpleDownloadManager {
                             }
                             logger.warn(`[DOWNLOAD] Search of job ${job.id} failed for the whole grab wait: ${error.message}`);
                             failed += await this.giveUpOnLidarr([job], failureReason(error, "Lidarr"), {
-                                statusText: "Lidarr not answering",
+                                statusText: lidarrFailureLabel(AcquisitionErrorType.LIDARR_UNAVAILABLE),
                             }, run);
                             continue;
                         }

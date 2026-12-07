@@ -30,6 +30,7 @@ export enum AcquisitionErrorType {
 export function lidarrFailureLabel(type?: AcquisitionErrorType): string {
     if (type === AcquisitionErrorType.NO_RELEASES_AVAILABLE) return "No sources available";
     if (type === AcquisitionErrorType.ALBUM_NOT_FOUND) return "Not in Lidarr";
+    if (type === AcquisitionErrorType.LIDARR_UNAVAILABLE) return "Lidarr not answering";
     return "Failed to start";
 }
 
@@ -172,6 +173,27 @@ type SearchCommand = { commandId: number; status: string; message: string };
 function isTransient(error: any): boolean {
     if (error?.response) return error.response.status >= 500;
     return error?.isAxiosError === true || /database is locked/i.test(error?.message ?? "");
+}
+
+/** Node error codes of a request that never got an answer from its address. */
+export const CONNECTION_FAULTS: ReadonlySet<string> = new Set([
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ECONNABORTED",
+    "ETIMEDOUT",
+    "ENOTFOUND",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "EAI_AGAIN",
+]);
+
+/** The cause of an outage in the person's words, for the end of "Lidarr unavailable"; empty when none is known. */
+export function outageDetail(error: any): string {
+    if (isNotLidarrsReply(error)) return `: ${error.message}`;
+    if (error?.response?.status) return ` (HTTP ${error.response.status})`;
+    if (CONNECTION_FAULTS.has(error?.code)) return " (could not be reached)";
+    if (/database is locked/i.test(error?.message ?? "")) return " (its database is locked)";
+    return "";
 }
 
 /**
@@ -487,8 +509,15 @@ class LidarrService {
         const client = await this.requireClient();
 
         if (await sourcePauseController.isPaused("lidarr")) {
+            // The pause says why (the health check's reason); a failed read leaves the bare words.
+            const why = (
+                await sourcePauseController.getPause("lidarr").catch((error) => {
+                    logger.debug(`   Could not read why Lidarr is paused: ${error.message}`);
+                    return null;
+                })
+            )?.message;
             throw new AcquisitionError(
-                "Lidarr is paused",
+                why ? `Lidarr is paused: ${why}` : "Lidarr is paused",
                 AcquisitionErrorType.LIDARR_UNAVAILABLE,
                 true
             );
@@ -719,11 +748,8 @@ class LidarrService {
             logger.error("Lidarr add album error:", error.response?.data || error.message);
             if (isTransient(error)) {
                 // An address that is not Lidarr says why in its own words, so a person reads what to check.
-                const detail = isNotLidarrsReply(error)
-                    ? `: ${error.message}`
-                    : error.response?.status ? ` (HTTP ${error.response.status})` : "";
                 const unavailable = new AcquisitionError(
-                    `Lidarr unavailable${detail}`,
+                    `Lidarr unavailable${outageDetail(error)}`,
                     AcquisitionErrorType.LIDARR_UNAVAILABLE,
                     true,
                     error
