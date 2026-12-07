@@ -353,28 +353,110 @@ describe("POST /discover/retry-unavailable -- routes through checkBatchCompletio
         expect(order).toEqual(["acquire", "handoff"]);
     });
 
-    it("marks the batch failed when a failure comes before the handoff", async () => {
-        expectLog("error");
+    it("still hands off, and logs both, when neither count write can be saved", async () => {
+        const warned = expectLog("warn");
         await seed(ONE);
         mockAcquireAlbum.mockResolvedValue({ success: true });
         mockCheckBatchCompletion.mockResolvedValue(undefined);
 
-        // The per-job count write swallows its errors; the count write after the loop is awaited
-        // unguarded. Refuse both, so the second one crashes the background work.
+        // The tally is progress only: checkBatchCompletion writes the week's real counts, so a lost one fails nothing.
         const refusal = jest
-            .spyOn(prisma.discoveryBatch, "update")
+            .spyOn(prisma.discoveryBatch, "updateMany")
             .mockRejectedValueOnce(new Error("count persist exploded"))
             .mockRejectedValueOnce(new Error("count persist exploded"));
         try {
             const res = await retry();
+            await waitFor(handedOff, "checkBatchCompletion invoked");
 
-            await waitFor(async () => (await batchRow(res.body.batchId)).status === "failed", "pre-handoff crash marks batch failed");
-
-            expect((await batchRow(res.body.batchId)).errorMessage).toBe("Retry processing crashed");
-            expect(mockCheckBatchCompletion).not.toHaveBeenCalled();
+            expect((await batchRow(res.body.batchId)).status).toBe("downloading");
+            expect(warned).toHaveBeenCalledTimes(2);
         } finally {
             refusal.mockRestore();
         }
+    });
+
+    it("leaves the counts of a week the completion check moved on to scanning", async () => {
+        await seed(TWO);
+        mockCheckBatchCompletion.mockResolvedValue(undefined);
+        mockAcquireAlbum
+            .mockResolvedValueOnce({ success: true })
+            .mockImplementationOnce(async () => {
+                // The check has written the week's real counts and moved it to scanning.
+                await prisma.discoveryBatch.updateMany({
+                    where: { userId: listener, status: "downloading" },
+                    data: { status: "scanning", completedAlbums: 2, failedAlbums: 0 },
+                });
+                return { success: true };
+            });
+
+        const res = await retry();
+        await waitFor(handedOff, "checkBatchCompletion invoked");
+
+        expect(await batchRow(res.body.batchId)).toMatchObject({ status: "scanning", completedAlbums: 2, failedAlbums: 0 });
+    });
+
+    it("leaves the counts of a week that ended mid-loop as it ended with them", async () => {
+        await seed(TWO);
+        mockCheckBatchCompletion.mockResolvedValue(undefined);
+        let batchId = "";
+        mockAcquireAlbum
+            .mockResolvedValueOnce({ success: true })
+            .mockImplementationOnce(async () => {
+                // A cancel, the timeout or the failed-week move ends the week while the loop is on its second album.
+                await prisma.discoveryBatch.updateMany({
+                    where: { userId: listener, status: "downloading" },
+                    data: { status: "failed", completedAt: new Date(), errorMessage: "Cancelled by user" },
+                });
+                return { success: true };
+            });
+
+        const res = await retry();
+        batchId = res.body.batchId;
+        await waitFor(handedOff, "checkBatchCompletion invoked");
+
+        // The first album's count landed while the week ran; the second's, and the tally after the loop, did not.
+        expect(await batchRow(batchId)).toMatchObject({
+            status: "failed", errorMessage: "Cancelled by user", completedAlbums: 1, failedAlbums: 0,
+        });
+    });
+
+    it("logs a count write it could not make, with the batch id, and carries on", async () => {
+        const warned = expectLog("warn");
+        await seed(ONE);
+        mockAcquireAlbum.mockResolvedValue({ success: true });
+        mockCheckBatchCompletion.mockResolvedValue(undefined);
+        const refusal = jest.spyOn(prisma.discoveryBatch, "updateMany").mockRejectedValueOnce(new Error("count persist exploded"));
+        try {
+            const res = await retry();
+            await waitFor(handedOff, "checkBatchCompletion invoked");
+
+            expect(warned).toHaveBeenCalledWith(expect.stringContaining(res.body.batchId), expect.any(Error));
+        } finally {
+            refusal.mockRestore();
+        }
+    });
+
+    it("logs at error, with the batch id, a failed-week move that throws after a crash", async () => {
+        const logged = expectLog("error");
+        await seed(ONE);
+        mockAcquireAlbum.mockResolvedValue({ success: true });
+        mockCheckBatchCompletion.mockRejectedValue(new Error("reconcile exploded"));
+        jest.spyOn(discoverWeeklyService, "failBatch").mockRejectedValue(new Error("ending exploded"));
+
+        const res = await retry();
+        await waitFor(
+            () => logged.mock.calls.some(([line]) => String(line).includes("Could not end")),
+            "the failed ending is logged"
+        );
+
+        expect(logged).toHaveBeenCalledWith(
+            expect.stringContaining(res.body.batchId),
+            expect.objectContaining({ message: "ending exploded" })
+        );
+        // The ending never ran, so the week stays downloading: the log is the only trace of it. The log is also the
+        // background work's last act, so the afterEach has nothing further to wait for.
+        expect((await batchRow(res.body.batchId)).status).toBe("downloading");
+        started = undefined;
     });
 
     it("hands the batch off once, not once per album", async () => {

@@ -703,6 +703,15 @@ router.delete("/unlike", async (req, res) => {
     }
 });
 
+// A retry's tally lands only while the week is still downloading: one that has left it (a cancel, a timeout, or the
+// completion check's move to scanning) keeps the counts it left with. Progress only: no caller fails on it.
+function writeRetryCounts(batchId: string, completedAlbums: number, failedAlbums: number) {
+    return prisma.discoveryBatch.updateMany({
+        where: { id: batchId, status: "downloading" },
+        data: { completedAlbums, failedAlbums },
+    });
+}
+
 router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -870,29 +879,22 @@ router.post("/retry-unavailable", requireAcquirePermission, async (req, res) => 
                         .catch((failError) => logger.error(`[Discover Retry] Could not fail job ${job.id}:`, failError));
                 }
 
-                await prisma.discoveryBatch.update({
-                    where: { id: batch.id },
-                    data: {
-                        completedAlbums: completed,
-                        failedAlbums: failed,
-                    },
-                }).catch(() => {});
+                await writeRetryCounts(batch.id, completed, failed)
+                    .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
             }
 
             // checkBatchCompletion owns the rest: the Lidarr import wait, the completion
             // scan, buildFinalPlaylist, reconcile and the final status. If a job is still
             // pending, the batch waits for the webhook, scan or the 30-min stuck sweep.
-            await prisma.discoveryBatch.update({
-                where: { id: batch.id },
-                data: { completedAlbums: completed, failedAlbums: failed },
-            });
+            await writeRetryCounts(batch.id, completed, failed)
+                .catch((countError) => logger.warn(`[Discover Retry] Could not save counts for batch ${batch.id}:`, countError));
             await discoverWeeklyService.checkBatchCompletion(batch.id);
             logger.info(`[Discover Retry] Batch ${batch.id} handed to completion flow: ${completed} ok, ${failed} failed`);
         })().catch(async (bgError) => {
             logger.error(`[Discover Retry] Background processing crashed for batch ${batch.id}:`, bgError);
             await discoverWeeklyService
                 .failBatch(batch.id, "Retry processing crashed")
-                .catch(() => {});
+                .catch((endError) => logger.error(`[Discover Retry] Could not end batch ${batch.id} after the crash:`, endError));
         });
     } catch (error) {
         if (answerLockError(res, error, "[Discover Retry]", {
