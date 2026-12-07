@@ -78,18 +78,18 @@ export function stopWebhookProcessing(): void {
 
 type EventToProcess = Pick<StoredWebhookEvent, "id" | "eventType" | "payload" | "createdAt">;
 
-/** Dispatch a stored event and record the outcome on it; never throws. */
-export function processStoredEvent(event: EventToProcess): Promise<void> {
+/** Dispatch a stored event and record the outcome on it; never throws. False when shutdown left it unprocessed. */
+export function processStoredEvent(event: EventToProcess): Promise<boolean> {
     const { id, eventType } = event;
     if (stopped) {
         logger.debug(`[WEBHOOK] Shutting down; ${eventType} event ${id} is left for the next start`);
-        return Promise.resolve();
+        return Promise.resolve(false);
     }
     const run = processEvent(event);
     processing.add(run);
     const forget = () => void processing.delete(run);
     run.then(forget, forget);
-    return run;
+    return run.then(() => true);
 }
 
 /**

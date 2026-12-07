@@ -45,7 +45,7 @@ describe("processStoredEvent", () => {
         });
         const logged = expectLog("warn");
 
-        await expect(processStoredEvent(event)).resolves.toBeUndefined();
+        await expect(processStoredEvent(event)).resolves.toBe(true);
 
         expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ processed: true, error: null });
         expect(logged).toHaveBeenCalled();
@@ -58,7 +58,7 @@ describe("processStoredEvent", () => {
         });
         const logged = expectLog("warn");
 
-        await expect(processStoredEvent(event)).resolves.toBeUndefined();
+        await expect(processStoredEvent(event)).resolves.toBe(true);
 
         expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ processed: true, error: null });
         expect(logged).toHaveBeenCalled();
@@ -73,7 +73,7 @@ describe("processStoredEvent", () => {
         expectLog("error");
         expectLog("warn");
 
-        await expect(processStoredEvent(event)).resolves.toBeUndefined();
+        await expect(processStoredEvent(event)).resolves.toBe(true);
 
         expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ processed: false, error: "handler broke" });
     });
@@ -109,7 +109,7 @@ describe("an event whose handler ran but whose mark did not stick", () => {
         const logged = expectLog("error");
         expectLog("warn");
 
-        await expect(processStoredEvent(event)).resolves.toBeUndefined();
+        await expect(processStoredEvent(event)).resolves.toBe(true);
 
         expect(handler).toHaveBeenCalledTimes(1);
         expect(markFailed).not.toHaveBeenCalled();

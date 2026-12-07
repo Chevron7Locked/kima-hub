@@ -29,7 +29,7 @@ it("runs no handler for an event that arrives after the stop, and leaves it unpr
     const { event } = await webhookEventStore.storeEvent(SOURCE, "AlbumDelete", payload);
 
     stopWebhookProcessing();
-    await expect(processStoredEvent(event)).resolves.toBeUndefined();
+    await expect(processStoredEvent(event)).resolves.toBe(false);
     await whenWebhooksIdle();
 
     expect(handler).not.toHaveBeenCalled();

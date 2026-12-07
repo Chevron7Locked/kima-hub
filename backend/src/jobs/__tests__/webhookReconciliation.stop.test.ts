@@ -26,6 +26,7 @@ it("starts no further event once it is stopped mid-cycle, and schedules no next 
         started.push(id);
         // Shutdown arrives while the first event is being processed.
         webhookReconciliation.stop();
+        return true;
     });
     const timers = jest.spyOn(global, "setTimeout");
 

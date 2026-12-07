@@ -53,7 +53,8 @@ function toWebhookPayload(eventType: string, record: LidarrHistoryRecord, sameDo
 
 /**
  * Reads Lidarr history from 10 minutes before the newest stored event (or the oldest active download, if earlier; at
- * most 7 days back) and handles each unseen record in the order Lidarr wrote them. Returns how many were new.
+ * most 7 days back) and handles each unseen record in the order Lidarr wrote them. Returns how many were new and
+ * processed. Once shutdown has begun it stops at the next event, which stays stored and unprocessed for the next start.
  */
 export async function recoverMissedEvents(lidarrUrl: string, apiKey: string): Promise<number> {
     const now = Date.now();
@@ -98,8 +99,8 @@ export async function recoverMissedEvents(lidarrUrl: string, apiKey: string): Pr
         const payload = toWebhookPayload(eventType, record, (eventType === "Grab" ? grabs : imported).get(id) ?? []);
         const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, payload);
         if (!created) continue;
+        if (!(await processStoredEvent(event))) break;
         recovered++;
-        await processStoredEvent(event);
     }
     return recovered;
 }

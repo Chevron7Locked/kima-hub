@@ -57,9 +57,14 @@ class WebhookReconciliationService {
 
             logger.debug("[WEBHOOK-RECONCILE] Starting reconciliation cycle");
 
-            const recovered = await recoverMissedEvents(settings.lidarrUrl, settings.lidarrApiKey);
-            if (recovered > 0) {
-                logger.info(`[WEBHOOK-RECONCILE] Recovered ${recovered} event(s) from Lidarr history`);
+            try {
+                const recovered = await recoverMissedEvents(settings.lidarrUrl, settings.lidarrApiKey);
+                if (recovered > 0) {
+                    logger.info(`[WEBHOOK-RECONCILE] Recovered ${recovered} event(s) from Lidarr history`);
+                }
+            } catch (error: any) {
+                // Events already stored are still replayed by processStoredEvent, whether or not history can be read.
+                logger.debug("[WEBHOOK-RECONCILE] Could not recover events from Lidarr history:", error.message);
             }
 
             const unprocessedEvents = await webhookEventStore.getUnprocessedEvents(
