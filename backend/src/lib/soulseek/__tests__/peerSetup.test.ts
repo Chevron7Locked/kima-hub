@@ -12,6 +12,7 @@ import { toPeerMessage } from "../messages/to/peer";
 import { PeerFaultError } from "../errors";
 import { IntegrationError } from "../../../utils/errors";
 import { SlskClient } from "../p2p-client";
+import { logger } from "../../../utils/logger";
 
 jest.mock("../server", () => {
   const { EventEmitter } = require("events");
@@ -410,7 +411,9 @@ describe("a file transfer connection the server asked for", () => {
     return download;
   }
 
-  describe("that brings no token", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  describe("on a socket that stalls", () => {
     let stalled: net.Socket;
 
     beforeEach(() => {
@@ -427,17 +430,36 @@ describe("a file transfer connection the server asked for", () => {
       stalled.destroy();
     });
 
-    it("is dropped after a while when it never connected", () => {
+    it("is dropped after a while when it never connected, and the server hears once we cannot reach it", async () => {
       jest.advanceTimersByTime(9_000);
       expect(stalled.destroyed).toBe(false);
+      const closed = new Promise((resolve) => stalled.once("close", resolve));
 
       jest.advanceTimersByTime(2_000);
+      await closed;
 
       expect(stalled.destroyed).toBe(true);
+      expect(client.server.send).toHaveBeenCalledTimes(1);
+      expect(client.server.send).toHaveBeenCalledWith("cantConnectToPeer", { token: "abcd1234", username: "peer" });
     });
 
     it("is dropped after a while when it connected", () => {
       stalled.emit("connect");
+
+      jest.advanceTimersByTime(11_000);
+
+      expect(stalled.destroyed).toBe(true);
+    });
+
+    it("is dropped after a while when its token matches no download and the peer never closes", () => {
+      const error = jest.spyOn(logger, "error");
+      const debug = jest.spyOn(logger, "debug");
+      stalled.emit("connect");
+      jest.spyOn(stalled, "end").mockReturnValue(stalled);
+      stalled.emit("data", Buffer.from(TOKEN, "hex"));
+      expect(stalled.end).toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining("token matches no download"));
 
       jest.advanceTimersByTime(11_000);
 

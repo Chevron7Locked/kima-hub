@@ -97,6 +97,17 @@ it('leaves a live transfer of the same file alone when another download of it fa
   }
 })
 
+it('cancels what slskd queued when two downloads of the same file both fail to queue', async () => {
+  fake.enqueueStatus = 500
+  const first = await client.download(PEER, FILE)
+  const second = await client.download(PEER, FILE)
+  await Promise.all([first.released, second.released])
+  const id = fake.transfers[0].id
+
+  expect(deletes()).toEqual([expect.objectContaining(cancelOf(id))])
+  expect(stateOf(id)).toBe('Completed, Cancelled')
+})
+
 it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
   const slow = new SlskdClient({ pollMs: 5_000, maxPolls: 10 })
   try {
