@@ -17,15 +17,20 @@ async function namesKeyOwner(given: string, keyOwner: { id: string; username: st
     return (await findUserByUsername(given, { id: true }))?.id === keyOwner.id;
 }
 
+const PASSWORD_FAILED = "Wrong username or password";
+const TOKEN_FAILED = "Wrong username or app key. Token login needs an app key made in Kima 1.13.1 or later.";
+
 /** The shared guess step of the token and password paths, counted per account on one Subsonic count. Answers
  * the request itself and returns null when the count is spent or the secret is wrong; the try is given back on a right
- * one. Subsonic reports failures inside HTTP 200 replies, so this is counted here, not from a status code. */
+ * one. A wrong secret answers `wrongAnswer`. Subsonic reports failures inside HTTP 200 replies, so this is counted
+ * here, not from a status code. */
 async function checkGuess<U extends { id: string }>(
     req: Request,
     res: Response,
     given: string,
     user: U | null,
     isRight: () => Promise<boolean>,
+    wrongAnswer = PASSWORD_FAILED,
 ): Promise<U | null> {
     const guess = subsonicGuesses.take(passwordGuessSubject(given, user));
     if (!guess) {
@@ -47,7 +52,7 @@ async function checkGuess<U extends { id: string }>(
         throw err;
     }
     if (!user || !right) {
-        subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, "Wrong username or password");
+        subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, wrongAnswer);
         return null;
     }
     subsonicGuesses.giveBack(guess);
@@ -78,7 +83,7 @@ export async function subsonicAuth(
         if (apiKey) {
             const keyUser = await findApiKeyUser(apiKey);
             if (!keyUser || !(await namesKeyOwner(given, keyUser))) {
-                subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, "Wrong username or password");
+                subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, PASSWORD_FAILED);
                 return;
             }
 
@@ -98,21 +103,24 @@ export async function subsonicAuth(
 
             const user = await findUserByUsername(given, { id: true, username: true, role: true });
 
-            // An unknown name reads the same way an account does, so the reply's timing does not tell them apart.
+            // An unknown name reads the same way an account does, so both do the same read before the reply.
             const keys = await tokenLoginKeys(user?.id ?? "");
-            // With no key a token can match, a try guesses no secret, so it is not counted and the reply says why.
-            if (user && !keys) {
-                subsonicError(
-                    req,
-                    res,
-                    SubsonicError.WRONG_CREDENTIALS,
-                    "Token login needs an app key this server can read, made in this version. Make a new app key in Kima Settings.",
-                );
+            // Every token failure gets this one answer. A name that is no account, or an account with no key a token
+            // can match, has no secret to guess: its try is not counted and cannot lock it. A token try counts only
+            // at an account with a readable key, so such an account locking once its count is spent stays visible, as
+            // at any guess limit.
+            if (!user || !keys) {
+                subsonicError(req, res, SubsonicError.WRONG_CREDENTIALS, TOKEN_FAILED);
                 return;
             }
 
-            const checked = await checkGuess(req, res, given, user, async () =>
-                keys ? matchesAppKeyToken(keys, token, salt) : false,
+            const checked = await checkGuess(
+                req,
+                res,
+                given,
+                user,
+                async () => matchesAppKeyToken(keys, token, salt),
+                TOKEN_FAILED,
             );
             if (!checked) return;
 

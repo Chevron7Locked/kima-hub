@@ -42,6 +42,11 @@ const ping = (query: Record<string, string>) =>
     request(app).get("/rest/ping.view").query({ f: "json", v: "1.16.1", c: "test", ...query });
 const reply = (res: request.Response) => res.body["subsonic-response"];
 const byToken = (u: string, key: string, s = SALT) => ping({ u, t: md5(key + s), s });
+/** The one answer every token failure gets, so it tells no name, key or account apart. */
+const TOKEN_FAILED = {
+    code: 40,
+    message: "Wrong username or app key. Token login needs an app key made in Kima 1.13.1 or later.",
+};
 
 /** How many wrong tries a subject has had counted, found by taking the rest until the limit refuses. */
 function triesCounted(typedName: string, account: { id: string } | null): number {
@@ -147,7 +152,7 @@ describe("subsonic token login refusals", () => {
         const res = await ping({ u: user.username, t: md5("not the key" + SALT), s: SALT });
 
         expect(reply(res).status).toBe("failed");
-        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
+        expect(reply(res).error).toEqual(TOKEN_FAILED);
         expect(triesCounted(user.username, user)).toBe(1);
     });
 
@@ -170,7 +175,7 @@ describe("subsonic token login refusals", () => {
 
         const res = await ping({ u: user.username, t: "zz", s: SALT });
 
-        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
+        expect(reply(res).error).toEqual(TOKEN_FAILED);
     });
 
     it("answers 40 for someone else's key under your own name", async () => {
@@ -181,14 +186,14 @@ describe("subsonic token login refusals", () => {
         expect(reply(await byToken(claimant.username, key)).error.code).toBe(40);
     });
 
-    it("answers an unknown name as it answers a wrong token, and counts it against the typed name", async () => {
+    it("answers an unknown name as it answers a wrong token, and counts no try for it", async () => {
         seq += 1;
         const nobody = `subtoken_nobody_${seq}`;
 
         const res = await ping({ u: nobody, t: md5("x" + SALT), s: SALT });
 
-        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
-        expect(triesCounted(nobody, null)).toBe(1);
+        expect(reply(res).error).toEqual(TOKEN_FAILED);
+        expect(triesCounted(nobody, null)).toBe(0);
     });
 
     it("answers 40 for a key made before the change, which has no readable copy, while p= and apiKey= still work", async () => {
@@ -253,7 +258,7 @@ describe("subsonic token login refusals", () => {
         const { key } = await createApiKey(user.id, "tempo");
         for (let i = 0; i < 20; i++) {
             const res = await ping({ u: user.username, t: md5(`wrong${i}`), s: SALT });
-            expect(reply(res).error.message).toBe("Wrong username or password");
+            expect(reply(res).error).toEqual(TOKEN_FAILED);
         }
 
         const res = await byToken(user.username, key);
@@ -286,11 +291,6 @@ describe("subsonic token login refusals", () => {
 });
 
 describe("an account with no app key that token login can read", () => {
-    const NEEDS_KEY = {
-        code: 40,
-        message:
-            "Token login needs an app key this server can read, made in this version. Make a new app key in Kima Settings.",
-    };
     const oldKey = async (userId: string) => {
         const key = crypto.randomBytes(32).toString("hex");
         await prisma.apiKey.create({ data: { userId, name: "old", keyHash: hashApiKey(key) } });
@@ -301,7 +301,7 @@ describe("an account with no app key that token login can read", () => {
         const user = await mkUser();
         const key = await oldKey(user.id);
 
-        for (let i = 0; i < 25; i++) expect(reply(await byToken(user.username, key)).error).toEqual(NEEDS_KEY);
+        for (let i = 0; i < 25; i++) expect(reply(await byToken(user.username, key)).error).toEqual(TOKEN_FAILED);
 
         expect(triesCounted(user.username, user)).toBe(0);
     });
@@ -330,7 +330,7 @@ describe("an account with no app key that token login can read", () => {
     it("says the same for an account with no keys at all", async () => {
         const user = await mkUser();
 
-        expect(reply(await byToken(user.username, "anything")).error).toEqual(NEEDS_KEY);
+        expect(reply(await byToken(user.username, "anything")).error).toEqual(TOKEN_FAILED);
         expect(triesCounted(user.username, user)).toBe(0);
     });
 
@@ -342,7 +342,7 @@ describe("an account with no app key that token login can read", () => {
             data: { userId: user.id, name: "foreign", keyHash: hashApiKey(foreignKey), keyEncrypted: unreadable },
         });
 
-        expect(reply(await byToken(user.username, foreignKey)).error).toEqual(NEEDS_KEY);
+        expect(reply(await byToken(user.username, foreignKey)).error).toEqual(TOKEN_FAILED);
 
         expect(triesCounted(user.username, user)).toBe(0);
         expect((await prisma.apiKey.findUniqueOrThrow({ where: { id: row.id } })).keyEncrypted).toBe(unreadable);
@@ -353,7 +353,7 @@ describe("an account with no app key that token login can read", () => {
         const key = await oldKey(user.id);
         for (let i = 0; i < 20; i++) await ping({ u: user.username, p: "wrong" });
 
-        expect(reply(await byToken(user.username, key)).error).toEqual(NEEDS_KEY);
+        expect(reply(await byToken(user.username, key)).error).toEqual(TOKEN_FAILED);
     });
 
     it("counts a wrong token once the account has a readable key beside the old one", async () => {
@@ -363,8 +363,50 @@ describe("an account with no app key that token login can read", () => {
 
         const res = await byToken(user.username, old);
 
-        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
+        expect(reply(res).error).toEqual(TOKEN_FAILED);
         expect(triesCounted(user.username, user)).toBe(1);
+    });
+});
+
+describe("what a token failure gives away", () => {
+    it("answers the same body for an unknown name, a wrong token and an account with no readable key", async () => {
+        const keyed = await mkUser();
+        await createApiKey(keyed.id, "tempo");
+        const bare = await mkUser();
+        const token = md5("wrong" + SALT);
+
+        const bodies = [
+            await ping({ u: `subtoken_nobody_${keyed.username}`, t: token, s: SALT }),
+            await ping({ u: keyed.username, t: token, s: SALT }),
+            await ping({ u: bare.username, t: token, s: SALT }),
+        ].map((res) => JSON.stringify(res.body));
+
+        expect(new Set(bodies).size).toBe(1);
+        expect(JSON.parse(bodies[0])["subsonic-response"].error).toEqual(TOKEN_FAILED);
+    });
+
+    it("costs an unknown name and a no-key account no try, however often, and never locks them", async () => {
+        const bare = await mkUser();
+        seq += 1;
+        const nobody = `subtoken_nobody_${seq}`;
+
+        for (let i = 0; i < 25; i++) {
+            expect(reply(await byToken(nobody, `k${i}`)).error).toEqual(TOKEN_FAILED);
+            expect(reply(await byToken(bare.username, `k${i}`)).error).toEqual(TOKEN_FAILED);
+        }
+
+        expect(triesCounted(nobody, null)).toBe(0);
+        expect(triesCounted(bare.username, bare)).toBe(0);
+    });
+
+    it("keeps the password path answering an unknown name as before, counted by the typed name", async () => {
+        seq += 1;
+        const nobody = `subtoken_nobody_${seq}`;
+
+        const res = await ping({ u: nobody, p: "wrong" });
+
+        expect(reply(res).error).toEqual({ code: 40, message: "Wrong username or password" });
+        expect(triesCounted(nobody, null)).toBe(1);
     });
 });
 
