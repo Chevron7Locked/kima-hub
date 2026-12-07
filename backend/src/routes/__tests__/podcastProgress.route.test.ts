@@ -141,3 +141,43 @@ it("keeps the stored length when a later save sends a duration of zero, which is
         expect(row.duration).toBe(600);
     }
 });
+
+describe("the percent of a save that sent no length", () => {
+    const NOLEN = `${P}-nolen`;
+    const save = (episodeId: string, body: Record<string, unknown>) => request(app).post(url(episodeId)).send(body);
+
+    beforeAll(async () => {
+        await prisma.podcastEpisode.create({
+            data: { id: NOLEN, podcastId: P, guid: "g0", title: "No length", audioUrl: "https://a.invalid/0.mp3", duration: 0, publishedAt: new Date() },
+        });
+        await prisma.podcastSubscription.create({ data: { userId: "u_podprog", podcastId: P } });
+    });
+
+    beforeEach(async () => {
+        await prisma.podcastProgress.deleteMany({ where: { userId: "u_podprog" } });
+    });
+
+    afterAll(async () => {
+        await prisma.podcastSubscription.deleteMany({ where: { userId: "u_podprog" } });
+    });
+
+    it("uses the episode's own length when the row has none, in the save reply and in the show's list", async () => {
+        const res = await save(`${P}-ep`, { currentTime: 150 });
+        expect(res.body.progress.progress).toBe(25);
+        const row = await prisma.podcastProgress.findUniqueOrThrow({ where: { userId_episodeId: { userId: "u_podprog", episodeId: `${P}-ep` } } });
+        expect(row.duration).toBe(0);
+
+        const list = await request(app).get(`/podcasts/${P}`);
+        expect(list.body.episodes.find((e: { id: string }) => e.id === `${P}-ep`).progress.progress).toBe(25);
+    });
+
+    it("prefers the length stored from a save to the episode's", async () => {
+        const res = await save(`${P}-ep`, { currentTime: 150, duration: 300 });
+        expect(res.body.progress.progress).toBe(50);
+    });
+
+    it("stays 0 when neither the row nor the episode has a length", async () => {
+        const res = await save(NOLEN, { currentTime: 150 });
+        expect(res.body.progress.progress).toBe(0);
+    });
+});

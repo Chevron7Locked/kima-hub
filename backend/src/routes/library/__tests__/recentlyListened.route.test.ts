@@ -195,3 +195,41 @@ describe("an audiobook in progress", () => {
         expect(card?.coverArt).toBeNull();
     });
 });
+
+describe("a podcast card's percent", () => {
+    const POD = `${P}-pod-user`;
+    const asPod = () =>
+        express()
+            .use((req: any, _res, next) => { req.user = { id: POD, role: "user" }; next(); })
+            .use("/library", tracksRouter);
+    const SHOWS = ["a", "b", "c", "d"].map((k) => `${P}-show-${k}`);
+
+    beforeAll(async () => {
+        await prisma.user.create({ data: { id: POD, username: POD, passwordHash: "x" } });
+        // a: no stored length, a 600 s episode. b: stored 300 wins over the episode's 600. c: no length anywhere.
+        // d: no stored length, a position past the episode's end.
+        const rows: [string, number, number, number][] = [["a", 150, 0, 600], ["b", 150, 300, 600], ["c", 150, 0, 0], ["d", 800, 0, 700]];
+        for (const [i, [key, currentTime, duration, episodeLength]] of rows.entries()) {
+            const id = `${P}-show-${key}`;
+            await prisma.podcast.create({
+                data: {
+                    id, feedUrl: `https://f.invalid/${id}`, title: id,
+                    episodes: { create: [{ id: `${id}-ep`, guid: id, title: id, audioUrl: `https://a.invalid/${id}.mp3`, duration: episodeLength, publishedAt: at(0) }] },
+                },
+            });
+            await prisma.podcastProgress.create({ data: { userId: POD, episodeId: `${id}-ep`, currentTime, duration, lastPlayedAt: at(i) } });
+        }
+    });
+
+    afterAll(async () => {
+        await prisma.podcast.deleteMany({ where: { id: { in: SHOWS } } });
+        await prisma.user.deleteMany({ where: { id: POD } });
+    });
+
+    it("uses the stored length, else the episode's, else 0, and never passes 100", async () => {
+        const res = await request(asPod()).get("/library/recently-listened?limit=12");
+        expect(res.status).toBe(200);
+        const percent = (show: string) => (res.body.items as { id: string; progress: number }[]).find((c) => c.id === `${P}-show-${show}`)?.progress;
+        expect(["a", "b", "c", "d"].map(percent)).toEqual([25, 50, 0, 100]);
+    });
+});

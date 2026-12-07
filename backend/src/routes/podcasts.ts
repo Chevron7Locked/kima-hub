@@ -34,6 +34,7 @@ import {
 } from "../services/podcastCatalog";
 import { proxyPreviewStream } from "../utils/previewProxy";
 import { wholeNumber } from "../utils/wholeNumber";
+import { episodePercent } from "../utils/episodePercent";
 
 const router = Router();
 
@@ -42,12 +43,15 @@ const router = Router();
 // feed there is a 502.
 const PREVIEW_RSS_TIMEOUT_MS = 8000;
 
-/** How far a listener is through an episode, as every route reports it; the percent is capped at 100. */
-const progressOf = (p: { currentTime: number; duration: number; isFinished: boolean; lastPlayedAt: Date } | null | undefined) =>
+/** How far a listener is through an episode, as every route reports it (`episodePercent`). */
+const progressOf = (
+    p: { currentTime: number; duration: number; isFinished: boolean; lastPlayedAt: Date } | null | undefined,
+    episodeDuration: number,
+) =>
     p
         ? {
               currentTime: p.currentTime,
-              progress: p.duration > 0 ? Math.min(100, (p.currentTime / p.duration) * 100) : 0,
+              progress: episodePercent(p.currentTime, p.duration, episodeDuration),
               isFinished: p.isFinished,
               lastPlayedAt: p.lastPlayedAt,
           }
@@ -64,7 +68,7 @@ const episodeListing = (
     duration: ep.duration,
     publishedAt: ep.publishedAt,
     coverUrl: ep.imageUrl,
-    progress: progressOf(progress),
+    progress: progressOf(progress, ep.duration),
 });
 
 function corsHeaders(corsOrigin: string | null) {
@@ -571,12 +575,12 @@ async function followedEpisodePage(req: Request, res: Response) {
     return { id, limit, offset, order };
 }
 
-/** Answers 404 and returns true when the episode is not one of the show's. */
-async function refusedForeignEpisode(podcastId: string, episodeId: string, res: Response): Promise<boolean> {
-    const episode = await prisma.podcastEpisode.findFirst({ where: { id: episodeId, podcastId }, select: { id: true } });
-    if (episode) return false;
+/** The show's episode (its length), or null after answering 404 when it is not one of the show's. */
+async function episodeOfShow(podcastId: string, episodeId: string, res: Response): Promise<{ duration: number } | null> {
+    const episode = await prisma.podcastEpisode.findFirst({ where: { id: episodeId, podcastId }, select: { duration: true } });
+    if (episode) return episode;
     res.status(404).json({ error: "Episode not found" });
-    return true;
+    return null;
 }
 
 /** A page of one show's episodes with this listener's progress and downloads, and how many episodes the show has. */
@@ -608,7 +612,7 @@ async function episodePage(
         season: episode.season,
         imageUrl: episode.imageUrl,
         isDownloaded: episode.downloads.length > 0,
-        progress: progressOf(episode.progress[0]),
+        progress: progressOf(episode.progress[0], episode.duration),
     }));
     return { episodes, total };
 }
@@ -704,7 +708,7 @@ router.get("/:podcastId/episodes/:episodeId/next", async (req, res) => {
                 duration: next.duration,
                 publishedAt: next.publishedAt,
                 coverUrl: next.imageUrl,
-                progress: progressOf(next.progress[0]),
+                progress: progressOf(next.progress[0], next.duration),
             },
         });
     } catch (error) {
@@ -1145,7 +1149,8 @@ router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
             return invalidRequest(req, res, body.error);
         }
         const { duration, isFinished } = body.data;
-        if (await refusedForeignEpisode(podcastId, episodeId, res)) return;
+        const episode = await episodeOfShow(podcastId, episodeId, res);
+        if (!episode) return;
         // Only the length sent with this save counts, for the clamp and for finished: a stored or feed length can
         // be minutes short of the audio (ads stitched in). A save without one is not clamped.
         const currentTime = duration ? Math.min(body.data.currentTime, duration) : body.data.currentTime;
@@ -1177,7 +1182,7 @@ router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
 
         res.json({
             success: true,
-            progress: progressOf(progress),
+            progress: progressOf(progress, episode.duration),
         });
     } catch (error) {
         safeError(res, "Error updating progress", error);
@@ -1194,7 +1199,7 @@ router.delete("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
 
         logger.debug(`[PODCAST PROGRESS] ${req.user!.username} clears progress on ${episodeId}`);
 
-        if (await refusedForeignEpisode(podcastId, episodeId, res)) return;
+        if (!(await episodeOfShow(podcastId, episodeId, res))) return;
 
         await prisma.podcastProgress.deleteMany({
             where: {

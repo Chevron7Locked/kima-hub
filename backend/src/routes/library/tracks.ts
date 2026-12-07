@@ -24,6 +24,7 @@ import { toAudioFeaturesDTO, AUDIO_FEATURE_SELECT } from "../../utils/audioFeatu
 import { LINKED_OUT_REFUSAL, isBehindLinkOut, removeSongFiles } from "./trackPath";
 import { limitField, offsetField } from "./paging";
 import { invalidRequest } from "../../utils/errors";
+import { episodePercent } from "../../utils/episodePercent";
 import { z } from "zod";
 
 const shelfQuery = z.object({ limit: limitField(10, 100) });
@@ -166,10 +167,9 @@ router.get("/recently-listened", async (req, res) => {
         coverArt: pp.episode.podcast.imageUrl,
         type: "podcast",
         author: pp.episode.podcast.author,
-        progress:
-          pp.duration > 0
-            ? Math.round((pp.currentTime / pp.duration) * 100)
-            : 0,
+        progress: Math.round(
+          episodePercent(pp.currentTime, pp.duration, pp.episode.duration),
+        ),
         lastPlayedAt: pp.lastPlayedAt,
       })),
     ];
