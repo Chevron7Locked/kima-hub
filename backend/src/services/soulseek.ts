@@ -346,6 +346,7 @@ class SoulseekService {
     private activeDownloads = 0;
     // The one limit on transfers that albums and batches share, so the setting is the total and not per album.
     private readonly transferSlots = new PQueue({ concurrency: SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT });
+    /** Counts reads of the downloads setting, so only the last one begun sets the shared number. */
     private slotReads = 0;
     private maxConcurrentDownloads = 0;
 
@@ -1167,6 +1168,17 @@ class SoulseekService {
         return true;
     }
 
+    /** Takes a download off the client's list and closes its stream; settles once the backend is done with it. */
+    private async letGoOf(download: Download, client = this.client): Promise<void> {
+        try {
+            client?.removeDownload(download);
+            download.stream.destroy();
+        } catch {
+            // the backend's own wait below still holds the slot
+        }
+        await download.released;
+    }
+
     private async recordUserFailure(username: string): Promise<void> {
         // The cooldown is in memory and set first: a database that fails must not leave the peer uncooled.
         this.userConnectionCooldowns.set(username, Date.now() + this.USER_CONNECTION_COOLDOWN);
@@ -1449,10 +1461,8 @@ class SoulseekService {
             const download = await unlessStopped(pendingDownload, signal);
             if (download === STOPPED) {
                 // The peer may still hand the download over; it is let go of when it does.
-                pendingDownload.then((late) => {
-                    client.removeDownload(late);
-                    late.stream.destroy();
-                }).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
+                // The stop does not wait for that hand-over: nothing is transferred before it comes.
+                pendingDownload.then((late) => this.letGoOf(late, client)).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
                 return cancelled();
             }
             opened = download;
@@ -1493,13 +1503,7 @@ class SoulseekService {
                     // Lets go of a download that failed: off the client's list, its stream closed, its file gone, and
                     // its slot held until the backend holds nothing more of it.
                     const abandon = async () => {
-                        this.client?.removeDownload(download);
-                        try {
-                            download.stream.destroy();
-                        } catch {
-                            // ignore
-                        }
-                        await Promise.all([removePartialFile(), download.released]);
+                        await Promise.all([this.letGoOf(download), removePartialFile()]);
                     };
 
                     // Every ending of the download goes through here. The first one claims the download and
@@ -1692,13 +1696,24 @@ class SoulseekService {
                                 if (errorInfo.skipUser) {
                                     await this.recordUserFailure(match.username);
                                 }
-                                this.client?.removeDownload(download);
-                                await removePartialFile();
+                                await abandon();
                                 return { success: false, error: this.peerFailureReason(err, errorInfo.type) };
                             });
                         download.stream.on("error", (err) => void onStreamError(err));
+                        // A stream closed with neither an end nor an error was let go of by its client (its
+                        // connection dropped), so it fails at once and the peer is not blamed.
+                        const onClosedBare = () => {
+                            if (download.stream.readableEnded) return;
+                            void finish(async () => {
+                                sessionLog("SOULSEEK", `Download cut off by the client: ${match.filename}`, "WARN");
+                                await abandon();
+                                return { success: false, error: "The Soulseek connection closed before the download finished" };
+                            });
+                        };
+                        download.stream.on("close", onClosedBare);
                         // An error the stream raised before this listener (a denial) is handled like a live one.
                         if (download.streamError) void onStreamError(download.streamError);
+                        else if (download.stream.closed) onClosedBare();
                         if (signal?.aborted) onAbort();
                         else signal?.addEventListener("abort", onAbort, { once: true });
                     } catch (err) {
@@ -1718,15 +1733,7 @@ class SoulseekService {
             return result;
         } catch (err: any) {
             // A throw after the client handed the download over leaves it listed and its stream open.
-            if (opened) {
-                try {
-                    this.client?.removeDownload(opened);
-                    opened.stream.destroy();
-                } catch {
-                    // ignore
-                }
-                await opened.released;
-            }
+            if (opened) await this.letGoOf(opened);
             const errorInfo = this.categorizeError(err);
             sessionLog(
                 "SOULSEEK",

@@ -3,6 +3,9 @@
  * slskd's own web UI does, so a peer cannot send it later. The client runs against a fake slskd that answers only
  * slskd's real routes.
  */
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { SlskdClient, configureSlskd, peekSlskdConfig } from '../slskd-client'
 import { startFakeSlskd, type FakeRequest, type FakeSlskd } from './fakeSlskd'
 
@@ -144,4 +147,28 @@ it('sends no cancel for a transfer that completed and succeeded', async () => {
 
   await settle()
   expect(deletes()).toEqual([])
+})
+
+it('closes its finished file when let go of mid-read, and is released once the file is closed', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'slskd-read-'))
+  fs.mkdirSync(path.join(folder, 'Album'))
+  // Larger than a stream's buffers, so with no reader the file stays open mid-read.
+  fs.writeFileSync(path.join(folder, 'Album', '01 song.flac'), Buffer.alloc(4 * 1024 * 1024, 1))
+  configureSlskd({ url: fake.url(), apiKey: 'k', downloads: folder })
+  const opened = jest.spyOn(fs, 'createReadStream')
+  try {
+    fake.enqueueState = 'Completed, Succeeded'
+    const dl = await client.download(PEER, FILE)
+    while (opened.mock.results.length === 0) await new Promise((r) => setTimeout(r, POLL_MS))
+    const file = opened.mock.results[0].value as fs.ReadStream
+    if (file.pending) await new Promise((r) => file.once('open', r))
+
+    dl.stream.destroy()
+    await dl.released
+
+    expect(file.closed).toBe(true)
+  } finally {
+    opened.mockRestore()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
 })

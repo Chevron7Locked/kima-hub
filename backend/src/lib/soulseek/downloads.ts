@@ -31,7 +31,7 @@ export type RequestedDownload = {
   requestQueuePosition: () => void
   /** The first error the stream raised, kept for a consumer that attaches its listener later. */
   streamError?: Error
-  /** Settles once the backend holds nothing more of it after its stream is destroyed; unset when that is at once. */
+  /** Settles once the backend's work on it has ended (its transfer cancelled or its file read); unset when none. */
   released?: Promise<void>
 }
 

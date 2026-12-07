@@ -240,6 +240,15 @@ describe("a failed transfer's reason", () => {
         expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
     });
 
+    it("fails at once, leaving the peer alone, when its client lets go of it mid-transfer", async () => {
+        // A dropped client closes each download's stream bare: no end, no error.
+        const { result, markUserFailed, leftBehind } = await runEarly("client-dropped", (d) => d.stream.destroy(),
+            { timeout: 3_000 });
+        expect(result).toEqual({ success: false, error: "The Soulseek connection closed before the download finished" });
+        expect(markUserFailed).not.toHaveBeenCalled();
+        expect(leftBehind).toBe(false);
+    });
+
     it("does not blame the peer for a plain error that only says its connection closed", async () => {
         const { result } = await runEarly("plain-closed", (d) =>
             d.events.emit("error", new Error("Connection closed before transfer completed")),
@@ -365,6 +374,20 @@ it("fails a download whose file cannot be written with the write error, and leav
 });
 
 describe("a download always settles", () => {
+    it("after an error on its stream only once the client holds nothing more of it", async () => {
+        const order: string[] = [];
+        const { result } = await runEarly("error-released", (d) => {
+            d.released = new Promise<void>((resolve) => setTimeout(() => {
+                order.push("released");
+                resolve();
+            }, 300));
+            d.stream.destroy(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+        });
+        order.push("answered");
+        expect(result).toMatchObject({ success: false });
+        expect(order).toEqual(["released", "answered"]);
+    });
+
     it("with a failure when the work after its ending throws, and leaves nothing behind", async () => {
         // the timeout ends it, and noting the peer's failure throws
         const { result, leftBehind, download, removeDownload } = await runEarly("throws", () => {}, {
@@ -1498,7 +1521,7 @@ describe("a download its caller stops", () => {
         const stop = new AbortController();
         const order: string[] = [];
         const { result } = await runEarly("stop-released", (d) => {
-            (d as any).released = new Promise<void>((resolve) => setTimeout(() => {
+            d.released = new Promise<void>((resolve) => setTimeout(() => {
                 order.push("released");
                 resolve();
             }, 300));

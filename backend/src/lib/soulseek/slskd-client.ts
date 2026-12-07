@@ -90,7 +90,7 @@ const slskdPost = (p: string, b?: unknown) => slskdRequest('POST', p, b)
 const slskdDelete = (p: string) => slskdRequest('DELETE', p)
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /** Waits `ms`, or less when the stream closes first, so a download let go of is cancelled at once. */
-const pause = (ms: number, stream: PassThrough) =>
+const sleepUntilClosed = (ms: number, stream: PassThrough) =>
   new Promise<void>((resolve) => {
     if (stream.destroyed) return resolve()
     const done = () => {
@@ -386,7 +386,7 @@ export class SlskdClient extends EventEmitter {
     let transferId: string | undefined
 
     for (let i = 0; i < this._maxPolls; i++) {
-      await pause(this._pollMs, dl.stream)
+      await sleepUntilClosed(this._pollMs, dl.stream)
       if (dl.stream.destroyed) {
         await this._cancelTransfer(username, filename, transferId)
         return
@@ -514,7 +514,12 @@ export class SlskdClient extends EventEmitter {
     ;(dl as any).totalBytes = BigInt(stats.size)
     dl.receivedBytes = BigInt(0)
 
+    // A download let go of while its file was being found is not read at all.
+    if (dl.stream.destroyed) return
     const readStream = fs.createReadStream(filePath)
+    // A download let go of mid-read closes its file too, and the run ends once the file is closed.
+    const fileClosed = new Promise<void>((resolve) => readStream.once('close', () => resolve()))
+    dl.stream.once('close', () => readStream.destroy())
 
     readStream.on('data', (chunk: any) => {
       dl.receivedBytes += BigInt(chunk.length)
@@ -531,6 +536,7 @@ export class SlskdClient extends EventEmitter {
       dl.receivedBytes = (dl as any).totalBytes
       dl.events.emit('complete', dl.receivedBytes)
     })
+    await fileClosed
   }
 
   removeDownload(dl: Download): void {
