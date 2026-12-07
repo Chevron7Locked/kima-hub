@@ -25,10 +25,10 @@ import { placeInMusicFolder, placeKey } from "../../utils/musicFolderPath";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import {
     getSystemSettings,
-    onSystemSettingsChange,
     SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
     soulseekConcurrentDownloads,
 } from "../../utils/systemSettings";
+import { onSystemSettingsChange } from "../../utils/systemSettingsListeners";
 import { soulseekService, type FileIdentity } from "../soulseek";
 import * as downloadJobs from "./jobs";
 
