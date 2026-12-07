@@ -14,14 +14,12 @@ export function useVibeSearch({
     results,
     onPick,
     clearSignal,
-    enabled = true,
 }: {
     onSearch: (query: string) => void;
     /** Matches for the current query, or null when not searching. */
     results: LibraryMatches | null;
     onPick: (trackId: string) => void;
     clearSignal: number;
-    enabled?: boolean;
 }) {
     const [query, setQueryState] = useState("");
     const [active, setActive] = useState(0);
@@ -35,10 +33,9 @@ export function useVibeSearch({
     const onSearchRef = useRef(onSearch);
     useEffect(() => { onSearchRef.current = onSearch; }, [onSearch]);
     useEffect(() => {
-        if (!enabled) return;
         const timer = setTimeout(() => onSearchRef.current(query.trim()), 150);
         return () => clearTimeout(timer);
-    }, [query, enabled]);
+    }, [query]);
 
     const items = results?.top ?? [];
     const activeIndex = items.length > 0 ? Math.min(active, items.length - 1) : 0;
@@ -51,7 +48,7 @@ export function useVibeSearch({
 
     /** Arrows move through the results and Enter picks one; true when the key was used. */
     const onResultKey = (event: KeyboardEvent) => {
-        if (!searching || items.length === 0) return false;
+        if (!searching || items.length === 0 || event.nativeEvent.isComposing) return false;
         if (event.key === "ArrowDown") setActive(Math.min(items.length - 1, activeIndex + 1));
         else if (event.key === "ArrowUp") setActive(Math.max(0, activeIndex - 1));
         else if (event.key === "Enter") onPick(items[activeIndex].id);

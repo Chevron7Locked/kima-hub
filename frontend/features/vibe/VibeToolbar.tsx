@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
-import { Search, Waypoints, Blend, X } from "lucide-react";
+import { Waypoints, Blend, X } from "lucide-react";
 import type { LibraryMatches } from "./librarySearch";
 import type { VibeMode } from "./types";
-import { useVibeSearch, VibeSearchResults } from "./useVibeSearch";
+import { VibeSearchBox } from "./VibeSearchBox";
 
 interface VibeToolbarProps {
     mode: VibeMode;
@@ -25,75 +24,8 @@ const TOOL = "flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition
 const RAIL_TOOL = "vibe-glass flex h-11 w-11 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
 
 export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, onPathMode, onAlchemyMode, onReset, clearSignal }: VibeToolbarProps) {
-    const [open, setOpen] = useState(false);
-    const inputRef = useRef<HTMLInputElement>(null);
-
-    const pick = useCallback((id: string) => {
-        onPickResult(id);
-        setOpen(false);
-        inputRef.current?.blur();
-    }, [onPickResult]);
-
-    // Phones search from inside the sheet.
-    const { query, setQuery, activeIndex, setActive, searching, onResultKey } = useVibeSearch({
-        onSearch,
-        results,
-        onPick: pick,
-        clearSignal,
-        enabled: !compact,
-    });
-
-    const clearSearch = useCallback(() => {
-        onReset();
-        inputRef.current?.focus();
-    }, [onReset]);
-
-    const showList = open && searching;
     const pathOn = mode === "path-picking";
     const blendOn = mode === "alchemy";
-
-    const search = (
-        <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/55" />
-            <input
-                ref={inputRef}
-                type="text"
-                role="combobox"
-                aria-expanded={showList}
-                aria-controls="vibe-search-results"
-                aria-autocomplete="list"
-                value={query}
-                aria-activedescendant={showList && results && results.top.length > 0 ? `vibe-result-${activeIndex}` : undefined}
-                onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
-                onFocus={() => setOpen(true)}
-                onBlur={() => setOpen(false)}
-                onKeyDown={(e) => {
-                    if (e.key === "Escape" && query) { e.preventDefault(); clearSearch(); return; }
-                    if (showList) onResultKey(e);
-                }}
-                placeholder="find a track or artist"
-                className="h-9 w-64 rounded-lg bg-white/[0.04] pl-8 pr-8 text-sm text-white placeholder-white/55 caret-[var(--color-brand)] outline-none transition-colors focus:bg-white/[0.07]"
-                aria-label="search tracks or artists"
-            />
-            {query && (
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={clearSearch} className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-full p-1 text-white/60 hover:text-white" aria-label="clear search">
-                    <X className="h-3.5 w-3.5" />
-                </button>
-            )}
-
-            {showList && results && (
-                <VibeSearchResults
-                    results={results}
-                    query={query}
-                    activeIndex={activeIndex}
-                    onHover={setActive}
-                    onPick={pick}
-                    keepFocus
-                    className="vibe-glass vibe-glass--solid absolute left-0 top-full z-10 mt-2 w-full min-w-72 overflow-hidden rounded-xl py-1"
-                />
-            )}
-        </div>
-    );
 
     if (compact) {
         return (
@@ -127,7 +59,14 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
 
     return (
         <div className="vibe-glass absolute left-1/2 top-[max(1rem,env(safe-area-inset-top))] z-(--z-scene) flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-xl p-1">
-            {search}
+            <VibeSearchBox
+                variant="toolbar"
+                onSearch={onSearch}
+                results={results}
+                onPick={onPickResult}
+                onClear={onReset}
+                clearSignal={clearSignal}
+            />
             <button
                 type="button"
                 onClick={onPathMode}

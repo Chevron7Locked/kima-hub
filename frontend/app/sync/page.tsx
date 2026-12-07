@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { AuthShell, AuthBrandHeading } from "@/components/layout/AuthShell";
+import { FractionBar } from "@/components/ui/FractionBar";
 
 function deriveProgress(p: number): number {
     return Math.min(p, 90);
@@ -189,12 +190,7 @@ export default function SyncPage() {
 
                         {!error && (
                             <div className="space-y-2">
-                                <div className="w-full bg-white/10 rounded-full h-1.5 overflow-hidden">
-                                    <div
-                                        className="h-full bg-brand transition-all duration-500 ease-out rounded-full"
-                                        style={{ width: `${progress}%` }}
-                                    />
-                                </div>
+                                <FractionBar value={progress / 100} />
                                 <p className="text-xs text-[var(--text-muted)] text-center">
                                     {progress}% complete
                                 </p>

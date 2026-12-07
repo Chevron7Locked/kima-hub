@@ -322,7 +322,7 @@ function ImportM3UPanel({ onClose }: { onClose: () => void }) {
                 </div>
                 <Link
                     href={pathFor("/playlist", result.playlistId)}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-[var(--color-on-brand)] hover:bg-brand-hover transition-colors"
+                    className={buttonClass("primary", "sm")}
                 >
                     view playlist
                 </Link>

@@ -6,13 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useCurrentMedia, useQueueState } from "@/lib/audio-state-context";
 import { useAudioPlayback } from "@/lib/audio-playback-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
-import { Music, Pause, Play } from "lucide-react";
+import { Music } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { api } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { queryKeys } from "@/hooks/useQueries";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { CachedImage } from "@/components/ui/CachedImage";
+import { PlayDisc } from "@/components/ui/MediaActionBar";
 import { shownTitle } from "@/lib/track-title";
 
 export function NowPlayingTab() {
@@ -162,18 +163,12 @@ export function NowPlayingHero({ compact = false }: { compact?: boolean }) {
                     )}
                     <p className="truncate text-sm text-white/75">{subtitle}</p>
                 </div>
-                <button
-                    type="button"
+                <PlayDisc
+                    showPause={isPlaying}
                     onClick={() => (isPlaying ? pause() : resumeWithGesture())}
-                    aria-label={isPlaying ? "pause" : "play"}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-[var(--color-on-brand)] outline-none transition-colors duration-150 hover:bg-brand-hover focus-visible:ring-2 focus-visible:ring-white/80"
-                >
-                    {isPlaying ? (
-                        <Pause aria-hidden="true" className="h-4 w-4 fill-current" />
-                    ) : (
-                        <Play aria-hidden="true" className="ml-0.5 h-4 w-4 fill-current" />
-                    )}
-                </button>
+                    label={isPlaying ? "pause" : "play"}
+                    tooltip={false}
+                />
             </div>
         </div>
     );

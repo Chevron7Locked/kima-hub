@@ -22,6 +22,7 @@ import { api, importRefusal, type QuickImportReply } from "@/lib/api";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { notify } from "@/lib/notify";
 import { Button } from "@/components/ui/Button";
+import { FractionBar } from "@/components/ui/FractionBar";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { CachedImage } from "@/components/ui/CachedImage";
@@ -839,12 +840,7 @@ function ImportPlaylistPageContent() {
                                 <>Adding {plural(importJob.tracksMatched, "song")}</>
                             )}
                         </p>
-                        <div className="w-full max-w-xs mx-auto bg-white/10 rounded-full h-1.5">
-                            <div
-                                className="bg-success h-1.5 rounded-full transition-all duration-200"
-                                style={{ width: `${importJob.progress}%` }}
-                            />
-                        </div>
+                        <FractionBar value={importJob.progress / 100} className="max-w-xs mx-auto" />
                         <p className="text-xs text-[var(--text-muted)] mt-3">
                             {importJob.progress}% complete • downloads continue
                             in the background

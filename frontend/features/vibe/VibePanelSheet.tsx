@@ -4,7 +4,7 @@ import { pathFor } from "@/lib/paths";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import type { LibraryMatches } from "./librarySearch";
-import { useVibeSearch, VibeSearchResults } from "./useVibeSearch";
+import { VibeSearchBox } from "./VibeSearchBox";
 import { NowPlayingTab } from "./tabs/NowPlayingTab";
 import { QueueTab } from "./tabs/QueueTab";
 import { LyricsView } from "@/components/lyrics/LyricsView";
@@ -14,7 +14,7 @@ import { usePlayerControls } from "@/hooks/usePlayerControls";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { PlayPauseButton } from "@/components/player/PlayPauseButton";
-import { Waypoints, Sparkles, AudioWaveform, Play, Search, X, Music, type LucideIcon } from "lucide-react";
+import { Waypoints, Sparkles, AudioWaveform, Play, Music, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 type SnapPoint = "peek" | "half" | "full";
@@ -112,17 +112,6 @@ export function VibePanelSheet({
     const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
     const [activity, setActivity] = useState<ActivityView>("all");
     const counts = useActivityCounts();
-
-    const pickResult = (trackId: string) => {
-        onPickResult(trackId);
-        setQuery("");
-    };
-    const { query, setQuery, activeIndex, setActive, searching, onResultKey } = useVibeSearch({
-        onSearch,
-        results,
-        onPick: pickResult,
-        clearSignal,
-    });
 
     // The host is the page content; its height is the sheet's full extent, so
     // the stops follow the viewport without ever measuring the sheet's content.
@@ -378,145 +367,101 @@ export function VibePanelSheet({
                     </div>
                 )}
 
-                <div className="relative shrink-0 px-3 pb-2">
-                    <Search className="pointer-events-none absolute left-6 top-1/2 h-4 w-4 -translate-y-1/2 text-white/55" />
-                    <input
-                        type="text"
-                        role="combobox"
-                        aria-expanded={searching}
-                        aria-controls="vibe-search-results"
-                        aria-autocomplete="list"
-                        aria-activedescendant={searching && results && results.top.length > 0 ? `vibe-result-${activeIndex}` : undefined}
-                        value={query}
-                        onChange={(event) => {
-                            const next = event.target.value;
-                            setQuery(next);
-                            // Typing opens the sheet far enough to read the results.
-                            if (next.trim().length >= 2) setSnap((current) => (current === "peek" ? "half" : current));
-                        }}
-                        onKeyDown={(event) => {
-                            if (event.key === "Escape" && query) {
-                                event.preventDefault();
-                                setQuery("");
-                                return;
-                            }
-                            onResultKey(event);
-                        }}
-                        placeholder="find a track or artist"
-                        aria-label="search tracks or artists"
-                        className="h-11 w-full rounded-full bg-white/[0.06] pl-10 pr-10 text-[15px] text-white placeholder-white/55 caret-[var(--color-brand)] outline-none focus:bg-white/[0.09]"
-                    />
-                    {query && (
-                        <button
-                            type="button"
-                            onClick={() => setQuery("")}
-                            aria-label="clear search"
-                            className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/60 hover:text-white"
-                        >
-                            <X className="h-3.5 w-3.5" />
-                        </button>
-                    )}
-                </div>
-
-                {searching && results ? (
-                    <VibeSearchResults
-                        results={results}
-                        query={query}
-                        activeIndex={activeIndex}
-                        onHover={setActive}
-                        onPick={pickResult}
-                        inert={snap === "peek"}
-                        className="flex-1 overflow-y-auto overscroll-contain border-t border-white/5 py-1"
-                    />
-                ) : (
-                    <div
-                        inert={snap === "peek"}
-                        className="flex min-h-0 flex-1 flex-col"
-                    >
-                        {hasActions && onTrackOperation && onStartSongPath && (
-                            <div
-                                data-testid="vibe-sheet-actions"
-                                className="shrink-0 border-b border-white/5 px-3 pb-2"
-                            >
-                                {(selectedTrackTitle || selectedTrackArtist) && (
-                                    <p className="mb-2 mt-0.5 truncate text-xs text-[var(--text-muted)]">
-                                        <span className="text-[var(--text-secondary)]">{selectedTrackTitle}</span>
-                                        {selectedTrackArtist && (
-                                            <> &middot; {selectedArtistId
-                                                ? <Link href={pathFor("/artist", selectedArtistId)} className="underline-offset-2 hover:underline">{selectedTrackArtist}</Link>
-                                                : selectedTrackArtist}</>
-                                        )}
-                                    </p>
-                                )}
-                                <div className="flex gap-2">
-                                    {onPlay && <SheetAction primary icon={Play} label="Play" onClick={onPlay} aria-label="play this track" />}
-                                    <SheetAction
-                                        icon={Sparkles}
-                                        label="Match Vibe"
-                                        onClick={() => onTrackOperation("vibe")}
-                                        aria-label="match vibe -- build a queue of similar-sounding tracks"
-                                    />
-                                    <SheetAction
-                                        icon={AudioWaveform}
-                                        label="Similar"
-                                        onClick={() => onTrackOperation("similar")}
-                                        aria-label="similar -- highlight similar tracks on the map"
-                                    />
-                                    <SheetAction
-                                        icon={Waypoints}
-                                        label="Song Path"
-                                        onClick={onStartSongPath}
-                                        aria-label="song path -- set this track as the start of a song path, then tap the destination"
-                                    />
-                                </div>
-                                {songPathActive && (
-                                    <p className="mt-2 text-center text-micro text-[var(--text-secondary)] animate-pulse">
-                                        tap another track to complete the song path
-                                    </p>
-                                )}
-                            </div>
-                        )}
-
-                        {!hasActions && intro && (
-                            <div className="shrink-0 border-b border-white/5 px-4 pb-3">{intro}</div>
-                        )}
-
-                        <PanelOptions<SheetTab>
-                            label="vibe panel"
-                            controls="vibe-sheet-tab"
-                            value={activeTab}
-                            onChange={handleTabClick}
-                            options={[
-                                { key: "now-playing", label: "now playing" },
-                                { key: "queue", label: "queue" },
-                                { key: "lyrics", label: "lyrics" },
-                                { key: "activity", label: "activity", count: counts.unread + counts.downloads, urgent: true },
-                            ]}
-                        />
-                        {activeTab === "activity" && (
-                            <ActivityOptions controls="vibe-sheet-activity" value={activity} onChange={setActivity} />
-                        )}
+                <VibeSearchBox
+                    variant="sheet"
+                    onSearch={onSearch}
+                    results={results}
+                    onPick={onPickResult}
+                    clearSignal={clearSignal}
+                    // Typing opens the sheet far enough to read the results.
+                    onType={(next) => {
+                        if (next.trim().length >= 2) setSnap((current) => (current === "peek" ? "half" : current));
+                    }}
+                    inert={snap === "peek"}
+                >
+                    {hasActions && onTrackOperation && onStartSongPath && (
                         <div
-                            id="vibe-sheet-tab"
-                            role="tabpanel"
-                            aria-labelledby={panelTabId("vibe-sheet-tab", activeTab)}
-                            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"
+                            data-testid="vibe-sheet-actions"
+                            className="shrink-0 border-b border-white/5 px-3 pb-2"
                         >
-                            {activeTab === "now-playing" && <NowPlayingTab />}
-                            {activeTab === "queue" && <QueueTab />}
-                            {activeTab === "lyrics" && <LyricsView variant="panel" />}
-                            {activeTab === "activity" && (
-                                <div
-                                    id="vibe-sheet-activity"
-                                    role="tabpanel"
-                                    aria-labelledby={panelTabId("vibe-sheet-activity", activity)}
-                                >
-                                    <ActivityPane view={activity} onOpen={setActivity} />
-                                </div>
+                            {(selectedTrackTitle || selectedTrackArtist) && (
+                                <p className="mb-2 mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                                    <span className="text-[var(--text-secondary)]">{selectedTrackTitle}</span>
+                                    {selectedTrackArtist && (
+                                        <> &middot; {selectedArtistId
+                                            ? <Link href={pathFor("/artist", selectedArtistId)} className="underline-offset-2 hover:underline">{selectedTrackArtist}</Link>
+                                            : selectedTrackArtist}</>
+                                    )}
+                                </p>
+                            )}
+                            <div className="flex gap-2">
+                                {onPlay && <SheetAction primary icon={Play} label="Play" onClick={onPlay} aria-label="play this track" />}
+                                <SheetAction
+                                    icon={Sparkles}
+                                    label="Match Vibe"
+                                    onClick={() => onTrackOperation("vibe")}
+                                    aria-label="match vibe -- build a queue of similar-sounding tracks"
+                                />
+                                <SheetAction
+                                    icon={AudioWaveform}
+                                    label="Similar"
+                                    onClick={() => onTrackOperation("similar")}
+                                    aria-label="similar -- highlight similar tracks on the map"
+                                />
+                                <SheetAction
+                                    icon={Waypoints}
+                                    label="Song Path"
+                                    onClick={onStartSongPath}
+                                    aria-label="song path -- set this track as the start of a song path, then tap the destination"
+                                />
+                            </div>
+                            {songPathActive && (
+                                <p className="mt-2 text-center text-micro text-[var(--text-secondary)] animate-pulse">
+                                    tap another track to complete the song path
+                                </p>
                             )}
                         </div>
+                    )}
+
+                    {!hasActions && intro && (
+                        <div className="shrink-0 border-b border-white/5 px-4 pb-3">{intro}</div>
+                    )}
+
+                    <PanelOptions<SheetTab>
+                        label="vibe panel"
+                        controls="vibe-sheet-tab"
+                        value={activeTab}
+                        onChange={handleTabClick}
+                        options={[
+                            { key: "now-playing", label: "now playing" },
+                            { key: "queue", label: "queue" },
+                            { key: "lyrics", label: "lyrics" },
+                            { key: "activity", label: "activity", count: counts.unread + counts.downloads, urgent: true },
+                        ]}
+                    />
+                    {activeTab === "activity" && (
+                        <ActivityOptions controls="vibe-sheet-activity" value={activity} onChange={setActivity} />
+                    )}
+                    <div
+                        id="vibe-sheet-tab"
+                        role="tabpanel"
+                        aria-labelledby={panelTabId("vibe-sheet-tab", activeTab)}
+                        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"
+                    >
+                        {activeTab === "now-playing" && <NowPlayingTab />}
+                        {activeTab === "queue" && <QueueTab />}
+                        {activeTab === "lyrics" && <LyricsView variant="panel" />}
+                        {activeTab === "activity" && (
+                            <div
+                                id="vibe-sheet-activity"
+                                role="tabpanel"
+                                aria-labelledby={panelTabId("vibe-sheet-activity", activity)}
+                            >
+                                <ActivityPane view={activity} onOpen={setActivity} />
+                            </div>
+                        )}
                     </div>
-                )}
+                </VibeSearchBox>
             </div>
         </div>
     );

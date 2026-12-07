@@ -40,7 +40,7 @@ export const PlayDisc = memo(function PlayDisc({
             disabled={disabled}
             aria-label={label ?? (showPause ? "pause" : "play all")}
             title={tooltip ? label : undefined}
-            className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand transition-all hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100"
+            className="flex size-12 shrink-0 items-center justify-center rounded-full bg-brand outline-none transition-all focus-visible:ring-2 focus-visible:ring-white/80 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100"
         >
             {showPause ? (
                 <Pause className="w-5 h-5 fill-current text-[var(--color-on-brand)]" />
