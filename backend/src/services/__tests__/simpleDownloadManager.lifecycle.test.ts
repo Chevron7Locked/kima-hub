@@ -7,7 +7,12 @@
 
 import { prisma } from "../../utils/db";
 import { simpleDownloadManager } from "../simpleDownloadManager";
-import { MANUAL_SOULSEEK_TYPE, stopOwedOf } from "../downloads/jobs";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { randomUUID } from "crypto";
+import { config, useMusicFolder } from "../../config";
+import { MANUAL_SOULSEEK_TYPE, PROCESS_STARTED_AT, stopOwedOf } from "../downloads/jobs";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const USER = "sdm_life_user";
@@ -34,6 +39,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+    jest.restoreAllMocks();
     await prisma.downloadJob.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
 });
@@ -112,6 +118,60 @@ it("fails a manual Soulseek download left pending by a process that stopped, whi
         status: "failed", error: "Download stopped when Kima restarted - search Soulseek for the file again",
     });
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_mine_file" } })).status).toBe("pending");
+});
+
+describe("the partial files of a manual download the sweeps fail", () => {
+    const longAgo = new Date("2020-01-01T00:00:00.000Z");
+    const file = { username: "peer", fullPath: "s\\a.flac", filename: "a.flac", size: 0, artist: "Low", album: "Things" };
+    const manual = (id: string, data: Record<string, unknown> = {}) => job(id, {
+        type: MANUAL_SOULSEEK_TYPE, targetMbid: `soulseek:${id}`, metadata: { manualFile: file }, ...data,
+    });
+    const startFolder = config.music.musicPath;
+    let music: string;
+    let albumFolder: string;
+    // A partial file in the album's folder, last written at `written`.
+    const partFile = (written: Date) => {
+        const name = path.join(albumFolder, `.${randomUUID()}.part`);
+        fs.writeFileSync(name, "x");
+        fs.utimesSync(name, written, written);
+        return name;
+    };
+
+    beforeEach(() => {
+        music = fs.mkdtempSync(path.join(os.tmpdir(), "sdm-life-parts-"));
+        useMusicFolder(music);
+        albumFolder = path.join(music, "Low", "Things");
+        fs.mkdirSync(albumFolder, { recursive: true });
+    });
+
+    afterEach(() => {
+        useMusicFolder(startFolder);
+        fs.rmSync(music, { recursive: true, force: true });
+    });
+
+    it.each([
+        ["left behind", { status: "pending", createdAt: longAgo }],
+        ["stalled", { startedAt: new Date(Date.now() - 3 * 3_600_000) }],
+    ])("of a download %s are removed, those written since this process started are kept", async (_name, data) => {
+        const dead = partFile(longAgo);
+        const live = partFile(new Date(PROCESS_STARTED_AT.getTime() + 1000));
+        await manual("sdm_life_parts", data);
+
+        expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(1);
+
+        expect(fs.existsSync(dead)).toBe(false);
+        expect(fs.existsSync(live)).toBe(true);
+    });
+
+    it("are left when no manual download failed", async () => {
+        const dead = partFile(longAgo);
+        await manual("sdm_life_parts_mine", { status: "pending" });
+        await job("sdm_life_parts_album", { createdAt: longAgo, startedAt: longAgo, type: "album", lidarrAlbumId: 5 });
+
+        expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(0);
+
+        expect(fs.existsSync(dead)).toBe(true);
+    });
 });
 
 it("fails a download Kima runs itself after 2 hours, with Lidarr off too", async () => {

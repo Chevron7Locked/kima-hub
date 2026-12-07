@@ -972,6 +972,14 @@ describe("stale partial files under the downloads folder", () => {
         await expect(service().removePartFilesIn(path.join(dir, "nowhere"))).resolves.toBeUndefined();
     });
 
+    it("given a time, keeps the partial files written since: a download running now is not cleared", async () => {
+        const { album, old, fresh } = seed(musicRoot());
+
+        await service().removePartFilesIn(album, new Date(Date.now() - 3_600_000));
+
+        expect([old, fresh].map((f) => fs.existsSync(f))).toEqual([false, true]);
+    });
+
     it("carries on when the folder is missing or cannot be read", async () => {
         await expect(service().sweepStalePartFiles(path.join(dir, "nowhere"))).resolves.toBeUndefined();
         const root = musicRoot();

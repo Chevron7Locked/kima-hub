@@ -33,6 +33,11 @@ const job = (id: string, data: Record<string, unknown> = {}) =>
         },
     });
 
+// A failed job put back to pending by hand (no move reopens one), to reach a second settle of the same job.
+const reopen = (id: string) => prisma.$executeRaw`
+    UPDATE "DownloadJob" SET status = 'pending', error = NULL, "completedAt" = NULL,
+        metadata = metadata - 'notificationSent' - 'failedAt' WHERE id = ${id}`;
+
 const row = (id: string) => prisma.downloadJob.findUniqueOrThrow({ where: { id } });
 const meta = async (id: string) => (await row(id)).metadata as Record<string, any>;
 const notices = (type: string) => prisma.notification.count({ where: { userId: USER, type } });
@@ -88,9 +93,8 @@ describe("start", () => {
         expect(m).not.toHaveProperty("searchCommandId");
     });
 
-    it("keeps the attempt count of a job that was retried, and counts a first start as attempt 1", async () => {
-        const j = await job("dl_start_retried", { status: "failed", error: "boom", attempts: 3 });
-        await downloadJobs.retry([j]);
+    it("keeps the attempt count of a job already tried, and counts a first start as attempt 1", async () => {
+        const j = await job("dl_start_retried", { status: "pending", attempts: 3 });
         expect(await downloadJobs.start(j.id, { correlationId: "corr-r", lidarrAlbumId: 5, metadata: {} })).toBe(true);
         expect((await row(j.id)).attempts).toBe(3);
 
@@ -329,50 +333,6 @@ describe("cancel", () => {
 
         expect((await prisma.discoveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).status).toBe("failed");
         expect(importTold.mock.calls).toEqual([["imp-4"]]);
-    });
-});
-
-describe("retry", () => {
-    it("puts a failed job back to pending, keeping its metadata and letting its next outcome notify", async () => {
-        const j = await job("dl_retry", {
-            status: "failed",
-            error: "boom",
-            completedAt: new Date(),
-            metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess", keep: "me", notificationSent: true, failedAt: "x" },
-        });
-
-        const retried = await downloadJobs.retry([j]);
-
-        expect(retried.map((r) => r.id)).toEqual([j.id]);
-        const r = await row(j.id);
-        expect(r).toMatchObject({ status: "pending", error: null, completedAt: null });
-        const m = await meta(j.id);
-        expect(m).toMatchObject({ keep: "me", artistName: "Brad Sucks", statusText: "Retrying" });
-        expect(m).not.toHaveProperty("notificationSent");
-        expect(m).not.toHaveProperty("failedAt");
-    });
-
-    it.each(["pending", "processing", "completed"])("does not retry a %s job", async (status) => {
-        const j = await job(`dl_retry_${status}`, { status });
-        expect(await downloadJobs.retry([j])).toHaveLength(0);
-        expect((await row(j.id)).status).toBe(status);
-    });
-
-    it("retries a job once, however many paths reach it", async () => {
-        const j = await job("dl_retry_twice", { status: "failed", error: "boom" });
-        expect(await downloadJobs.retry([j])).toHaveLength(1);
-        expect(await downloadJobs.retry([j])).toHaveLength(0);
-    });
-
-    it("lets the job fail again and tell the user of that outcome", async () => {
-        const j = await job("dl_retry_again", {
-            status: "failed",
-            error: "boom",
-            metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess", notificationSent: true },
-        });
-        await downloadJobs.retry([j]);
-        await downloadJobs.fail([j], "boom again");
-        expect(await notices("download_failed")).toBe(1);
     });
 });
 
@@ -1088,17 +1048,6 @@ describe("countFailedRelease", () => {
         expect(await downloadJobs.countFailedRelease(target, counted)).toMatchObject({ exhausted: false, counted: false });
     });
 
-    it("forgets that a job was exhausted when it is retried", async () => {
-        await job("dl_count_again_retried", { lidarrRef: "dl-1", attempts: 3, metadata: {} });
-        const target = await of("dl_count_again_retried");
-        await downloadJobs.countFailedRelease(target, counted);
-        await prisma.downloadJob.update({ where: { id: target.id }, data: { status: "failed" } });
-
-        await downloadJobs.retry([target]);
-
-        expect(await meta(target.id)).not.toHaveProperty("releasesExhausted");
-    });
-
     it("lets only one of two releases failing at once take the last attempt", async () => {
         await job("dl_count_race", { lidarrRef: "dl-1", attempts: 2, metadata: {} });
         const target = await of("dl_count_race");
@@ -1502,7 +1451,7 @@ describe("telling the user", () => {
 
         const first = downloadJobs.fail([j], "boom");
         while (calls < 1) await new Promise((r) => setTimeout(r, 10));
-        await downloadJobs.retry([j]);
+        await reopen(j.id);
         await downloadJobs.complete([j]);
         release();
         await first;
@@ -1518,7 +1467,7 @@ describe("telling the user", () => {
         await downloadJobs.fail([j], "boom");
         expect(await meta(j.id)).not.toHaveProperty("notificationSent");
 
-        await downloadJobs.retry([j]);
+        await reopen(j.id);
         await downloadJobs.fail([j], "boom again");
         expect(await notices("download_failed")).toBe(1);
     });
@@ -1691,24 +1640,18 @@ describe("withoutFailureMarks", () => {
         expect(downloadJobs.withoutFailureMarks(null)).toEqual({});
     });
 
-    it("names the marks retry clears, so a retried job and a copy of a failed one carry the same", async () => {
+    it("drops every failure mark, and FAILURE_MARKS lists them all, so a retry's replacement carries none", () => {
         const marks = {
             notificationSent: true, failedAt: "t", cancelled: true, parked: "x", statusText: "boom",
             searchCheckFailing: { commandId: 5, since: 1, lastAt: 2 }, searchCommandId: 5, searchStartedAt: "2026-12-06T10:00:00.000Z",
-            searchFinishedAt: "2026-12-06T10:01:00.000Z", releasesExhausted: true, searchedFor: "dl-0",
+            searchFinishedAt: "2026-12-06T10:01:00.000Z", releasesExhausted: true,
+            stopOwed: { reason: "r", remove: false }, lidarrGaveUp: true, soulseekAttempts: 1, lidarrAttempts: 1, currentSource: "lidarr",
         };
-        const j = await job("dl_marks", { status: "failed", metadata: { artistName: "Brad Sucks", ...marks } });
 
-        await downloadJobs.retry([j]);
+        const kept = downloadJobs.withoutFailureMarks({ artistName: "Brad Sucks", searchedFor: "dl-0", ...marks });
 
-        const kept = await meta(j.id);
-        expect(kept).toMatchObject({ artistName: "Brad Sucks", statusText: "Retrying", searchedFor: "dl-0" });
-        for (const mark of downloadJobs.FAILURE_MARKS) {
-            if (mark !== "statusText") expect(kept).not.toHaveProperty(mark);
-        }
-        expect(downloadJobs.FAILURE_MARKS).toEqual(
-            expect.arrayContaining(["searchCheckFailing", "searchCommandId", "searchStartedAt", "searchFinishedAt", "releasesExhausted"])
-        );
+        expect(kept).toEqual({ artistName: "Brad Sucks", searchedFor: "dl-0" });
+        expect(Object.keys(marks).sort()).toEqual([...downloadJobs.FAILURE_MARKS].sort());
     });
 });
 
@@ -2090,6 +2033,31 @@ describe("failLeftBehind", () => {
         expect((await row(resumed.id)).status).toBe("pending");
     });
 
+    // The sweep's select runs, then the job moves on before the sweep's write: the write must find it as selected.
+    const afterSelect = (change: () => Promise<unknown>) => {
+        const real = prisma.$queryRaw.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        jest.spyOn(prisma, "$queryRaw").mockImplementationOnce((async (...args: unknown[]) => {
+            const rows = await real(...args);
+            await change();
+            return rows;
+        }) as typeof prisma.$queryRaw);
+    };
+
+    it.each([
+        ["resumed from a hold", (id: string) => prisma.downloadJob.update({
+            where: { id }, data: { metadata: { pendingSince: new Date().toISOString() } } }), "pending"],
+        ["started again", (id: string) => downloadJobs.startInProcess(id), "processing"],
+        ["taken over by Lidarr", (id: string) => prisma.downloadJob.update({ where: { id }, data: { lidarrAlbumId: 44 } }), "pending"],
+    ])("leaves a job it selected that was %s before its write", async (_name, change, status) => {
+        const left = await job("dl_left_changed", { status: "pending", createdAt: beforeStart });
+        afterSelect(() => change(left.id));
+
+        expect(await downloadJobs.failLeftBehind()).toEqual([]);
+
+        expect((await row(left.id)).status).toBe(status);
+        expect(await notices("download_failed")).toBe(0);
+    });
+
     it("leaves the jobs Lidarr holds or waits on, and settled ones", async () => {
         const searching = await job("dl_left_lidarr", { lidarrAlbumId: 43, createdAt: beforeStart });
         const held = await job("dl_left_held", { status: "pending", createdAt: beforeStart, metadata: { waitingForLidarr: true } });
@@ -2133,6 +2101,25 @@ describe("failStalled", () => {
         await downloadJobs.failStalled();
 
         expect((await row(stalled.id)).status).toBe("failed");
+    });
+
+    it.each([
+        ["started again", (id: string) => downloadJobs.startInProcess(id), "processing"],
+        ["taken over by Lidarr", (id: string) => prisma.downloadJob.update({ where: { id }, data: { lidarrRef: "dl-ref-9" } }), "processing"],
+        ["settled", (id: string) => downloadJobs.complete([{ id }]), "completed"],
+    ])("leaves a job it selected that was %s before its write", async (_name, change, status) => {
+        const stalled = await job("dl_stalled_changed", { startedAt: hoursAgo(3) });
+        const real = prisma.$queryRaw.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        jest.spyOn(prisma, "$queryRaw").mockImplementationOnce((async (...args: unknown[]) => {
+            const rows = await real(...args);
+            await change(stalled.id);
+            return rows;
+        }) as typeof prisma.$queryRaw);
+
+        expect(await downloadJobs.failStalled()).toEqual([]);
+
+        expect((await row(stalled.id)).status).toBe(status);
+        expect(await notices("download_failed")).toBe(0);
     });
 
     it("leaves a fresh download, a pending one, and the ones Lidarr holds", async () => {

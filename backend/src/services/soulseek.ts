@@ -1708,15 +1708,15 @@ class SoulseekService {
     }
 
     /**
-     * Removes every partial file a download wrote directly in `dir`, whatever its age. Only for a folder no download
-     * is writing now, such as an interrupted download's folder at start. A missing or unreadable folder is skipped.
+     * Removes the partial files a download wrote directly in `dir`: any, or only those last written before
+     * `writtenBefore`, which spares a download running now. A missing or unreadable folder is skipped.
      */
-    async removePartFilesIn(dir: string): Promise<void> {
+    async removePartFilesIn(dir: string, writtenBefore?: Date): Promise<void> {
         const names = await fs.promises.readdir(dir).catch((err: Error) => {
             logger.debug(`[Soulseek] Could not read ${dir} for partial files: ${err.message}`);
             return [] as string[];
         });
-        for (const name of names.filter((n) => OWN_PART_NAME.test(n))) await removeOwnPartFile(path.join(dir, name));
+        for (const name of names.filter((n) => OWN_PART_NAME.test(n))) await removeOwnPartFile(path.join(dir, name), writtenBefore?.getTime());
     }
 
     /** A metrics failure must never turn a finished download into a failed one, or escape the caller. */

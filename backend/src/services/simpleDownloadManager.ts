@@ -12,6 +12,7 @@ import { lidarrService, AcquisitionError, AcquisitionErrorType, lidarrFailureLab
 import { musicBrainzService } from "./musicbrainz";
 import { getSystemSettings } from "../utils/systemSettings";
 import * as downloadJobs from "./downloads/jobs";
+import { removeInterruptedPartFiles } from "./downloads/manualSoulseek";
 import { failureReason, JOB_GONE } from "./downloads/failureReason";
 import { requestScan } from "../workers/scanRequest";
 import { config } from "../config";
@@ -1374,8 +1375,10 @@ class SimpleDownloadManager {
         for (const job of neverStarted) (job.lidarrRef || job.lidarrAlbumId ? holding : holdingNothing).push(job);
         let failed = await failCount(holdingNothing, neverStartedReason);
         failed += (await downloadJobs.failAndStop(holding, neverStartedReason, { reason: neverStartedReason, remove: false })).length;
-        failed += (await downloadJobs.failStalled()).length;
-        failed += (await downloadJobs.failLeftBehind()).length;
+        // A download this process ran removes its own partial file when stopped; files from before it started are not.
+        const sweptUp = [...(await downloadJobs.failStalled()), ...(await downloadJobs.failLeftBehind())];
+        failed += sweptUp.length;
+        await removeInterruptedPartFiles(sweptUp, downloadJobs.PROCESS_STARTED_AT);
         if (!snapshot) return failed;
 
         const queuedForAlbum = new Map<number, LidarrQueueItem[]>();

@@ -266,10 +266,12 @@ export async function retryManualDownload(
 }
 
 /**
- * Run at start, after `downloadJobs.failInterrupted`, before any download: removes the partial files the manual
- * downloads it failed left in their folders. A job kept from before peer files were stored has no folder to clear.
+ * Removes the partial files the failed manual downloads left in their folders: at start, after
+ * `downloadJobs.failInterrupted`, every one (nothing writes yet); later, those written before `writtenBefore`, so a
+ * download this process runs in the same folder keeps its own. A job kept from before peer files were stored has no
+ * folder to clear.
  */
-export async function removeInterruptedPartFiles(jobs: downloadJobs.SettledJob[]): Promise<void> {
+export async function removeInterruptedPartFiles(jobs: downloadJobs.SettledJob[], writtenBefore?: Date): Promise<void> {
     const folders = new Set<string>();
     for (const file of jobs.map(downloadJobs.manualFileOf)) {
         const place = file && await destinationOf(file).catch((err: Error) => {
@@ -278,7 +280,7 @@ export async function removeInterruptedPartFiles(jobs: downloadJobs.SettledJob[]
         });
         if (place) folders.add(path.dirname(place));
     }
-    for (const folder of folders) await soulseekService.removePartFilesIn(folder);
+    for (const folder of folders) await soulseekService.removePartFilesIn(folder, writtenBefore);
 }
 
 function destinationOf(file: downloadJobs.ManualFile): Promise<string> {
