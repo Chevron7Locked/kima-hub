@@ -36,7 +36,7 @@ export function peekSlskdConfig(): { url: string; apiKey: string; downloads: str
   return { url: SLSKD_URL, apiKey: SLSKD_API_KEY, downloads: SLSKD_DOWNLOADS }
 }
 
-function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<any> {
+function slskdRequest(method: string, urlPath: string, body?: unknown, timeoutMs = 30000): Promise<any> {
   return new Promise((resolve, reject) => {
     const base = new URL(SLSKD_URL)
     // An https:// slskd goes over TLS, never plaintext, which would leak the API key
@@ -48,7 +48,7 @@ function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<
       path: urlPath,
       method,
       headers: { 'Content-Type': 'application/json' } as Record<string, string>,
-      timeout: 30000,
+      timeout: timeoutMs,
     }
     if (SLSKD_API_KEY) (opts.headers as Record<string, string>)['X-API-Key'] = SLSKD_API_KEY
 
@@ -86,7 +86,7 @@ function slskdRequest(method: string, urlPath: string, body?: unknown): Promise<
 }
 
 const slskdGet = (p: string) => slskdRequest('GET', p)
-const slskdPost = (p: string, b?: unknown) => slskdRequest('POST', p, b)
+const slskdPost = (p: string, b?: unknown, timeoutMs?: number) => slskdRequest('POST', p, b, timeoutMs)
 const slskdDelete = (p: string) => slskdRequest('DELETE', p)
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /** Waits `ms`, or less when the stream closes first, so a download let go of is cancelled at once. */
@@ -194,6 +194,23 @@ interface SlskdTransferUserBlock {
   directories?: SlskdTransferDirectory[]
 }
 
+/** The id slskd gave the transfer it wrote for `filename`, or null when the reply holds none. */
+function enqueuedId(reply: unknown, filename: string): string | null {
+  const enqueued = (reply as { enqueued?: unknown } | null)?.enqueued
+  if (!Array.isArray(enqueued)) return null
+  const entry = enqueued.find((e) => e?.filename === filename && typeof e?.id === 'string' && e.id)
+  return entry ? entry.id : null
+}
+
+/** Why slskd left `filename` out of `enqueued`, in slskd's words when its `failed` entry has them, else ''. */
+function failedReason(reply: unknown, filename: string): string {
+  const failed = (reply as { failed?: unknown } | null)?.failed
+  const entries = Array.isArray(failed) ? failed : []
+  const entry = entries.find((e) => e?.filename === filename || e?.item1 === filename) ?? entries[0]
+  const message = typeof entry === 'string' ? entry : (entry?.message ?? entry?.item2)
+  return typeof message === 'string' && message.trim() ? message.trim().slice(0, 200) : ''
+}
+
 /**
  * The vendored SlskClient's surface (login, search, download, removeDownload,
  * destroy, server.conn, loggedIn, downloads) served through slskd's REST API.
@@ -202,8 +219,6 @@ export class SlskdClient extends EventEmitter {
   loggedIn = false
   downloads: Download[] = []
   server: { conn: FakeServerConn }
-  /** The downloads whose run has not ended: only these may hold a transfer in slskd. */
-  private _running = new Set<Download>()
 
   private _fileSizeCache = new Map<string, number>()
   // Evicts the oldest entry (Map keeps insertion order) so the cache stays bounded
@@ -219,14 +234,24 @@ export class SlskdClient extends EventEmitter {
 
   private static readonly POLL_MS = 2000
   private static readonly MAX_POLLS = 300
+  /**
+   * How long a queue request is waited on: past slskd's connect timeout (10 s in its example config; it connects to
+   * the peer before it writes the transfer and answers), inside the 60 s the caller gives a retried download.
+   */
+  static readonly ENQUEUE_WAIT_MS = 50_000
   private readonly _pollMs: number
   private readonly _maxPolls: number
+  private readonly _enqueueWaitMs: number
 
-  /** A download's transfer is polled every `pollMs` and given up on after `maxPolls` polls. */
-  constructor({ pollMs = SlskdClient.POLL_MS, maxPolls = SlskdClient.MAX_POLLS } = {}) {
+  /**
+   * A download's transfer is polled every `pollMs` and given up on after `maxPolls` polls; its queue request is
+   * waited on for `enqueueWaitMs`.
+   */
+  constructor({ pollMs = SlskdClient.POLL_MS, maxPolls = SlskdClient.MAX_POLLS, enqueueWaitMs = SlskdClient.ENQUEUE_WAIT_MS } = {}) {
     super()
     this._pollMs = pollMs
     this._maxPolls = maxPolls
+    this._enqueueWaitMs = enqueueWaitMs
     this.server = { conn: new FakeServerConn() }
     this._initConnection()
   }
@@ -361,13 +386,10 @@ export class SlskdClient extends EventEmitter {
       startedAt: Date.now(),
     }
     this.downloads.push(dl)
-    this._running.add(dl)
 
-    dl.released = this._runDownload(dl, username, filename)
-      .catch((err) => {
-        events.emit('error', err)
-      })
-      .finally(() => this._running.delete(dl))
+    dl.released = this._runDownload(dl, username, filename).catch((err) => {
+      events.emit('error', err)
+    })
 
     return dl
   }
@@ -377,29 +399,36 @@ export class SlskdClient extends EventEmitter {
 
     const cachedSize = this._fileSizeCache.get(`${username}\0${filename}`)
     const dlRequest = cachedSize ? { filename, size: cachedSize } : { filename }
-    try {
-      await slskdPost(`/api/v0/transfers/downloads/${userEnc}`, [dlRequest])
-    } catch (err: any) {
+    const refuse = (message: string) => {
       ;(dl as any).status = 'denied'
-      this._running.delete(dl)
+      dl.events.emit('error', new IntegrationError(message, 'soulseek', true))
+    }
+    let reply: unknown
+    try {
+      reply = await slskdPost(`/api/v0/transfers/downloads/${userEnc}`, [dlRequest], this._enqueueWaitMs)
+    } catch (err: any) {
+      // No reply means no transfer id, so nothing is cancelled here. A transfer slskd writes after the wait ran out
+      // is not followed.
       logger.warn(`[slskd] Could not queue ${filename} from ${username}: ${err?.message ?? err}`)
-      dl.events.emit('error', new IntegrationError('slskd could not queue the download', 'soulseek', true))
-      // A reply that timed out or failed may still have queued the transfer, so what is listed for it is cancelled,
-      // unless another download of the file whose run is still going may hold it. This one left `_running` above,
-      // since its own run ends only after this returns.
-      const held = [...this._running].some((d) => d.username === username && d.filename === filename)
-      if (!held) await this._cancelTransfer(username, filename, undefined)
+      refuse('slskd could not queue the download')
+      return
+    }
+
+    const transferId = enqueuedId(reply, filename)
+    if (!transferId) {
+      const reason = failedReason(reply, filename)
+      const suffix = reason ? `: ${reason}` : ''
+      logger.warn(`[slskd] slskd would not queue ${filename} from ${username}${suffix}`)
+      refuse(`slskd would not queue the download${suffix}`)
       return
     }
 
     ;(dl as any).status = 'queued'
 
-    let transferId: string | undefined
-
     for (let i = 0; i < this._maxPolls; i++) {
       await sleepUntilClosed(this._pollMs, dl.stream)
       if (dl.stream.destroyed) {
-        await this._cancelTransfer(username, filename, transferId)
+        await this._cancelTransfer(username, transferId)
         return
       }
 
@@ -411,9 +440,8 @@ export class SlskdClient extends EventEmitter {
         continue
       }
 
-      const file = this._findTransfer(transfers, username, filename)
+      const file = this._findTransfer(transfers, username, transferId)
       if (!file) continue
-      transferId ??= file.id
 
       ;(dl as any).totalBytes = BigInt(file.size || 0)
       dl.receivedBytes = BigInt(file.bytesTransferred || 0)
@@ -460,47 +488,39 @@ export class SlskdClient extends EventEmitter {
     }
 
     dl.events.emit('error', new IntegrationError('slskd download polling timed out', 'soulseek', true))
-    await this._cancelTransfer(username, filename, transferId)
+    await this._cancelTransfer(username, transferId)
   }
 
   /**
    * Cancels one transfer by its id with `remove=true`, as slskd's web UI does, so a peer cannot send it after Kima gave
-   * up. The list is read once for its current state: a completed transfer is left alone, and one never listed is
-   * skipped. When that read fails, the id seen while polling is used. Never throws.
+   * up. The list is read once: a transfer it does not show (null) or shows completed is left alone, and when the read
+   * fails (undefined) the id is still cancelled. Never throws.
    */
-  private async _cancelTransfer(username: string, filename: string, knownId: string | undefined): Promise<void> {
+  private async _cancelTransfer(username: string, id: string): Promise<void> {
     try {
-      let id = knownId
-      const listed = await slskdGet('/api/v0/transfers/downloads').then(
-        (transfers) => ({ file: this._findTransfer(transfers, username, filename) }),
-        (err: any) => {
-          logger.debug(`[slskd] could not list transfers to cancel ${username}'s transfer of ${filename}: ${err?.message ?? err}`)
-          return null
-        },
-      )
-      if (listed) {
-        if (!listed.file || (listed.file.state || '').toLowerCase().includes('completed')) return
-        id = listed.file.id
+      let file: SlskdTransferFile | null | undefined
+      try {
+        const transfers = await slskdGet('/api/v0/transfers/downloads')
+        if (!Array.isArray(transfers)) throw new Error('the list was not an array')
+        file = this._findTransfer(transfers, username, id)
+      } catch (err: any) {
+        logger.debug(`[slskd] could not list transfers to cancel ${username}'s transfer ${id}: ${err?.message ?? err}`)
       }
-      if (!id) return
+      if (file === null || (file && (file.state || '').toLowerCase().includes('completed'))) return
       const path = `/api/v0/transfers/downloads/${encodeURIComponent(username)}/${encodeURIComponent(id)}`
       await slskdDelete(`${path}?remove=true`)
     } catch (err: any) {
-      logger.debug(`[slskd] cancelling ${username}'s transfer of ${filename} failed: ${err?.message ?? err}`)
+      logger.debug(`[slskd] cancelling ${username}'s transfer ${id} failed: ${err?.message ?? err}`)
     }
   }
 
-  private _findTransfer(
-    transfers: SlskdTransferUserBlock[],
-    username: string,
-    filename: string
-  ): SlskdTransferFile | null {
+  private _findTransfer(transfers: SlskdTransferUserBlock[], username: string, id: string): SlskdTransferFile | null {
     if (!Array.isArray(transfers)) return null
     for (const ub of transfers) {
       if (ub.username !== username) continue
       for (const dir of ub.directories || []) {
         for (const f of dir.files || []) {
-          if (f.filename === filename) return f
+          if (f.id === id) return f
         }
       }
     }

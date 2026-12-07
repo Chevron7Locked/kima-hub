@@ -5,8 +5,13 @@
  *
  * Routes, each as slskd's own controller action answers it (`enqueueStatus` overrides the enqueue's):
  * - `GET /api/v0/application` (`ApplicationController`'s `[HttpGet]`): the server's connection state.
- * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`. A
- *   file already listed and not completed is answered with its entry; a completed entry is replaced by the new one.
+ * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`.
+ *   `enqueued` holds the written entries with their `id`. A file already listed and not completed is answered in
+ *   `failed` as "Skipped: Already in progress", and its entry is left alone; a completed entry is replaced by the new
+ *   one, which the list then leaves out. The entry is written before the reply, as `DownloadService.EnqueueAsync`
+ *   does; a status of 400 or more (the controller's catch) writes nothing. `holdEnqueue` stands for the peer lookup
+ *   and connect that come before the write. Not recorded from a live slskd: the shape of a `failed` entry (a
+ *   `(Filename, Message)` tuple in the source) is a guess (most likely `{}`), `failedEntry` builds it.
  * - `GET /api/v0/transfers/downloads` (`TransfersController.GetDownloadsAsync`): transfers grouped by user and
  *   directory.
  * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=` (`TransfersController.CancelDownloadAsync`): 400 for
@@ -37,10 +42,18 @@ export interface FakeSlskd {
   url(): string
   /** The transfers slskd tracks; tests may add, change or remove them at any time. */
   transfers: FakeTransfer[]
-  /** The state a newly enqueued transfer starts in; null enqueues it without listing it yet. */
-  enqueueState: string | null
-  /** The status an enqueue answers after queuing; set it to stand for a reply that failed after the transfer landed. */
+  /** The state a newly enqueued transfer starts in. */
+  enqueueState: string
+  /** The status an enqueue answers; 400 or more answers with no transfer written. */
   enqueueStatus: number
+  /** Makes the id of a newly written transfer: a GUID, as slskd's, unless a test wants another. */
+  newId: () => string
+  /** Replaces the body the list answers with, until reset; null answers the transfers. */
+  listReply: (() => unknown) | null
+  /** Builds one entry of the reply's `failed`. */
+  failedEntry: (filename: string, message: string) => unknown
+  /** Makes enqueue requests wait, with nothing written, until the returned function is called. */
+  holdEnqueue(): () => void
   requests: FakeRequest[]
   unmatched: FakeRequest[]
   /** Clears the transfers and the recorded requests, and restores the default enqueue state. */
@@ -51,6 +64,8 @@ export interface FakeSlskd {
 }
 
 const DEFAULT_ENQUEUE_STATE = 'Queued, Remotely'
+// slskd's `Failed` is a C# ValueTuple list, which System.Text.Json most likely writes as `{}`: no filename, no message
+const DEFAULT_FAILED_ENTRY = () => ({})
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function directoryOf(filename: string): string {
@@ -59,17 +74,30 @@ function directoryOf(filename: string): string {
 }
 
 export async function startFakeSlskd(): Promise<FakeSlskd> {
+  let held: Promise<void> | null = null
   const fake: FakeSlskd = {
     url: () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     transfers: [],
     enqueueState: DEFAULT_ENQUEUE_STATE,
     enqueueStatus: 201,
+    listReply: null,
+    failedEntry: DEFAULT_FAILED_ENTRY,
+    newId: randomUUID,
+    holdEnqueue() {
+      let release = () => {}
+      held = new Promise<void>((resolve) => (release = resolve))
+      return release
+    },
     requests: [],
     unmatched: [],
     reset() {
       fake.transfers = []
       fake.enqueueState = DEFAULT_ENQUEUE_STATE
       fake.enqueueStatus = 201
+      fake.listReply = null
+      fake.failedEntry = DEFAULT_FAILED_ENTRY
+      fake.newId = randomUUID
+      held = null
       fake.requests = []
       fake.unmatched = []
     },
@@ -115,28 +143,36 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
     if (method === 'GET' && path === '/api/v0/application') {
       return { status: 200, body: { server: { isConnected: true, isLoggedIn: true } } }
     }
-    if (method === 'GET' && path === '/api/v0/transfers/downloads') return { status: 200, body: listing() }
+    if (method === 'GET' && path === '/api/v0/transfers/downloads') {
+      return { status: 200, body: fake.listReply ? fake.listReply() : listing() }
+    }
 
     const enqueue = path.match(/^\/api\/v0\/transfers\/downloads\/([^/]+)$/)
     if (method === 'POST' && enqueue) {
       const username = decodeURIComponent(enqueue[1])
-      const enqueued = ((req.body as Array<{ filename: string; size?: number }>) ?? []).map((r) => {
+      if (fake.enqueueStatus >= 400) return { status: fake.enqueueStatus, body: 'slskd could not enqueue' }
+      const enqueued: FakeTransfer[] = []
+      const failed: unknown[] = []
+      for (const r of (req.body as Array<{ filename: string; size?: number }>) ?? []) {
         const existing = fake.transfers.find((t) => t.username === username && t.filename === r.filename)
-        if (existing && !existing.state.startsWith('Completed')) return existing
+        if (existing && !existing.state.startsWith('Completed')) {
+          failed.push(fake.failedEntry(r.filename, 'Skipped: Already in progress'))
+          continue
+        }
         // slskd marks a completed entry for the file removed, and its list leaves removed entries out.
         fake.transfers = fake.transfers.filter((t) => t !== existing)
         const t: FakeTransfer = {
-          id: randomUUID(),
+          id: fake.newId(),
           username,
           filename: r.filename,
           size: r.size ?? 0,
-          state: fake.enqueueState ?? DEFAULT_ENQUEUE_STATE,
+          state: fake.enqueueState,
           bytesTransferred: 0,
         }
-        if (fake.enqueueState !== null) fake.transfers.push(t)
-        return t
-      })
-      return { status: fake.enqueueStatus, body: { enqueued, failed: [] } }
+        fake.transfers.push(t)
+        enqueued.push(t)
+      }
+      return { status: fake.enqueueStatus, body: { enqueued: enqueued.map((t) => ({ ...t, direction: 'Download' })), failed } }
     }
 
     const cancel = path.match(/^\/api\/v0\/transfers\/downloads\/([^/]+)\/([^/]+)$/)
@@ -157,7 +193,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
   const server = http.createServer((req, res) => {
     let raw = ''
     req.on('data', (chunk: Buffer) => (raw += chunk.toString()))
-    req.on('end', () => {
+    req.on('end', async () => {
       const parsed = new URL(req.url ?? '/', 'http://fake')
       const recorded: FakeRequest = {
         method: req.method ?? '',
@@ -166,6 +202,8 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
         body: raw ? JSON.parse(raw) : undefined,
       }
       fake.requests.push(recorded)
+      const enqueueing = recorded.method === 'POST' && /^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(recorded.path)
+      if (enqueueing && held) await held
       const reply = answer(recorded)
       if (!reply) fake.unmatched.push(recorded)
       const { status, body } = reply ?? { status: 404, body: {} }
