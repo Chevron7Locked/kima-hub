@@ -798,6 +798,85 @@ describe("a fallback after the first source fails", () => {
             expect(await read(job.id)).toMatchObject({ status: "completed" });
         });
 
+        describe("with real song files", () => {
+            const startFolder = config.music.musicPath;
+            const landedFiles = () => {
+                const folder = fs.mkdtempSync(path.join(os.tmpdir(), "acq-limit-"));
+                useMusicFolder(folder);
+                const album = path.join(folder, "Brad Sucks", "Guess Who's a Mess");
+                fs.mkdirSync(album, { recursive: true });
+                const file = path.join(album, "01 One.flac");
+                fs.writeFileSync(file, "x");
+                return { folder, file };
+            };
+            afterEach(() => useMusicFolder(startFolder));
+
+            it("keeps the songs that landed when the limit runs out and enough of them came", async () => {
+                useSources("soulseek", "none");
+                const { folder, file } = landedFiles();
+                const job = await newLibraryJob("processing");
+                search.mockImplementation(async () => {
+                    expire();
+                    return { successful: 3, failed: 1, files: [file], errors: [] };
+                });
+
+                try {
+                    const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+                    await downloadJobs.whenIdle();
+
+                    expect(result).toMatchObject({ success: true, tracksDownloaded: 3 });
+                    expect(fs.existsSync(file)).toBe(true);
+                } finally {
+                    fs.rmSync(folder, { recursive: true, force: true });
+                }
+            });
+
+            it("removes the songs when the person cancels the job after the limit ran out", async () => {
+                useSources("soulseek", "none");
+                const { folder, file } = landedFiles();
+                const job = await newLibraryJob("processing");
+                search.mockImplementation(async () => {
+                    expire();
+                    await downloadJobs.cancel([job]);
+                    return { successful: 3, failed: 1, files: [file], errors: [] };
+                });
+
+                try {
+                    const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
+                    await (acquisitionService as any).albumQueue.onAllSettled();
+                    await downloadJobs.whenIdle();
+
+                    expect(result).toMatchObject({ success: false, stopped: true });
+                    expect(fs.existsSync(file)).toBe(false);
+                    expect(await read(job.id)).toMatchObject({ status: "failed", error: "Cancelled by user" });
+                } finally {
+                    fs.rmSync(folder, { recursive: true, force: true });
+                }
+            });
+
+            it("removes the songs when the import is stopped after the limit ran out", async () => {
+                useSources("soulseek", "none");
+                const { folder, file } = landedFiles();
+                let open = true;
+                search.mockImplementation(async () => {
+                    expire();
+                    open = false;
+                    return { successful: 3, failed: 1, files: [file], errors: [] };
+                });
+
+                try {
+                    const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, stillOpen: async () => open });
+                    await (acquisitionService as any).albumQueue.onAllSettled();
+                    await downloadJobs.whenIdle();
+
+                    expect(result).toMatchObject({ success: false, stopped: true });
+                    expect(fs.existsSync(file)).toBe(false);
+                } finally {
+                    fs.rmSync(folder, { recursive: true, force: true });
+                }
+            });
+        });
+
         it("fails with the timeout when Lidarr gives up after the limit", async () => {
             useSources("lidarr", "none");
             const job = await newLibraryJob("processing");
@@ -912,6 +991,44 @@ describe("a fallback after the first source fails", () => {
             expect(startDownload).not.toHaveBeenCalled();
             expect(fs.existsSync(file)).toBe(false);
             expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
+        });
+
+        it("stops when the person cancels its job, and removes every song, though all of them landed", async () => {
+            useSources("soulseek", "none");
+            const files = [landed(), path.join(folder, "Brad Sucks", "Guess Who's a Mess", "02 Two.flac")];
+            fs.writeFileSync(files[1], "x");
+            const counted = countFailures();
+            search.mockImplementation(async () => {
+                await downloadJobs.cancel(await jobs());
+                return { successful: 4, failed: 0, files, errors: [] };
+            });
+
+            const result = await acquire();
+
+            expect(result).toMatchObject({ success: false, stopped: true });
+            expect(result.tracksDownloaded).toBeUndefined();
+            expect(counted).not.toHaveBeenCalled();
+            expect(files.some((file) => fs.existsSync(file))).toBe(false);
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
+        });
+
+        it("stops when its import is stopped, and removes every song, though all of them landed", async () => {
+            useSources("soulseek", "none");
+            const files = [landed(), path.join(folder, "Brad Sucks", "Guess Who's a Mess", "02 Two.flac")];
+            fs.writeFileSync(files[1], "x");
+            const counted = countFailures();
+            let open = true;
+            search.mockImplementation(async () => {
+                open = false;
+                return { successful: 4, failed: 0, files, errors: [] };
+            });
+
+            const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, stillOpen: async () => open });
+
+            expect(result).toMatchObject({ success: false, stopped: true });
+            expect(counted).not.toHaveBeenCalled();
+            expect(files.some((file) => fs.existsSync(file))).toBe(false);
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Import cancelled" })]);
         });
 
         it("stops when Lidarr imports its album, removes every song that landed, and leaves the job complete", async () => {

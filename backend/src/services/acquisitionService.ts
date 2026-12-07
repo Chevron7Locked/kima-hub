@@ -543,6 +543,13 @@ class AcquisitionService {
         return stopped;
     }
 
+    /** The time limit ended the attempt, and no one stopped the job or its import after it ran out. */
+    private async limitEndedIt(context: AcquisitionContext, jobId: string): Promise<boolean> {
+        if (!(context.signal?.reason instanceof AcquisitionTimeout)) return false;
+        const importOpen = !context.stillOpen || (await context.stillOpen().catch(() => true));
+        return importOpen && (await downloadJobs.stillActive(jobId).catch(() => true));
+    }
+
     /** Acquire individual tracks via Soulseek, for tracks with no album MBID. */
     async acquireTracks(
         requests: TrackAcquisitionRequest[],
@@ -711,12 +718,13 @@ class AcquisitionService {
             };
             if (arrived()) return leaveForArrival();
 
-            // Songs that arrived before a stop are kept when they reach the threshold; a short result is removed and
-            // answers the stop.
+            // A stop removes every song and answers the stop. Only the time limit keeps the songs, when they reach
+            // the threshold.
             const successThreshold = Math.ceil(tracks.length * 0.5);
             const isSuccess = batchResult.successful >= successThreshold;
             const found = `${batchResult.successful}/${tracks.length} songs`;
-            if (!isSuccess && (await this.stoppedAfter(context, found))) {
+            const keptAtLimit = isSuccess && (await this.limitEndedIt(context, job.id));
+            if (!keptAtLimit && (await this.stoppedAfter(context, found))) {
                 await removeSongFiles(batchResult.files ?? []).catch((e) =>
                     logger.warn(`[Acquisition/Soulseek] Could not remove a stopped attempt's songs: ${e?.message ?? e}`)
                 );
