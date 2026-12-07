@@ -5,7 +5,8 @@
  * reaches back to the oldest active download; a two-album grab is recovered as one grab listing both;
  * each import carries the files history shows for its album; file history is read only for new imports;
  * a recovered grab is judged against removals as of the history record's date, also when replayed;
- * a grab of a hash seen before is a new event, and one heard live and read from history is handled once.
+ * a grab of a hash seen before, and its import or failure, is a new event, and one heard live and read from history
+ * is handled once; a download's grab history is read over every page.
  */
 
 import http from "http";
@@ -14,15 +15,18 @@ import { prisma } from "../../utils/db";
 import { loadScenario, startLidarrReplay, type Exchange, type LidarrReplay } from "../../__tests__/helpers/lidarrReplay";
 import { useLidarr, useNoLidarr } from "../../__tests__/helpers/lidarrSettings";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
-import { liveGrabEventId, recoverMissedEvents } from "../lidarrHistoryRecovery";
-import { lidarrGrabEventId, webhookEventStore } from "../webhookEventStore";
+import { lidarrService } from "../lidarr";
+import { liveEventId, recoverMissedEvents } from "../lidarrHistoryRecovery";
+import { lidarrEventId, webhookEventStore } from "../webhookEventStore";
 import { processStoredEvent } from "../webhookHandlers";
 
 const USER = "history_recovery_user";
 const recorded = loadScenario("missing-tracks");
 const grab = recorded.webhooks.find((w) => w.eventType === "Grab")!.payload;
 const grabbedAt = new Date((recorded.exchanges.find((e) => e.path.includes("eventType=1&"))!.response as any[])[0].date);
-const grabId = lidarrGrabEventId(grab.downloadId, grabbedAt);
+const grabId = lidarrEventId(grab, grabbedAt);
+const importFailure = recorded.webhooks.find((w) => w.eventType === "ImportFailure")!.payload;
+const failedAt = new Date((recorded.exchanges.find((e) => e.path.includes("/history/since") && e.path.includes("eventType=7"))!.response as any[])[0].date);
 const historyRead = recorded.exchanges.find((e) => e.path.includes("/history/since") && e.path.includes("eventType=7"))!;
 
 let lidarr: LidarrReplay;
@@ -86,7 +90,7 @@ describe("a download grabbed again", () => {
     const dayBefore = new Date(grabbedAt.getTime() - 86_400_000);
 
     it("recovers a re-grab of the same hash a day after the first grab was stored", async () => {
-        await storedGrab(lidarrGrabEventId(grab.downloadId, dayBefore), dayBefore);
+        await storedGrab(lidarrEventId(grab, dayBefore), dayBefore);
         const job = await waitingJob();
 
         expect(await recoverMissedEvents(lidarr.url, "key")).toBe(2);
@@ -97,7 +101,7 @@ describe("a download grabbed again", () => {
 
     it("recovers a re-grab a minute after the first, whose webhook was taken for the first's repeat", async () => {
         const first = new Date(grabbedAt.getTime() - 60_000);
-        await storedGrab(lidarrGrabEventId(grab.downloadId, first), new Date(first.getTime() + 1_000));
+        await storedGrab(lidarrEventId(grab, first), new Date(first.getTime() + 1_000));
         const job = await waitingJob();
 
         expect(await recoverMissedEvents(lidarr.url, "key")).toBe(2);
@@ -128,6 +132,36 @@ describe("a download grabbed again", () => {
         expect(await prisma.webhookEvent.count({ where: { eventType: "Grab", source: "lidarr" } })).toBe(1);
     });
 
+    const storedFailure = (eventId: string, createdAt: Date) =>
+        prisma.webhookEvent.create({ data: { eventId, source: "lidarr", eventType: "ImportFailure", payload: importFailure, processed: true, createdAt } });
+    const failures = () => prisma.webhookEvent.count({ where: { eventType: "ImportFailure", source: "lidarr" } });
+
+    it("recovers an import failure of a download whose earlier failure was stored a day before", async () => {
+        await storedFailure(lidarrEventId(importFailure, dayBefore), dayBefore);
+
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(2);
+        expect(await failures()).toBe(2);
+    });
+
+    it("recovers an import failure of a download whose earlier failure was stored before event ids carried the time", async () => {
+        await storedFailure(lidarrEventId(importFailure), dayBefore);
+
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(2);
+        expect(await failures()).toBe(2);
+    });
+
+    it("leaves an import failure the webhook stored without the time, within moments of Lidarr recording it", async () => {
+        await storedFailure(lidarrEventId(importFailure), new Date(failedAt.getTime() + 3_000));
+
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(1);
+        expect(await failures()).toBe(1);
+    });
+
+    it("stores a recovered import failure under its dated id", async () => {
+        await recoverMissedEvents(lidarr.url, "key");
+        expect(await prisma.webhookEvent.findUnique({ where: { eventId: lidarrEventId(importFailure, failedAt) } })).not.toBeNull();
+    });
+
     it("recovers two grabs of one hash in one read as two events, each listing its own albums and time", async () => {
         const first = recorded.exchanges.find((e) => e.path.includes("eventType=1&"))!;
         const [record] = first.response as any[];
@@ -140,7 +174,7 @@ describe("a download grabbed again", () => {
 
         const rows = await prisma.webhookEvent.findMany({ where: { eventType: "Grab", source: "lidarr" }, orderBy: { createdAt: "asc" } });
         expect(rows.map((r) => r.eventId).sort()).toEqual(
-            [lidarrGrabEventId(grab.downloadId, grabbedAt), lidarrGrabEventId(grab.downloadId, later)].sort()
+            [lidarrEventId(grab, grabbedAt), lidarrEventId(grab, later)].sort()
         );
         expect(rows.map((r) => (r.payload as any).heardAt).sort()).toEqual([grabbedAt.toISOString(), later.toISOString()]);
     });
@@ -188,7 +222,7 @@ describe("a recovered grab is heard when Lidarr grabbed it", () => {
     it("is taken when Kima removed the first grab of the hash, which is stored, before Lidarr grabbed it again", async () => {
         const first = new Date(grabbedAt.getTime() - 86_400_000);
         await prisma.webhookEvent.create({
-            data: { eventId: lidarrGrabEventId(grab.downloadId, first), source: "lidarr", eventType: "Grab", payload: grab, processed: true, createdAt: first },
+            data: { eventId: lidarrEventId(grab, first), source: "lidarr", eventType: "Grab", payload: grab, processed: true, createdAt: first },
         });
         const job = await waitingJob();
         await claim(new Date(grabbedAt.getTime() - 3600_000));
@@ -235,6 +269,9 @@ describe("a bundle's history", () => {
     const bundleGrabbedAt = new Date(
         (bundle.exchanges.find((e) => e.path.includes("eventType=1&"))!.response as any[]).find((r) => r.downloadId === bundleGrab.downloadId).date
     );
+    const sinceOf = (type: number) => bundle.exchanges.find((e) => e.path.includes("/history/since") && e.path.includes(`eventType=${type}&`))!;
+    const importedAt = (albumId: number) =>
+        new Date((sinceOf(8).response as any[]).find((r) => r.downloadId === bundleGrab.downloadId && r.albumId === albumId).date);
     const lastSeq = Math.max(...bundle.exchanges.map((e) => e.seq));
     const stored = (id: string) => prisma.webhookEvent.findUniqueOrThrow({ where: { eventId: id } });
 
@@ -252,7 +289,7 @@ describe("a bundle's history", () => {
             ...earlier(1).map((r) => ["Grab", r] as const),
             ...earlier(8).map((r) => ["Download", r] as const),
         ]) {
-            const eventId = eventType === "Grab" ? lidarrGrabEventId(record.downloadId, new Date(record.date)) : `lidarr-Download-${record.downloadId}-${record.albumId}`;
+            const eventId = lidarrEventId({ eventType, downloadId: record.downloadId, album: { id: record.albumId } }, new Date(record.date));
             await prisma.webhookEvent.upsert({
                 where: { eventId },
                 create: { eventId, source: "lidarr", eventType, payload: {}, processed: true },
@@ -264,65 +301,76 @@ describe("a bundle's history", () => {
     it("recovers the grab once, listing every album, and each import with that album's own files", async () => {
         await recoverMissedEvents(lidarr.url, "key");
 
-        const recoveredGrab = (await stored(lidarrGrabEventId(bundleGrab.downloadId, bundleGrabbedAt))).payload as any;
+        const recoveredGrab = (await stored(lidarrEventId(bundleGrab, bundleGrabbedAt))).payload as any;
         expect(recoveredGrab.albums.map((a: any) => a.id).sort()).toEqual(bundleGrab.albums.map((a: any) => a.id).sort());
         for (const album of bundleGrab.albums) {
             const recorded = bundle.webhooks.find((w) => w.eventType === "Download" && w.payload.album.id === album.id)!.payload;
-            const recovered = (await stored(`lidarr-Download-${bundleGrab.downloadId}-${album.id}`)).payload as any;
+            const recovered = (await stored(lidarrEventId(recorded, importedAt(album.id)))).payload as any;
             expect(recovered.trackFiles).toHaveLength(recorded.trackFiles.length);
         }
     });
 
-    it("handles the grab once whether its webhook or its history reaches Kima first", async () => {
+    // The recorded bundle, grabbed a moment ago: its records keep the gaps they were written with. Lidarr's reads for
+    // the grab and for the import of `album`, as the live route and recovery ask for them.
+    const shift = () => Math.floor((Date.now() - 20_000 - bundleGrabbedAt.getTime()) / 1000) * 1000;
+    const recentReads = (moved: number): Exchange[] => {
+        const move = (r: any) =>
+            r.downloadId !== bundleGrab.downloadId ? r : { ...r, date: new Date(new Date(r.date).getTime() + moved).toISOString() };
         const liveRead = bundle.exchanges.find((e) => e.path.includes(`pageSize=100&eventType=1&downloadId=${bundleGrab.downloadId}`))!;
-        const sinceRead = bundle.exchanges.find((e) => e.path.includes("/history/since") && e.path.includes("eventType=1&"))!;
-        // The recorded bundle, grabbed a moment ago: its records keep the gaps they were written with.
-        const shift = Math.floor((Date.now() - 20_000 - bundleGrabbedAt.getTime()) / 1000) * 1000;
-        const shifted = (e: Exchange): Exchange => {
-            const move = (r: any) => ({ ...r, date: new Date(new Date(r.date).getTime() + shift).toISOString() });
-            const response: any = e.response;
-            return { ...e, response: Array.isArray(response) ? response.map(move) : { ...response, records: response.records.map(move) } };
-        };
-        const restore = lidarr.answerFrom([shifted(liveRead), shifted(sinceRead)]);
-        await useLidarr(lidarr.url);
-        try {
-            const id = await liveGrabEventId(bundleGrab.downloadId);
-            expect(id).toBe(lidarrGrabEventId(bundleGrab.downloadId, new Date(bundleGrabbedAt.getTime() + shift)));
-            const { created } = await webhookEventStore.storeEvent("lidarr", "Grab", bundleGrab, id);
-            expect(created).toBe(true);
+        const importsRead = (e: Exchange): Exchange => ({
+            ...liveRead,
+            path: liveRead.path.replace("eventType=1", "eventType=8"),
+            response: { ...(liveRead.response as object), totalRecords: 2, records: (e.response as any[]).filter((r) => r.downloadId === bundleGrab.downloadId) },
+        });
+        const reads = [liveRead, importsRead(sinceOf(8)), sinceOf(1), sinceOf(8)];
+        return reads.map((e) => ({
+            ...e,
+            response: Array.isArray(e.response) ? e.response.map(move) : { ...(e.response as any), records: (e.response as any).records.map(move) },
+        }));
+    };
+    const importPayload = (albumId: number) => bundle.webhooks.find((w) => w.eventType === "Download" && w.payload.album.id === albumId)!.payload;
+    const eventsOf = (eventType: string, payload: any) =>
+        prisma.webhookEvent.findMany({ where: { eventType, eventId: { startsWith: lidarrEventId(payload) } } });
 
-            await recoverMissedEvents(lidarr.url, "key");
+    describe.each([
+        ["grab", "Grab", () => bundleGrab, (moved: number) => new Date(bundleGrabbedAt.getTime() + moved)],
+        ["import", "Download", () => importPayload(bundleGrab.albums[0].id), (moved: number) => new Date(importedAt(bundleGrab.albums[0].id).getTime() + moved)],
+    ])("a bundle's %s", (_what, eventType, payloadOf, dateOf) => {
+        it("is handled once whether its webhook or its history reaches Kima first", async () => {
+            const moved = shift();
+            const restore = lidarr.answerFrom(recentReads(moved));
+            await useLidarr(lidarr.url);
+            try {
+                const payload = payloadOf();
+                const id = await liveEventId(payload);
+                expect(id).toBe(lidarrEventId(payload, dateOf(moved)));
+                const { created } = await webhookEventStore.storeEvent("lidarr", eventType, payload, id);
+                expect(created).toBe(true);
 
-            const rows = await prisma.webhookEvent.findMany({ where: { eventType: "Grab", eventId: { contains: bundleGrab.downloadId } } });
-            expect(rows.map((r) => r.eventId)).toEqual([id]);
-        } finally {
-            restore();
-            await useNoLidarr();
-        }
-    });
+                await recoverMissedEvents(lidarr.url, "key");
 
-    it("handles the grab once when its history reaches Kima before its webhook", async () => {
-        const liveRead = bundle.exchanges.find((e) => e.path.includes(`pageSize=100&eventType=1&downloadId=${bundleGrab.downloadId}`))!;
-        const sinceRead = bundle.exchanges.find((e) => e.path.includes("/history/since") && e.path.includes("eventType=1&"))!;
-        const shift = Math.floor((Date.now() - 20_000 - bundleGrabbedAt.getTime()) / 1000) * 1000;
-        const shifted = (e: Exchange): Exchange => {
-            const move = (r: any) => ({ ...r, date: new Date(new Date(r.date).getTime() + shift).toISOString() });
-            const response: any = e.response;
-            return { ...e, response: Array.isArray(response) ? response.map(move) : { ...response, records: response.records.map(move) } };
-        };
-        const restore = lidarr.answerFrom([shifted(liveRead), shifted(sinceRead)]);
-        await useLidarr(lidarr.url);
-        try {
-            await recoverMissedEvents(lidarr.url, "key");
-            const id = await liveGrabEventId(bundleGrab.downloadId);
-            const { created } = await webhookEventStore.storeEvent("lidarr", "Grab", bundleGrab, id);
+                expect((await eventsOf(eventType, payload)).map((r) => r.eventId)).toEqual([id]);
+            } finally {
+                restore();
+                await useNoLidarr();
+            }
+        });
 
-            expect(created).toBe(false);
-            expect(await prisma.webhookEvent.count({ where: { eventType: "Grab", eventId: { contains: bundleGrab.downloadId } } })).toBe(1);
-        } finally {
-            restore();
-            await useNoLidarr();
-        }
+        it("is handled once when its history reaches Kima before its webhook", async () => {
+            const restore = lidarr.answerFrom(recentReads(shift()));
+            await useLidarr(lidarr.url);
+            try {
+                await recoverMissedEvents(lidarr.url, "key");
+                const payload = payloadOf();
+                const { created } = await webhookEventStore.storeEvent("lidarr", eventType, payload, await liveEventId(payload));
+
+                expect(created).toBe(false);
+                expect(await eventsOf(eventType, payload)).toHaveLength(1);
+            } finally {
+                restore();
+                await useNoLidarr();
+            }
+        });
     });
 
     it("reads Lidarr's file history only for imports it has not stored yet", async () => {
@@ -332,6 +380,31 @@ describe("a bundle's history", () => {
 
         await recoverMissedEvents(lidarr.url, "key");
         expect(reads()).toBe(before);
+    });
+});
+
+describe("a download's grab history of more than one page", () => {
+    const bundle = loadScenario("bundle");
+    const read = bundle.exchanges.find((e) => e.path.includes("pageSize=100&eventType=1&downloadId="))!;
+    const page = (n: number, albumId: number, count: number): Exchange => ({
+        ...read,
+        path: read.path.replace("page=1", `page=${n}`).replace(/downloadId=.*/, `downloadId=${grab.downloadId}`),
+        response: {
+            ...(read.response as object), page: n, totalRecords: 101,
+            records: Array.from({ length: count }, (_, i) => ({ ...(read.response as any).records[0], id: n * 1000 + i, albumId, downloadId: grab.downloadId })),
+        },
+    });
+
+    it("is judged a bundle by an album only the second page lists, so the release is not marked failed", async () => {
+        const restore = lidarr.answerFrom([page(1, 1, 100), page(2, 2, 1)]);
+        await useLidarr(lidarr.url);
+        try {
+            expect(await lidarrService.markDownloadFailed(grab.downloadId)).toBe(false);
+            expect(lidarr.asked.some((a) => a.method === "POST")).toBe(false);
+        } finally {
+            restore();
+            await useNoLidarr();
+        }
     });
 });
 
@@ -364,16 +437,16 @@ describe("the id a grab webhook is stored under, read against Lidarr's own clock
 
     it("names the grab by its date when Lidarr's clock runs ten minutes ahead of Kima's", async () => {
         const date = await lidarrAhead(10 * 60_000, 20_000);
-        expect(await liveGrabEventId(grab.downloadId)).toBe(lidarrGrabEventId(grab.downloadId, date));
+        expect(await liveEventId(grab)).toBe(lidarrEventId(grab, date));
     });
 
     it("names the grab by its date when Lidarr's clock runs ten minutes behind Kima's", async () => {
         const date = await lidarrAhead(-10 * 60_000, 20_000);
-        expect(await liveGrabEventId(grab.downloadId)).toBe(lidarrGrabEventId(grab.downloadId, date));
+        expect(await liveEventId(grab)).toBe(lidarrEventId(grab, date));
     });
 
     it("names no grab Lidarr recorded long before, whatever its clock says", async () => {
         await lidarrAhead(10 * 60_000, 30 * 60_000);
-        expect(await liveGrabEventId(grab.downloadId)).toBeUndefined();
+        expect(await liveEventId(grab)).toBeUndefined();
     });
 });

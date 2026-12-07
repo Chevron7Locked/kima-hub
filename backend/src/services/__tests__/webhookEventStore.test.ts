@@ -1,11 +1,12 @@
 /**
  * The webhook event store on the real test database: each event is stored
  * once, a repeat comes back as the stored row, Lidarr events are keyed by
- * type and download id, and processing state, retries and cleanup act on the rows.
+ * type, download id and the time Lidarr recorded them, and processing state, retries and
+ * cleanup act on the rows.
  */
 
 import { prisma } from "../../utils/db";
-import { lidarrGrabEventId, webhookEventStore } from "../webhookEventStore";
+import { lidarrEventId, webhookEventStore } from "../webhookEventStore";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const SOURCE = "store-test";
@@ -45,34 +46,65 @@ it("keys a Lidarr event by its type and download id, and an import by its album 
     expect(repeat.created).toBe(false);
 });
 
-describe("a grab of a download, told from another grab of the same hash by the time Lidarr recorded it", () => {
+describe("a Lidarr event, told from another of the same download by the time Lidarr recorded it", () => {
     const at = new Date("2026-12-01T10:00:00.000Z");
-    const store = (eventId: string, createdAt: Date, payload: object = grab("store-test-dl-2")) =>
-        prisma.webhookEvent.create({ data: { eventId, source: "lidarr", eventType: "Grab", payload, createdAt } });
+    const imported = (album: number) => ({ eventType: "Download", downloadId: "store-test-dl-2", album: { id: album } });
+    const failed = { eventType: "DownloadFailure", downloadId: "store-test-dl-2" };
+    const store = (eventId: string, createdAt: Date, payload: any = grab("store-test-dl-2")) =>
+        prisma.webhookEvent.create({ data: { eventId, source: "lidarr", eventType: payload.eventType, payload, createdAt } });
 
-    it("is stored under its dated id, and only that grab is found", async () => {
-        await store(lidarrGrabEventId("store-test-dl-2", at), at);
+    it("is stored under its dated id, and only the event at that time is found", async () => {
+        const payload = grab("store-test-dl-2");
+        await store(lidarrEventId(payload, at), at);
 
-        expect(lidarrGrabEventId("store-test-dl-2", at)).toBe("lidarr-Grab-store-test-dl-2-2026-12-01T10:00:00.000Z");
-        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
-        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() + 86_400_000))).toBe(false);
+        expect(lidarrEventId(payload, at)).toBe("lidarr-Grab-store-test-dl-2-2026-12-01T10:00:00.000Z");
+        expect(await webhookEventStore.lidarrEventStored(payload, at)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(payload, new Date(at.getTime() + 86_400_000))).toBe(false);
+    });
+
+    it.each([
+        ["an import", imported(4), "lidarr-Download-store-test-dl-2-4-2026-12-01T10:00:00.000Z"],
+        ["a download failure", failed, "lidarr-DownloadFailure-store-test-dl-2-2026-12-01T10:00:00.000Z"],
+    ])("puts the time after the album of %s", async (_what, payload, eventId) => {
+        expect(lidarrEventId(payload, at)).toBe(eventId);
+        await store(eventId, at, payload);
+
+        expect(await webhookEventStore.lidarrEventStored(payload, at)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(payload, new Date(at.getTime() + 86_400_000))).toBe(false);
+    });
+
+    it("keeps an import of another album of the download apart", async () => {
+        await store(lidarrEventId(imported(4), at), at, imported(4));
+        expect(await webhookEventStore.lidarrEventStored(imported(5), at)).toBe(false);
     });
 
     it("is found under the undated id when that row arrived within moments of it, or names its time", async () => {
         await store("lidarr-Grab-store-test-dl-2", new Date(at.getTime() + 90_000));
-        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
-        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() - 86_400_000))).toBe(false);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"), at)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"), new Date(at.getTime() - 86_400_000))).toBe(false);
 
         await prisma.webhookEvent.deleteMany({ where: { eventId: "lidarr-Grab-store-test-dl-2" } });
         const later = new Date(at.getTime() + 3_600_000);
         await store("lidarr-Grab-store-test-dl-2", later, { ...grab("store-test-dl-2"), heardAt: at.toISOString() });
-        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
-        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() + 1_000_000))).toBe(false);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"), at)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"), new Date(at.getTime() + 1_000_000))).toBe(false);
+    });
+
+    it("finds an import stored undated before ids carried the time, when it arrived within moments of it", async () => {
+        await store("lidarr-Download-store-test-dl-2-4", new Date(at.getTime() + 30_000), imported(4));
+        expect(await webhookEventStore.lidarrEventStored(imported(4), at)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(imported(4), new Date(at.getTime() + 86_400_000))).toBe(false);
     });
 
     it("is not found when the row's arrival is further from it than that", async () => {
         await store("lidarr-Grab-store-test-dl-2", new Date(at.getTime() + 150_000));
-        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(false);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"), at)).toBe(false);
+    });
+
+    it("is found by its undated id when no time is given", async () => {
+        await store("lidarr-DownloadFailure-store-test-dl-2", at, failed);
+        expect(await webhookEventStore.lidarrEventStored(failed)).toBe(true);
+        expect(await webhookEventStore.lidarrEventStored(grab("store-test-dl-2"))).toBe(false);
     });
 });
 

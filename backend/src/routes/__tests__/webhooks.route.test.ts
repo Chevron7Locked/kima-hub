@@ -16,7 +16,7 @@ import { useNoLidarr } from "../../__tests__/helpers/lidarrSettings";
 import { closeQueue } from "../../__tests__/helpers/closeQueue";
 import { queues } from "../../workers/queues";
 import webhookRoutes from "../webhooks";
-import { lidarrGrabEventId } from "../../services/webhookEventStore";
+import { lidarrEventId } from "../../services/webhookEventStore";
 import { whenWebhooksIdle } from "../../services/webhookHandlers";
 import * as downloadJobs from "../../services/downloads/jobs";
 import { setEnv } from "../../__tests__/helpers/env";
@@ -28,6 +28,26 @@ const complete = loadScenario("complete");
 const grab = complete.webhooks.find((w) => w.eventType === "Grab")!.payload;
 const download = complete.webhooks.find((w) => w.eventType === "Download")!.payload;
 const importFailure = loadScenario("missing-tracks").webhooks.find((w) => w.eventType === "ImportFailure")!.payload;
+
+// Lidarr's history of a download's events of one type, as the route reads it when the webhook arrives: the recorded
+// read of another download's grabs, with this one's id, album and the dates given, as one page of `total` records.
+const recordedRead = loadScenario("bundle").exchanges.find((e) => e.path.includes("pageSize=100&eventType=1&downloadId="))!;
+const historyRead = (historyType: number, downloadId: string, albumId: number, dates: Date[], page = 1, total = dates.length): Exchange => {
+    const { records } = recordedRead.response as { records: object[] };
+    return {
+        ...recordedRead,
+        path: recordedRead.path.replace("page=1", `page=${page}`).replace("eventType=1", `eventType=${historyType}`)
+            .replace(/downloadId=.*/, `downloadId=${downloadId}`),
+        response: {
+            ...(recordedRead.response as object),
+            page,
+            totalRecords: total,
+            records: dates.map((date, i) => ({
+                ...records[0], id: i + 1, albumId, downloadId, date: date.toISOString().replace(/\.\d+Z$/, "Z"),
+            })),
+        },
+    };
+};
 
 function app() {
     const a = express();
@@ -165,23 +185,7 @@ describe("a grab's event id carries the time Lidarr recorded it", () => {
                 metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess" },
             },
         });
-    // Lidarr's history of this download's grabs, as the route reads it when the webhook arrives: the recorded read of
-    // another download's, with this one's id and the dates given.
-    const recordedRead = loadScenario("bundle").exchanges.find((e) => e.path.includes("pageSize=100&eventType=1&downloadId="))!;
-    const historyOf = (...dates: Date[]): Exchange => {
-        const { records } = recordedRead.response as { records: object[] };
-        return {
-            ...recordedRead,
-            path: recordedRead.path.replace(/downloadId=.*/, `downloadId=${grab.downloadId}`),
-            response: {
-                ...(recordedRead.response as object),
-                records: dates.map((date, i) => ({
-                    ...records[0], id: i + 1, albumId: grab.albums[0].id, downloadId: grab.downloadId,
-                    date: date.toISOString().replace(/\.\d+Z$/, "Z"),
-                })),
-            },
-        };
-    };
+    const historyOf = (...dates: Date[]) => historyRead(1, grab.downloadId, grab.albums[0].id, dates);
     const post = (body: object = grab) => request(app()).post("/webhooks/lidarr").send(body);
     const eventIdOf = async (id: string) => (await prisma.webhookEvent.findUniqueOrThrow({ where: { id } })).eventId;
     const ago = (ms: number) => new Date(Math.floor((Date.now() - ms) / 1000) * 1000);
@@ -194,7 +198,7 @@ describe("a grab's event id carries the time Lidarr recorded it", () => {
             const again = await post();
             await processed(first.body.eventId);
 
-            expect(await eventIdOf(first.body.eventId)).toBe(lidarrGrabEventId(grab.downloadId, grabbedAt));
+            expect(await eventIdOf(first.body.eventId)).toBe(lidarrEventId(grab, grabbedAt));
             expect(again.body.eventId).toBe(first.body.eventId);
             expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "Grab" } })).toBe(1);
         } finally {
@@ -220,7 +224,7 @@ describe("a grab's event id carries the time Lidarr recorded it", () => {
         try {
             const res = await post();
             await processed(res.body.eventId);
-            expect(await eventIdOf(res.body.eventId)).toBe(lidarrGrabEventId(grab.downloadId, second));
+            expect(await eventIdOf(res.body.eventId)).toBe(lidarrEventId(grab, second));
         } finally {
             restore();
         }
@@ -243,6 +247,22 @@ describe("a grab's event id carries the time Lidarr recorded it", () => {
         }
     });
 
+    it("dates a bundle of more than a page of albums by its first record, which is on the last page", async () => {
+        // 250 records over four seconds, newest first as Lidarr lists them: no page but the last holds the first.
+        const start = ago(20_000);
+        const dates = Array.from({ length: 250 }, (_, i) => new Date(start.getTime() + Math.floor(i / 60) * 1000)).reverse();
+        const pages = [0, 1, 2].map((page) => historyRead(1, grab.downloadId, grab.albums[0].id, dates.slice(page * 100, page * 100 + 100), page + 1, 250));
+        const restore = lidarr.answerFrom(pages);
+        try {
+            const res = await post();
+            await processed(res.body.eventId);
+            expect(await eventIdOf(res.body.eventId)).toBe(lidarrEventId(grab, start));
+            expect(lidarr.asked.filter((a) => a.path.includes("/api/v1/history?")).length).toBeGreaterThanOrEqual(3);
+        } finally {
+            restore();
+        }
+    });
+
     it("stores it under the download's id alone when Lidarr's history cannot be read", async () => {
         const res = await post();
         await processed(res.body.eventId);
@@ -258,6 +278,86 @@ describe("a grab's event id carries the time Lidarr recorded it", () => {
         } finally {
             restore();
         }
+    });
+});
+
+describe("an import or failure event's id carries the time Lidarr recorded it", () => {
+    const junk = loadScenario("junk-at-limit").webhooks.find((w) => w.eventType === "DownloadFailure")!.payload;
+    const historyReadOf = (historyType: number, payload: any, ...dates: Date[]) =>
+        historyRead(historyType, payload.downloadId, payload.album?.id ?? 0, dates);
+    const post = (body: object) => request(app()).post("/webhooks/lidarr").send(body);
+    const ago = (ms: number) => new Date(Math.floor((Date.now() - ms) / 1000) * 1000);
+    const eventIdOf = async (id: string) => (await prisma.webhookEvent.findUniqueOrThrow({ where: { id } })).eventId;
+    const waitingJob = (data: object) =>
+        prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: "Brad Sucks - Guess Who’s a Mess", type: "album", status: "processing",
+                metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess" }, ...data,
+            },
+        });
+    // The event for a download's first grab, then again for a second grab of the same hash, as Lidarr's history says;
+    // each with its own job waiting. Returns the ids the two were stored under and the second job.
+    const sendTwice = async (historyType: number, payload: any, job: object) => {
+        const first = ago(90_000);
+        const second = ago(1_000);
+        const ids: string[] = [];
+        let secondJob = "";
+        for (const history of [[first], [first, second]]) {
+            secondJob = (await waitingJob(job)).id;
+            const restore = lidarr.answerFrom([historyReadOf(historyType, payload, ...history)]);
+            try {
+                const res = await post(payload);
+                await processed(res.body.eventId);
+                ids.push(await eventIdOf(res.body.eventId));
+            } finally {
+                restore();
+            }
+            await prisma.downloadJob.updateMany({ where: { id: secondJob, status: "processing" }, data: { status: "failed" } });
+        }
+        return { ids, first, second, secondJob };
+    };
+    const jobOf = (id: string) => prisma.downloadJob.findUniqueOrThrow({ where: { id } });
+
+    it("takes the import of a download grabbed again as a new event and completes the job waiting for it", async () => {
+        const { ids, first, second, secondJob } = await sendTwice(8, download, {
+            targetMbid: download.album.mbId, lidarrAlbumId: download.album.id, lidarrRef: download.downloadId,
+        });
+
+        expect(ids).toEqual([lidarrEventId(download, first), lidarrEventId(download, second)]);
+        expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "Download" } })).toBe(2);
+        expect((await jobOf(secondJob)).status).toBe("completed");
+    });
+
+    it("takes the import failure of a download grabbed again as a new event", async () => {
+        const { ids, first, second } = await sendTwice(7, importFailure, {
+            targetMbid: importFailure.album.mbId, lidarrAlbumId: importFailure.album.id, lidarrRef: importFailure.downloadId,
+        });
+
+        expect(ids).toEqual([lidarrEventId(importFailure, first), lidarrEventId(importFailure, second)]);
+        expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "ImportFailure" } })).toBe(2);
+    });
+
+    it("counts the failure of a download grabbed again against the job waiting for it", async () => {
+        const { ids, first, second, secondJob } = await sendTwice(4, junk, { lidarrRef: junk.downloadId });
+
+        expect(ids).toEqual([lidarrEventId(junk, first), lidarrEventId(junk, second)]);
+        expect((await jobOf(secondJob)).status).not.toBe("processing");
+    });
+
+    it("stores a repeat of an import under the one id, and one history cannot date under the download's id alone", async () => {
+        const importedAt = ago(20_000);
+        const restore = lidarr.answerFrom([historyReadOf(8, download, importedAt)]);
+        try {
+            const first = await post(download);
+            const again = await post(download);
+            expect(again.body.eventId).toBe(first.body.eventId);
+            expect(await eventIdOf(first.body.eventId)).toBe(lidarrEventId(download, importedAt));
+        } finally {
+            restore();
+        }
+        await whenIdle();
+        const undated = await post({ ...download, downloadId: "other-undated-download" });
+        expect(await eventIdOf(undated.body.eventId)).toBe(`lidarr-Download-other-undated-download-${download.album.id}`);
     });
 });
 

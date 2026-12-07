@@ -7,7 +7,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import * as crypto from "crypto";
 
-interface WebhookEventPayload {
+export interface WebhookEventPayload {
     eventType: string;
     [key: string]: any;
 }
@@ -26,16 +26,23 @@ export interface StoredWebhookEvent {
     createdAt: Date;
 }
 
-/**
- * A grab's event id. With the time Lidarr's history gives it, two grabs of one hash are two events, live and from
- * history alike; without, the one id every grab of the hash shared before ids carried a time.
- */
-export const lidarrGrabEventId = (downloadId: string, at?: Date) =>
-    `lidarr-Grab-${downloadId}${at ? `-${at.toISOString()}` : ""}`;
+/** The album an event's id names: Lidarr sends one Download or ImportFailure per album a download carries. */
+export const lidarrEventAlbum = (payload: WebhookEventPayload): number | undefined =>
+    payload.eventType === "Download" || payload.eventType === "ImportFailure" ? payload.album?.id : undefined;
 
-// How far an undated grab row's arrival may sit from the history date of the grab it stands for. The live route
-// falls back to the undated id by the same bound, so the two cannot drift apart.
-export const GRAB_ARRIVAL_SLACK_MS = 2 * 60 * 1000;
+/**
+ * A Lidarr event's id: its type and download id, the album for an import event, and the time Lidarr's history gives
+ * it. With the time, two grabs of one hash are two events, live and from history alike; without, the one id every
+ * event of the download shared before ids carried a time, which a history read cannot date still gets.
+ */
+export const lidarrEventId = (payload: WebhookEventPayload, at?: Date) => {
+    const album = lidarrEventAlbum(payload);
+    return `lidarr-${payload.eventType}-${payload.downloadId}${album ? `-${album}` : ""}${at ? `-${at.toISOString()}` : ""}`;
+};
+
+// How far an undated row's arrival may sit from the history date of the event it stands for. The live route falls back
+// to the undated id by the same bound, so the two cannot drift apart.
+export const EVENT_ARRIVAL_SLACK_MS = 2 * 60 * 1000;
 
 class WebhookEventStore {
     /**
@@ -63,27 +70,23 @@ class WebhookEventStore {
         return { event: event as StoredWebhookEvent, created: true };
     }
 
-    /** Whether an event is already stored, under the id `storeEvent` would give it. */
-    async isStored(source: string, payload: WebhookEventPayload): Promise<boolean> {
-        const eventId = this.generateEventId(source, payload);
-        return (await prisma.webhookEvent.count({ where: { eventId } })) > 0;
-    }
-
     /**
-     * Whether the grab of `downloadId` that Lidarr recorded at `at` is stored: under its dated id, or under the undated
-     * id of a grab stored before ids carried the time or without a history date to read, which stands for it when it
-     * arrived within `GRAB_ARRIVAL_SLACK_MS` of `at` or names `at` as its `heardAt`.
+     * Whether the Lidarr event `payload` names is stored: under the id `storeEvent` would give it, or, given `at`, the
+     * time Lidarr's history recorded it, under its dated id or under the undated id of an event stored before ids
+     * carried the time or without a history date to read. That one stands for it when it arrived within
+     * `EVENT_ARRIVAL_SLACK_MS` of `at` or names `at` as its `heardAt`.
      */
-    async grabStored(downloadId: string, at: Date): Promise<boolean> {
-        const undatedId = lidarrGrabEventId(downloadId);
+    async lidarrEventStored(payload: WebhookEventPayload, at?: Date): Promise<boolean> {
+        const undatedId = lidarrEventId(payload);
+        if (!at) return (await prisma.webhookEvent.count({ where: { eventId: undatedId } })) > 0;
         const rows = await prisma.webhookEvent.findMany({
-            where: { eventId: { in: [undatedId, lidarrGrabEventId(downloadId, at)] } },
+            where: { eventId: { in: [undatedId, lidarrEventId(payload, at)] } },
             select: { eventId: true, createdAt: true, payload: true },
         });
         return rows.some((row) => {
             if (row.eventId !== undatedId) return true;
             const heardAt = new Date((row.payload as WebhookEventPayload | null)?.heardAt);
-            return Math.abs(row.createdAt.getTime() - at.getTime()) <= GRAB_ARRIVAL_SLACK_MS || heardAt.getTime() === at.getTime();
+            return Math.abs(row.createdAt.getTime() - at.getTime()) <= EVENT_ARRIVAL_SLACK_MS || heardAt.getTime() === at.getTime();
         });
     }
 
@@ -148,15 +151,9 @@ class WebhookEventStore {
         return events as StoredWebhookEvent[];
     }
 
-    /**
-     * The event's id: for Lidarr its type and download id, plus the album for an import event (Lidarr sends one per
-     * album a download carries); anything else by a hash of its payload.
-     */
+    /** The event's id: a Lidarr event's undated `lidarrEventId`; anything else by a hash of its payload. */
     private generateEventId(source: string, payload: WebhookEventPayload): string {
-        if (source === 'lidarr' && payload.downloadId) {
-            const album = payload.eventType === "Download" || payload.eventType === "ImportFailure" ? payload.album?.id : undefined;
-            return `${source}-${payload.eventType}-${payload.downloadId}${album ? `-${album}` : ""}`;
-        }
+        if (source === 'lidarr' && payload.downloadId) return lidarrEventId(payload);
 
         const payloadStr = JSON.stringify(payload);
         const hash = crypto.createHash('sha256').update(payloadStr).digest('hex');
