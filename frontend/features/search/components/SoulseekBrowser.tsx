@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect, type ReactNode } from "react";
 import { CASCADE_WINDOW_MS } from "@/lib/motion";
 import { Download, CheckCircle, Music, List, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -15,6 +15,7 @@ import type {
 import { Button } from "@/components/ui/Button";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { usePublicConfig } from "@/hooks/useQueries";
+import { useIsTV } from "@/lib/tv-utils";
 import { ACQUIRE_LOCKED, ACQUIRE_LOCKED_LABEL } from "@/lib/acquire";
 
 interface SoulseekBrowserProps {
@@ -62,6 +63,8 @@ export function SoulseekBrowser({
 }: SoulseekBrowserProps) {
     // Disabled until the server answers; the operator-only message only once it has said no.
     const { canAcquire, locked } = usePublicConfig();
+    // A TV remote moves between buttons, and a native dropdown's list may not take it: there the sort is switches.
+    const tv = useIsTV();
     const [formatFilters, setFormatFilters] = useState<Set<SoulseekFormatFilter>>(new Set(["all"]));
     const [sortField, setSortField] = useState<SoulseekSortField>("quality");
     const [viewMode, setViewMode] = useState<SoulseekViewMode>("flat");
@@ -180,9 +183,10 @@ export function SoulseekBrowser({
 
     const toggleSelectAll = useCallback(() => {
         const visibleKeys = displayResults.map(resultKey);
+        const visible = new Set(visibleKeys);
         setSelectedKeys((prev) => {
             const allSelected = visibleKeys.every((k) => prev.has(k));
-            if (allSelected) return new Set();
+            if (allSelected) return new Set([...prev].filter((k) => !visible.has(k)));
             return new Set([...prev, ...visibleKeys]);
         });
     }, [displayResults]);
@@ -224,43 +228,48 @@ export function SoulseekBrowser({
                 )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div data-tv-section="search-soulseek-controls" className="flex min-h-[44px] flex-wrap items-center gap-3">
                 <div className="flex gap-1.5">
                     {FORMAT_PILLS.map((pill) => (
-                        <button
+                        <FilterPill
                             key={pill.value}
-                            type="button"
-                            aria-pressed={formatFilters.has(pill.value)}
+                            pressed={formatFilters.has(pill.value)}
                             onClick={() => handleFormatToggle(pill.value)}
-                            className={cn(
-                                "px-3 py-1.5 text-xs font-semibold rounded-full transition-colors",
-                                formatFilters.has(pill.value)
-                                    ? "bg-[var(--color-brand)]/20 text-brand"
-                                    : "bg-[#282828] text-[var(--text-secondary)] hover:text-white hover:bg-[#333]",
-                            )}
                         >
                             {pill.label}
-                        </button>
+                        </FilterPill>
                     ))}
                 </div>
 
-                <select
-                    value={sortField}
-                    onChange={(e) => setSortField(e.target.value as SoulseekSortField)}
-                    className="bg-[#282828] text-sm text-[var(--text-primary)] rounded-md px-3 py-1.5 border border-white/10 focus:outline-none focus:border-[var(--color-brand)]/50"
-                >
-                    {SORT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                            {opt.label.toLowerCase()}
-                        </option>
-                    ))}
-                </select>
+                {tv ? (
+                    <div role="group" aria-label="sort by" className="flex gap-1.5">
+                        {SORT_OPTIONS.map((opt) => (
+                            <FilterPill key={opt.value} pressed={sortField === opt.value} onClick={() => setSortField(opt.value)}>
+                                {opt.label.toLowerCase()}
+                            </FilterPill>
+                        ))}
+                    </div>
+                ) : (
+                    <select
+                        aria-label="sort by"
+                        value={sortField}
+                        onChange={(e) => setSortField(e.target.value as SoulseekSortField)}
+                        className="bg-[#282828] text-sm text-[var(--text-primary)] rounded-md px-3 py-1.5 border border-white/10 focus:outline-none focus:border-[var(--color-brand)]/50"
+                    >
+                        {SORT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                                {opt.label.toLowerCase()}
+                            </option>
+                        ))}
+                    </select>
+                )}
 
                 <div className="flex gap-1 bg-[#282828] rounded-md p-0.5">
                     {VIEW_MODES.map(({ value, label, Icon }) => (
                         <button
                             key={value}
                             type="button"
+                            data-tv-card
                             aria-pressed={viewMode === value}
                             aria-label={label}
                             title={label}
@@ -277,16 +286,18 @@ export function SoulseekBrowser({
                     ))}
                 </div>
 
-                {selectedKeys.size > 0 && (
+                {selectedResults.length > 0 && (
                     <Button
                         variant="primary"
+                        // A disabled button cannot take focus, so it is no card: the remote would stall on it.
+                        data-tv-card={canAcquire || undefined}
                         onClick={handleBulkDownloadClick}
                         disabled={!canAcquire}
                         title={locked ? ACQUIRE_LOCKED : undefined}
                         className="ml-auto"
                     >
                         <Download className="w-4 h-4" />
-                        Download {selectedKeys.size} selected
+                        Download {selectedResults.length} selected
                     </Button>
                 )}
             </div>
@@ -323,6 +334,56 @@ export function SoulseekBrowser({
     );
 }
 
+/** A pill the remote can reach, pressed while its filter or sort is on. */
+function FilterPill({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            data-tv-card
+            aria-pressed={pressed}
+            onClick={onClick}
+            className={cn(
+                "px-3 py-1.5 text-xs font-semibold rounded-full transition-colors",
+                pressed
+                    ? "bg-[var(--color-brand)]/20 text-brand"
+                    : "bg-[#282828] text-[var(--text-secondary)] hover:text-white hover:bg-[#333]",
+            )}
+        >
+            {children}
+        </button>
+    );
+}
+
+/** A checkbox the remote can reach: Enter ticks it, as Space does, for any keyboard. */
+function RemoteCheckbox({ checked, onToggle, label }: { checked: boolean; onToggle: () => void; label: string }) {
+    return (
+        <input
+            type="checkbox"
+            data-tv-card
+            aria-label={label}
+            checked={checked}
+            onChange={onToggle}
+            onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                onToggle();
+            }}
+            className="w-3.5 h-3.5 in-[.tv-mode]:size-5 accent-[var(--color-brand)] cursor-pointer"
+        />
+    );
+}
+
+/** Each result's list key: the file's identity, then a count for a peer that lists the same path twice. */
+function rowKeys(results: SoulseekResult[]): string[] {
+    const seen = new Map<string, number>();
+    return results.map((r) => {
+        const key = resultKey(r);
+        const n = seen.get(key) ?? 0;
+        seen.set(key, n + 1);
+        return n === 0 ? key : `${key}#${n}`;
+    });
+}
+
 // --- Flat View ---
 
 interface FlatViewProps {
@@ -343,17 +404,16 @@ function FlatView({
     onDownload,
 }: FlatViewProps) {
     const allSelected = results.length > 0 && results.every((r) => selectedKeys.has(resultKey(r)));
+    const keys = rowKeys(results);
 
     return (
-        <div data-tv-section="search-results-soulseek">
-            <div className={cn(RESULT_GRID, "text-xs text-[var(--text-muted)] border-b border-white/5")}>
+        <div>
+            <div
+                data-tv-section="search-soulseek-select-all"
+                className={cn(RESULT_GRID, "text-xs text-[var(--text-muted)] border-b border-white/5")}
+            >
                 <div className="flex items-center justify-center">
-                    <input
-                        type="checkbox"
-                        checked={allSelected}
-                        onChange={onToggleSelectAll}
-                        className="w-3.5 h-3.5 accent-[var(--color-brand)] cursor-pointer"
-                    />
+                    <RemoteCheckbox checked={allSelected} onToggle={onToggleSelectAll} label="select all shown" />
                 </div>
                 <div>Title</div>
                 <div>User</div>
@@ -365,9 +425,8 @@ function FlatView({
 
             {results.map((result, index) => (
                 <ResultRow
-                    key={`${result.username}-${result.path}-${index}`}
+                    key={keys[index]}
                     result={result}
-                    tvIndex={index}
                     selectedKeys={selectedKeys}
                     downloadingFiles={downloadingFiles}
                     onToggleSelect={onToggleSelect}
@@ -383,8 +442,6 @@ function FlatView({
 
 interface ResultRowProps {
     result: SoulseekResult;
-    /** The row's place among the shown rows, which the remote's D-pad walks through the download buttons. */
-    tvIndex: number;
     selectedKeys: Set<string>;
     downloadingFiles: Set<string>;
     onToggleSelect: (key: string) => void;
@@ -393,9 +450,12 @@ interface ResultRowProps {
     animationDelay?: number;
 }
 
+/**
+ * A row is its own TV section, and all rows share one name, so the remote's column (box or download) carries from row
+ * to row, and Up then Down through select-all or a group header returns to the column last used in a row.
+ */
 function ResultRow({
     result,
-    tvIndex,
     selectedKeys,
     downloadingFiles,
     onToggleSelect,
@@ -411,16 +471,12 @@ function ResultRow({
 
     return (
         <div
+            data-tv-section="search-soulseek-row"
             className={cn(RESULT_GRID, "items-center hover:bg-white/5 transition-colors rounded", animationDelay !== undefined && "animate-rise")}
             style={animationDelay !== undefined ? { animationDelay: `${animationDelay}ms` } : undefined}
         >
             <div className="flex items-center justify-center">
-                <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => onToggleSelect(key)}
-                    className="w-3.5 h-3.5 accent-[var(--color-brand)] cursor-pointer"
-                />
+                <RemoteCheckbox checked={isSelected} onToggle={() => onToggleSelect(key)} label={`select ${parsed.title}`} />
             </div>
 
             <div className="min-w-0">
@@ -442,11 +498,13 @@ function ResultRow({
 
             <div className="flex items-center justify-center">
                 <button
-                    // A disabled button cannot take focus, so it is no card: the remote would stall on it.
-                    data-tv-card={isDownloading || !canAcquire ? undefined : true}
-                    data-tv-card-index={tvIndex}
-                    onClick={() => onDownload(result)}
-                    disabled={isDownloading || !canAcquire}
+                    // Not disabled while downloading: a disabled button loses focus, and the remote with it.
+                    data-tv-card={canAcquire || undefined}
+                    onClick={() => {
+                        if (!isDownloading) onDownload(result);
+                    }}
+                    disabled={!canAcquire}
+                    aria-disabled={isDownloading || undefined}
                     title={locked ? ACQUIRE_LOCKED : undefined}
                     aria-label={locked ? ACQUIRE_LOCKED_LABEL : "download from soulseek"}
                     className={cn(
@@ -490,30 +548,25 @@ function GroupedView({
     onToggleSelect,
     onDownload,
 }: GroupedViewProps) {
-    // Cards are numbered through the open groups only, since a closed group shows no rows.
-    let shown = 0;
-
     return (
-        <div className="space-y-1" data-tv-section="search-results-soulseek">
+        <div className="space-y-1">
             {Array.from(grouped.entries()).map(([username, userResults]) => {
-                const isExpanded = expandedGroups.has(username);
-                const firstTvIndex = shown;
-                if (isExpanded) shown += userResults.length;
+                const keys = rowKeys(userResults);
 
                 return (
                     <Disclosure
                         key={username}
-                        open={isExpanded}
+                        open={expandedGroups.has(username)}
                         onToggle={() => onToggleGroup(username)}
                         label={username}
+                        tvSection="search-soulseek-group"
                         count={`${userResults.length} ${userResults.length === 1 ? "file" : "files"}`}
                         regionClassName="p-2"
                     >
                         {userResults.map((result, index) => (
                             <ResultRow
-                                key={`${result.path}-${index}`}
+                                key={keys[index]}
                                 result={result}
-                                tvIndex={firstTvIndex + index}
                                 selectedKeys={selectedKeys}
                                 downloadingFiles={downloadingFiles}
                                 onToggleSelect={onToggleSelect}

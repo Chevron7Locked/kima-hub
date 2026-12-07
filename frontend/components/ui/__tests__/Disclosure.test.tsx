@@ -35,4 +35,19 @@ describe("Disclosure", () => {
         expect(header().getAttribute("aria-expanded")).toBe("false");
         expect(dom.host.textContent).not.toContain("inside");
     });
+
+    it("a tvSection makes the header the one stop of its own remote section, and none by default", () => {
+        act(() => dom.root.render(<Section />));
+        expect(dom.host.querySelector("[data-tv-section], [data-tv-card]")).toBeNull();
+
+        act(() =>
+            dom.root.render(
+                <Disclosure open onToggle={() => {}} label="peer" tvSection="groups">
+                    <button>inside</button>
+                </Disclosure>,
+            ),
+        );
+        const section = dom.host.querySelector('[data-tv-section="groups"]')!;
+        expect([...section.querySelectorAll("[data-tv-card]")]).toEqual([header()]);
+    });
 });
