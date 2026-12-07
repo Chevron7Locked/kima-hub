@@ -118,10 +118,17 @@ async function until(done: () => boolean | Promise<boolean>) {
     }
 }
 /** The work's end, or "still running" once one poll interval and a margin have passed. */
-const withinOnePoll = <T>(work: Promise<T>) => Promise.race([
-    work,
-    new Promise<"still running">((resolve) => setTimeout(() => resolve("still running"), WEEK_END_POLL_MS + 2_000)),
-]);
+const withinOnePoll = async <T>(work: Promise<T>) => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<"still running">((resolve) => {
+        timer = setTimeout(() => resolve("still running"), WEEK_END_POLL_MS + 2_000);
+    });
+    try {
+        return await Promise.race([work, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+};
 const weekReadsOverAPoll = async (weekId: string) => {
     const read = jest.spyOn(prisma.discoveryBatch, "findUnique");
     await new Promise((resolve) => setTimeout(resolve, WEEK_END_POLL_MS + 1_000));
