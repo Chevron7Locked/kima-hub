@@ -847,11 +847,26 @@ class LidarrService {
         }
     }
 
-    private async grabHistory(client: AxiosInstance, downloadId: string): Promise<{ id: number; albumId: number }[]> {
-        const { data } = await client.get<{ records: { id: number; albumId: number }[] }>("/api/v1/history", {
-            params: { page: 1, pageSize: 100, eventType: 1, downloadId },
-        });
-        return data.records ?? [];
+    /** A download's grab records, and how far Lidarr's clock (its reply's `Date`) runs ahead of Kima's. */
+    private async grabHistory(client: AxiosInstance, downloadId: string) {
+        const sent = Date.now();
+        const { data, headers } = await client.get<{ records: { id: number; albumId: number; date: string }[] }>(
+            "/api/v1/history",
+            { params: { page: 1, pageSize: 100, eventType: 1, downloadId } }
+        );
+        const lidarrNow = new Date(String(headers?.date ?? "")).getTime();
+        return { records: data.records ?? [], skewMs: isNaN(lidarrNow) ? 0 : lidarrNow - sent };
+    }
+
+    /**
+     * The history dates of a download's grab records, and Lidarr's clock skew from Kima's; none when Lidarr is off, a
+     * throw when unreadable.
+     */
+    async grabDates(downloadId: string): Promise<{ dates: string[]; skewMs: number }> {
+        const client = await this.clientOrThrowUnreadable();
+        if (!client) return { dates: [], skewMs: 0 };
+        const { records, skewMs } = await this.grabHistory(client, downloadId);
+        return { dates: records.map((grab) => grab.date), skewMs };
     }
 
     /**
@@ -862,7 +877,7 @@ class LidarrService {
     async markDownloadFailed(downloadId: string): Promise<boolean> {
         const client = await this.clientOrThrowUnreadable();
         if (!client) return false;
-        const grabs = await this.grabHistory(client, downloadId);
+        const { records: grabs } = await this.grabHistory(client, downloadId);
         if (grabs.length === 0 || new Set(grabs.map((g) => g.albumId)).size > 1) return false;
         await client.post(`/api/v1/history/failed/${grabs[0].id}`);
         return true;

@@ -5,6 +5,7 @@
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { processStoredEvent } from "../services/webhookHandlers";
+import { liveGrabEventId } from "../services/lidarrHistoryRecovery";
 import { WEBHOOK_SECRET_HEADER } from "../services/lidarrWebhookSetup";
 import { lidarrWebhookSecretHeld } from "../services/lidarrWebhookSecret";
 import { webhookLimiter } from "../middleware/rateLimiter";
@@ -85,7 +86,8 @@ router.post("/lidarr", async (req, res) => {
         const { eventType } = payload;
         logger.debug(`[WEBHOOK] Lidarr event: ${eventType}`);
 
-        const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, payload);
+        const eventId = eventType === "Grab" ? await liveGrabEventId(payload.downloadId) : undefined;
+        const { event, created } = await webhookEventStore.storeEvent("lidarr", eventType, payload, eventId);
         res.json({ success: true, eventId: event.id });
 
         if (created) {

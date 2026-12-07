@@ -104,6 +104,16 @@ describe("onImportFailed", () => {
         expect(result).toEqual({ searchAgain: true, jobId: "sdm_a", retryingJobs: [] });
     });
 
+    it("leaves a job Soulseek carries alone when Lidarr's failed download names its album", async () => {
+        await job("sdm_a", { targetMbid: "mbid-a", metadata: { currentSource: "soulseek", soulseekAttempts: 1 } });
+        const before = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } });
+
+        const result = await simpleDownloadManager.onImportFailed("dl-x", "Import failed", "mbid-a");
+
+        expect(result).toEqual({ searchAgain: false, retryingJobs: [] });
+        expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_a" } })).toEqual(before);
+    });
+
     it("stops Lidarr and fails the job at the default limit of three releases", async () => {
         await job("sdm_a", { lidarrRef: "dl-3", attempts: 3, lidarrAlbumId: 42 });
 

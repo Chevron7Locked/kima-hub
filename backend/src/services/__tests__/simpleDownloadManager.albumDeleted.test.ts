@@ -68,3 +68,19 @@ it("names no job when none of the album's jobs was still active", async () => {
     });
     expect(await simpleDownloadManager.onAlbumDeleted(45)).toBeUndefined();
 });
+
+it("leaves a job Soulseek carries alone, as Lidarr's album is no longer its download", async () => {
+    const carried = await prisma.downloadJob.create({
+        data: {
+            id: "sdm_del_carried", userId: USER, subject: "x", type: "album", status: "processing", targetMbid: "rg-carried",
+            lidarrAlbumId: 46, metadata: { currentSource: "soulseek", soulseekAttempts: 1 },
+        },
+    });
+    await prisma.downloadJob.create({
+        data: { id: "sdm_del_waiting", userId: USER, subject: "y", type: "album", status: "processing", targetMbid: "rg-w", lidarrAlbumId: 46 },
+    });
+
+    expect(await simpleDownloadManager.onAlbumDeleted(46)).toBe("sdm_del_waiting");
+
+    expect(await prisma.downloadJob.findUniqueOrThrow({ where: { id: carried.id } })).toEqual(carried);
+});

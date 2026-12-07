@@ -10,12 +10,13 @@ import request from "supertest";
 import { prisma } from "../../utils/db";
 import { encryptField } from "../../utils/encryption";
 import { invalidateSystemSettingsCache } from "../../utils/systemSettings";
-import { loadScenario, startLidarrReplay, type LidarrReplay } from "../../__tests__/helpers/lidarrReplay";
+import { loadScenario, startLidarrReplay, type Exchange, type LidarrReplay } from "../../__tests__/helpers/lidarrReplay";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { useNoLidarr } from "../../__tests__/helpers/lidarrSettings";
 import { closeQueue } from "../../__tests__/helpers/closeQueue";
 import { queues } from "../../workers/queues";
 import webhookRoutes from "../webhooks";
+import { lidarrGrabEventId } from "../../services/webhookEventStore";
 import { whenWebhooksIdle } from "../../services/webhookHandlers";
 import * as downloadJobs from "../../services/downloads/jobs";
 import { setEnv } from "../../__tests__/helpers/env";
@@ -153,6 +154,111 @@ it("stores a grab, links the job waiting for its album and acts on a repeat only
     const done = await request(app()).post("/webhooks/lidarr").send(download);
     await processed(done.body.eventId);
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("completed");
+});
+
+describe("a grab's event id carries the time Lidarr recorded it", () => {
+    const waitingJob = () =>
+        prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: "Brad Sucks - Guess Who’s a Mess", type: "album", status: "processing",
+                targetMbid: grab.albums[0].mbId, lidarrAlbumId: grab.albums[0].id,
+                metadata: { artistName: "Brad Sucks", albumTitle: "Guess Who’s a Mess" },
+            },
+        });
+    // Lidarr's history of this download's grabs, as the route reads it when the webhook arrives: the recorded read of
+    // another download's, with this one's id and the dates given.
+    const recordedRead = loadScenario("bundle").exchanges.find((e) => e.path.includes("pageSize=100&eventType=1&downloadId="))!;
+    const historyOf = (...dates: Date[]): Exchange => {
+        const { records } = recordedRead.response as { records: object[] };
+        return {
+            ...recordedRead,
+            path: recordedRead.path.replace(/downloadId=.*/, `downloadId=${grab.downloadId}`),
+            response: {
+                ...(recordedRead.response as object),
+                records: dates.map((date, i) => ({
+                    ...records[0], id: i + 1, albumId: grab.albums[0].id, downloadId: grab.downloadId,
+                    date: date.toISOString().replace(/\.\d+Z$/, "Z"),
+                })),
+            },
+        };
+    };
+    const post = (body: object = grab) => request(app()).post("/webhooks/lidarr").send(body);
+    const eventIdOf = async (id: string) => (await prisma.webhookEvent.findUniqueOrThrow({ where: { id } })).eventId;
+    const ago = (ms: number) => new Date(Math.floor((Date.now() - ms) / 1000) * 1000);
+
+    it("stores the grab under the time of Lidarr's newest grab of it, and a repeat of it once", async () => {
+        const grabbedAt = ago(20_000);
+        const restore = lidarr.answerFrom([historyOf(grabbedAt)]);
+        try {
+            const first = await post();
+            const again = await post();
+            await processed(first.body.eventId);
+
+            expect(await eventIdOf(first.body.eventId)).toBe(lidarrGrabEventId(grab.downloadId, grabbedAt));
+            expect(again.body.eventId).toBe(first.body.eventId);
+            expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "Grab" } })).toBe(1);
+        } finally {
+            restore();
+        }
+    });
+
+    it("takes a grab of the same hash again as a new event and links the job waiting for it", async () => {
+        const first = ago(90_000);
+        const second = ago(1_000);
+        const firstJob = await waitingJob();
+        let restore = lidarr.answerFrom([historyOf(first)]);
+        try {
+            await processed((await post()).body.eventId);
+        } finally {
+            restore();
+        }
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: firstJob.id } })).lidarrRef).toBe(grab.downloadId);
+        await prisma.downloadJob.update({ where: { id: firstJob.id }, data: { status: "failed" } });
+        const secondJob = await waitingJob();
+
+        restore = lidarr.answerFrom([historyOf(first, second)]);
+        try {
+            const res = await post();
+            await processed(res.body.eventId);
+            expect(await eventIdOf(res.body.eventId)).toBe(lidarrGrabEventId(grab.downloadId, second));
+        } finally {
+            restore();
+        }
+
+        expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "Grab" } })).toBe(2);
+        expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: secondJob.id } })).lidarrRef).toBe(grab.downloadId);
+    });
+
+    it("takes a re-grab for a repeat of the one before it while Lidarr's history lacks its record", async () => {
+        const restore = lidarr.answerFrom([historyOf(ago(60_000))]);
+        try {
+            const first = await post();
+            await processed(first.body.eventId);
+            const second = await post();
+
+            expect(second.body.eventId).toBe(first.body.eventId);
+            expect(await prisma.webhookEvent.count({ where: { source: "lidarr", eventType: "Grab" } })).toBe(1);
+        } finally {
+            restore();
+        }
+    });
+
+    it("stores it under the download's id alone when Lidarr's history cannot be read", async () => {
+        const res = await post();
+        await processed(res.body.eventId);
+        expect(await eventIdOf(res.body.eventId)).toBe(`lidarr-Grab-${grab.downloadId}`);
+    });
+
+    it("stores it under the download's id alone when history holds only an older grab of it", async () => {
+        const restore = lidarr.answerFrom([historyOf(ago(10 * 60_000))]);
+        try {
+            const res = await post();
+            await processed(res.body.eventId);
+            expect(await eventIdOf(res.body.eventId)).toBe(`lidarr-Grab-${grab.downloadId}`);
+        } finally {
+            restore();
+        }
+    });
 });
 
 it("takes Lidarr's import-failure event without counting an attempt; the queue judge decides", async () => {

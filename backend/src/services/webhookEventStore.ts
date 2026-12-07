@@ -26,6 +26,17 @@ export interface StoredWebhookEvent {
     createdAt: Date;
 }
 
+/**
+ * A grab's event id. With the time Lidarr's history gives it, two grabs of one hash are two events, live and from
+ * history alike; without, the one id every grab of the hash shared before ids carried a time.
+ */
+export const lidarrGrabEventId = (downloadId: string, at?: Date) =>
+    `lidarr-Grab-${downloadId}${at ? `-${at.toISOString()}` : ""}`;
+
+// How far an undated grab row's arrival may sit from the history date of the grab it stands for. The live route
+// falls back to the undated id by the same bound, so the two cannot drift apart.
+export const GRAB_ARRIVAL_SLACK_MS = 2 * 60 * 1000;
+
 class WebhookEventStore {
     /**
      * Stores an event once per eventId. `created` is false when the event was
@@ -56,6 +67,24 @@ class WebhookEventStore {
     async isStored(source: string, payload: WebhookEventPayload): Promise<boolean> {
         const eventId = this.generateEventId(source, payload);
         return (await prisma.webhookEvent.count({ where: { eventId } })) > 0;
+    }
+
+    /**
+     * Whether the grab of `downloadId` that Lidarr recorded at `at` is stored: under its dated id, or under the undated
+     * id of a grab stored before ids carried the time or without a history date to read, which stands for it when it
+     * arrived within `GRAB_ARRIVAL_SLACK_MS` of `at` or names `at` as its `heardAt`.
+     */
+    async grabStored(downloadId: string, at: Date): Promise<boolean> {
+        const undatedId = lidarrGrabEventId(downloadId);
+        const rows = await prisma.webhookEvent.findMany({
+            where: { eventId: { in: [undatedId, lidarrGrabEventId(downloadId, at)] } },
+            select: { eventId: true, createdAt: true, payload: true },
+        });
+        return rows.some((row) => {
+            if (row.eventId !== undatedId) return true;
+            const heardAt = new Date((row.payload as WebhookEventPayload | null)?.heardAt);
+            return Math.abs(row.createdAt.getTime() - at.getTime()) <= GRAB_ARRIVAL_SLACK_MS || heardAt.getTime() === at.getTime();
+        });
     }
 
     /** Marks an event processed. */

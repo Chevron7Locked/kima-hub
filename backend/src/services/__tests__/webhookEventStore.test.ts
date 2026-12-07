@@ -5,7 +5,7 @@
  */
 
 import { prisma } from "../../utils/db";
-import { webhookEventStore } from "../webhookEventStore";
+import { lidarrGrabEventId, webhookEventStore } from "../webhookEventStore";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
 const SOURCE = "store-test";
@@ -43,6 +43,37 @@ it("keys a Lidarr event by its type and download id, and an import by its album 
     expect(second.created).toBe(true);
     expect((await imported(4)).created).toBe(false);
     expect(repeat.created).toBe(false);
+});
+
+describe("a grab of a download, told from another grab of the same hash by the time Lidarr recorded it", () => {
+    const at = new Date("2026-12-01T10:00:00.000Z");
+    const store = (eventId: string, createdAt: Date, payload: object = grab("store-test-dl-2")) =>
+        prisma.webhookEvent.create({ data: { eventId, source: "lidarr", eventType: "Grab", payload, createdAt } });
+
+    it("is stored under its dated id, and only that grab is found", async () => {
+        await store(lidarrGrabEventId("store-test-dl-2", at), at);
+
+        expect(lidarrGrabEventId("store-test-dl-2", at)).toBe("lidarr-Grab-store-test-dl-2-2026-12-01T10:00:00.000Z");
+        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
+        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() + 86_400_000))).toBe(false);
+    });
+
+    it("is found under the undated id when that row arrived within moments of it, or names its time", async () => {
+        await store("lidarr-Grab-store-test-dl-2", new Date(at.getTime() + 90_000));
+        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
+        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() - 86_400_000))).toBe(false);
+
+        await prisma.webhookEvent.deleteMany({ where: { eventId: "lidarr-Grab-store-test-dl-2" } });
+        const later = new Date(at.getTime() + 3_600_000);
+        await store("lidarr-Grab-store-test-dl-2", later, { ...grab("store-test-dl-2"), heardAt: at.toISOString() });
+        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(true);
+        expect(await webhookEventStore.grabStored("store-test-dl-2", new Date(at.getTime() + 1_000_000))).toBe(false);
+    });
+
+    it("is not found when the row's arrival is further from it than that", async () => {
+        await store("lidarr-Grab-store-test-dl-2", new Date(at.getTime() + 150_000));
+        expect(await webhookEventStore.grabStored("store-test-dl-2", at)).toBe(false);
+    });
 });
 
 it("keys any other event by a hash of its payload", async () => {

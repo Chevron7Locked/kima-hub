@@ -264,6 +264,43 @@ it("owes nothing for a grab of an album only a job that started on Soulseek want
     expect(await owed()).toEqual([]);
 });
 
+describe("a job Soulseek already carries when Lidarr grabs the album", () => {
+    const carried = { artistName: "Interpol", albumTitle: "Antics", currentSource: "soulseek", soulseekAttempts: 1 };
+
+    it("keeps its album id and is left as it was, with nothing owed, while Soulseek has it", async () => {
+        const before = await job("sdm_a", ALICE, { metadata: carried });
+
+        expect(await simpleDownloadManager.onDownloadGrabbed("dl-new", "rg-antics", "Antics", "Interpol", ALBUM))
+            .toEqual({ matched: false });
+
+        expect(await row("sdm_a")).toEqual(before);
+        expect(await owed()).toEqual([]);
+    });
+
+    it("is left as it was when Lidarr gave up on it, and the new download is owed a release", async () => {
+        const gaveUp = await job("sdm_a", ALICE, { lidarrRef: "dl-old", metadata: { artistName: "Interpol", albumTitle: "Antics" } });
+        await downloadJobs.fallBack([gaveUp], { reason: "Lidarr gave up" }, prisma);
+        const before = await row("sdm_a");
+
+        expect(await simpleDownloadManager.onDownloadGrabbed("dl-new", "rg-antics", "Antics", "Interpol", ALBUM))
+            .toEqual({ matched: false });
+
+        expect(await row("sdm_a")).toEqual(before);
+        expect(await owed()).toEqual([expect.objectContaining({ lidarrRef: "dl-new", lidarrAlbumId: ALBUM })]);
+    });
+
+    it("leaves the carried job alone while another user's job waiting for the album takes the download", async () => {
+        const before = await job("sdm_a", ALICE, { metadata: carried });
+        await job("sdm_b", BOB);
+
+        expect(await simpleDownloadManager.onDownloadGrabbed("dl-new", "rg-antics", "Antics", "Interpol", ALBUM))
+            .toEqual({ matched: true, jobId: "sdm_b" });
+
+        expect(await row("sdm_a")).toEqual(before);
+        expect((await row("sdm_b")).lidarrRef).toBe("dl-new");
+    });
+});
+
 it("completes every job on the album when the import names only the download", async () => {
     await job("sdm_a", ALICE, { lidarrRef: "dl-1" });
     await job("sdm_b", BOB);

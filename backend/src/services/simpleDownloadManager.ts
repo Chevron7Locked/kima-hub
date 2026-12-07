@@ -1253,14 +1253,16 @@ class SimpleDownloadManager {
     }
 
     /**
-     * Lidarr deleted the album: fail the jobs downloading it without falling
-     * back to another album, and forget the id on Discover rows.
+     * Lidarr deleted the album: fail the jobs downloading it from Lidarr without falling back to another album (one
+     * Soulseek carries is not Lidarr's), and forget the id on Discover rows.
      */
     async onAlbumDeleted(lidarrAlbumId: number): Promise<string | undefined> {
-        const jobs = await prisma.downloadJob.findMany({
-            where: { lidarrAlbumId, status: { in: downloadJobs.ACTIVE_STATUSES } },
-            orderBy: { createdAt: "asc" },
-        });
+        const jobs = (
+            await prisma.downloadJob.findMany({
+                where: { lidarrAlbumId, status: { in: downloadJobs.ACTIVE_STATUSES } },
+                orderBy: { createdAt: "asc" },
+            })
+        ).filter((j) => !downloadJobs.isCarriedBySoulseek(j));
         const settled = new Set((await downloadJobs.fail(jobs, "Album removed from Lidarr")).map((j) => j.id));
         await prisma.discoveryAlbum.updateMany({
             where: { lidarrAlbumId },
