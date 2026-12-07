@@ -5,7 +5,8 @@
  *
  * Routes, each as slskd's own controller action answers it (`enqueueStatus` overrides the enqueue's):
  * - `GET /api/v0/application` (`ApplicationController`'s `[HttpGet]`): the server's connection state.
- * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`.
+ * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`. A
+ *   file already listed and not completed is answered with its entry; a completed entry is replaced by the new one.
  * - `GET /api/v0/transfers/downloads` (`TransfersController.GetDownloadsAsync`): transfers grouped by user and
  *   directory.
  * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=` (`TransfersController.CancelDownloadAsync`): 400 for
@@ -121,7 +122,9 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       const username = decodeURIComponent(enqueue[1])
       const enqueued = ((req.body as Array<{ filename: string; size?: number }>) ?? []).map((r) => {
         const existing = fake.transfers.find((t) => t.username === username && t.filename === r.filename)
-        if (existing) return existing
+        if (existing && !existing.state.startsWith('Completed')) return existing
+        // slskd marks a completed entry for the file removed, and its list leaves removed entries out.
+        fake.transfers = fake.transfers.filter((t) => t !== existing)
         const t: FakeTransfer = {
           id: randomUUID(),
           username,

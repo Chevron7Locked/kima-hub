@@ -250,8 +250,8 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     const reader = new FileTransferReader({
       findDownload: (token) => {
         const found = findAwaitingDownload(this.downloads, msg.username, token)
-        // A token after its download was let go of (cancelled, timed out) is routine; the connection is ended,
-        // and the limit still drops it should the peer never close its side.
+        // A token after its download was let go of (cancelled, timed out) is routine; FileTransferReader ends the
+        // connection, and the limit still drops it should the peer never close its side.
         if (!found) logger.debug(`[Soulseek] A file connection's token matches no download: ${JSON.stringify(msg)}`)
         else clearTimeout(tokenTimeout)
         return found

@@ -202,6 +202,8 @@ export class SlskdClient extends EventEmitter {
   loggedIn = false
   downloads: Download[] = []
   server: { conn: FakeServerConn }
+  /** The downloads whose run has not ended: only these may hold a transfer in slskd. */
+  private _running = new Set<Download>()
 
   private _fileSizeCache = new Map<string, number>()
   // Evicts the oldest entry (Map keeps insertion order) so the cache stays bounded
@@ -359,10 +361,13 @@ export class SlskdClient extends EventEmitter {
       startedAt: Date.now(),
     }
     this.downloads.push(dl)
+    this._running.add(dl)
 
-    dl.released = this._runDownload(dl, username, filename).catch((err) => {
-      events.emit('error', err)
-    })
+    dl.released = this._runDownload(dl, username, filename)
+      .catch((err) => {
+        events.emit('error', err)
+      })
+      .finally(() => this._running.delete(dl))
 
     return dl
   }
@@ -376,13 +381,12 @@ export class SlskdClient extends EventEmitter {
       await slskdPost(`/api/v0/transfers/downloads/${userEnc}`, [dlRequest])
     } catch (err: any) {
       ;(dl as any).status = 'denied'
+      this._running.delete(dl)
       logger.warn(`[slskd] Could not queue ${filename} from ${username}: ${err?.message ?? err}`)
       dl.events.emit('error', new IntegrationError('slskd could not queue the download', 'soulseek', true))
       // A reply that timed out or failed may still have queued the transfer, so what is listed for it is cancelled,
-      // unless another of this client's downloads of the file, not itself refused, may hold it.
-      const held = this.downloads.some(
-        (d) => d !== dl && d.status !== 'denied' && d.username === username && d.filename === filename,
-      )
+      // unless another download of the file whose run is still going may hold it.
+      const held = [...this._running].some((d) => d.username === username && d.filename === filename)
       if (!held) await this._cancelTransfer(username, filename, undefined)
       return
     }

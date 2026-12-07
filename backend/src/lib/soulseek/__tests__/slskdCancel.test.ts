@@ -108,6 +108,21 @@ it('cancels what slskd queued when two downloads of the same file both fail to q
   expect(stateOf(id)).toBe('Completed, Cancelled')
 })
 
+it('cancels what slskd queued when the only other download of the file has already ended', async () => {
+  const first = await client.download(PEER, FILE)
+  await listed()
+  fake.transfers[0].state = 'Completed, Errored'
+  await first.released
+  fake.enqueueStatus = 500
+
+  const second = await client.download(PEER, FILE)
+  await second.released
+  const id = fake.transfers[0].id
+
+  expect(deletes()).toEqual([expect.objectContaining(cancelOf(id))])
+  expect(stateOf(id)).toBe('Completed, Cancelled')
+})
+
 it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
   const slow = new SlskdClient({ pollMs: 5_000, maxPolls: 10 })
   try {

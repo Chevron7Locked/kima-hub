@@ -426,7 +426,6 @@ describe("a file transfer connection the server asked for", () => {
 
     afterEach(() => {
       jest.useRealTimers();
-      jest.restoreAllMocks();
       stalled.destroy();
     });
 
