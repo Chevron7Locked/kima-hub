@@ -392,6 +392,44 @@ describe("a release Lidarr imported as another album, with junk left to the user
         // Junk is left to the person's own setup: Kima never looks for the download in Lidarr's queue to remove it.
         expect(lidarr!.asked.slice(before).filter((a) => a.path.startsWith("/api/v1/queue"))).toEqual([]);
     });
+
+    it("leaves a job Soulseek took after the import was read running on Soulseek, and Lidarr's album watched", async () => {
+        const recorded = loadScenario("junk-removed");
+        const markedFailed = recorded.exchanges.find((e) => e.method === "POST" && e.path.startsWith("/api/v1/history/failed/"))!;
+        const watcher = recorded.exchanges.find((e) => e.path.startsWith("/api/v1/queue") || e.path.startsWith("/api/v1/history"))!;
+        await scenario("junk-removed", { lidarrRemoveJunk: false });
+        lidarr!.replay(watcher.seq - 1);
+        const created = await prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: `${ARTIST} - ${OUT_OF_IT.title}`, type: "album", targetMbid: OUT_OF_IT.mbid, status: "pending",
+                metadata: { artistName: ARTIST, albumTitle: OUT_OF_IT.title, downloadType: "library", rootFolderPath: "/music" },
+            },
+        });
+        await manager.startDownload(created.id, ARTIST, OUT_OF_IT.title, OUT_OF_IT.mbid);
+        const [asOther, asOwn] = recorded.webhooks.filter((w) => w.eventType === "Download");
+        await dispatch("Grab", recorded.webhooks.find((w) => w.eventType === "Grab")!.payload);
+        lidarr!.at(markedFailed.seq);
+        await dispatch("Download", asOther.payload);
+        const albumId = (await row(created.id)).lidarrAlbumId!;
+        // Soulseek takes the job (`fallBack`) after the import event reads it, before the give-up rereads it.
+        const release = downloadJobs.releaseDownload;
+        const taken = jest.spyOn(downloadJobs, "releaseDownload").mockImplementationOnce(async (...args) => {
+            const released = await release(...args);
+            await downloadJobs.fallBack([{ id: created.id }], { reason: "x" }, prisma);
+            return released;
+        });
+        try {
+            await dispatch("Download", asOwn.payload);
+        } finally {
+            taken.mockRestore();
+        }
+
+        const r = await row(created.id);
+        expect(r).toMatchObject({ status: "processing", error: null });
+        expect(meta(r)).toMatchObject({ currentSource: "soulseek", lidarrGaveUp: { reason: "x" } });
+        expect(meta(r).stopOwed).toBeUndefined();
+        expect(unmonitored(albumId)).toBe(false);
+    });
 });
 
 describe("a bundle whose one album is at its retry limit while the other retries", () => {

@@ -8,34 +8,30 @@
 import { discoverWeeklyService } from "../../discoverWeekly";
 import { prisma } from "../../../utils/db";
 import { eventBus } from "../../eventBus";
+import { discoveryBatchLogger } from "../../discovery";
+import { lidarrService } from "../../lidarr";
+import * as systemSettings from "../../../utils/systemSettings";
+import * as artistCounts from "../../artistCountsService";
+import { scanQueue, discoverQueue } from "../../../workers/queues";
+import { closeQueue } from "../../../__tests__/helpers/closeQueue";
+import { closeEngineConnections } from "../../../__tests__/helpers/engineConnections";
 import { discoverBuildFixtures } from "../../../__tests__/helpers/discoverBuildFixtures";
 import * as batchUpdate from "../optimisticBatchUpdate";
 import { untilLockWait } from "../../../__tests__/helpers/lockWait";
 
-jest.mock("../../discovery", () => ({
-    discoveryBatchLogger: { info: jest.fn(), error: jest.fn() },
-    discoverySeeding: { getSeedArtists: jest.fn().mockResolvedValue([]) },
-    discoveryAlbumLifecycle: { processBeforeGeneration: jest.fn() },
-}));
-jest.mock("../../lidarr", () => ({
-    // simpleDownloadManager reads Lidarr's failure labels when it loads, so the real exports stay.
-    ...jest.requireActual("../../lidarr"),
-    lidarrService: { readDiscoveryTaggedArtists: jest.fn().mockResolvedValue([]) },
-}));
-jest.mock("../../../utils/systemSettings", () => ({
-    getSystemSettings: jest.fn().mockResolvedValue(null),
-}));
-jest.mock("../../eventBus", () => ({ eventBus: { emit: jest.fn() } }));
-jest.mock("../../../workers/queues", () => ({
-    scanQueue: { add: jest.fn() },
-    discoverQueue: { add: jest.fn() },
-}));
-jest.mock("../../musicbrainz", () => ({ musicBrainzService: {} }));
-jest.mock("../../acquisitionService", () => ({ acquisitionService: {} }));
-jest.mock("../../discoveryLogger", () => ({
-    discoveryLogger: { info: jest.fn(), error: jest.fn(), debug: jest.fn() },
-}));
-jest.mock("../../artistCountsService", () => ({ updateArtistCounts: jest.fn() }));
+let emit: jest.SpyInstance;
+
+/** What the build reaches outside the database: Lidarr, the settings, the batch's log, the queues and the counts. */
+function stubOutsideCalls() {
+    emit = jest.spyOn(eventBus, "emit").mockImplementation(() => undefined);
+    jest.spyOn(discoveryBatchLogger, "info").mockResolvedValue(undefined as never);
+    jest.spyOn(discoveryBatchLogger, "error").mockResolvedValue(undefined as never);
+    jest.spyOn(lidarrService, "readDiscoveryTaggedArtists").mockResolvedValue([] as never);
+    jest.spyOn(systemSettings, "getSystemSettings").mockResolvedValue(null as never);
+    jest.spyOn(artistCounts, "updateArtistCounts").mockResolvedValue(undefined as never);
+    jest.spyOn(scanQueue, "add").mockResolvedValue(undefined as never);
+    jest.spyOn(discoverQueue, "add").mockResolvedValue(undefined as never);
+}
 
 const P = "zz-buildEnded-";
 const fx = discoverBuildFixtures(P);
@@ -87,16 +83,22 @@ function spyCleanups() {
 }
 
 const endings = () =>
-    (eventBus.emit as jest.Mock).mock.calls
+    emit.mock.calls
         .map(([event]: any) => event)
         .filter((event) => event.type === "discover:complete");
 
 describe("buildFinalPlaylist on a week that ended while it built", () => {
     beforeAll(fx.wipe);
-    afterAll(fx.wipe);
+    afterAll(async () => {
+        jest.restoreAllMocks();
+        await fx.wipe();
+        await closeQueue(scanQueue);
+        await closeQueue(discoverQueue);
+        await closeEngineConnections();
+    });
     beforeEach(async () => {
         jest.restoreAllMocks();
-        (eventBus.emit as jest.Mock).mockClear();
+        stubOutsideCalls();
         await fx.wipe();
     });
 

@@ -4,17 +4,6 @@
  * the cancel. It answers as stopped, so no caller counts or logs it as a failure of its own. Real database and
  * download manager; Lidarr, Soulseek and MusicBrainz are stubbed.
  */
-jest.mock("../soulseek", () => ({
-    soulseekService: {
-        searchAndDownloadAlbum: jest.fn(), searchAndDownloadBatch: jest.fn(),
-        isAvailable: jest.fn().mockResolvedValue(true), isSetUp: jest.fn().mockResolvedValue(true),
-    },
-}));
-jest.mock("../lidarr", () => ({
-    ...jest.requireActual("../lidarr"),
-    lidarrService: { addAlbum: jest.fn() },
-}));
-
 import { prisma } from "../../utils/db";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { soulseekService } from "../soulseek";
@@ -28,6 +17,8 @@ const REQUEST = { artistName: "Brad Sucks", albumTitle: "Guess Who's a Mess", mb
 
 let batchId: string;
 let jobId: string;
+let addAlbum: jest.SpyInstance;
+let soulseekDownload: jest.SpyInstance;
 
 beforeAll(async () => {
     await prisma.user.deleteMany({ where: { id: USER } });
@@ -40,8 +31,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-    jest.mocked(lidarrService.addAlbum).mockReset().mockResolvedValue({ id: 99, foreignAlbumId: MBID } as never);
-    jest.mocked(soulseekService.searchAndDownloadAlbum).mockReset();
+    addAlbum = jest.spyOn(lidarrService, "addAlbum").mockResolvedValue({ id: 99, foreignAlbumId: MBID } as never);
+    soulseekDownload = jest.spyOn(soulseekService, "searchAndDownloadAlbum").mockResolvedValue({ successful: 0, failed: 0, files: [] } as never);
+    jest.spyOn(soulseekService, "isSetUp").mockResolvedValue(true);
+    jest.spyOn(soulseekService, "isAvailable").mockResolvedValue(true);
     jest.spyOn(musicBrainzService, "getReleaseGroup").mockResolvedValue({ kind: "absent" } as never);
     const batch = await prisma.discoveryBatch.create({
         data: { userId: USER, weekStart: new Date(), targetSongCount: 1, status: "failed", errorMessage: "Cancelled by user" },
@@ -74,7 +67,7 @@ it("asks Lidarr for nothing", async () => {
     const result = await (acquisitionService as any).acquireAlbumViaLidarr(REQUEST, context());
 
     expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: jobId });
-    expect(lidarrService.addAlbum).not.toHaveBeenCalled();
+    expect(addAlbum).not.toHaveBeenCalled();
     await expectStillCancelled();
 });
 
@@ -82,6 +75,6 @@ it("asks Soulseek for nothing", async () => {
     const result = await (acquisitionService as any).acquireAlbumViaSoulseek(REQUEST, context());
 
     expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: jobId });
-    expect(soulseekService.searchAndDownloadAlbum).not.toHaveBeenCalled();
+    expect(soulseekDownload).not.toHaveBeenCalled();
     await expectStillCancelled();
 });
