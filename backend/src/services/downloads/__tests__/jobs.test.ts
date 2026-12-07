@@ -1981,6 +1981,16 @@ describe("failInterrupted", () => {
     });
 });
 
+// The sweep's select runs, then the job moves on before the sweep's write: the write must find it as selected.
+const afterSelect = (change: () => Promise<unknown>) => {
+    const real = prisma.$queryRaw.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    jest.spyOn(prisma, "$queryRaw").mockImplementationOnce((async (...args: unknown[]) => {
+        const rows = await real(...args);
+        await change();
+        return rows;
+    }) as typeof prisma.$queryRaw);
+};
+
 describe("failLeftBehind", () => {
     const STOPPED = "Download stopped when Kima restarted - try again";
     const beforeStart = new Date("2020-01-01T00:00:00.000Z");
@@ -2032,16 +2042,6 @@ describe("failLeftBehind", () => {
 
         expect((await row(resumed.id)).status).toBe("pending");
     });
-
-    // The sweep's select runs, then the job moves on before the sweep's write: the write must find it as selected.
-    const afterSelect = (change: () => Promise<unknown>) => {
-        const real = prisma.$queryRaw.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
-        jest.spyOn(prisma, "$queryRaw").mockImplementationOnce((async (...args: unknown[]) => {
-            const rows = await real(...args);
-            await change();
-            return rows;
-        }) as typeof prisma.$queryRaw);
-    };
 
     it.each([
         ["resumed from a hold", (id: string) => prisma.downloadJob.update({
@@ -2131,6 +2131,108 @@ describe("failStalled", () => {
         expect(await downloadJobs.failStalled()).toEqual([]);
 
         for (const left of [fresh, pending, lidarr, grabbed]) expect((await row(left.id)).status).toBe(left.status);
+    });
+});
+
+describe("failNeverStarted", () => {
+    const TIMEOUT = 10 * 60_000;
+    const REASON = "Download never started - timed out";
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+
+    it("fails a pending job once its wait passes the timeout, counted from when it was resumed, else opened", async () => {
+        const opened = await job("dl_ns_opened", { status: "pending", createdAt: minutesAgo(11) });
+        const resumedLong = await job("dl_ns_resumed_long", {
+            status: "pending", createdAt: minutesAgo(1), metadata: { pendingSince: minutesAgo(11).toISOString() },
+        });
+        const resumedNow = await job("dl_ns_resumed_now", {
+            status: "pending", createdAt: minutesAgo(60), metadata: { pendingSince: minutesAgo(1).toISOString() },
+        });
+        const fresh = await job("dl_ns_fresh", { status: "pending" });
+        const emptied = await job("dl_ns_empty_since", { status: "pending", createdAt: minutesAgo(11), metadata: { pendingSince: "" } });
+
+        const failed = await downloadJobs.failNeverStarted(TIMEOUT);
+
+        expect(failed.map((j) => j.id).sort()).toEqual([opened.id, resumedLong.id, emptied.id].sort());
+        expect(await row(opened.id)).toMatchObject({ status: "failed", error: REASON });
+        expect((await row(resumedNow.id)).status).toBe("pending");
+        expect((await row(fresh.id)).status).toBe("pending");
+        expect(await notices("download_failed")).toBe(3);
+    });
+
+    it("leaves a job held for Lidarr, a manual Soulseek download waiting its turn, and a running or settled one", async () => {
+        const old = minutesAgo(60);
+        const held = await job("dl_ns_held", {
+            status: "pending", createdAt: old, metadata: { waitingForLidarr: true, pendingSince: old.toISOString() },
+        });
+        const manual = await job("dl_ns_manual", {
+            status: "pending", type: downloadJobs.MANUAL_SOULSEEK_TYPE, targetMbid: "soulseek:ns", createdAt: old,
+        });
+        const running = await job("dl_ns_running", { createdAt: old });
+        const done = await job("dl_ns_done", { status: "completed", createdAt: old });
+
+        expect(await downloadJobs.failNeverStarted(TIMEOUT)).toEqual([]);
+
+        for (const left of [held, manual, running, done]) expect((await row(left.id)).status).toBe(left.status);
+    });
+
+    it("fails one holding a Lidarr album owing its stop, and one holding nothing owing none", async () => {
+        const album = await job("dl_ns_album", { status: "pending", createdAt: minutesAgo(11), lidarrAlbumId: 7 });
+        const nothing = await job("dl_ns_nothing", { status: "pending", createdAt: minutesAgo(11) });
+
+        expect((await downloadJobs.failNeverStarted(TIMEOUT)).map((j) => j.id).sort()).toEqual([album.id, nothing.id].sort());
+
+        expect(downloadJobs.stopOwedOf(await row(album.id))).toEqual({ reason: REASON, remove: false });
+        expect(downloadJobs.stopOwedOf(await row(nothing.id))).toBeNull();
+    });
+
+    it.each([
+        ["resumed from a hold", { metadata: { pendingSince: new Date().toISOString() } }],
+        ["held for Lidarr", { metadata: { waitingForLidarr: true } }],
+    ])("leaves a job it selected that was %s before its write", async (_name, data) => {
+        const album = await job("dl_ns_race_album", { status: "pending", createdAt: minutesAgo(11), lidarrAlbumId: 8 });
+        const nothing = await job("dl_ns_race_nothing", { status: "pending", createdAt: minutesAgo(11) });
+        afterSelect(() => prisma.downloadJob.updateMany({ where: { id: { in: [album.id, nothing.id] } }, data }));
+
+        expect(await downloadJobs.failNeverStarted(TIMEOUT)).toEqual([]);
+
+        expect((await row(album.id)).status).toBe("pending");
+        expect((await row(nothing.id)).status).toBe("pending");
+        expect(downloadJobs.stopOwedOf(await row(album.id))).toBeNull();
+        expect(await notices("download_failed")).toBe(0);
+    });
+
+    it.each([
+        ["started again", (id: string) => downloadJobs.startInProcess(id), "processing"],
+        ["settled", (id: string) => downloadJobs.complete([{ id }]), "completed"],
+    ])("leaves a job it selected that was %s before its write", async (_name, change, status) => {
+        const left = await job("dl_ns_race_moved", { status: "pending", createdAt: minutesAgo(11) });
+        afterSelect(() => change(left.id));
+
+        expect(await downloadJobs.failNeverStarted(TIMEOUT)).toEqual([]);
+
+        expect((await row(left.id)).status).toBe(status);
+        expect(await notices("download_failed")).toBe(0);
+    });
+
+    it("leaves a job it selected as holding an album that lost it before its write, owing no stop", async () => {
+        const album = await job("dl_ns_race_lost", { status: "pending", createdAt: minutesAgo(11), lidarrAlbumId: 9 });
+        afterSelect(() => prisma.downloadJob.update({ where: { id: album.id }, data: { lidarrAlbumId: null } }));
+
+        expect(await downloadJobs.failNeverStarted(TIMEOUT)).toEqual([]);
+
+        expect((await row(album.id)).status).toBe("pending");
+        expect(downloadJobs.stopOwedOf(await row(album.id))).toBeNull();
+    });
+
+    it("leaves a job it selected as holding nothing that Lidarr took before its write, owing no stop", async () => {
+        const taken = await job("dl_ns_race_taken", { status: "pending", createdAt: minutesAgo(11) });
+        afterSelect(() => prisma.downloadJob.update({ where: { id: taken.id }, data: { lidarrAlbumId: 44 } }));
+
+        expect(await downloadJobs.failNeverStarted(TIMEOUT)).toEqual([]);
+
+        expect((await row(taken.id)).status).toBe("pending");
+        expect(downloadJobs.stopOwedOf(await row(taken.id))).toBeNull();
+        expect(await notices("download_failed")).toBe(0);
     });
 });
 

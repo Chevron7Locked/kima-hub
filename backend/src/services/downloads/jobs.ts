@@ -46,9 +46,10 @@
  * deletes the rows once the checks that read them have, and `removeUnlessOwingStop` does so except where a row owes a
  * stop at Lidarr, read in each write's own statement; `whileRemoveOwed` takes a row off only while it still owes a
  * person's remove.
- * `failInterrupted` runs once at start and fails the active jobs whose work ran in the process that stopped, and
- * `failLeftBehind` fails those still left, begun before this process started (`PROCESS_STARTED_AT`), should that sweep
- * have failed; `failStalled` fails those still processing after `STALLED_AFTER_MS`. Each sweep's write holds the
+ * `failNeverStarted` fails the pending jobs whose wait outlasted a timeout, `failInterrupted` runs once at start and
+ * fails the active jobs whose work ran in the process that stopped, and `failLeftBehind` fails those still left, begun
+ * before this process started (`PROCESS_STARTED_AT`), should that sweep have failed; `failStalled` fails those still
+ * processing after `STALLED_AFTER_MS`. Each sweep's write holds the
  * rule it selected by, so a job that moved on since it was read is left. `findStale` is the admin cleanup's wider
  * stale rule on the same clock. Retention deletes go through `deleteSettledBefore` (jobs) and `deleteIdleWeeksBefore`
  * (Discover weeks), both sparing what still holds an album at Lidarr. `stillActive` reads whether one job is running,
@@ -1128,16 +1129,17 @@ function cancelWhere(
 /** `fail` (with its `patch`), told as a failure, for jobs whose downloads should stop: work registered through
  * `onStopped` is told of the jobs it settled. Each job owing no stop owes `owed`, in the same write: like
  * `markStopOwed`'s cancel, it never replaces a stop already owed, so a remove marked since the caller read the jobs
- * stands. The caller does the Lidarr side. */
+ * stands. `also` is a further `AND` condition each write holds. The caller does the Lidarr side. */
 export async function failAndStop(
     jobs: JobRef[],
     error: string,
     owed: StopOwed,
-    patch: Record<string, unknown> = {}
+    patch: Record<string, unknown> = {},
+    also = Prisma.empty
 ): Promise<SettledJob[]> {
     const oweUnlessOwing = Prisma.sql`CASE WHEN ${OWES_STOP} THEN '{}'::jsonb
         ELSE jsonb_build_object('stopOwed', ${JSON.stringify(owed)}::jsonb) END`;
-    const settled = await failMerging(jobs, error, patch, Prisma.empty, oweUnlessOwing);
+    const settled = await failMerging(jobs, error, patch, also, oweUnlessOwing);
     tellListeners(stopListeners, settled, "failAndStop");
     return settled;
 }
@@ -1200,6 +1202,32 @@ export async function failStalled(): Promise<SettledJob[]> {
     const settled = await failWithNextStep(stalled, STALLED_REASON, still);
     tellListeners(stopListeners, settled, "stall");
     return settled;
+}
+
+/** Why `failNeverStarted` failed a job. */
+const NEVER_STARTED_REASON = "Download never started - timed out";
+
+// Fails every pending job whose wait began over `timeoutMs` ago (its `pendingSince` when it was resumed, else when it
+// opened), unless held for Lidarr or a manual Soulseek download waiting its turn. One holding a Lidarr album owes its
+// stop, for the stuck-work check to run. Each write holds the rule it selected by, so a job that was resumed, held,
+// started or taken over since it was read is left. Run by reconciliation. Returns the jobs it failed.
+export async function failNeverStarted(timeoutMs: number): Promise<SettledJob[]> {
+    const cutoff = new Date(Date.now() - timeoutMs);
+    const waited = Prisma.sql`status = 'pending' AND NOT ${HELD_FOR_LIDARR} AND type <> ${MANUAL_SOULSEEK_TYPE}
+        AND (CASE WHEN nullif(metadata->>'pendingSince', '') IS NOT NULL
+            THEN metadata->>'pendingSince' < ${cutoff.toISOString()}::text ELSE "createdAt" < ${cutoff} END)`;
+    const holdsNothing = Prisma.sql`"lidarrAlbumId" IS NULL AND "lidarrRef" IS NULL`;
+    const waiting = await prisma.$queryRaw<(JobRef & { holdsNothing: boolean })[]>`
+        SELECT id, ${holdsNothing} AS "holdsNothing" FROM "DownloadJob" WHERE ${waited}
+    `;
+    const failed = await failMerging(
+        waiting.filter((job) => job.holdsNothing), NEVER_STARTED_REASON, {}, Prisma.sql`AND ${waited} AND ${holdsNothing}`
+    );
+    const stopped = await failAndStop(
+        waiting.filter((job) => !job.holdsNothing), NEVER_STARTED_REASON, { reason: NEVER_STARTED_REASON, remove: false },
+        {}, Prisma.sql`AND ${waited} AND NOT (${holdsNothing})`
+    );
+    return [...failed, ...stopped];
 }
 
 /** What a cancel needs to know of a job to let Lidarr go of its download and album. Metadata when the caller has

@@ -84,15 +84,6 @@ function jobsWantingAlbum(albumId: number, mbids: (string | null)[]): Prisma.Dow
     return { OR: [{ lidarrAlbumId: albumId }, ...(byMbid.length > 0 ? [{ targetMbid: { in: byMbid } }] : [])] };
 }
 
-/** Fails the jobs through the download-jobs module and counts the ones it settled. */
-async function failCount(
-    jobs: { id: string }[],
-    error: string,
-    patch: Record<string, unknown> = {}
-): Promise<number> {
-    return (await downloadJobs.fail(jobs, error, patch)).length;
-}
-
 function generateCorrelationId(): string {
     return crypto.randomUUID();
 }
@@ -1362,19 +1353,7 @@ class SimpleDownloadManager {
             orderBy: { createdAt: "asc" },
         });
 
-        const neverStarted = active.filter((job) => {
-            const meta = (job.metadata as any) ?? {};
-            const since = meta.pendingSince ? new Date(meta.pendingSince).getTime() : job.createdAt.getTime();
-            const heldOrQueued = downloadJobs.isHeldForLidarr(job) || job.type === downloadJobs.MANUAL_SOULSEEK_TYPE;
-            return job.status === "pending" && !heldOrQueued && now - since > this.PENDING_TIMEOUT_MS;
-        });
-        // One holding an album (a held start resumed, then stuck) owes its stop, for the stuck-work check to run.
-        const neverStartedReason = "Download never started - timed out";
-        const holding: typeof neverStarted = [];
-        const holdingNothing: typeof neverStarted = [];
-        for (const job of neverStarted) (job.lidarrRef || job.lidarrAlbumId ? holding : holdingNothing).push(job);
-        let failed = await failCount(holdingNothing, neverStartedReason);
-        failed += (await downloadJobs.failAndStop(holding, neverStartedReason, { reason: neverStartedReason, remove: false })).length;
+        let failed = (await downloadJobs.failNeverStarted(this.PENDING_TIMEOUT_MS)).length;
         // A download this process ran removes its own partial file when stopped; files from before it started are not.
         const sweptUp = [...(await downloadJobs.failStalled()), ...(await downloadJobs.failLeftBehind())];
         failed += sweptUp.length;
