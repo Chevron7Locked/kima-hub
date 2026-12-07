@@ -135,13 +135,14 @@ const partsBeside = (dest: string) => fs.readdirSync(path.dirname(dest)).filter(
 /**
  * Runs downloadTrack for a fake download; `onPipe` fires once the service has attached everything, while the
  * write stream is still opening. `folderAtDest` puts a folder where the file is written, so it cannot be.
+ * `closedAtHandOver`: the client has already let go of the download, its stream closed, when it hands it over.
  */
 async function runEarly(
     name: string,
     onPipe: (download: DownloadWithToken) => void,
     options: {
         timeout?: number; folderAtDest?: boolean; recordingFails?: boolean; existing?: string; signal?: AbortSignal;
-        keep?: () => Promise<boolean>;
+        keep?: () => Promise<boolean>; closedAtHandOver?: boolean;
     } = {},
 ) {
     expectLog("error");
@@ -156,7 +157,14 @@ async function runEarly(
         return piped;
     };
     const removeDownload = jest.fn();
-    service.client = { download: async () => download, removeDownload };
+    const handOver = async () => {
+        if (options.closedAtHandOver) {
+            download.stream.destroy();
+            await new Promise((resolve) => setImmediate(resolve));
+        }
+        return download;
+    };
+    service.client = { download: handOver, removeDownload };
     jest.spyOn(service, "ensureConnected").mockResolvedValue(undefined);
     const markUserFailed = jest.spyOn(service, "markUserFailed");
     // `recordingFails`: noting the peer's failure throws (the database is down)
@@ -244,6 +252,14 @@ describe("a failed transfer's reason", () => {
         // A dropped client closes each download's stream bare: no end, no error.
         const { result, markUserFailed, leftBehind } = await runEarly("client-dropped", (d) => d.stream.destroy(),
             { timeout: 3_000 });
+        expect(result).toEqual({ success: false, error: "The Soulseek connection closed before the download finished" });
+        expect(markUserFailed).not.toHaveBeenCalled();
+        expect(leftBehind).toBe(false);
+    });
+
+    it("fails at once, leaving the peer alone, when its client let go of it before handing it over", async () => {
+        const { result, markUserFailed, leftBehind } = await runEarly("dropped-at-hand-over", () => {},
+            { timeout: 3_000, closedAtHandOver: true });
         expect(result).toEqual({ success: false, error: "The Soulseek connection closed before the download finished" });
         expect(markUserFailed).not.toHaveBeenCalled();
         expect(leftBehind).toBe(false);

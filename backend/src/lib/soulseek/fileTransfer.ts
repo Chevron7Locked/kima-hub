@@ -121,6 +121,7 @@ export class FileTransferReader {
   private done = false;
   private paused = false;
   private failed = false;
+  private letGo = false;
 
   constructor(private readonly port: FileTransferPort) {}
 
@@ -147,6 +148,7 @@ export class FileTransferReader {
       return;
     }
     this.download = download;
+    download.stream.once("close", () => this.stopIfLetGo(download));
     download.status = "downloading";
     download.events.emit(
       "status",
@@ -183,7 +185,7 @@ export class FileTransferReader {
   /** The connection closed: a transfer cut short fails, and a whole one's stream ends. */
   close(): void {
     const download = this.download;
-    if (!download || this.failed) return;
+    if (!download || this.failed || this.letGo) return;
     if (download.status === "complete") {
       if (!download.stream.destroyed) download.stream.end();
       return;
@@ -192,6 +194,7 @@ export class FileTransferReader {
     // both get this message, the download's listeners first, so the service reads it as a broken
     // connection to the peer and does not put the peer on cooldown.
     const error = new PeerFaultError("Connection closed before transfer completed", "connection");
+    this.failed = true;
     this.port.settle(download);
     this.tell(download, error);
     // A destroyed stream, not an ended one: a consumer must not take the cut-short file as whole.
@@ -256,6 +259,15 @@ export class FileTransferReader {
     };
     download.stream.once("drain", resume);
     download.stream.once("close", resume);
+  }
+
+  /** A stream closed before the transfer ended was let go of by its client: the peer's connection ends with it. */
+  private stopIfLetGo(download: DownloadWithToken): void {
+    if (this.done || this.failed) return;
+    this.letGo = true;
+    this.done = true;
+    this.port.end();
+    this.port.settle(download);
   }
 
   private finishIfWhole(download: DownloadWithToken): void {

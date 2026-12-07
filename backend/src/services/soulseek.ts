@@ -1170,12 +1170,8 @@ class SoulseekService {
 
     /** Takes a download off the client's list and closes its stream; settles once the backend is done with it. */
     private async letGoOf(download: Download, client = this.client): Promise<void> {
-        try {
-            client?.removeDownload(download);
-            download.stream.destroy();
-        } catch {
-            // the backend's own wait below still holds the slot
-        }
+        download.stream.destroy();
+        client?.removeDownload(download);
         await download.released;
     }
 
@@ -1461,7 +1457,8 @@ class SoulseekService {
             const download = await unlessStopped(pendingDownload, signal);
             if (download === STOPPED) {
                 // The peer may still hand the download over; it is let go of when it does.
-                // The stop does not wait for that hand-over: nothing is transferred before it comes.
+                // Only the P2P client hands over late (slskd's resolves at once), and it has no transfer of its
+                // own to wait out, so the stop does not wait for the hand-over.
                 pendingDownload.then((late) => this.letGoOf(late, client)).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
                 return cancelled();
             }
@@ -1701,7 +1698,8 @@ class SoulseekService {
                             });
                         download.stream.on("error", (err) => void onStreamError(err));
                         // A stream closed with neither an end nor an error was let go of by its client (its
-                        // connection dropped), so it fails at once and the peer is not blamed.
+                        // connection dropped), so it fails at once and the peer is not blamed. An errored
+                        // close is the error handler's: the error comes first and `finish` takes one claim.
                         const onClosedBare = () => {
                             if (download.stream.readableEnded) return;
                             void finish(async () => {

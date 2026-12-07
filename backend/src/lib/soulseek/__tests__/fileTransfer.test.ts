@@ -220,6 +220,26 @@ describe("FileTransferReader", () => {
     });
   });
 
+  it("ends the connection once when its client lets go of the download mid-transfer, and reads no more of it", async () => {
+    const d = makeDownload(100n);
+    const t = setup(d);
+    const told: Error[] = [];
+    d.events.on("error", (e) => told.push(e));
+    t.reader.push(Buffer.concat([TOKEN, Buffer.from("abc")]));
+    d.stream.destroy();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(t.ended()).toBe(1);
+    expect(t.settled).toEqual([d]);
+    t.reader.push(Buffer.from("defg"));
+    t.reader.close();
+    expect(d.receivedBytes).toBe(3n);
+    expect(t.completes).toEqual([]);
+    expect(told).toEqual([]);
+    expect(t.ended()).toBe(1);
+    expect(t.settled).toEqual([d]);
+  });
+
   it("writes nothing when a resumed offset is already past the full size", () => {
     const d = makeDownload(4n);
     d.receivedBytes = 6n;
@@ -250,6 +270,9 @@ describe("FileTransferReader", () => {
       expect(d.stream.destroyed).toBe(true);
       // an unhandled 'error' on the stream would crash the run here
       await new Promise<void>((resolve) => setImmediate(resolve));
+      // The stream's close is the connection's own doing, not a let-go: nothing more is ended or settled.
+      expect(t.ended()).toBe(0);
+      expect(t.settled).toEqual([d]);
     });
 
     it("gives the stream the error when something is listening for it", async () => {

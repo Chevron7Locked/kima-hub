@@ -7,6 +7,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { SlskdClient, configureSlskd, peekSlskdConfig } from '../slskd-client'
+import type { Download } from '../downloads'
 import { startFakeSlskd, type FakeRequest, type FakeSlskd } from './fakeSlskd'
 
 const PEER = 'some peer'
@@ -169,6 +170,32 @@ it('closes its finished file when let go of mid-read, and is released once the f
     expect(file.closed).toBe(true)
   } finally {
     opened.mockRestore()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+it('does not open its finished file when let go of while the file is being found', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'slskd-read-'))
+  fs.mkdirSync(path.join(folder, 'Album'))
+  fs.writeFileSync(path.join(folder, 'Album', '01 song.flac'), Buffer.alloc(1024, 1))
+  configureSlskd({ url: fake.url(), apiKey: 'k', downloads: folder })
+  let dl: Download | undefined
+  const stat = fs.promises.stat
+  const statSpy = jest.spyOn(fs.promises, 'stat').mockImplementation((async (...args: Parameters<typeof stat>) => {
+    if (String(args[0]).endsWith('01 song.flac')) dl?.stream.destroy()
+    return stat(...args)
+  }) as typeof stat)
+  const opened = jest.spyOn(fs, 'createReadStream')
+  try {
+    fake.enqueueState = 'Completed, Succeeded'
+    dl = await client.download(PEER, FILE)
+    while (statSpy.mock.calls.length === 0) await new Promise((r) => setTimeout(r, POLL_MS))
+    await dl.released
+
+    expect(opened).not.toHaveBeenCalled()
+  } finally {
+    opened.mockRestore()
+    statSpy.mockRestore()
     fs.rmSync(folder, { recursive: true, force: true })
   }
 })
