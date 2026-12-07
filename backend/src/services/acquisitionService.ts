@@ -61,7 +61,7 @@ downloadJobs.onCompleted((jobs) => {
 
 /**
  * `queued`'s answer, or a rejection with `signal`'s reason if it aborts before the attempt has its slot. Once it runs,
- * p-queue rejects on the abort itself; the attempt still runs to its own end, ending its job and removing what landed.
+ * the answer waits for the attempt's own end, which ends its job and removes what landed.
  */
 function stopWhileWaiting<T>(queued: Promise<T>, started: () => boolean, signal?: AbortSignal): Promise<T> {
     if (!signal) return queued;
@@ -103,6 +103,8 @@ interface AcquisitionContext {
     spotifyImportJobId?: string;
     existingJobId?: string;
     signal?: AbortSignal;
+    /** Set by the album queue: the caller's own stop, and the time limit's, which `signal` is made of. */
+    stops?: { caller?: AbortSignal; limit: AbortSignal };
     /** The Lidarr give-up this attempt carries on from: a failed job then says both sources' reasons. */
     carriedFrom?: LidarrGaveUp;
     /**
@@ -366,27 +368,33 @@ class AcquisitionService {
         await this.updateQueueConcurrency();
 
         // The limit counts from the queue slot, not the wait for one. It aborts the attempt as the caller's stop does.
-        // A caller's stop while the album waits for its slot answers at once: p-queue reads the signal only once the
-        // slot comes, and then skips the attempt.
+        // A caller's stop while the album waits for its slot answers at once, and the slot then skips the attempt. A
+        // stop once it runs is answered when the attempt ends, so the slot is held and the songs' fate is settled.
+        const caller = context.signal;
         let started = false;
         const queued = this.albumQueue.add(async () => {
+            caller?.throwIfAborted();
             started = true;
             const limit = new AbortController();
             const timer = setTimeout(() => limit.abort(new AcquisitionTimeout(MAX_ACQUISITION_MS)), MAX_ACQUISITION_MS);
-            const signal = context.signal ? AbortSignal.any([context.signal, limit.signal]) : limit.signal;
+            const signal = caller ? AbortSignal.any([caller, limit.signal]) : limit.signal;
             try {
-                return await attempt({ ...context, signal });
+                return await attempt({ ...context, signal, stops: { caller, limit: limit.signal } });
             } finally {
                 clearTimeout(timer);
             }
-        }, context.signal ? { signal: context.signal } : {});
+        });
 
+        let answer: AcquisitionResult;
         try {
-            return (await stopWhileWaiting(queued, () => started, context.signal)) as AcquisitionResult;
+            answer = (await stopWhileWaiting(queued, () => started, caller)) as AcquisitionResult;
         } catch (error) {
-            if (context.signal?.aborted) await this.stopJob(context.existingJobId);
+            if (caller?.aborted) await this.stopJob(context.existingJobId);
             throw error;
         }
+        // A stopped answer has settled its job, so the caller's stop is told as an abort without settling it again.
+        if (caller?.aborted && answer.stopped) throw caller.reason;
+        return answer;
     }
 
     /** Fails the job a stopped or broken attempt carried on with `reason`, if still active, logging a failed write. */
@@ -398,12 +406,14 @@ class AcquisitionService {
         );
     }
 
-    /** A stopped attempt's answer, once the job it carried on has failed: the time limit's reason, or a cancel. */
+    /** A stopped attempt's answer, once the job it carried on has failed: the time limit's reason when it alone ended
+     * the attempt, a cancel when anyone stopped it, even after the limit ran out. */
     private async stopped(context: AcquisitionContext, jobId: string | undefined): Promise<AcquisitionResult> {
-        const reason = context.signal?.reason;
-        const error = reason instanceof AcquisitionTimeout ? reason.message : IMPORT_CANCELLED;
+        const limitReason = (await this.limitEndedIt(context, jobId)) ? context.stops?.limit.reason : undefined;
+        const timeout = limitReason instanceof AcquisitionTimeout ? limitReason : undefined;
+        const error = timeout ? timeout.message : IMPORT_CANCELLED;
         await this.stopJob(jobId, error, context.carriedFrom);
-        if (reason instanceof AcquisitionTimeout) return { success: false, error, stopped: true, timedOut: true };
+        if (timeout) return { success: false, error, stopped: true, timedOut: true };
         return { success: false, error, stopped: true };
     }
 
@@ -539,7 +549,7 @@ class AcquisitionService {
             logger.debug(`[Acquisition] ${source} failed: ${reason}`);
             reasons.push(leaveJobOpen ? `${downloadJobs.SOURCE_LABEL[source]}: ${reason}` : reason);
         }
-        if (!result.success && albumJob.id && leaveJobOpen) {
+        if (!result.success && !result.stopped && albumJob.id && leaveJobOpen) {
             const failureMeta = lidarrLabel ? { statusText: lidarrLabel } : {};
             await this.settleJob(albumJob.id, reasons.join("; ") || result.error || "Download failed", failureMeta);
         }
@@ -568,9 +578,11 @@ class AcquisitionService {
     }
 
     /** The time limit ended the attempt, and no one stopped the job or its import after it ran out. */
-    private async limitEndedIt(context: AcquisitionContext, jobId: string): Promise<boolean> {
-        if (!(context.signal?.reason instanceof AcquisitionTimeout)) return false;
-        return (await this.importOpen(context)) && (await downloadJobs.stillActiveOrTrue(jobId));
+    private async limitEndedIt(context: AcquisitionContext, jobId: string | undefined): Promise<boolean> {
+        const { stops } = context;
+        if (!(stops?.limit.reason instanceof AcquisitionTimeout) || stops.caller?.aborted) return false;
+        if (!(await this.importOpen(context))) return false;
+        return !jobId || (await downloadJobs.stillActiveOrTrue(jobId));
     }
 
     /** Acquire individual tracks via Soulseek, for tracks with no album MBID. */

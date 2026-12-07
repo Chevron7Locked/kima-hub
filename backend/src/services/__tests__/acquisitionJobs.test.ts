@@ -87,7 +87,7 @@ const countFailures = () => {
 };
 
 afterEach(async () => {
-    // An attempt whose caller was answered at its signal's abort runs on outside the queue's slot.
+    // A queued attempt that skips its slot after a stop still takes the slot for a tick.
     await (acquisitionService as any).albumQueue.onAllSettled();
     await downloadJobs.whenIdle();
     watched.splice(0).forEach((spy) => spy.mockRestore());
@@ -564,6 +564,8 @@ describe("a fallback after the first source fails", () => {
         });
 
         const counted = countFailures();
+        const failed = jest.spyOn(downloadJobs, "fail");
+        watched.push(failed);
 
         const result = await acquire();
 
@@ -571,6 +573,7 @@ describe("a fallback after the first source fails", () => {
         expect(result.downloadJobId).toBe((await jobs())[0].id);
         expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
+        expect(failed).not.toHaveBeenCalled();
         expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
     });
 
@@ -635,12 +638,15 @@ describe("a fallback after the first source fails", () => {
         });
 
         const counted = countFailures();
+        const failed = jest.spyOn(downloadJobs, "fail");
+        watched.push(failed);
 
         const result = await acquire();
 
         expect(result).toMatchObject({ success: false, stopped: true, error: "Download stopped" });
         expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
+        expect(failed).not.toHaveBeenCalled();
         expect(await jobs()).toHaveLength(0);
     });
 
@@ -695,17 +701,70 @@ describe("a fallback after the first source fails", () => {
             const controller = new AbortController();
             startDownload.mockImplementation(async () => {
                 controller.abort();
-                // The attempt answers only after the stop has settled the job.
-                for (let i = 0; i < 100 && (await read(job.id)).status !== "failed"; i++) {
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                }
                 return { success: false, error: "Lidarr has no such album" };
             });
+
+            const failed = jest.spyOn(downloadJobs, "fail");
+            watched.push(failed);
 
             await expect(
                 acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
             ).rejects.toMatchObject({ name: "AbortError" });
 
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
+            expect(failed).toHaveBeenCalledTimes(1);
+        });
+
+        it("answers what the attempt got when the caller's stop lands after Lidarr took the album", async () => {
+            useSources("lidarr", "none");
+            const job = await newLibraryJob("processing");
+            const controller = new AbortController();
+            startDownload.mockImplementation(async () => {
+                controller.abort();
+                return { success: true, outcome: "started", correlationId: "corr-1" };
+            });
+            const failed = jest.spyOn(downloadJobs, "fail");
+            watched.push(failed);
+
+            const result = await acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal }
+            );
+
+            expect(result).toMatchObject({ success: true });
+            expect(failed).not.toHaveBeenCalled();
+            expect(await read(job.id)).toMatchObject({ status: "processing" });
+        });
+
+        it("answers a stop from the caller only once the running attempt has ended, and holds its slot until then", async () => {
+            settings.mockResolvedValue({
+                downloadSource: "lidarr", primaryFailureFallback: "none", soulseekConcurrentDownloads: 1,
+                lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
+            });
+            const job = await newLibraryJob("processing");
+            const next = await newLibraryJob("processing");
+            const controller = new AbortController();
+            let ended = false;
+            let endedWhenNextRan: boolean | undefined;
+            startDownload.mockImplementationOnce(async () => {
+                controller.abort();
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                ended = true;
+                return { success: false, error: "Lidarr has no such album" };
+            });
+            startDownload.mockImplementationOnce(async () => {
+                endedWhenNextRan = ended;
+                return { success: false, error: "Lidarr has no such album" };
+            });
+
+            const stopped = acquisitionService.acquireAlbum(
+                REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal }
+            );
+            const waiting = acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: next.id });
+            await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
+            await waiting;
+
+            expect(ended).toBe(true);
+            expect(endedWhenNextRan).toBe(true);
             expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
         });
 
@@ -718,11 +777,14 @@ describe("a fallback after the first source fails", () => {
                 return { success: false, error: "Lidarr has no such album" };
             });
             const stillOpen = async () => open;
+            const failed = jest.spyOn(downloadJobs, "fail");
+            watched.push(failed);
 
             const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, stillOpen });
 
             expect(result).toMatchObject({ success: false, error: "Import cancelled" });
             expect(search).not.toHaveBeenCalled();
+            expect(failed).toHaveBeenCalledTimes(1);
             expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
         });
     });
@@ -751,6 +813,7 @@ describe("a fallback after the first source fails", () => {
             }) as any);
         });
         afterEach(async () => {
+            // A queued attempt that skips its slot after a stop still takes the slot for a tick.
             await (acquisitionService as any).albumQueue.onAllSettled();
             (global.setTimeout as unknown as jest.SpyInstance).mockRestore();
         });
@@ -807,11 +870,10 @@ describe("a fallback after the first source fails", () => {
             await acquisitionService
                 .acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
                 .catch((error) => error);
-            await (acquisitionService as any).albumQueue.onAllSettled();
             await downloadJobs.whenIdle();
 
             expect(startDownload).not.toHaveBeenCalled();
-            expect(await read(job.id)).toMatchObject({ status: "failed" });
+            expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
             expect(await prisma.notification.count({ where: { userId: USER, type: "download_failed" } })).toBe(1);
         });
 
@@ -886,6 +948,7 @@ describe("a fallback after the first source fails", () => {
                 useSources("soulseek", "none");
                 const { folder, file } = landedFiles();
                 const job = await newLibraryJob("processing");
+                const counted = countFailures();
                 search.mockImplementation(async () => {
                     expire();
                     await downloadJobs.cancel([job]);
@@ -894,10 +957,12 @@ describe("a fallback after the first source fails", () => {
 
                 try {
                     const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id });
-                    await (acquisitionService as any).albumQueue.onAllSettled();
                     await downloadJobs.whenIdle();
 
                     expect(result).toMatchObject({ success: false, stopped: true });
+                    expect(result.timedOut).toBeUndefined();
+                    expect(result.error).not.toBe(TIMED_OUT);
+                    expect(counted).not.toHaveBeenCalled();
                     expect(fs.existsSync(file)).toBe(false);
                     expect(await read(job.id)).toMatchObject({ status: "failed", error: "Cancelled by user" });
                 } finally {
@@ -909,6 +974,7 @@ describe("a fallback after the first source fails", () => {
                 useSources("soulseek", "none");
                 const { folder, file } = landedFiles();
                 let open = true;
+                const counted = countFailures();
                 search.mockImplementation(async () => {
                     expire();
                     open = false;
@@ -917,11 +983,35 @@ describe("a fallback after the first source fails", () => {
 
                 try {
                     const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, stillOpen: async () => open });
-                    await (acquisitionService as any).albumQueue.onAllSettled();
                     await downloadJobs.whenIdle();
 
-                    expect(result).toMatchObject({ success: false, stopped: true });
+                    expect(result).toMatchObject({ success: false, stopped: true, error: "Import cancelled" });
+                    expect(result.timedOut).toBeUndefined();
+                    expect(counted).not.toHaveBeenCalled();
                     expect(fs.existsSync(file)).toBe(false);
+                } finally {
+                    fs.rmSync(folder, { recursive: true, force: true });
+                }
+            });
+
+            it("answers a stop from the caller only once the songs are removed, though the limit ran out first", async () => {
+                useSources("soulseek", "none");
+                const { folder, file } = landedFiles();
+                const job = await newLibraryJob("processing");
+                const controller = new AbortController();
+                search.mockImplementation(async () => {
+                    expire();
+                    controller.abort();
+                    return { successful: 3, failed: 1, files: [file], errors: [] };
+                });
+
+                try {
+                    await expect(
+                        acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, signal: controller.signal })
+                    ).rejects.toMatchObject({ name: "AbortError" });
+
+                    expect(fs.existsSync(file)).toBe(false);
+                    expect(await read(job.id)).toMatchObject({ status: "failed", error: "Import cancelled" });
                 } finally {
                     fs.rmSync(folder, { recursive: true, force: true });
                 }
@@ -975,8 +1065,6 @@ describe("a fallback after the first source fails", () => {
             await expect(acquisitionService.acquireAlbum(
                 REQUEST, { userId: USER, stillOpen, signal: controller.signal }
             )).rejects.toMatchObject({ name: "AbortError" });
-            // The attempt runs on after its caller is answered; what it does next is read once it ends.
-            await (acquisitionService as any).albumQueue.onAllSettled();
 
             expect(viaLidarr).not.toHaveBeenCalled();
         } finally {
@@ -1146,7 +1234,6 @@ describe("a fallback after the first source fails", () => {
 
             await expect(acquisitionService.acquireAlbum(REQUEST, { userId: USER, signal: stop.signal }))
                 .rejects.toMatchObject({ name: "AbortError" });
-            await (acquisitionService as any).albumQueue.onAllSettled();
 
             expect(fs.existsSync(file)).toBe(false);
         });
