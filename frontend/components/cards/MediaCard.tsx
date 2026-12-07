@@ -49,6 +49,8 @@ interface MediaCardProps {
     current?: boolean;
     /** A link that is always on screen (the sidebar) turns off Next's prefetch. */
     prefetch?: boolean;
+    /** `p` where the page already names the item in its own heading, so it is not named as a heading twice. */
+    titleAs?: "h3" | "p";
     className?: string;
 }
 
@@ -147,6 +149,7 @@ export const MediaCard = memo(function MediaCard({
     moodKey,
     current,
     prefetch,
+    titleAs: Title = "h3",
     className,
 }: MediaCardProps) {
     const styles = TYPE_STYLES[type];
@@ -204,12 +207,12 @@ export const MediaCard = memo(function MediaCard({
             <div className={cn("h-0.5 mt-1 scale-x-0 group-hover:scale-x-100 transition-transform duration-150", styles.bar)} />
 
             <div className="pt-1.5 px-0.5">
-                <h3
+                <Title
                     className={cn("text-sm font-bold truncate tracking-tight", current ? "text-brand" : "text-white")}
                     title={(description || title).toLowerCase()}
                 >
                     {title}
-                </h3>
+                </Title>
                 {subtitle && (
                     <p className="flex items-center gap-1.5 text-xs tabular-nums text-[var(--text-muted)] mt-0.5">
                         {moodColour && (

@@ -49,15 +49,11 @@ const noCover = {
 async function open(share: unknown) {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => share }));
     await act(async () => dom.root.render(<SharePageClient />));
-    await vi.waitFor(() => expect(dom.host.querySelector("h3")).not.toBeNull());
+    await vi.waitFor(() => expect(dom.host.querySelector("[data-tv-card]")).not.toBeNull());
 }
 
-/** The card: the nearest ancestor of its title that holds the cover (or its icon) too. */
 function card() {
-    const title = dom.host.querySelector("h3")!;
-    let node: HTMLElement | null = title.parentElement;
-    while (node && node !== dom.host && !node.querySelector("img, svg")) node = node.parentElement;
-    return node!;
+    return dom.host.querySelector<HTMLElement>("[data-tv-card]")!;
 }
 
 beforeEach(() => {
@@ -97,10 +93,12 @@ describe("the share page's card", () => {
         expect(card().contains(heading)).toBe(false);
     });
 
-    it("leaves the card's own title as a plain card title, not a second page heading", async () => {
+    it("shows the card's own title as plain text, so the name is one heading and not two", async () => {
         await open(playlist);
-        expect(dom.host.querySelector("h1")?.textContent).toBe("Road trip");
-        expect(dom.host.querySelector("h3")?.textContent).toBe("Road trip");
+        const headings = Array.from(dom.host.querySelectorAll("h1, h2, h3, h4, h5, h6, [role='heading']"));
+        expect(headings.map((h) => h.tagName)).toEqual(["H1"]);
+        expect(headings[0].textContent).toBe("Road trip");
+        expect(card().querySelector("p")?.textContent).toBe("Road trip");
     });
 
     it("shows a song with no cover on the music icon", async () => {

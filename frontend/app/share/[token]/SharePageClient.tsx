@@ -19,6 +19,7 @@ import { heroTitle } from "@/components/ui/MediaHero";
 import { cn } from "@/lib/cn";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { PlayPauseButton } from "@/components/player/PlayPauseButton";
+import { SeekSlider } from "@/components/player/SeekSlider";
 
 interface ShareTrack {
     id: string;
@@ -162,7 +163,6 @@ function SharePage({ token }: { token: string }) {
         playbackCheck.current?.abort();
         setPlaybackError(null);
     }, []);
-    const progressBarRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         // The request goes with the page (or with the token it was for); a cancelled one is not a failure to show.
@@ -262,32 +262,28 @@ function SharePage({ token }: { token: string }) {
         }
     }, [currentTrackIndex, playTrack]);
 
-    const handleProgressClick = useCallback(
-        (e: React.MouseEvent<HTMLDivElement>) => {
-            if (!audioRef.current || !progressBarRef.current) return;
-            const rect = progressBarRef.current.getBoundingClientRect();
-            const fraction = Math.max(
-                0,
-                Math.min(1, (e.clientX - rect.left) / rect.width)
-            );
-            audioRef.current.currentTime = fraction * (audioRef.current.duration || 0);
-        },
-        []
-    );
-
-    const toggleMute = useCallback(() => {
-        if (!audioRef.current) return;
-        setIsMuted((prev) => {
-            audioRef.current!.muted = !prev;
-            return !prev;
-        });
+    const seek = useCallback((time: number) => {
+        if (audioRef.current) audioRef.current.currentTime = time;
     }, []);
 
+    // What the speaker icon shows: sound off, by the mute button or by the volume at its lowest.
+    const silent = isMuted || volume === 0;
+    const toggleMute = useCallback(() => {
+        if (silent) {
+            setIsMuted(false);
+            if (volume === 0) setVolume(0.8);
+        } else {
+            setIsMuted(true);
+        }
+    }, [silent, volume]);
+
+    // The audio element only exists once the share has loaded, so `data` brings the settings to it too.
     useEffect(() => {
         if (audioRef.current) {
             audioRef.current.volume = volume;
+            audioRef.current.muted = isMuted;
         }
-    }, [volume]);
+    }, [volume, isMuted, data]);
 
     // A media error does not say why the audio failed (a 410 from the stream reads as an unsupported format in some
     // browsers), so the share's own address is asked again and its answer says. The check goes with the page.
@@ -386,6 +382,7 @@ function SharePage({ token }: { token: string }) {
                             fallbackIcon={Music}
                             type={data.entityType === "album" ? "album" : "track"}
                             sizes="280px"
+                            titleAs="p"
                         />
                     </div>
 
@@ -397,18 +394,14 @@ function SharePage({ token }: { token: string }) {
                                 </p>
                             )}
 
-                            <div
-                                ref={progressBarRef}
-                                className="h-1 bg-white/[0.08] rounded-full cursor-pointer mb-2 group"
-                                onClick={handleProgressClick}
-                            >
-                                <div
-                                    className="h-full bg-brand rounded-full transition-[width] duration-100"
-                                    style={{
-                                        width: `${duration > 0 ? (progress / duration) * 100 : 0}%`,
-                                    }}
-                                />
-                            </div>
+                            <SeekSlider
+                                progress={duration > 0 ? (progress / duration) * 100 : 0}
+                                duration={duration}
+                                onSeek={seek}
+                                hasMedia={duration > 0}
+                                showHandle={false}
+                                className="mb-2 bg-white/[0.08]"
+                            />
 
                             <div className="flex justify-between text-micro tabular-nums text-[var(--text-muted)] mb-5">
                                 <span>{formatTime(progress)}</span>
@@ -419,6 +412,7 @@ function SharePage({ token }: { token: string }) {
                                 {tracks.length > 1 && (
                                     <button
                                         onClick={prevTrack}
+                                        aria-label="previous"
                                         className="text-[var(--text-muted)] hover:text-white/70 transition-colors"
                                     >
                                         <SkipBack className="w-5 h-5" />
@@ -434,6 +428,7 @@ function SharePage({ token }: { token: string }) {
                                 {tracks.length > 1 && (
                                     <button
                                         onClick={nextTrack}
+                                        aria-label="next"
                                         disabled={currentTrackIndex >= tracks.length - 1}
                                         className="text-[var(--text-muted)] hover:text-white/70 transition-colors disabled:opacity-20"
                                     >
@@ -445,9 +440,10 @@ function SharePage({ token }: { token: string }) {
                             <div className="flex items-center justify-center gap-2 mt-4">
                                 <button
                                     onClick={toggleMute}
+                                    aria-label={silent ? "unmute" : "mute"}
                                     className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
                                 >
-                                    {isMuted || volume === 0 ? (
+                                    {silent ? (
                                         <VolumeX className="w-3.5 h-3.5" />
                                     ) : (
                                         <Volume2 className="w-3.5 h-3.5" />
@@ -458,6 +454,7 @@ function SharePage({ token }: { token: string }) {
                                     min="0"
                                     max="1"
                                     step="0.01"
+                                    aria-label="volume"
                                     value={isMuted ? 0 : volume}
                                     onChange={(e) => {
                                         const v = parseFloat(e.target.value);

@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pages that built their own copy of a common control now use the shared one, and look like it:**
   - Refresh, sync and retry buttons (audiobooks, podcasts, playlists, Discover) show the app's usual spinner while they work.
   - A share link's item and the sidebar's daily mixes are normal Kima cards; daily mixes show what the mix is on hover, on the home page too.
+  - A share link's player has the app's usual progress bar, which moves with the keyboard, and its previous, next, mute and volume controls are named for screen readers, which read the item's name once. Dragging the volume up after muting brings the sound back.
   - Search results, Discover's unavailable albums and browsed Deezer playlists use the usual song row. A song or album with no preview is dimmed with "no preview available".
   - Album and artist pages have the same download button. On an artist page, "download all" keeps its name on a phone.
   - Sign-in and setup forms share one input and error style, and errors are read out by screen readers. Activity rows (notifications and imports) share one row: actions show on hover, and the import progress uses the usual bar. The TV search box is round like the top-bar search. Settings and vibe progress bars match.
