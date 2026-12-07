@@ -710,6 +710,30 @@ describe("a download removed while Lidarr could not let go", () => {
         expect(removedFromQueue().length).toBe(0);
     });
 
+    it("asks Lidarr once per check when it gives no answer, whatever stops its jobs owe", async () => {
+        const noAnswer = Object.assign(new Error("connect ECONNREFUSED"), { isAxiosError: true });
+        const queue = jest.spyOn(lidarrService, "getQueueItems").mockRejectedValue(noAnswer);
+        const removing = await heldDownload({ stopOwed: { reason: "Removed", remove: true } });
+        const cancelling = await prisma.downloadJob.create({
+            data: {
+                userId: USER, subject: "Album", type: "album", status: "processing", lidarrRef: "OTHERDOWNLOAD",
+                metadata: { stopOwed: { reason: "Cleaned up as stale by user request", remove: false } },
+            },
+        });
+
+        await queueCleaner.recoverStuckWork();
+
+        const asked = queue.mock.calls.length;
+        queue.mockRestore();
+        expect(asked).toBe(1);
+        for (const job of [removing, cancelling]) {
+            const row = await prisma.downloadJob.findUniqueOrThrow({ where: { id: job.id } });
+            expect(row.status).toBe("processing");
+            expect(row.metadata).toHaveProperty("stopOwed");
+        }
+        await prisma.handledDownload.deleteMany({ where: { downloadId: "OTHERDOWNLOAD" } });
+    });
+
     it("still asks Lidarr when the job settled while Lidarr was down, and removes it once let go", async () => {
         const job = await heldDownload({ stopOwed: { reason: "Removed", remove: true } });
         // The outage outlasted the download: the stall check failed it with its own answer while Lidarr was down.

@@ -6,6 +6,7 @@ import { importStillQueued } from "../workers/queues";
 import * as downloadJobs from "../services/downloads/jobs";
 import { artistIdentityKey } from "../services/artistIdentity";
 import { editionlessKey } from "../services/albumIdentity";
+import type { LidarrRun } from "../services/lidarr";
 
 /** Imports the stuck-work check looks at: three that can stall, and a cancelled one whose clean-up stopped part-way. */
 const WATCHED_IMPORT_STATES = ["pending", "scanning", "downloading", "cancelled"];
@@ -106,9 +107,11 @@ class QueueCleanerService {
         }
 
         const { simpleDownloadManager } = await import("../services/simpleDownloadManager");
+        // One run for the whole cycle: once Lidarr gives no answer, the later groups ask it nothing more.
+        const run: LidarrRun = { silent: false };
         let stopped = 0;
         for (const { reason, remove, jobs } of groups.values()) {
-            const { letGo } = await simpleDownloadManager.stopAtLidarr(jobs, { reason, remove });
+            const { letGo } = await simpleDownloadManager.stopAtLidarr(jobs, { reason, remove }, { run });
             stopped += letGo.length;
         }
         return stopped;

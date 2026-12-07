@@ -61,8 +61,8 @@ export class AcquisitionError extends Error {
     }
 }
 
-/** What one run of Lidarr asks knows (one check cycle, one import failure, one retry of owed releases): `silent` once
- * an ask got no answer, after which the run asks Lidarr nothing more. */
+/** What one run of Lidarr asks knows (one check cycle, one import failure, one retry of owed releases or stops):
+ * `silent` once an ask got no answer, after which the run asks Lidarr nothing more. */
 export interface LidarrRun {
     silent: boolean;
 }
