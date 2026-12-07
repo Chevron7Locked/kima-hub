@@ -18,6 +18,7 @@ vi.mock("@/hooks/useActivityPanel", () => ({ openActivityPanel: vi.fn() }));
 
 import { useSoulseekSearch } from "@/features/search/hooks/useSoulseekSearch";
 import type { SoulseekResult } from "@/features/search/types";
+import { notify } from "@/lib/notify";
 
 const dom = mountHost();
 const file = (name: string) =>
@@ -149,5 +150,100 @@ describe("a new search", () => {
             await old;
         });
         expect(started()).toEqual([KEY]);
+    });
+});
+
+const LINE_FULL = "too many downloads waiting; try again when some finish";
+const full = () => Object.assign(new Error(LINE_FULL), { status: 429, data: { error: LINE_FULL } });
+const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"].map((n) => file(`${n}.flac`));
+const keyOf = (f: SoulseekResult) => `peer:${f.path}`;
+
+describe("a bulk download that meets a full Soulseek line", () => {
+    const run = async () => {
+        getSlskdStatus.mockResolvedValue({ enabled: false });
+        await mount();
+        await act(async () => hook.current!.handleBulkDownload(FILES));
+    };
+
+    it("starts nothing more after the first full reply and files one grouped notice with the count", async () => {
+        downloadFromSoulseek.mockResolvedValueOnce({ success: true }).mockRejectedValue(full());
+        await run();
+
+        expect(downloadFromSoulseek.mock.calls.length).toBeLessThan(FILES.length);
+        expect(notify.error).toHaveBeenCalledTimes(1);
+        const [title, options] = vi.mocked(notify.error).mock.calls[0];
+        expect(title).toBe("soulseek line is full");
+        expect(options?.groupKey).toBe("soulseek-line-full");
+        expect(options?.message).toBe(
+            `${FILES.length - 1} files were not started; try again when some downloads finish`,
+        );
+        expect(title + options?.message).toBe((title + options?.message)?.toLowerCase());
+    });
+
+    it("leaves the files it did not start unmarked, and keeps the started one", async () => {
+        downloadFromSoulseek.mockResolvedValueOnce({ success: true }).mockRejectedValue(full());
+        await run();
+        expect(started()).toEqual([keyOf(FILES[0])]);
+
+        downloadFromSoulseek.mockReset().mockResolvedValue({ success: true });
+        await act(async () => hook.current!.handleBulkDownload(FILES));
+        expect(downloadFromSoulseek).toHaveBeenCalledTimes(FILES.length - 1);
+        expect(started()).toHaveLength(FILES.length);
+    });
+
+    it("counts a file as not started once, whether it got the full reply or was never sent", async () => {
+        downloadFromSoulseek.mockRejectedValue(full());
+        await run();
+        expect(vi.mocked(notify.error).mock.calls[0][1]?.message).toBe(
+            `${FILES.length} files were not started; try again when some downloads finish`,
+        );
+        expect(started()).toEqual([]);
+    });
+
+    it("does not count an unsent file that was already started", async () => {
+        getSlskdStatus.mockResolvedValue({ enabled: false });
+        downloadFromSoulseek.mockResolvedValueOnce({ success: true }).mockRejectedValue(full());
+        await mount();
+        await download(FILES[7]);
+        await act(async () => hook.current!.handleBulkDownload(FILES));
+        expect(vi.mocked(notify.error).mock.calls[0][1]?.message).toBe(
+            `${FILES.length - 1} files were not started; try again when some downloads finish`,
+        );
+    });
+
+    it("says file, not files, for one", async () => {
+        getSlskdStatus.mockResolvedValue({ enabled: false });
+        downloadFromSoulseek.mockRejectedValue(full());
+        await mount();
+        await act(async () => hook.current!.handleBulkDownload([ONE]));
+        expect(vi.mocked(notify.error).mock.calls[0][1]?.message).toBe(
+            "1 file was not started; try again when some downloads finish",
+        );
+    });
+
+    it("keeps the per-file notice for other failures and goes on", async () => {
+        downloadFromSoulseek.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ success: true });
+        await run();
+        expect(downloadFromSoulseek).toHaveBeenCalledTimes(FILES.length);
+        expect(notify.error).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(notify.error).mock.calls[0][0]).toBe("failed to start download");
+        expect(started()).toHaveLength(FILES.length - 1);
+    });
+
+    it("files no line-full notice for a single press, which keeps its failure notice", async () => {
+        getSlskdStatus.mockResolvedValue({ enabled: false });
+        downloadFromSoulseek.mockRejectedValue(full());
+        await mount();
+        await download(ONE);
+        expect(vi.mocked(notify.error).mock.calls.map((c) => c[0])).toEqual(["failed to start download"]);
+        expect(started()).toEqual([]);
+    });
+
+    it("does not take any other 429 for a full line", async () => {
+        const slowDown = Object.assign(new Error("slow down"), { status: 429, data: { error: "slow down" } });
+        downloadFromSoulseek.mockRejectedValueOnce(slowDown).mockResolvedValue({ success: true });
+        await run();
+        expect(downloadFromSoulseek).toHaveBeenCalledTimes(FILES.length);
+        expect(vi.mocked(notify.error).mock.calls.map((c) => c[0])).toEqual(["failed to start download"]);
     });
 });

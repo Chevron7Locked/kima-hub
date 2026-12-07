@@ -2,10 +2,12 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { notify } from "@/lib/notify";
-import { noticeNothingFetched } from "@/lib/soulseekNotices";
+import { noticeLineFull, noticeNothingFetched, soulseekLineFull } from "@/lib/soulseekNotices";
 import { searchResultStore } from "@/lib/search-result-store";
 import type { SoulseekResult } from "../types";
 import { openActivityPanel } from "@/hooks/useActivityPanel";
+
+type StartOutcome = "started" | "skipped" | "failed" | "full";
 
 interface UseSoulseekSearchProps {
     query: string;
@@ -144,9 +146,10 @@ export function useSoulseekSearch({
     }, [hasActiveSearch, isComplete]);
 
     // A file the server started stays marked until the results are replaced; a failed or empty start is unmarked.
-    const handleDownload = useCallback(async (result: SoulseekResult) => {
+    // In a bulk run a full line is answered quietly, so the run files one notice for all the files it could not start.
+    const startOne = useCallback(async (result: SoulseekResult, bulk: boolean): Promise<StartOutcome> => {
         const downloadKey = `${result.username}:${result.path}`;
-        if (startedRef.current.has(downloadKey)) return;
+        if (startedRef.current.has(downloadKey)) return "skipped";
         const generation = generationRef.current;
         const unmark = () => {
             if (generation === generationRef.current) setStarted(downloadKey, false);
@@ -165,26 +168,36 @@ export function useSoulseekSearch({
 
             if (noticeNothingFetched(reply, result.filename, downloadKey)) {
                 unmark();
-            } else if (typeof window !== "undefined") {
+                return "failed";
+            }
+            if (typeof window !== "undefined") {
                 openActivityPanel("downloads");
                 queryClient.invalidateQueries({ queryKey: ["notifications"] });
             }
+            return "started";
         } catch (error) {
+            unmark();
+            if (bulk && soulseekLineFull(error)) return "full";
             console.error("Download error:", error);
             notify.error("failed to start download", { message: error instanceof Error ? error.message : undefined });
-            unmark();
+            return "failed";
         }
     }, [queryClient, setStarted]);
 
+    const handleDownload = useCallback(async (result: SoulseekResult) => {
+        await startOne(result, false);
+    }, [startOne]);
+
     const handleBulkDownload = useCallback(async (results: SoulseekResult[]) => {
-        // Four concurrent kickoffs. handleDownload handles its own errors, so
-        // one failure does not stop the rest.
+        // Four concurrent kickoffs. A failure does not stop the rest, but a full line does: the files not yet
+        // sent stay unmarked, and one notice counts them with those the line refused.
         const POOL_SIZE = 4;
         let next = 0;
+        let refused = 0;
         const worker = async () => {
-            while (next < results.length) {
+            while (next < results.length && refused === 0) {
                 const result = results[next++];
-                await handleDownload(result);
+                if ((await startOne(result, true)) === "full") refused += 1;
             }
         };
         await Promise.all(
@@ -193,7 +206,12 @@ export function useSoulseekSearch({
                 () => worker(),
             ),
         );
-    }, [handleDownload]);
+        if (refused === 0) return;
+        const unsent = results
+            .slice(next)
+            .filter((r) => !startedRef.current.has(`${r.username}:${r.path}`)).length;
+        noticeLineFull(refused + unsent);
+    }, [startOne]);
 
     const uniqueUserCount = useMemo(
         () => new Set(soulseekResults.map((r) => r.username)).size,

@@ -15,3 +15,19 @@ export function noticeNothingFetched(reply: NothingFetched, subject: string, key
     }
     return true;
 }
+
+/** The reply to a manual Soulseek start when too many downloads are already waiting: 429 with this error (backend
+ * routes/soulseek.ts). */
+export function soulseekLineFull(err: unknown): boolean {
+    const { status, data } = (err ?? {}) as { status?: unknown; data?: { error?: unknown } };
+    return status === 429 && data?.error === "too many downloads waiting; try again when some finish";
+}
+
+/** One tray row, however many files met the full line. */
+export function noticeLineFull(notStarted: number): void {
+    const files = notStarted === 1 ? "file was" : "files were";
+    notify.error("soulseek line is full", {
+        message: `${notStarted} ${files} not started; try again when some downloads finish`,
+        groupKey: "soulseek-line-full",
+    });
+}
