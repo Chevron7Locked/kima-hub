@@ -157,6 +157,55 @@ describe("a download grabbed again", () => {
         expect(await failures()).toBe(1);
     });
 
+    it("recovers once more, dated, an import failure stored without the time long after Lidarr recorded it", async () => {
+        await storedFailure(lidarrEventId(importFailure), new Date(failedAt.getTime() + 3_600_000));
+
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(2);
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(0);
+        expect(await failures()).toBe(2);
+    });
+
+    it("leaves an import failure the webhook stored under its dated id", async () => {
+        await storedFailure(lidarrEventId(importFailure, failedAt), failedAt);
+
+        expect(await recoverMissedEvents(lidarr.url, "key")).toBe(1);
+        expect(await failures()).toBe(1);
+    });
+
+    describe("a download failure", () => {
+        const downloadFailure = { eventType: "DownloadFailure", downloadId: "failed-download" };
+        const failedRead = { ...historyRead, path: historyRead.path.replace("eventType=7", "eventType=4") };
+        const failureRecord = (id: number, date: Date) => ({
+            ...(historyRead.response as any[])[0], id, downloadId: downloadFailure.downloadId, date: date.toISOString(),
+        });
+        const stored = () => prisma.webhookEvent.findMany({ where: { eventType: "DownloadFailure", source: "lidarr" } });
+        const failedTwice = [failureRecord(900, failedAt), failureRecord(901, new Date(failedAt.getTime() + 600_000))];
+
+        it("is stored under its dated id, each time Lidarr recorded it", async () => {
+            const restore = lidarr.answerFrom([{ ...failedRead, response: failedTwice }]);
+            await recoverMissedEvents(lidarr.url, "key");
+            restore();
+
+            expect((await stored()).map((r) => r.eventId).sort()).toEqual(
+                failedTwice.map((r) => lidarrEventId(downloadFailure, new Date(r.date))).sort()
+            );
+        });
+
+        it("is left alone when the webhook stored it under its dated id", async () => {
+            await prisma.webhookEvent.create({
+                data: {
+                    eventId: lidarrEventId(downloadFailure, failedAt), source: "lidarr", eventType: "DownloadFailure",
+                    payload: downloadFailure, processed: true, createdAt: failedAt,
+                },
+            });
+            const restore = lidarr.answerFrom([{ ...failedRead, response: [failedTwice[0]] }]);
+            await recoverMissedEvents(lidarr.url, "key");
+            restore();
+
+            expect(await stored()).toHaveLength(1);
+        });
+    });
+
     it("stores a recovered import failure under its dated id", async () => {
         await recoverMissedEvents(lidarr.url, "key");
         expect(await prisma.webhookEvent.findUnique({ where: { eventId: lidarrEventId(importFailure, failedAt) } })).not.toBeNull();
@@ -448,5 +497,46 @@ describe("the id a grab webhook is stored under, read against Lidarr's own clock
     it("names no grab Lidarr recorded long before, whatever its clock says", async () => {
         await lidarrAhead(10 * 60_000, 30 * 60_000);
         expect(await liveEventId(grab)).toBeUndefined();
+    });
+});
+
+describe("the id an import or failure webhook is stored under", () => {
+    const record = (loadScenario("bundle").exchanges.find((e) => e.path.includes("pageSize=100&eventType=1&downloadId="))!
+        .response as any).records[0];
+    const whole = (ms: number) => new Date(Math.floor((Date.now() - ms) / 1000) * 1000);
+    const recent = whole(20_000);
+    const old = whole(30 * 60_000);
+    let server: http.Server;
+
+    // Album 1 was recorded long ago, album 2 just now.
+    beforeEach(async () => {
+        server = http.createServer((_req, res) => {
+            res.writeHead(200, { "content-type": "application/json", "x-application-version": "2.0.0", date: new Date().toUTCString() });
+            res.end(JSON.stringify({
+                records: [
+                    { ...record, albumId: 1, date: old.toISOString() },
+                    { ...record, albumId: 2, date: recent.toISOString() },
+                ],
+            }));
+        });
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        await useLidarr(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    });
+
+    afterEach(async () => {
+        await new Promise((resolve) => server.close(resolve));
+        await useNoLidarr();
+    });
+
+    it.each(["Download", "ImportFailure"])("dates a %s by its own album's record, not another album's", async (eventType) => {
+        const forAlbum = (id: number) => ({ eventType, downloadId: "bundle-download", album: { id } });
+
+        expect(await liveEventId(forAlbum(2))).toBe(lidarrEventId(forAlbum(2), recent));
+        expect(await liveEventId(forAlbum(1))).toBeUndefined();
+    });
+
+    it("dates a DownloadFailure, which names no album, by the download's newest record", async () => {
+        const failure = { eventType: "DownloadFailure", downloadId: "bundle-download" };
+        expect(await liveEventId(failure)).toBe(lidarrEventId(failure, recent));
     });
 });

@@ -166,6 +166,9 @@ function formatBytes(n?: number): string {
     return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 const RELEASE_SEARCH_TIMEOUT_MS = 90_000;
+// Lidarr's history event type for a grab.
+const HISTORY_GRABBED = 1;
+const HISTORY_PAGE_SIZE = 100;
 
 type SearchCommand = { commandId: number; status: string; message: string };
 
@@ -858,14 +861,15 @@ class LidarrService {
         let skewMs = 0;
         for (let page = 1; ; page++) {
             const { data, headers } = await client.get<Page>("/api/v1/history", {
-                params: { page, pageSize: 100, eventType: historyType, downloadId },
+                params: { page, pageSize: HISTORY_PAGE_SIZE, eventType: historyType, downloadId },
             });
             if (page === 1) {
                 const lidarrNow = new Date(String(headers?.date ?? "")).getTime();
                 skewMs = isNaN(lidarrNow) ? 0 : lidarrNow - sent;
             }
             records.push(...(data.records ?? []));
-            if (!data.records?.length || records.length >= (data.totalRecords ?? 0)) return { records, skewMs };
+            const full = (data.records?.length ?? 0) >= HISTORY_PAGE_SIZE;
+            if (!full || records.length >= (data.totalRecords ?? Infinity)) return { records, skewMs };
         }
     }
 
@@ -892,7 +896,7 @@ class LidarrService {
     async markDownloadFailed(downloadId: string): Promise<boolean> {
         const client = await this.clientOrThrowUnreadable();
         if (!client) return false;
-        const { records: grabs } = await this.historyRecords(client, downloadId, 1);
+        const { records: grabs } = await this.historyRecords(client, downloadId, HISTORY_GRABBED);
         if (grabs.length === 0 || new Set(grabs.map((g) => g.albumId)).size > 1) return false;
         await client.post(`/api/v1/history/failed/${grabs[0].id}`);
         return true;
