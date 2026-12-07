@@ -1355,6 +1355,7 @@ class SimpleDownloadManager {
         let failed = await failCount(holdingNothing, neverStartedReason);
         failed += (await downloadJobs.failAndStop(holding, neverStartedReason, { reason: neverStartedReason, remove: false })).length;
         failed += (await downloadJobs.failStalled()).length;
+        failed += (await downloadJobs.failLeftBehind()).length;
         if (!snapshot) return failed;
 
         const queuedForAlbum = new Map<number, LidarrQueueItem[]>();

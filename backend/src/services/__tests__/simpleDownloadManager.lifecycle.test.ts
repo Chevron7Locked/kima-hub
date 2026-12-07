@@ -87,13 +87,31 @@ it("leaves a manual Soulseek download waiting its turn, however long it has wait
         type: MANUAL_SOULSEEK_TYPE,
         status: "pending",
         targetMbid: "soulseek:queued-file",
-        createdAt: new Date(Date.now() - 3 * 3_600_000),
-        metadata: {},
+        metadata: { pendingSince: new Date(Date.now() - 3 * 3_600_000).toISOString() },
     });
 
     expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(0);
 
     expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_queued_file" } })).status).toBe("pending");
+});
+
+it("fails a manual Soulseek download left pending by a process that stopped, which the start sweep never reached", async () => {
+    await job("sdm_life_left_file", {
+        type: MANUAL_SOULSEEK_TYPE,
+        status: "pending",
+        targetMbid: "soulseek:left-file",
+        createdAt: new Date("2020-01-01T00:00:00.000Z"),
+        metadata: {},
+    });
+    await job("sdm_life_mine_file", { type: MANUAL_SOULSEEK_TYPE, status: "pending", targetMbid: "soulseek:mine-file", metadata: {} });
+
+    expect(await simpleDownloadManager.checkWaitingJobs(null)).toBe(1);
+
+    const left = await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_left_file" } });
+    expect(left).toMatchObject({
+        status: "failed", error: "Download stopped when Kima restarted - search Soulseek for the file again",
+    });
+    expect((await prisma.downloadJob.findUniqueOrThrow({ where: { id: "sdm_life_mine_file" } })).status).toBe("pending");
 });
 
 it("fails a download Kima runs itself after 2 hours, with Lidarr off too", async () => {

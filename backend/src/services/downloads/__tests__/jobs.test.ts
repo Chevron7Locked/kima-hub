@@ -1905,6 +1905,69 @@ describe("failInterrupted", () => {
     });
 });
 
+describe("failLeftBehind", () => {
+    const STOPPED = "Download stopped when Kima restarted - try again";
+    const beforeStart = new Date("2020-01-01T00:00:00.000Z");
+    const manual = (id: string, data: Record<string, unknown> = {}) => job(id, {
+        type: downloadJobs.MANUAL_SOULSEEK_TYPE, status: "pending", targetMbid: `soulseek:${id}`,
+        metadata: { manualFile: { username: "peer", fullPath: "s\\a.flac", filename: "a.flac", size: 0, artist: "A", album: "B" } },
+        ...data,
+    });
+
+    it("fails a pending manual download from before this process started, with the restart's reason", async () => {
+        const left = await manual("dl_left_pending", { createdAt: beforeStart });
+
+        expect((await downloadJobs.failLeftBehind()).map((j) => j.id)).toEqual([left.id]);
+
+        expect(await row(left.id)).toMatchObject({ status: "failed", error: STOPPED });
+        expect(await notices("download_failed")).toBe(1);
+    });
+
+    it("fails a processing download from before the start too", async () => {
+        const left = await job("dl_left_processing", { startedAt: beforeStart, createdAt: beforeStart });
+
+        expect((await downloadJobs.failLeftBehind()).map((j) => j.id)).toEqual([left.id]);
+    });
+
+    it("leaves a job this process opened, pending or processing", async () => {
+        const mine = await manual("dl_left_mine");
+        const running = await job("dl_left_running");
+
+        expect(await downloadJobs.failLeftBehind()).toEqual([]);
+
+        expect((await row(mine.id)).status).toBe("pending");
+        expect((await row(running.id)).status).toBe("processing");
+    });
+
+    it("leaves an old job this process took over from Lidarr, by the start it recorded", async () => {
+        const fellBack = await job("dl_left_fell_back", { createdAt: beforeStart, startedAt: new Date() });
+
+        expect(await downloadJobs.failLeftBehind()).toEqual([]);
+
+        expect((await row(fellBack.id)).status).toBe("processing");
+    });
+
+    it("leaves an old job this process resumed from a hold, by the time it was resumed", async () => {
+        const resumed = await job("dl_left_resumed", {
+            status: "pending", createdAt: beforeStart, metadata: { pendingSince: new Date().toISOString() },
+        });
+
+        expect(await downloadJobs.failLeftBehind()).toEqual([]);
+
+        expect((await row(resumed.id)).status).toBe("pending");
+    });
+
+    it("leaves the jobs Lidarr holds or waits on, and settled ones", async () => {
+        const searching = await job("dl_left_lidarr", { lidarrAlbumId: 43, createdAt: beforeStart });
+        const held = await job("dl_left_held", { status: "pending", createdAt: beforeStart, metadata: { waitingForLidarr: true } });
+        const done = await job("dl_left_done", { status: "completed", createdAt: beforeStart });
+
+        expect(await downloadJobs.failLeftBehind()).toEqual([]);
+
+        for (const left of [searching, held, done]) expect((await row(left.id)).status).toBe(left.status);
+    });
+});
+
 describe("failStalled", () => {
     const STALLED = "Download took over 2 hours - try again";
     const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);

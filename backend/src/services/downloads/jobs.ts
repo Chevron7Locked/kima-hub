@@ -46,7 +46,8 @@
  * deletes the rows once the checks that read them have, and `removeUnlessOwingStop` does so except where a row owes a
  * stop at Lidarr, read in each write's own statement; `whileRemoveOwed` takes a row off only while it still owes a
  * person's remove.
- * `failInterrupted` runs once at start and fails the active jobs whose work ran in the process that stopped;
+ * `failInterrupted` runs once at start and fails the active jobs whose work ran in the process that stopped, and
+ * `failLeftBehind` fails those still left, begun before this process started, should that sweep have failed;
  * `failStalled` fails those still processing after `STALLED_AFTER_MS`, and `findStale` is the admin cleanup's wider
  * stale rule on the same clock. Retention deletes go through `deleteSettledBefore` (jobs) and `deleteIdleWeeksBefore`
  * (Discover weeks), both sparing what still holds an album at Lidarr. `stillActive` reads whether one job is running;
@@ -114,7 +115,7 @@ export {
 
 /**
  * The kind of a person's manual download of one peer's file. It waits its turn in this process's queue as pending, with
- * no time limit until its download starts; a restart fails it (`failInterrupted`).
+ * no time limit until its download starts; a restart fails it (`failInterrupted`, else `failLeftBehind`).
  */
 export const MANUAL_SOULSEEK_TYPE = "soulseek-search";
 
@@ -1117,9 +1118,22 @@ const IN_PROCESS = Prisma.sql`"lidarrAlbumId" IS NULL AND "lidarrRef" IS NULL AN
 
 // Run once at start, before anything can open a job: fails every active in-process job, whose work ran in the process
 // that stopped, so the person is told and the album or song can be tried again. Returns the jobs it failed.
-export async function failInterrupted(): Promise<SettledJob[]> {
+export const failInterrupted = () => failInProcessJobs(Prisma.sql`true`);
+
+/** When this process started, taken as its jobs' clock: work begun before it ran in a process that has stopped. */
+const PROCESS_STARTED_AT = new Date();
+
+// Run each cycle, for the start sweep that failed: fails every active in-process job begun (started, else opened)
+// before this process started, which no process is running. A job this process began, took over from Lidarr (it
+// records a start then) or resumed from a hold (`pendingSince`) is left. Returns the jobs it failed.
+export const failLeftBehind = () =>
+    failInProcessJobs(Prisma.sql`coalesce("startedAt", "createdAt") < ${PROCESS_STARTED_AT}
+        AND NOT coalesce(metadata->>'pendingSince' >= ${PROCESS_STARTED_AT.toISOString()}::text, false)`);
+
+async function failInProcessJobs(which: Prisma.Sql): Promise<SettledJob[]> {
     const orphans = await prisma.$queryRaw<JobRow[]>`
-        SELECT id, type, metadata FROM "DownloadJob" WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${IN_PROCESS}
+        SELECT id, type, metadata FROM "DownloadJob"
+        WHERE status = ANY(${ACTIVE_STATUSES}::text[]) AND ${IN_PROCESS} AND ${which}
     `;
     return failWithNextStep(orphans, INTERRUPTED_REASON);
 }
