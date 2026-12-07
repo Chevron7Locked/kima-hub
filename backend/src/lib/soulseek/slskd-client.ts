@@ -385,7 +385,8 @@ export class SlskdClient extends EventEmitter {
       logger.warn(`[slskd] Could not queue ${filename} from ${username}: ${err?.message ?? err}`)
       dl.events.emit('error', new IntegrationError('slskd could not queue the download', 'soulseek', true))
       // A reply that timed out or failed may still have queued the transfer, so what is listed for it is cancelled,
-      // unless another download of the file whose run is still going may hold it.
+      // unless another download of the file whose run is still going may hold it. This one left `_running` above,
+      // since its own run ends only after this returns.
       const held = [...this._running].some((d) => d.username === username && d.filename === filename)
       if (!held) await this._cancelTransfer(username, filename, undefined)
       return
