@@ -449,6 +449,16 @@ describe("peers looked up by username, racing", () => {
     expect(asked("connectToPeer")).toBe(1);
   });
 
+  it("does not hold the process open waiting for the peer to reach us once connecting out has won", async () => {
+    answerAddressLookups();
+    const timers = () => process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+    const before = timers();
+
+    await client.getPeerByUsername("peer", 3000);
+
+    expect(timers()).toBeLessThanOrEqual(before);
+  });
+
   it("lets every caller of a shared lookup hear it fail, and tries again afterwards", async () => {
     client.username = "me";
     const port = await closedPort();

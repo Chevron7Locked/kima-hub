@@ -233,7 +233,7 @@ describe("an unreadable credential", () => {
 
         const outcome = await Promise.race([
             getSystemSettings().then(() => "answered"),
-            new Promise((resolve) => setTimeout(() => resolve("held by the notice"), 1000)),
+            new Promise((resolve) => setTimeout(() => resolve("held by the notice"), 1000).unref()),
         ]);
 
         expect(outcome).toBe("answered");

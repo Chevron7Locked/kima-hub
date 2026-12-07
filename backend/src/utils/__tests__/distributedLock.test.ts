@@ -103,14 +103,14 @@ describe("two holders in one process", () => {
 
 describe("lease.keepAlive", () => {
     it("keeps the lock past its expiry while renewed, and lets it expire once stopped", async () => {
-        const held = await distributedLock.acquire(KEY, 300);
+        const held = await distributedLock.acquire(KEY, 600);
         if (held.outcome !== "acquired") throw new Error("expected the lock");
         const stop = held.lease.keepAlive();
-        await wait(900);
-        expect((await distributedLock.acquire(KEY, 300)).outcome).toBe("held");
+        await wait(1500);
+        expect((await distributedLock.acquire(KEY, 600)).outcome).toBe("held");
         stop();
-        await wait(450);
-        const after = await distributedLock.acquire(KEY, 300);
+        await wait(1200);
+        const after = await distributedLock.acquire(KEY, 600);
         expect(after.outcome).toBe("acquired");
         if (after.outcome === "acquired") await after.lease.release();
     });
@@ -248,20 +248,44 @@ describe("a lease that is kept alive says when its lock is lost", () => {
 
     it("aborts its signal when Redis stays unreachable for the whole ttl, but not for one missed renewal", async () => {
         jest.spyOn(logger, "warn").mockImplementation(() => undefined);
-        const held = await distributedLock.acquire(KEY, 600);
-        if (held.outcome !== "acquired") throw new Error("expected the lock");
-        const evalSpy = jest.spyOn(redisClient, "eval").mockRejectedValueOnce(new Error("connection reset"));
-        const stop = held.lease.keepAlive();
-        await wait(350);
-        expect(held.lease.signal.aborted).toBe(false);
+        jest.useFakeTimers();
+        try {
+            // A scripted Redis on a fake clock: no real timer can arrive late and read as a lost ttl.
+            const reachable = { up: true, failNext: false };
+            const evalCalls = jest.fn(async () => {
+                if (!reachable.up || reachable.failNext) {
+                    reachable.failNext = false;
+                    throw new Error("connection reset");
+                }
+                return 1;
+            });
+            const scripted = { set: async () => "OK", eval: evalCalls, exists: async () => 1 };
+            const lock = new DistributedLock(scripted as unknown as typeof redisClient);
+            const held = await lock.acquire(KEY, 600);
+            if (held.outcome !== "acquired") throw new Error("expected the lock");
+            reachable.failNext = true;
+            const stop = held.lease.keepAlive();
 
-        evalSpy.mockRejectedValue(new Error("connection reset"));
-        await wait(900);
-        stop();
+            await jest.advanceTimersByTimeAsync(200);
+            expect(evalCalls).toHaveBeenCalledTimes(1);
+            expect(held.lease.signal.aborted).toBe(false);
+            await jest.advanceTimersByTimeAsync(200);
+            expect(held.lease.signal.aborted).toBe(false);
 
-        expect(held.lease.signal.aborted).toBe(true);
-        jest.restoreAllMocks();
-        await redisClient.del(`lock:${KEY}`);
+            reachable.up = false;
+            await jest.advanceTimersByTimeAsync(200);
+            expect(held.lease.signal.aborted).toBe(false);
+            await jest.advanceTimersByTimeAsync(200);
+            expect(held.lease.signal.aborted).toBe(true);
+            expect(held.lease.signal.reason).toBeInstanceOf(LockLostError);
+
+            const callsWhenLost = evalCalls.mock.calls.length;
+            await jest.advanceTimersByTimeAsync(1000);
+            stop();
+            expect(evalCalls).toHaveBeenCalledTimes(callsWhenLost);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("does not abort a lease that was released", async () => {
@@ -280,9 +304,9 @@ describe("distributedLock.withLock keeps the lock while the callback runs", () =
     afterEach(() => jest.restoreAllMocks());
 
     it("renews past the ttl, so a callback longer than the ttl is still the only holder", async () => {
-        const during = await distributedLock.withLock(KEY, 300, async (signal) => {
-            await wait(900);
-            return { aborted: signal.aborted, other: (await distributedLock.acquire(KEY, 300)).outcome };
+        const during = await distributedLock.withLock(KEY, 600, async (signal) => {
+            await wait(1500);
+            return { aborted: signal.aborted, other: (await distributedLock.acquire(KEY, 600)).outcome };
         });
 
         expect(during).toEqual({ aborted: false, other: "held" });

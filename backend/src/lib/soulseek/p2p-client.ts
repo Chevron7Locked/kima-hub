@@ -579,6 +579,8 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
           this.listen.off('message', listener)
           reject(new PeerFaultError('getPeerByUsername timed out', 'timeout'))
         }, timeout)
+        // The wait for the peer to reach us is not worth holding the process open once the other way has won.
+        timeout_.unref()
 
         const listener: SlskListenEvents['message'] = (msg, _address, socket) => {
           if (msg.kind === 'pierceFirewall' && msg.token === token) {

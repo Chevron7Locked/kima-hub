@@ -26,11 +26,12 @@ export async function setUpPipeline(userId: string) {
     return { mb, ...modules };
 }
 
-/** Removes what one test's downloads left behind. */
+/** Removes what one test's downloads left behind, the releases they owed Lidarr too. */
 export async function clearDownloads(userId: string) {
     await prisma.downloadJob.deleteMany({ where: { userId } });
     await prisma.notification.deleteMany({ where: { userId } });
     await prisma.handledDownload.deleteMany({});
+    await prisma.lidarrReleaseOwed.deleteMany({});
 }
 
 export async function tearDownPipeline(userId: string, mb: ReplayServer) {

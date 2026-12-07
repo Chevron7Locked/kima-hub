@@ -1,5 +1,5 @@
 /**
- * The node test environment. It does two jobs.
+ * The node test environment. It does four jobs.
  *
  * 1. Closes the Redis and Prisma clients a test file opened once the file is finished. Its teardown runs after every
  *    afterAll of the file, including the file's own cleanup, which queries (and so reconnects) after any hook a setup
@@ -10,11 +10,18 @@
  *    passes or fails by the internet's mood, which is a flaky test. Loopback, unix sockets and the hosts of the suite's
  *    database and Redis are allowed. A refused attempt throws an error naming the host and the test file, is printed to
  *    stderr, and fails the test file at teardown even if the code swallowed the error.
+ *
+ * 3. Fails a file that leaves rows the global sweeps read (sweepInputs.cjs): the next file in the worker's database
+ *    would count, pay or stop them.
+ *
+ * 4. Fails a file that leaves a timer holding its worker open (openTimers.cjs): the run ends "failed to exit".
  */
 const net = require('net');
 const dns = require('dns');
 const { TestEnvironment } = require('jest-environment-node');
 const { DATABASE_URL_FALLBACK, REDIS_URL_FALLBACK } = require('./test-db-defaults.cjs');
+const { sweepInputsLeft } = require('./sweepInputs.cjs');
+const { trackTimers } = require('./openTimers.cjs');
 
 function hostOf(url) {
     try {
@@ -56,6 +63,7 @@ class KimaTestEnvironment extends TestEnvironment {
         this.testPath = context && context.testPath;
         this.violations = [];
         this.hosts = new Set();
+        this.timers = trackTimers(this.global);
     }
 
     async setup() {
@@ -165,16 +173,27 @@ class KimaTestEnvironment extends TestEnvironment {
             await this.global.__reapRedisClients();
         } finally {
             const clients = this.global.__prismaClients ?? [];
+            try {
+                for (const left of await sweepInputsLeft(clients)) {
+                    this.violations.push(`[sweep-inputs] ${this.testPath} left ${left}: clear it in the file's own cleanup`);
+                }
+            } catch (error) {
+                this.violations.push(`[sweep-inputs] ${this.testPath}: could not read what the sweeps read: ${error.message}`);
+            }
             await Promise.all(clients.splice(0).map((client) => client.$disconnect().catch(() => {})));
+        }
+        this.timers.endLibraryTimers();
+        for (const t of this.timers.pending()) {
+            this.violations.push(`[open-timers] ${this.testPath} left ${t}: clear it, or unref() it`);
         }
         for (const undo of this.restore ?? []) undo();
         await super.teardown();
         if (this.violations.length) {
             // Jest reports a throw here as "Test suite failed to run" with no failing test, so the first line says
-            // which file reached out and where to; the lines under it are each attempt.
+            // which file broke a rule; the lines under it are each violation.
             const err = new Error(
-                `[net-guard] ${this.testPath} reached outside services (refused: ${[...this.hosts].join(', ')}); ` +
-                    `${this.violations.length} attempt(s):\n${this.violations.join('\n')}`,
+                `[test-environment] ${this.testPath} broke ${this.violations.length} rule(s) of the test environment` +
+                    `${this.hosts.size ? ` (refused: ${[...this.hosts].join(', ')})` : ''}:\n${this.violations.join('\n')}`,
             );
             err.stack = err.message; // the stack is this teardown's own frames, which say nothing about the test
             throw err;

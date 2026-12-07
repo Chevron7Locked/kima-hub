@@ -418,7 +418,7 @@ describe("an import that was stopped before its worker started", () => {
             answer = await Promise.race([
                 (playlistImportService as any).processImport(
                     snapshot(running.id), albums.map((album) => album.albumMbid), { ...(preview as object), albumsToDownload: albums }),
-                new Promise((resolve) => setTimeout(() => resolve("still running"), 2_000)),
+                new Promise((resolve) => setTimeout(() => resolve("still running"), 2_000).unref()),
             ]);
         } finally {
             // Let go even when the import throws, or the drain in afterEach waits forever.

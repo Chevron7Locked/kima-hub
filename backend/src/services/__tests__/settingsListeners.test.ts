@@ -136,7 +136,7 @@ describe("Soulseek", () => {
 
         const outcome = await Promise.race([
             saveSystemSettings({ soulseekPassword: "secret" }),
-            new Promise<symbol>((resolve) => setTimeout(() => resolve(held), 500)),
+            new Promise<symbol>((resolve) => setTimeout(() => resolve(held), 500).unref()),
         ]);
 
         expect(outcome).toEqual(["soulseekPassword"]);
