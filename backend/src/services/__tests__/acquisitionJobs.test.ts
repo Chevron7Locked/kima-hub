@@ -572,6 +572,21 @@ describe("a fallback after the first source fails", () => {
         expect(await jobs()).toEqual([expect.objectContaining({ status: "failed", error: "Cancelled by user" })]);
     });
 
+    it("tries the next source, and warns, when the check that the job is still active cannot be read", async () => {
+        useSources("lidarr", "soulseek");
+        startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
+        search.mockResolvedValue({ successful: 4 });
+        jest.spyOn(downloadJobs, "stillActive").mockRejectedValueOnce(new Error("db down"));
+        const logged = expectLog("warn");
+
+        const result = await acquire();
+
+        expect(result).toMatchObject({ success: true, source: "soulseek" });
+        expect(search).toHaveBeenCalledTimes(1);
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining("db down"));
+        expect(await jobs()).toEqual([expect.objectContaining({ status: "completed", error: null })]);
+    });
+
     it("tries no second Soulseek search, and leaves the job open, when Lidarr gave up on it while it started", async () => {
         useSources("lidarr", "soulseek");
         startDownload.mockImplementation(async (jobId: string) => {
@@ -1293,11 +1308,30 @@ describe("a job asked to carry on that no longer exists", () => {
         const count = () => prisma.downloadJob.count({ where: { userId: USER } });
         const before = await count();
 
+        const counted = countFailures();
+
         const result = await soulseek(gone);
 
-        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: gone.id, error: "Download stopped" });
+        expect(counted).not.toHaveBeenCalled();
         expect(search).not.toHaveBeenCalled();
         expect(await count()).toBe(before);
+    });
+
+    it("answers stopped, and is not counted failed, with one source set up", async () => {
+        const settings = getSystemSettings as unknown as jest.Mock;
+        settings.mockResolvedValue({
+            downloadSource: "soulseek", primaryFailureFallback: "none", lidarrEnabled: true, lidarrUrl: "http://lidarr", lidarrApiKey: "key",
+        });
+        (soulseekService.isSetUp as unknown as jest.Mock).mockResolvedValue(true);
+        const counted = countFailures();
+
+        const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: gone.id });
+
+        expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: gone.id, error: "Download stopped" });
+        expect(counted).not.toHaveBeenCalled();
+        expect(search).not.toHaveBeenCalled();
+        settings.mockImplementation(jest.requireActual("../../utils/systemSettings").getSystemSettings);
     });
 
     it("is tried by neither source when both are set up", async () => {
@@ -1321,7 +1355,7 @@ describe("a job asked to carry on that no longer exists", () => {
     it("is not sent to Lidarr", async () => {
         const result = await lidarr(gone);
 
-        expect(result).toMatchObject({ success: false, error: "Download job no longer exists" });
+        expect(result).toMatchObject({ success: false, stopped: true, downloadJobId: gone.id, error: "Download stopped" });
         expect(startDownload).not.toHaveBeenCalled();
     });
 });

@@ -391,6 +391,14 @@ class AcquisitionService {
         return { success: false, error: IMPORT_CANCELLED, stopped: true };
     }
 
+    /** Whether the job is still active; a failed read is logged and counts as active, so the next source is tried. */
+    private stillActiveOrTrue(jobId: string): Promise<boolean> {
+        return downloadJobs.stillActive(jobId).catch((error) => {
+            logger.warn(`[Acquisition] Could not read whether job ${jobId} is still active: ${error?.message ?? error}`);
+            return true;
+        });
+    }
+
     /** The answer for a job another path settled (the user cancelled it): not failed again, nor counted failed. */
     private jobStopped(jobId: string): AcquisitionResult {
         return { success: false, stopped: true, downloadJobId: jobId, error: "Download stopped" };
@@ -496,8 +504,8 @@ class AcquisitionService {
                 result = await this.stopped(context, albumJob.id);
                 break;
             }
-            // A job the user cancelled or removed meanwhile is not tried again.
-            if (index > 0 && albumJob.id && !(await downloadJobs.stillActive(albumJob.id))) {
+            // A job the user cancelled or removed meanwhile is not tried again; an unreadable check counts as active.
+            if (index > 0 && albumJob.id && !(await this.stillActiveOrTrue(albumJob.id))) {
                 result = this.jobStopped(albumJob.id);
                 break;
             }
@@ -651,6 +659,7 @@ class AcquisitionService {
         const arrivedAnswer = (jobId: string): AcquisitionResult => ({ success: true, source: "lidarr", downloadJobId: jobId });
         try {
             job = await this.createDownloadJob(request, context);
+            if (!job) return this.jobStopped(context.existingJobId!);
             soulseekAlbumStops.set(job.id, cancel);
             context = { ...context, signal: context.signal ? AbortSignal.any([context.signal, cancel.signal]) : cancel.signal };
 
@@ -818,6 +827,7 @@ class AcquisitionService {
         let job: any;
         try {
             job = await this.createDownloadJob(request, context);
+            if (!job) return this.jobStopped(context.existingJobId!);
 
             const jobMetadata = (job.metadata as any) || {};
             const lidarrAttempts = (jobMetadata.lidarrAttempts || 0) + 1;
@@ -883,22 +893,17 @@ class AcquisitionService {
 
     /**
      * Create the DownloadJob for an acquisition, linked to its batch or import, reusing an existing job for the same
-     * album.
+     * album. A job to carry on that is gone answers null: nothing would show the download.
      */
     private async createDownloadJob(
         request: AlbumAcquisitionRequest,
         context: AcquisitionContext
     ): Promise<any> {
-        // A job to carry on that was removed meanwhile ends the attempt: nothing would show the download.
         if (context.existingJobId) {
             logger.debug(
                 `[Acquisition] Using existing download job: ${context.existingJobId}`
             );
-            const existingJob = await prisma.downloadJob.findUnique({
-                where: { id: context.existingJobId },
-            });
-            if (!existingJob) throw new UserFacingError("Download job no longer exists", 404);
-            return existingJob;
+            return prisma.downloadJob.findUnique({ where: { id: context.existingJobId } });
         }
 
         return (await this.findOrCreateDownloadJob(request, context)).job;
