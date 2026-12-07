@@ -63,6 +63,9 @@ export interface ConnectionTestResult {
     error?: string;
 }
 
+/** Shown before the settings load. Keep equal to the backend's SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT. */
+export const SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT = 4;
+
 /**
  * Whether Soulseek can be used: slskd holds its own Soulseek account and needs only its address; Kima's own client
  * needs the account itself. Mirrors the server's utils/soulseekConfigured.ts.

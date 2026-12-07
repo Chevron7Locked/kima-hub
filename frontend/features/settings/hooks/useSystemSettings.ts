@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 import { notify } from "@/lib/notify";
 import { settleFor } from "./settleFor";
 import { useAuth } from "@/lib/auth-context";
-import { ConnectionTestResult, SystemSettings } from "../types";
+import { ConnectionTestResult, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, SystemSettings } from "../types";
 
 const defaultSystemSettings: SystemSettings = {
     lidarrEnabled: true,
@@ -25,7 +25,7 @@ const defaultSystemSettings: SystemSettings = {
     transcodeCacheMaxGb: 10,
     maxQueueLength: 10000,
     autoSync: true,
-    soulseekConcurrentDownloads: 4,
+    soulseekConcurrentDownloads: SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
     lidarrQualityProfileId: null,
     lidarrMetadataProfileId: null,
     lidarrRemoveJunk: true,
