@@ -234,7 +234,7 @@ describe("a failed download leaves no partial file", () => {
 describe("a failed transfer's reason", () => {
     it("says the connection broke when the peer closes it mid-transfer", async () => {
         const { result } = await runEarly("closed", (d) =>
-            d.events.emit("error", new PeerFaultError("Connection closed before transfer completed")),
+            d.events.emit("error", new PeerFaultError("Connection closed before transfer completed", "connection")),
         );
         expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
     });
@@ -261,6 +261,58 @@ describe("a failed transfer's reason", () => {
         });
         const { result } = await runEarly("own-file", (d) => d.events.emit("error", missing));
         expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
+    });
+});
+
+describe("a peer's fault is read by its type, then its socket code, before its message", () => {
+    const BROKE = "The connection to the Soulseek peer broke";
+    const SLOW = "The Soulseek peer took too long to answer";
+    const OFFLINE = "The Soulseek peer is offline";
+    const socketError = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+    it.each([
+        ["timeout", SLOW],
+        ["connection", BROKE],
+        ["offline", OFFLINE],
+    ] as const)("a %s fault says so whatever its message says, and cools the peer down", async (kind, reason) => {
+        const { result, cooledDown, markUserFailed } = await runEarly(`kind-${kind}`, (d) =>
+            d.stream.destroy(new PeerFaultError("nothing the message matches", kind)),
+        );
+        expect(result).toEqual({ success: false, error: reason });
+        expect(cooledDown).toBe(true);
+        expect(markUserFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["ETIMEDOUT", SLOW],
+        ["ECONNRESET", BROKE],
+        ["ECONNREFUSED", BROKE],
+        ["ECONNABORTED", BROKE],
+        ["EPIPE", BROKE],
+        ["EHOSTUNREACH", BROKE],
+        ["ENETUNREACH", BROKE],
+    ])("a %s socket error says so, and cools the peer down", async (code, reason) => {
+        const { result, cooledDown } = await runEarly(`code-${code}`, (d) =>
+            d.stream.destroy(socketError(code, `read ${code} 203.0.113.7:2234`)),
+        );
+        expect(result).toEqual({ success: false, error: reason });
+        expect(cooledDown).toBe(true);
+    });
+
+    it("a socket code outranks what the message happens to say", async () => {
+        const { result } = await runEarly("code-over-message", (d) =>
+            d.events.emit("error", socketError("ETIMEDOUT", "Connection reset by the peer")),
+        );
+        expect(result).toEqual({ success: false, error: SLOW });
+    });
+
+    it("a peer fault met while the download was being set up names its kind, and cools the peer down", async () => {
+        jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
+            throw new PeerFaultError("Could not connect to peer", "timeout");
+        });
+        const { result, cooledDown } = await runEarly("setup-timeout", () => {});
+        expect(result).toEqual({ success: false, error: SLOW });
+        expect(cooledDown).toBe(true);
     });
 });
 
@@ -785,7 +837,7 @@ describe("a fault on this machine while setting a download up", () => {
 
     it("a peer that cannot be reached is named plainly, with no address", async () => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
-            throw new PeerFaultError("peer connection failed: 203.0.113.7:2234");
+            throw new PeerFaultError("203.0.113.7:2234 is not there", "offline");
         });
         const { result } = await runEarly("setup-offline", () => {});
         expect(result).toEqual({ success: false, error: "The Soulseek peer is offline" });
@@ -1621,7 +1673,7 @@ describe("a stop reaches the transfers a batch or an album download is running",
 describe("isPeerFault", () => {
     it("is true for the client's typed peer error and for a socket error", async () => {
         const { isPeerFault } = await import("../soulseek");
-        expect(isPeerFault(new PeerFaultError("getPeerAddress timed out"))).toBe(true);
+        expect(isPeerFault(new PeerFaultError("getPeerAddress timed out", "timeout"))).toBe(true);
         expect(isPeerFault(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))).toBe(true);
     });
 

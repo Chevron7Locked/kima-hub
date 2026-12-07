@@ -10,7 +10,7 @@ import type TypedEventEmitter from 'typed-emitter'
 import type { Address } from './common'
 import type { Download, RequestedDownload, SlskDownloadEventEmitter } from './downloads'
 import { makeDownloadStatusData } from './downloads'
-import { PeerFaultError } from './errors'
+import { PeerFaultError, peerFaultKindOfAll } from './errors'
 import {
   acceptTransferRequest,
   canBeDenied,
@@ -368,13 +368,18 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     const result = await new Promise<GetPeerAddress>((resolve, reject) => {
       const timeout_ = setTimeout(() => {
         this.server.off('message', listener)
-        reject(new PeerFaultError('getPeerAddress timed out'))
+        reject(new PeerFaultError('getPeerAddress timed out', 'timeout'))
       }, timeout)
 
       const listener = (msg: FromServerMessage) => {
         if (msg.kind === 'getPeerAddress' && msg.username === username) {
           clearTimeout(timeout_)
           this.server.off('message', listener)
+          // The server answers an offline user's address as 0.0.0.0.
+          if (msg.host === '0.0.0.0') {
+            reject(new PeerFaultError(`${username} is offline`, 'offline'))
+            return
+          }
           resolve(msg)
         }
       }
@@ -572,7 +577,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       }>((resolve, reject) => {
         const timeout_ = setTimeout(() => {
           this.listen.off('message', listener)
-          reject(new PeerFaultError('getPeerByUsername timed out'))
+          reject(new PeerFaultError('getPeerByUsername timed out', 'timeout'))
         }, timeout)
 
         const listener: SlskListenEvents['message'] = (msg, _address, socket) => {
@@ -613,7 +618,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       await new Promise<void>((resolve, reject) => {
         const connectTimeout = setTimeout(() => {
           peer.destroy()
-          reject(new PeerFaultError('getByPeerInit connect timed out'))
+          reject(new PeerFaultError('getByPeerInit connect timed out', 'timeout'))
         }, timeout)
 
         peer.once('error', (error) => {
@@ -648,7 +653,9 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     let peer: SlskPeer
     try {
       peer = await Promise.any([peerA, peerB])
-    } catch {
+    } catch (error) {
+      const kind = peerFaultKindOfAll(error)
+      if (kind) throw new PeerFaultError(`Could not connect to ${username}`, kind)
       throw new IntegrationError(`Could not connect to ${username}`, 'soulseek', true)
     }
 

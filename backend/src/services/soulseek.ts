@@ -10,7 +10,7 @@ import { randomUUID } from "crypto";
 import { mkdir } from "fs/promises";
 import PQueue from "p-queue";
 import { SlskClient, resolveSlskClient } from "../lib/soulseek/client";
-import { PeerFaultError } from "../lib/soulseek/errors";
+import { peerFaultKind, type PeerFaultKind } from "../lib/soulseek/errors";
 import type { Download } from "../lib/soulseek/downloads";
 import { configureSlskd } from "../lib/soulseek/slskd-client";
 import type { FileSearchResponse } from "../lib/soulseek/messages/from/peer";
@@ -120,28 +120,20 @@ const PART_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /** A try's partial file is named whole `.<uuid>.part`. A file someone else named `.part` is not ours to sweep. */
 const OWN_PART_NAME = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.part$/i;
 
-/** What a failed transfer from a peer was, by its message. */
-type PeerFault = "user_offline" | "timeout" | "connection" | "file_not_found" | "unknown";
+/** What a failed transfer from a peer was: its kind when the peer faulted, else by its message. */
+type PeerFault = PeerFaultKind | "file_not_found" | "unknown";
 
 /** A failed peer transfer's reason when `failureReason` has no plainer one, by what `categorizeError` makes of it. */
 const PEER_FAULT_REASONS: Partial<Record<PeerFault, string>> = {
-    user_offline: "The Soulseek peer is offline",
+    offline: "The Soulseek peer is offline",
     timeout: "The Soulseek peer took too long to answer",
     connection: "The connection to the Soulseek peer broke",
     file_not_found: "The Soulseek peer no longer shares the file",
 };
 
-/** Socket codes a broken connection to a peer carries. */
-const PEER_SOCKET_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH"]);
-
-/**
- * Whether an error is the peer's: the client's own `PeerFaultError`, or a socket error (a plain `Error` carrying a
- * socket code). A file code (a missing `.part` file) and any other error are this machine's own.
- */
-export function isPeerFault(err: unknown): err is Error {
-    if (err instanceof PeerFaultError) return true;
-    const { code } = (err ?? {}) as { code?: unknown };
-    return err instanceof Error && typeof code === "string" && PEER_SOCKET_CODES.has(code);
+/** Whether an error is the peer's: a `PeerFaultError`, or a socket error by its code. Any other error is ours. */
+export function isPeerFault(err: unknown): boolean {
+    return peerFaultKind(err) !== undefined;
 }
 
 /** `{ diskFault: true }` for an error whose code says the disk is full or read-only, else nothing. */
@@ -1156,36 +1148,11 @@ class SoulseekService {
         type: PeerFault;
         skipUser: boolean;
     } {
+        // A peer's fault says what it was by its type or socket code; its message is no evidence.
+        const kind = peerFaultKind(error);
+        if (kind) return { type: kind, skipUser: true };
+
         const message = error.message.toLowerCase();
-
-        // User offline or doesn't exist - skip user
-        if (
-            message.includes("user not exist") ||
-            message.includes("user offline") ||
-            message.includes("peer connection failed")
-        ) {
-            return { type: "user_offline", skipUser: true };
-        }
-
-        // Timeout errors - skip user (they're too slow)
-        if (
-            message.includes("timeout") ||
-            message.includes("timed out")
-        ) {
-            return { type: "timeout", skipUser: true };
-        }
-
-        // Connection errors - skip user
-        if (
-            message.includes("connection refused") ||
-            message.includes("connection reset") ||
-            message.includes("connection closed") ||
-            message.includes("econnrefused") ||
-            message.includes("econnreset") ||
-            message.includes("epipe")
-        ) {
-            return { type: "connection", skipUser: true };
-        }
 
         // File errors - don't skip user (file issue, not user issue)
         if (

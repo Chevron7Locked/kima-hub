@@ -7,6 +7,8 @@ import net from "net";
 
 import { ConnectionType } from "../messages/common";
 import { toPeerMessage } from "../messages/to/peer";
+import { PeerFaultError } from "../errors";
+import { IntegrationError } from "../../../utils/errors";
 import { SlskClient } from "../p2p-client";
 
 jest.mock("../server", () => {
@@ -553,6 +555,65 @@ describe("peers looked up by username, racing", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  describe("a peer that cannot be connected to", () => {
+    const answerAddress = (host: string, port: number) =>
+      (client.server.send as jest.Mock).mockImplementation((kind: string) => {
+        if (kind !== "getPeerAddress") return;
+        client.server.emit("message", { kind: "getPeerAddress", username: "peer", host, port });
+      });
+    const failure = (lookup: Promise<unknown>) => lookup.then(() => undefined, (error: unknown) => error);
+
+    it("is offline when the server answers its address as 0.0.0.0, whatever the port", async () => {
+      client.username = "me";
+      answerAddress("0.0.0.0", 2234);
+
+      const error = await failure(client.getPeerByUsername("peer", 100));
+
+      expect(error).toBeInstanceOf(PeerFaultError);
+      expect((error as PeerFaultError).kind).toBe("offline");
+      expect(client.peers.has("peer")).toBe(false);
+    });
+
+    it("is not offline for a real address that merely has no port", async () => {
+      client.username = "me";
+      answerAddress("127.0.0.1", 0);
+
+      const error = await failure(client.getPeerByUsername("peer", 150));
+
+      expect((error as PeerFaultError).kind).not.toBe("offline");
+    });
+
+    it("is a timeout when nothing answers in time", async () => {
+      client.username = "me";
+
+      const error = await failure(client.getPeerByUsername("peer", 100));
+
+      expect(error).toBeInstanceOf(PeerFaultError);
+      expect((error as PeerFaultError).kind).toBe("timeout");
+      expect((error as Error).message).toBe("Could not connect to peer");
+    });
+
+    it("is a timeout when its address refuses us and the other way never answers", async () => {
+      client.username = "me";
+      answerAddress("127.0.0.1", await closedPort());
+
+      const error = await failure(client.getPeerByUsername("peer", 150));
+
+      expect(error).toBeInstanceOf(PeerFaultError);
+      expect((error as PeerFaultError).kind).toBe("timeout");
+    });
+
+    it("stays a plain could-not-connect when a failure is not the peer's", async () => {
+      answerAddress("127.0.0.1", remotePort());
+
+      const error = await failure(client.getPeerByUsername("peer", 150));
+
+      expect(error).toBeInstanceOf(IntegrationError);
+      expect(error).not.toBeInstanceOf(PeerFaultError);
+      expect((error as Error).message).toBe("Could not connect to peer");
+    });
   });
 
   it("closes the socket of a connection it refuses because we are not logged in", async () => {
