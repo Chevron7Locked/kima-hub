@@ -3,20 +3,25 @@
  * request is recorded in `unmatched` and answered 404, so a test that checks `unmatched` is empty fails on a route
  * slskd does not have. Every request is recorded in `requests`.
  *
- * Routes, each as slskd's own controller action answers it (`enqueueStatus` overrides the enqueue's):
+ * Routes, each as slskd's own source answers it (file and line from slskd's `TransfersController.cs` and
+ * `DownloadService.cs`; `enqueueStatus` overrides the enqueue's):
  * - `GET /api/v0/application` (`ApplicationController`'s `[HttpGet]`): the server's connection state.
- * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`.
- *   `enqueued` holds the written entries with their `id`. A file already listed and not completed is answered in
- *   `failed` as "Skipped: Already in progress", and its entry is left alone; a completed entry is replaced by the new
- *   one, which the list then leaves out. The entry is written before the reply, as `DownloadService.EnqueueAsync`
- *   does; a status of 400 or more (the controller's catch) writes nothing. `holdEnqueue` stands for the peer lookup
- *   and connect that come before the write. Not recorded from a live slskd: the shape of a `failed` entry (a
- *   `(Filename, Message)` tuple in the source) is a guess (most likely `{}`), `failedEntry` builds it.
- * - `GET /api/v0/transfers/downloads` (`TransfersController.GetDownloadsAsync`): transfers grouped by user and
- *   directory.
- * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=` (`TransfersController.CancelDownloadAsync`): 400 for
- *   an id that is not a GUID, 404 for an unknown one, else 204. A transfer not yet completed becomes
- *   `Completed, Cancelled` and stays listed, because slskd's `remove` only drops a transfer already completed.
+ * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.cs:276-278`): 201 `{ Enqueued, Failed }`,
+ *   which ASP.NET Core writes in camelCase (an assumption: not in the source). A transfer's `Id` is a new GUID
+ *   (`DownloadService.cs:443,484`), written in state `Queued, Locally` before the reply (`:482-492,528`). A file whose
+ *   transfer has not completed is answered in `failed` as "Skipped: Already in progress" and left alone
+ *   (`:405-406,458`). A completed entry for the file is marked `Removed` and superseded by the new one (`:498-501`).
+ *   A status of 400 or more (the controller's 500 at `TransfersController.cs:282-283`) writes nothing.
+ *   `holdEnqueue` stands for the peer lookup and connect that come before the write. The source cannot settle the
+ *   shape of a `failed` entry (a `(Filename, Message)` tuple, with a per-file `Error: <message>` at `:672`), so Kima
+ *   only logs it and `failedEntry` builds one. `enqueueReply` gives a 201 body the source never does, such as one
+ *   naming no file, to test what Kima does with a reply it cannot read.
+ * - `GET /api/v0/transfers/downloads` (`TransfersController.cs:445-469`): transfers grouped by user and directory;
+ *   a `Removed` entry is left out (`DownloadService.cs:916`).
+ * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=` (`TransfersController.cs:91-121`): 400 for an id that
+ *   is not a GUID, else 204 whether or not the id is known: `TryCancel`'s answer is ignored, and `username` is unused.
+ *   `TryCancel` (`DownloadService.cs:1013-1045`) cancels a transfer that has not completed to `Completed, Cancelled`,
+ *   which stays listed, and leaves a completed one alone. `remove=true` only hides a completed one (`:975-998`).
  */
 import http from 'http'
 import { randomUUID } from 'crypto'
@@ -50,9 +55,12 @@ export interface FakeSlskd {
   newId: () => string
   /** Replaces the body the list answers with, until reset; null answers the transfers. */
   listReply: (() => unknown) | null
+  /** Replaces the 201 body an enqueue answers, until reset, with nothing written; null answers as slskd does. */
+  enqueueReply: unknown
   /** Builds one entry of the reply's `failed`. */
   failedEntry: (filename: string, message: string) => unknown
-  /** Makes enqueue requests wait, with nothing written, until the returned function is called. */
+  /** Holds the next enqueue request to arrive, with nothing written, until the returned function is called. Each call
+   *  holds one request of its own, and its release lifts only that hold. */
   holdEnqueue(): () => void
   requests: FakeRequest[]
   unmatched: FakeRequest[]
@@ -74,19 +82,29 @@ function directoryOf(filename: string): string {
 }
 
 export async function startFakeSlskd(): Promise<FakeSlskd> {
-  let held: Promise<void> | null = null
+  const holds = new Set<{ done: Promise<void>; release: () => void; claimed: boolean }>()
   const fake: FakeSlskd = {
     url: () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     transfers: [],
     enqueueState: DEFAULT_ENQUEUE_STATE,
     enqueueStatus: 201,
     listReply: null,
+    enqueueReply: null,
     failedEntry: DEFAULT_FAILED_ENTRY,
     newId: randomUUID,
     holdEnqueue() {
-      let release = () => {}
-      held = new Promise<void>((resolve) => (release = resolve))
-      return release
+      let resolveHold = () => {}
+      const done = new Promise<void>((resolve) => (resolveHold = resolve))
+      const hold = {
+        claimed: false,
+        done,
+        release: () => {
+          holds.delete(hold)
+          resolveHold()
+        },
+      }
+      holds.add(hold)
+      return hold.release
     },
     requests: [],
     unmatched: [],
@@ -95,9 +113,10 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       fake.enqueueState = DEFAULT_ENQUEUE_STATE
       fake.enqueueStatus = 201
       fake.listReply = null
+      fake.enqueueReply = null
       fake.failedEntry = DEFAULT_FAILED_ENTRY
       fake.newId = randomUUID
-      held = null
+      for (const h of [...holds]) h.release()
       fake.requests = []
       fake.unmatched = []
     },
@@ -151,6 +170,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
     if (method === 'POST' && enqueue) {
       const username = decodeURIComponent(enqueue[1])
       if (fake.enqueueStatus >= 400) return { status: fake.enqueueStatus, body: 'slskd could not enqueue' }
+      if (fake.enqueueReply) return { status: 201, body: fake.enqueueReply }
       const enqueued: FakeTransfer[] = []
       const failed: unknown[] = []
       for (const r of (req.body as Array<{ filename: string; size?: number }>) ?? []) {
@@ -177,11 +197,10 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
 
     const cancel = path.match(/^\/api\/v0\/transfers\/downloads\/([^/]+)\/([^/]+)$/)
     if (method === 'DELETE' && cancel && path !== '/api/v0/transfers/downloads/all/completed') {
-      const username = decodeURIComponent(cancel[1])
       const id = decodeURIComponent(cancel[2])
       if (!GUID.test(id)) return { status: 400 }
-      const t = fake.transfers.find((x) => x.id === id && x.username === username)
-      if (!t) return { status: 404 }
+      const t = fake.transfers.find((x) => x.id === id)
+      if (!t) return { status: 204 }
       const wasCompleted = t.state.startsWith('Completed')
       if (!wasCompleted) t.state = 'Completed, Cancelled'
       if (wasCompleted && req.query.remove === 'true') fake.transfers = fake.transfers.filter((x) => x !== t)
@@ -194,21 +213,30 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
     let raw = ''
     req.on('data', (chunk: Buffer) => (raw += chunk.toString()))
     req.on('end', async () => {
-      const parsed = new URL(req.url ?? '/', 'http://fake')
-      const recorded: FakeRequest = {
-        method: req.method ?? '',
-        path: parsed.pathname,
-        query: Object.fromEntries(parsed.searchParams),
-        body: raw ? JSON.parse(raw) : undefined,
+      try {
+        const parsed = new URL(req.url ?? '/', 'http://fake')
+        const recorded: FakeRequest = {
+          method: req.method ?? '',
+          path: parsed.pathname,
+          query: Object.fromEntries(parsed.searchParams),
+          body: raw ? JSON.parse(raw) : undefined,
+        }
+        fake.requests.push(recorded)
+        const enqueueing = recorded.method === 'POST' && /^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(recorded.path)
+        const hold = enqueueing ? [...holds].find((h) => !h.claimed) : undefined
+        if (hold) {
+          hold.claimed = true
+          await hold.done
+        }
+        const reply = answer(recorded)
+        if (!reply) fake.unmatched.push(recorded)
+        const { status, body } = reply ?? { status: 404, body: {} }
+        res.writeHead(status, { 'Content-Type': 'application/json' })
+        res.end(body === undefined ? undefined : JSON.stringify(body))
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' })
+        res.end(String(err))
       }
-      fake.requests.push(recorded)
-      const enqueueing = recorded.method === 'POST' && /^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(recorded.path)
-      if (enqueueing && held) await held
-      const reply = answer(recorded)
-      if (!reply) fake.unmatched.push(recorded)
-      const { status, body } = reply ?? { status: 404, body: {} }
-      res.writeHead(status, { 'Content-Type': 'application/json' })
-      res.end(body === undefined ? undefined : JSON.stringify(body))
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

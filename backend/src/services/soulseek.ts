@@ -12,7 +12,7 @@ import PQueue from "p-queue";
 import { SlskClient, resolveSlskClient } from "../lib/soulseek/client";
 import { peerFaultKind, type PeerFaultKind } from "../lib/soulseek/errors";
 import type { Download } from "../lib/soulseek/downloads";
-import { configureSlskd } from "../lib/soulseek/slskd-client";
+import { configureSlskd, DOWNLOAD_RETRY_TIMEOUT_MS } from "../lib/soulseek/slskd-client";
 import type { FileSearchResponse } from "../lib/soulseek/messages/from/peer";
 import { FileAttribute } from "../lib/soulseek/messages/common";
 import { getSystemSettings, soulseekConcurrentDownloads, SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT } from "../utils/systemSettings";
@@ -337,7 +337,7 @@ class SoulseekService {
     private failedConnectionAttempts = 0;
     private readonly MAX_BACKOFF_MS = 300000; // 5 minutes (slskd practice)
     private readonly DOWNLOAD_TIMEOUT_INITIAL = 120000;
-    private readonly DOWNLOAD_TIMEOUT_RETRY = 60000;
+    private readonly DOWNLOAD_TIMEOUT_RETRY = DOWNLOAD_RETRY_TIMEOUT_MS;
     private readonly MAX_DOWNLOAD_RETRIES = 20;
 
     private readonly FAILURE_THRESHOLD = 3;

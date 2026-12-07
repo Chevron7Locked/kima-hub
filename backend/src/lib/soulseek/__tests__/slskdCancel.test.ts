@@ -1,12 +1,14 @@
 /**
- * When Kima gives up on a download through slskd, it cancels that one transfer by its id with `remove=true`, the way
- * slskd's own web UI does, so a peer cannot send it later. The client runs against a fake slskd that answers only
- * slskd's real routes.
+ * When Kima gives up on a download through slskd, it cancels that one transfer by its id, so a peer cannot send it
+ * later, and a queue request that goes wrong leaves nothing queued with nobody watching. The client runs against a
+ * fake slskd that answers only slskd's real routes.
  */
 import fs from 'fs'
+import http from 'http'
 import os from 'os'
 import path from 'path'
-import { SlskdClient, configureSlskd, peekSlskdConfig } from '../slskd-client'
+import { SlskdClient, configureSlskd, peekSlskdConfig, DOWNLOAD_RETRY_TIMEOUT_MS } from '../slskd-client'
+import { expectLog } from '../../../__tests__/helpers/expectedLogs'
 import type { Download } from '../downloads'
 import { startFakeSlskd, type FakeRequest, type FakeSlskd } from './fakeSlskd'
 
@@ -50,7 +52,7 @@ function cancelOf(id: string): Partial<FakeRequest> {
   return {
     method: 'DELETE',
     path: `/api/v0/transfers/downloads/${encodeURIComponent(PEER)}/${id}`,
-    query: { remove: 'true' },
+    query: {},
   }
 }
 
@@ -85,6 +87,18 @@ it('reports the failure and cancels nothing when slskd fails the queue request',
   expect(errors.map((e) => e.message)).toEqual(['slskd could not queue the download'])
 })
 
+it('leaves another client\'s transfer alone when slskd refuses the queue request with a 4xx', async () => {
+  expectLog('warn')
+  fake.enqueueStatus = 429
+  fake.transfers.push(orphan())
+  const dl = await client.download(PEER, FILE)
+
+  expect((await errorOf(dl)).message).toBe('slskd could not queue the download')
+  await dl.released
+  expect(deletes()).toEqual([])
+  expect(stateOf(orphan().id)).toBe('Queued, Remotely')
+})
+
 it('follows the transfer slskd gave it, not another transfer of the same file', async () => {
   const other = { id: '7d2f6a0e-91c4-4b0a-8f55-0c9d1e2b3a44', username: PEER, filename: FILE, size: 10,
     state: 'InProgress', bytesTransferred: 5 }
@@ -106,8 +120,21 @@ it('follows the transfer slskd gave it, not another transfer of the same file', 
   expect(stateOf(other.id)).toBe('InProgress')
 })
 
-it("fails with slskd's reason and cancels nothing when the file is already in progress", async () => {
+const GUID_2 = '2c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e'
+const GUID_3 = '3c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e'
+const orphan = (over: Partial<FakeSlskd['transfers'][number]> = {}) => ({
+  id: '1c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e',
+  username: PEER,
+  filename: FILE,
+  size: 0,
+  state: 'Queued, Remotely',
+  bytesTransferred: 0,
+  ...over,
+})
+
+it("fails with one fixed sentence, logging slskd's entry, when the file is already in progress", async () => {
   fake.failedEntry = (f, m) => ({ filename: f, message: m })
+  const logged = expectLog('warn')
   const first = await client.download(PEER, FILE)
   try {
     await listed()
@@ -117,8 +144,9 @@ it("fails with slskd's reason and cancels nothing when the file is already in pr
     const error = await errorOf(second)
     await second.released
 
-    expect(error.message).toBe('slskd would not queue the download: Skipped: Already in progress')
+    expect(error.message).toBe('slskd would not queue the download')
     expect(second.status).toBe('denied')
+    expect(logged.mock.calls.map((c) => String(c[0])).join('\n')).toContain('Skipped: Already in progress')
     expect(deletes()).toEqual([])
     expect(fake.transfers.map((t) => t.id)).toEqual([id])
     expect(stateOf(id)).toBe('Queued, Remotely')
@@ -128,31 +156,29 @@ it("fails with slskd's reason and cancels nothing when the file is already in pr
   }
 })
 
-const SKIPPED = 'Skipped: Already in progress'
-it.each([
-  ['a bare string', (_f: string, m: string) => m, SKIPPED],
-  ['a filename and message', (f: string, m: string) => ({ filename: f, message: m }), SKIPPED],
-  ['a tuple', (f: string, m: string) => ({ item1: f, item2: m }), SKIPPED],
-  ['an empty object', () => ({}), ''],
-  ['a very long message', (_f: string, m: string) => ({ item2: m.repeat(100) }), SKIPPED.repeat(100).slice(0, 200)],
-])("reads slskd's reason from a failed entry that is %s", async (_shape, failedEntry, reason) => {
-  fake.failedEntry = failedEntry
-  fake.transfers.push({ id: '1c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e', username: PEER, filename: FILE, size: 0,
-    state: 'Queued, Remotely', bytesTransferred: 0 })
+it('puts none of slskd\'s text in the failure, whatever shape the failed entry has, and cancels nothing', async () => {
+  fake.failedEntry = () => ({ item1: FILE, item2: 'Error: secret slskd text' })
+  expectLog('warn')
+  fake.transfers.push(orphan({ id: GUID_2 }), orphan({ state: 'Completed, Succeeded' }))
   const dl = await client.download(PEER, FILE)
   const error = await errorOf(dl)
+  await dl.released
 
-  expect(error.message).toBe(reason ? `slskd would not queue the download: ${reason}` : 'slskd would not queue the download')
+  expect(error.message).toBe('slskd would not queue the download')
   expect(deletes()).toEqual([])
+  expect(stateOf(GUID_2)).toBe('Queued, Remotely')
 })
 
-it('fails the download when the reply names no transfer for its file', async () => {
-  fake.newId = () => ''
+it('fails the download when the reply names no transfer for its file, and sweeps what no download follows', async () => {
+  fake.enqueueReply = { enqueued: [], failed: [] }
+  const logged = expectLog('warn')
+  fake.transfers.push(orphan({ id: GUID_2 }))
   const dl = await client.download(PEER, FILE)
 
   expect((await errorOf(dl)).message).toBe('slskd would not queue the download')
   await dl.released
-  expect(deletes()).toEqual([])
+  expect(deletes()).toEqual([expect.objectContaining(cancelOf(GUID_2))])
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining('slskd would not queue'))
 })
 
 it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
@@ -174,8 +200,7 @@ it('is released once slskd has cancelled its transfer, without waiting for the n
 })
 
 describe('a queue request slskd has not answered', () => {
-  it('is waited on, with a limit past the 30 s Kima gives any other request, and the transfer it writes is followed', async () => {
-    expect(SlskdClient.ENQUEUE_WAIT_MS).toBeGreaterThan(30_000)
+  it('is waited on, and the transfer it writes is followed', async () => {
     const release = fake.holdEnqueue()
     const dl = await client.download(PEER, FILE)
     await fake.waitForRequest((r) => r.method === 'POST')
@@ -208,7 +233,8 @@ describe('a queue request slskd has not answered', () => {
     expect(stateOf(id)).toBe('Completed, Cancelled')
   })
 
-  it('is given up on after the wait limit, reported as a failed request', async () => {
+  it('is given up on after the wait limit, reported as a failed request, and the transfer it writes late is cancelled', async () => {
+    expectLog('warn')
     const impatient = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, enqueueWaitMs: 150 })
     const release = fake.holdEnqueue()
     try {
@@ -218,11 +244,188 @@ describe('a queue request slskd has not answered', () => {
 
       expect(error.message).toBe('slskd could not queue the download')
       expect(dl.status).toBe('denied')
+      expect(deletes()).toEqual([])
+
+      release()
+      await until(() => fake.transfers.length > 0)
+      const id = fake.transfers[0].id
+      expect(await fake.waitForRequest(isCancel)).toMatchObject(cancelOf(id))
+      await settle()
+      expect(stateOf(id)).toBe('Completed, Cancelled')
+      expect(deletes()).toHaveLength(1)
     } finally {
       release()
       impatient.destroy()
     }
   })
+
+  it('leaves another client\'s transfer alone when its late reply is a failed entry', async () => {
+    expectLog('warn')
+    const impatient = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, enqueueWaitMs: 100 })
+    fake.transfers.push(orphan())
+    const release = fake.holdEnqueue()
+    try {
+      const dl = await impatient.download(PEER, FILE)
+      await errorOf(dl)
+      await dl.released
+      release()
+      await until(() => fake.requests.some((r) => r.method === 'POST'))
+      await settle()
+      await settle()
+
+      expect(deletes()).toEqual([])
+      expect(stateOf(orphan().id)).toBe('Queued, Remotely')
+    } finally {
+      release()
+      impatient.destroy()
+    }
+  })
+
+  it('is swept when it is never answered: a transfer of the file no live download follows is cancelled', async () => {
+    expectLog('warn')
+    const stuck = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, enqueueWaitMs: 100, enqueueCapMs: 300 })
+    const other = orphan({ id: GUID_2, filename: 'Music\\Album\\02 other.flac' })
+    fake.transfers.push(
+      orphan(),
+      orphan({ id: GUID_3, username: 'another peer' }),
+      orphan({ id: '4c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e', state: 'Completed, Succeeded' }),
+      other,
+    )
+    const release = fake.holdEnqueue()
+    try {
+      const dl = await stuck.download(PEER, FILE)
+      await errorOf(dl)
+      await until(() => deletes().length > 0)
+      await settle()
+
+      expect(deletes()).toEqual([expect.objectContaining(cancelOf(orphan().id))])
+      expect(stateOf(orphan().id)).toBe('Completed, Cancelled')
+      expect(stateOf(GUID_3)).toBe('Queued, Remotely')
+      expect(stateOf('4c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e')).toBe('Completed, Succeeded')
+      expect(stateOf(other.id)).toBe('Queued, Remotely')
+    } finally {
+      fake.enqueueStatus = 500
+      release()
+      stuck.destroy()
+    }
+  })
+
+  it('stands down while another request for the file is unanswered, then sweeps once it fails too', async () => {
+    expectLog('warn')
+    fake.enqueueStatus = 500
+    fake.transfers.push(orphan())
+    const release = fake.holdEnqueue()
+    const first = await client.download(PEER, FILE)
+    await fake.waitForRequest((r) => r.method === 'POST')
+    const second = await client.download(PEER, FILE)
+    await errorOf(second)
+    await settle()
+    expect(deletes()).toEqual([])
+
+    release()
+    await errorOf(first)
+    await first.released
+    expect(deletes()).toEqual([expect.objectContaining(cancelOf(orphan().id))])
+  })
+
+  it('still sweeps when the request it stood down for ends with a reply that needs none', async () => {
+    expectLog('warn')
+    fake.enqueueStatus = 500
+    fake.transfers.push(orphan())
+    const releaseFirst = fake.holdEnqueue()
+    const first = await client.download(PEER, FILE)
+    await fake.waitForRequest((r) => r.method === 'POST')
+    const releaseSecond = fake.holdEnqueue()
+    const second = await client.download(PEER, FILE)
+    await until(() => fake.requests.filter((r) => r.method === 'POST').length === 2)
+
+    releaseFirst()
+    await errorOf(first)
+    await first.released
+    expect(deletes()).toEqual([])
+
+    fake.enqueueStatus = 201
+    releaseSecond()
+    expect((await errorOf(second)).message).toBe('slskd would not queue the download')
+    await second.released
+    expect(deletes()).toEqual([expect.objectContaining(cancelOf(orphan().id))])
+  })
+
+  it('is kept open, by default, well past the 30 s Kima gives any other request', async () => {
+    const spy = jest.spyOn(http, 'request')
+    const defaults = new SlskdClient()
+    try {
+      const dl = await defaults.download(PEER, FILE)
+      await fake.waitForRequest((r) => r.method === 'POST')
+      const posts = spy.mock.calls.map((c) => c[0] as http.RequestOptions).filter((o) => o.method === 'POST')
+      expect(posts).toHaveLength(1)
+      expect(posts[0].timeout).toBeGreaterThan(30_000)
+      dl.stream.destroy()
+      await dl.released
+    } finally {
+      spy.mockRestore()
+      defaults.destroy()
+    }
+  })
+
+  it('is given up on inside the retry timeout of the caller that waits on the download', () => {
+    const wait = (new SlskdClient() as unknown as { _enqueueWaitMs: number })._enqueueWaitMs
+    expect(wait).toBeGreaterThan(30_000)
+    expect(wait).toBeLessThan(DOWNLOAD_RETRY_TIMEOUT_MS)
+  })
+})
+
+it('sweeps the file when slskd answers the queue request with an error', async () => {
+  expectLog('warn')
+  fake.enqueueStatus = 500
+  fake.transfers.push(orphan(), orphan({ id: GUID_2, username: 'another peer' }))
+  const dl = await client.download(PEER, FILE)
+  await errorOf(dl)
+  await dl.released
+
+  expect(deletes()).toEqual([expect.objectContaining(cancelOf(orphan().id))])
+  expect(stateOf(GUID_2)).toBe('Queued, Remotely')
+})
+
+it('sweeps only the transfers no live download follows when the reply names no transfer', async () => {
+  expectLog('warn')
+  const first = await client.download(PEER, FILE)
+  try {
+    await listed()
+    const mine = fake.transfers[0].id
+    fake.transfers.push(orphan())
+    fake.enqueueReply = { enqueued: [], failed: [] }
+
+    const second = await client.download(PEER, FILE)
+    await errorOf(second)
+    await second.released
+
+    expect(deletes()).toEqual([expect.objectContaining(cancelOf(orphan().id))])
+    expect(stateOf(orphan().id)).toBe('Completed, Cancelled')
+    expect(stateOf(mine)).toBe('Queued, Remotely')
+  } finally {
+    first.stream.destroy()
+    await first.released
+  }
+})
+
+it('fails at once, with a plain reason, when slskd no longer lists its transfer', async () => {
+  expectLog('warn')
+  const patient = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10_000 })
+  try {
+    const dl = await patient.download(PEER, FILE)
+    await until(() => dl.status === 'queued')
+    await listed()
+    const began = Date.now()
+    fake.transfers = []
+
+    expect((await errorOf(dl)).message).toBe('slskd no longer has the download')
+    expect(Date.now() - began).toBeLessThan(1_000)
+    await dl.released
+    expect(deletes()).toEqual([])
+  } finally {
+    patient.destroy()
+  }
 })
 
 it('cancels its transfer by id when polling reaches its cap', async () => {
@@ -248,14 +451,16 @@ it('cancels by id when the list it reads is not a list of transfers', async () =
   expect(stateOf(id)).toBe('Completed, Cancelled')
 })
 
-it('sends no cancel when the transfer completed and succeeded after it was last polled', async () => {
+it('leaves a transfer that completed and succeeded after it was last polled as it is, as slskd does', async () => {
   const dl = await client.download(PEER, FILE)
   await listed()
+  const id = fake.transfers[0].id
   fake.transfers[0].state = 'Completed, Succeeded'
   dl.stream.destroy()
 
-  await settle()
-  expect(deletes()).toEqual([])
+  expect(await fake.waitForRequest(isCancel)).toMatchObject(cancelOf(id))
+  await dl.released
+  expect(stateOf(id)).toBe('Completed, Succeeded')
 })
 
 it('keeps the download outcome when the cancel fails', async () => {
