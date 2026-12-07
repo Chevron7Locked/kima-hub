@@ -66,6 +66,10 @@ export interface ConnectionTestResult {
 /** Shown before the settings load. Keep equal to the backend's SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT. */
 export const SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT = 4;
 
+/** The most downloads the select offers. Keep equal to the `.max()` on soulseekConcurrentDownloads in the backend's
+ * routes/systemSettings.ts. */
+export const SOULSEEK_CONCURRENT_DOWNLOADS_MAX = 10;
+
 /**
  * Whether Soulseek can be used: slskd holds its own Soulseek account and needs only its address; Kima's own client
  * needs the account itself. Mirrors the server's utils/soulseekConfigured.ts.

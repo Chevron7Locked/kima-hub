@@ -1,7 +1,12 @@
 "use client";
 
 import { SettingsSection, SettingsRow, SettingsSelect, SettingsToggle } from "../ui";
-import { SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, SystemSettings, soulseekConfigured } from "../../types";
+import {
+    SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+    SOULSEEK_CONCURRENT_DOWNLOADS_MAX,
+    SystemSettings,
+    soulseekConfigured,
+} from "../../types";
 
 interface DownloadPreferencesSectionProps {
     settings: SystemSettings;
@@ -105,7 +110,7 @@ export function DownloadPreferencesSection({
 
             <SettingsRow
                 label="Soulseek Concurrent Downloads"
-                description="Number of simultaneous downloads when using Soulseek (1-10)"
+                description={`Number of simultaneous downloads when using Soulseek (1-${SOULSEEK_CONCURRENT_DOWNLOADS_MAX})`}
             >
                 <SettingsSelect
                     value={String(settings.soulseekConcurrentDownloads ?? SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT)}
@@ -114,7 +119,7 @@ export function DownloadPreferencesSection({
                             soulseekConcurrentDownloads: parseInt(v),
                         })
                     }
-                    options={Array.from({ length: 10 }, (_, i) => {
+                    options={Array.from({ length: SOULSEEK_CONCURRENT_DOWNLOADS_MAX }, (_, i) => {
                         const n = i + 1;
                         return {
                             value: String(n),

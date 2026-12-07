@@ -15,7 +15,11 @@ vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isAuthenticated: true, 
 
 import { useSystemSettings } from "@/features/settings/hooks/useSystemSettings";
 import { DownloadPreferencesSection } from "@/features/settings/components/sections/DownloadPreferencesSection";
-import { SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT, type SystemSettings } from "@/features/settings/types";
+import {
+    SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT,
+    SOULSEEK_CONCURRENT_DOWNLOADS_MAX,
+    type SystemSettings,
+} from "@/features/settings/types";
 
 const dom = mountHost();
 
@@ -48,6 +52,10 @@ describe("the soulseek concurrent downloads setting", () => {
         expect([...select().options].filter((o) => /default/.test(o.textContent ?? "")).length).toBe(1);
         expect([...select().options].map((o) => o.value)).toEqual(
             Array.from({ length: 10 }, (_, i) => String(i + 1))
+        );
+        expect(select().options[select().options.length - 1].value).toBe(String(SOULSEEK_CONCURRENT_DOWNLOADS_MAX));
+        expect(dom.host.textContent).toContain(
+            `Number of simultaneous downloads when using Soulseek (1-${SOULSEEK_CONCURRENT_DOWNLOADS_MAX})`
         );
     });
 
