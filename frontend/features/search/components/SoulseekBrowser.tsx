@@ -345,7 +345,7 @@ function FlatView({
     const allSelected = results.length > 0 && results.every((r) => selectedKeys.has(resultKey(r)));
 
     return (
-        <div>
+        <div data-tv-section="search-results-soulseek">
             <div className={cn(RESULT_GRID, "text-xs text-[var(--text-muted)] border-b border-white/5")}>
                 <div className="flex items-center justify-center">
                     <input
@@ -367,6 +367,7 @@ function FlatView({
                 <ResultRow
                     key={`${result.username}-${result.path}-${index}`}
                     result={result}
+                    tvIndex={index}
                     selectedKeys={selectedKeys}
                     downloadingFiles={downloadingFiles}
                     onToggleSelect={onToggleSelect}
@@ -382,6 +383,8 @@ function FlatView({
 
 interface ResultRowProps {
     result: SoulseekResult;
+    /** The row's place among the shown rows, which the remote's D-pad walks through the download buttons. */
+    tvIndex: number;
     selectedKeys: Set<string>;
     downloadingFiles: Set<string>;
     onToggleSelect: (key: string) => void;
@@ -392,6 +395,7 @@ interface ResultRowProps {
 
 function ResultRow({
     result,
+    tvIndex,
     selectedKeys,
     downloadingFiles,
     onToggleSelect,
@@ -438,6 +442,9 @@ function ResultRow({
 
             <div className="flex items-center justify-center">
                 <button
+                    // A disabled button cannot take focus, so it is no card: the remote would stall on it.
+                    data-tv-card={isDownloading || !canAcquire ? undefined : true}
+                    data-tv-card-index={tvIndex}
                     onClick={() => onDownload(result)}
                     disabled={isDownloading || !canAcquire}
                     title={locked ? ACQUIRE_LOCKED : undefined}
@@ -483,10 +490,15 @@ function GroupedView({
     onToggleSelect,
     onDownload,
 }: GroupedViewProps) {
+    // Cards are numbered through the open groups only, since a closed group shows no rows.
+    let shown = 0;
+
     return (
-        <div className="space-y-1">
+        <div className="space-y-1" data-tv-section="search-results-soulseek">
             {Array.from(grouped.entries()).map(([username, userResults]) => {
                 const isExpanded = expandedGroups.has(username);
+                const firstTvIndex = shown;
+                if (isExpanded) shown += userResults.length;
 
                 return (
                     <Disclosure
@@ -501,6 +513,7 @@ function GroupedView({
                             <ResultRow
                                 key={`${result.path}-${index}`}
                                 result={result}
+                                tvIndex={firstTvIndex + index}
                                 selectedKeys={selectedKeys}
                                 downloadingFiles={downloadingFiles}
                                 onToggleSelect={onToggleSelect}
