@@ -1,7 +1,7 @@
 // A failed song's retry button is the playlist's shared row icon button: it hovers to white like its neighbours, turns
 // brand amber while the retry is in progress, and its press never reaches the row.
 // The real page; the server, the player and the router are stand-ins.
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "./helpers/dom";
@@ -22,7 +22,8 @@ vi.mock("@/lib/audio-context", () => ({
     useAudioPlayback: () => ({ isPlaying: false }),
     useAudioControls: () => ({ playTracks: vi.fn(), addToQueue: vi.fn(), pause: vi.fn(), resumeWithGesture: vi.fn() }),
 }));
-vi.mock("@/hooks/usePreview", () => ({ usePreview: () => ({ toggle: vi.fn(), previewId: null }) }));
+let previewId: string | null = null;
+vi.mock("@/hooks/usePreview", () => ({ usePreview: () => ({ toggle: vi.fn(), previewId }) }));
 vi.mock("@tanstack/react-virtual", () => ({
     useVirtualizer: ({ count }: { count: number }) => ({
         getTotalSize: () => count * 64,
@@ -112,5 +113,25 @@ describe("a failed song's retry button", () => {
         await act(async () => finishRetry());
         expect(retryButton().disabled).toBe(false);
         expect(retryButton().className).not.toContain("text-brand");
+    });
+});
+
+describe("a failed song's preview button", () => {
+    const previewButton = () => dom.host.querySelector<HTMLButtonElement>('button[aria-label$="preview of Song"]')!;
+
+    beforeEach(() => {
+        previewId = null;
+    });
+    afterEach(() => {
+        previewId = null;
+    });
+
+    it("is named by what a press does, from the shared wording", async () => {
+        await renderPage();
+        expect(previewButton().getAttribute("aria-label")).toBe("play preview of Song");
+
+        previewId = "pt-1";
+        await renderPage();
+        expect(previewButton().getAttribute("aria-label")).toBe("pause preview of Song");
     });
 });

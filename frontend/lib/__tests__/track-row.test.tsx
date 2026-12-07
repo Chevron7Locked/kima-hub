@@ -41,7 +41,7 @@ const row = (props: Partial<React.ComponentProps<typeof TrackRow>> = {}) => {
     };
 };
 
-const preview = { play: "play a preview of A song", pause: "stop the preview of A song" };
+const preview = { play: "play preview of A song", pause: "pause preview of A song" };
 
 describe("the shared song row", () => {
     it("plays from its button, labelled with the song", async () => {

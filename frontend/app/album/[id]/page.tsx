@@ -222,7 +222,6 @@ export default function AlbumPage({ params }: AlbumPageProps) {
                             }
                             onAddToPlaylist={handleAddToPlaylist}
                             previewTrack={preview.previewId}
-                            previewPlaying={preview.playing}
                             onPreview={(track: AlbumTrack) =>
                                 preview.toggle(track.id, api.getTrackPreviewStreamUrl(album.artist?.name || "", track.title))
                             }

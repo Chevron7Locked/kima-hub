@@ -66,7 +66,6 @@ describe("the album's song list", () => {
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
                     previewTrack={null}
-                    previewPlaying={false}
                     onPreview={() => {}}
                 />,
             ),
@@ -266,7 +265,6 @@ describe("the album's song list, the other buttons of a row", () => {
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
                     previewTrack={null}
-                    previewPlaying={false}
                     onPreview={() => {}}
                     {...props}
                 />,
@@ -317,10 +315,27 @@ describe("the album's song list, the other buttons of a row", () => {
             expect(labelsOf()).toEqual(["play preview of Song b"]);
         });
 
-        it("names that button for pausing, and shows pause, while its own preview plays", () => {
-            render({ source: "discovery", previewTrack: "b", previewPlaying: true });
+        it("names that button for pausing, and shows pause, from the moment its preview starts loading", () => {
+            render({ source: "discovery", previewTrack: "b" });
             expect(labelsOf()).toEqual(["pause preview of Song b"]);
             expect(labelsOf(0)).toEqual(["play preview of Song a"]);
+        });
+
+        it("a double click on the row starts its preview, and never stops one that is under way", async () => {
+            const onPreview = vi.fn();
+            const row = () => dom.host.querySelectorAll<HTMLElement>("[data-track-index]")[1];
+            const doubleClick = () =>
+                act(async () => void row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+            render({ source: "discovery", onPreview });
+            await doubleClick();
+            expect(onPreview).toHaveBeenCalledTimes(1);
+            onPreview.mockClear();
+            render({ source: "discovery", onPreview, previewTrack: "b" });
+            await doubleClick();
+            expect(onPreview).not.toHaveBeenCalled();
+            render({ source: "discovery", onPreview, previewTrack: "a" });
+            await doubleClick();
+            expect(onPreview).toHaveBeenCalledTimes(1);
         });
 
         it("keeps play wording when only the library player is sounding that id", () => {
@@ -360,7 +375,6 @@ describe("the album's song list, the other buttons of a row", () => {
                         onAddToQueue={() => {}}
                         onAddToPlaylist={() => {}}
                         previewTrack={null}
-                        previewPlaying={false}
                         onPreview={() => {}}
                     />,
                 ),

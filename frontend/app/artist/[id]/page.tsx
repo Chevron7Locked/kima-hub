@@ -221,7 +221,6 @@ export default function ArtistPage() {
                             currentTrackId={currentTrack?.id}
                             onPlayTrack={handlePlayTrack}
                             previewTrack={preview.previewId}
-                            previewPlaying={preview.playing}
                             onPreview={(track: Track) =>
                                 preview.toggle(track.id, api.getTrackPreviewStreamUrl(artist.name, track.title))
                             }

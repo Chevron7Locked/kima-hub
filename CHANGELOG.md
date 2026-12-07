@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A server error while checking a password, on the web or in a Subsonic app, no longer counts as one of the 20 wrong tries that lock an account for 15 minutes.
 - Podcast episodes from some hosts (such as The Daily) no longer sit at 0:00 the first time they play: those hosts refused the name Kima asked under.
 - Song lists are one tab stop per song (the play button) instead of two. On an album page, a song you can only preview now has that one button too, named for its preview and showing pause while the preview plays; the separate preview button is gone.
+- Previews are named the same everywhere ("play preview of …" / "pause preview of …"), a loading preview's button says pause and the row shows it as playing, a double click on a preview row no longer stops it, an artist page's preview-only top songs now start from the row's number button (the separate hover icon is gone), and the vibe map's search text stays when the window switches between desktop and phone layout.
 - Pressing Enter on a focused song row (the TV remote) plays it on the artist page's popular songs, as it already did on albums.
 - On the search page, the TV remote can now select a song row to play it.
 - On the search page, the TV remote can now reach Soulseek results and press their download buttons, in both the flat and the grouped view.

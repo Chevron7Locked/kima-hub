@@ -134,7 +134,7 @@ export default function PodcastDetailPage() {
                     onRefresh={handleRefresh}
                     isRefreshing={isRefreshing}
                     snippet={previewData?.snippet ?? null}
-                    snippetPlaying={snippetId !== null && preview.previewId === snippetId && preview.playing}
+                    snippetPlaying={snippetId !== null && preview.previewId === snippetId}
                     onToggleSnippet={
                         snippetId && previewData?.itunesId
                             ? () => preview.toggle(snippetId, api.getPodcastSnippetUrl(previewData.itunesId!), "episode")

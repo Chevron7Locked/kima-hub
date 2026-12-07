@@ -18,12 +18,14 @@ interface VibeToolbarProps {
     onReset: () => void;
     /** Bumped by the page whenever everything is cleared, so the search box empties too. */
     clearSignal: number;
+    /** The query under way, so the search box mounted after a layout flip keeps it. */
+    initialQuery: string;
 }
 
 const TOOL = "flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
 const RAIL_TOOL = "vibe-glass flex h-11 w-11 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
 
-export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, onPathMode, onAlchemyMode, onReset, clearSignal }: VibeToolbarProps) {
+export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, onPathMode, onAlchemyMode, onReset, clearSignal, initialQuery }: VibeToolbarProps) {
     const pathOn = mode === "path-picking";
     const blendOn = mode === "alchemy";
 
@@ -66,6 +68,7 @@ export function VibeToolbar({ mode, compact, onSearch, results, onPickResult, on
                 onPick={onPickResult}
                 onClear={onReset}
                 clearSignal={clearSignal}
+                initialQuery={initialQuery}
             />
             <button
                 type="button"

@@ -62,6 +62,7 @@ import { MediaActionButton, PlayDisc } from "@/components/ui/MediaActionBar";
 import { copyText } from "@/lib/clipboard";
 import { openActivityPanel } from "@/hooks/useActivityPanel";
 import { shownTitle } from "@/lib/track-title";
+import { previewLabels } from "@/lib/preview-labels";
 
 /**
  * A track row's small icon button; its tooltip is the label in lower case. Clicks never reach the row. `active` marks
@@ -554,7 +555,7 @@ export default function PlaylistDetailPage() {
     const renderRow = (item: PlaylistItem | PendingTrack, index: number) => {
         if (item.type === "pending") {
             const pending = (item as PendingTrack).pending;
-            const isPreviewPlaying = preview.previewId === pending.id;
+            const isPreviewing = preview.previewId === pending.id;
             const isRetrying = retryingTrackId === pending.id;
             const isRemoving = removingTrackId === pending.id;
             const isMissing = pending.missingFromDisk === true;
@@ -577,10 +578,10 @@ export default function PlaylistDetailPage() {
                             <button
                                 onClick={() => handlePlayPreview(pending.id)}
                                 className="w-full h-full flex items-center justify-center hover:bg-white/5 transition-colors"
-                                aria-label="play a 30-second preview"
-                                title="play a 30-second preview"
+                                aria-label={previewLabels(pending.title)[isPreviewing ? "pause" : "play"]}
+                                title={previewLabels(pending.title)[isPreviewing ? "pause" : "play"]}
                             >
-                                {isPreviewPlaying ? (
+                                {isPreviewing ? (
                                     <Volume2 className="w-5 h-5 text-brand animate-pulse" />
                                 ) : (
                                     <Play className="w-5 h-5 text-[var(--text-muted)] hover:text-white/60" />

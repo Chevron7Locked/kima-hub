@@ -198,7 +198,6 @@ describe("an album's song list", () => {
                         onAddToQueue={() => {}}
                         onAddToPlaylist={() => {}}
                         previewTrack={null}
-                        previewPlaying={false}
                         onPreview={() => {}}
                     />,
                 ),
@@ -222,7 +221,6 @@ describe("an artist's popular songs", () => {
                         currentTrackId={audio.currentTrack?.id}
                         onPlayTrack={onPlayTrack}
                         previewTrack={null}
-                        previewPlaying={false}
                         onPreview={() => {}}
                     />,
                 ),

@@ -18,7 +18,12 @@ import { Waypoints, Sparkles, AudioWaveform, Play, Music, type LucideIcon } from
 import { cn } from "@/lib/cn";
 
 type SnapPoint = "peek" | "half" | "full";
+
 type SheetTab = "now-playing" | "queue" | "lyrics" | "activity";
+
+/** A search of 2 or more characters opens a peeking sheet to half, far enough to read the results. */
+const openForQuery = (query: string) => (current: SnapPoint): SnapPoint =>
+    query.trim().length >= 2 && current === "peek" ? "half" : current;
 
 /** The grab strip. A finger-sized target, and the sheet's own handle. */
 const HANDLE = 44;
@@ -77,6 +82,8 @@ interface VibePanelSheetProps {
     onPickResult: (trackId: string) => void;
     /** Bumped by the page whenever everything is cleared, so the field empties too. */
     clearSignal: number;
+    /** The query under way when the sheet mounts (a layout flip): the box keeps it and the sheet opens to show it. */
+    initialQuery?: string;
     /** First-visit help, shown at the top of the open sheet. */
     intro?: React.ReactNode;
 }
@@ -98,6 +105,7 @@ export function VibePanelSheet({
     results,
     onPickResult,
     clearSignal,
+    initialQuery,
     intro,
 }: VibePanelSheetProps) {
     const { playbackType, isPlaying, isBuffering, audioError, pause, resumeWithGesture, openOverlay } = usePlayerControls();
@@ -162,6 +170,14 @@ export function VibePanelSheet({
             return current;
         });
     }, [selectedTrackId]);
+
+    // A sheet mounted with a search under way (a layout flip) opens for it. Declared after the selection effect,
+    // so its update wins.
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setSnap(openForQuery(initialQuery ?? ""));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const height = stops[snap];
 
@@ -373,10 +389,9 @@ export function VibePanelSheet({
                     results={results}
                     onPick={onPickResult}
                     clearSignal={clearSignal}
+                    initialQuery={initialQuery}
                     // Typing opens the sheet far enough to read the results.
-                    onType={(next) => {
-                        if (next.trim().length >= 2) setSnap((current) => (current === "peek" ? "half" : current));
-                    }}
+                    onType={(next) => setSnap(openForQuery(next))}
                     inert={snap === "peek"}
                 >
                     {hasActions && onTrackOperation && onStartSongPath && (

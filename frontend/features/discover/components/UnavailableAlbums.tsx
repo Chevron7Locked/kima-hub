@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { cn } from "@/lib/cn";
+import { previewLabels } from "@/lib/preview-labels";
 import { TrackRow } from "@/components/ui/TrackRow";
 import { UnavailableAlbum } from "../types";
 import { tierColors, tierLabels } from "../constants";
@@ -69,7 +70,7 @@ export function UnavailableAlbums({
                     </div>
                     <div>
                         {unavailable.map((album, index) => {
-                            const isPreviewPlaying = currentPreview === album.id;
+                            const isPreviewing = currentPreview === album.id;
                             const attemptLabel =
                                 album.attemptNumber === 0
                                     ? "original recommendation"
@@ -82,14 +83,11 @@ export function UnavailableAlbums({
                                     className={cn("px-4", (album.attemptNumber ?? 0) > 0 && "pl-12")}
                                     columns="grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_110px_180px]"
                                     index={index}
-                                    current={isPreviewPlaying}
-                                    playing={isPreviewPlaying}
+                                    current={isPreviewing}
+                                    playing={isPreviewing}
                                     onPlay={() => onTogglePreview(album.id, album.artist, album.title)}
                                     unplayable={album.previewUrl ? undefined : "no preview available"}
-                                    playLabels={{
-                                        play: `play a preview of ${album.album}`,
-                                        pause: `stop the preview of ${album.album}`,
-                                    }}
+                                    playLabels={previewLabels(album.album)}
                                     title={album.album}
                                     subtitle={album.artist}
                                     coverUrl={null}

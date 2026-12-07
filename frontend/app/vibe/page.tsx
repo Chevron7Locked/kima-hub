@@ -8,6 +8,7 @@ import { VibeToolbar } from "@/features/vibe/VibeToolbar";
 import { VibeSongPath } from "@/features/vibe/VibeSongPath";
 import { VibeAlchemy } from "@/features/vibe/VibeAlchemy";
 import { VibePanelSheet } from "@/features/vibe/VibePanelSheet";
+import { readKeptSearchQuery, useKeepSearchQuery } from "@/features/vibe/keptSearchQuery";
 import { TrackPanel } from "@/features/vibe/TrackPanel";
 import { TrackMenu } from "@/features/vibe/TrackMenu";
 import { MoodLegend } from "@/features/vibe/MoodLegend";
@@ -134,7 +135,8 @@ export default function VibePage() {
     // Title/artist search over the loaded map. The index is built once per map;
     // each query is a single pass over pre-folded strings.
     const libraryIndex = useMemo(() => buildLibraryIndex(mapData?.tracks ?? []), [mapData]);
-    const [searchQuery, setSearchQuery] = useState("");
+    const [searchQuery, setSearchQuery] = useState(readKeptSearchQuery);
+    useKeepSearchQuery(searchQuery);
     const searchResults = useMemo(() => searchLibrary(libraryIndex, searchQuery), [libraryIndex, searchQuery]);
     const [flyTo, setFlyTo] = useState<{ id: string; nonce: number } | null>(null);
     const [searchClears, setSearchClears] = useState(0);
@@ -400,6 +402,7 @@ export default function VibePage() {
 
             <VibeToolbar
                 clearSignal={searchClears}
+                initialQuery={searchQuery}
                 mode={mode}
                 compact={compact}
                 onSearch={handleSearch}
@@ -530,6 +533,7 @@ export default function VibePage() {
                     results={mode === "search" ? searchResults : null}
                     onPickResult={pickSearchResult}
                     clearSignal={searchClears}
+                    initialQuery={searchQuery}
                     intro={showHint ? (
                         <div className="flex items-start gap-3">
                             <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--text-secondary)] landscape-short:text-[11px]">

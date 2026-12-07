@@ -8,20 +8,23 @@ import type { LibraryMatches } from "./librarySearch";
 /**
  * The vibe page's search box state, shared by the desktop toolbar and the phone sheet: the query (sent to `onSearch`
  * 150 ms after typing stops), the highlighted result and the arrow and Enter keys. A new `clearSignal` empties it.
+ * It starts with `initialQuery`, so a box mounted while a search is under way carries on with it.
  */
 export function useVibeSearch({
     onSearch,
     results,
     onPick,
     clearSignal,
+    initialQuery = "",
 }: {
     onSearch: (query: string) => void;
     /** Matches for the current query, or null when not searching. */
     results: LibraryMatches | null;
     onPick: (trackId: string) => void;
     clearSignal: number;
+    initialQuery?: string;
 }) {
-    const [query, setQueryState] = useState("");
+    const [query, setQueryState] = useState(initialQuery);
     const [active, setActive] = useState(0);
     const [seenClear, setSeenClear] = useState(clearSignal);
     if (clearSignal !== seenClear) {

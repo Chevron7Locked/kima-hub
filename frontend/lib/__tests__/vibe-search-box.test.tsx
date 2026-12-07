@@ -128,6 +128,14 @@ describe.each(["toolbar", "sheet"] as const)("vibe search box, %s", (variant) =>
         expect(onPick).toHaveBeenCalledWith("b");
     });
 
+    it("leaves Escape to an input method that is composing text", () => {
+        const { onClear } = show({ variant });
+        type("sig");
+        press("Escape", { isComposing: true });
+        expect(input().value).toBe("sig");
+        expect(onClear).not.toHaveBeenCalled();
+    });
+
     it("the clear button empties the box and says so", () => {
         const { onClear } = show({ variant });
         expect(clearButton()).toBeNull();
@@ -157,6 +165,28 @@ describe.each(["toolbar", "sheet"] as const)("vibe search box, %s", (variant) =>
 });
 
 describe("vibe search box, toolbar", () => {
+    it("closes its matches when the box loses focus, and keeps the query", () => {
+        show();
+        act(() => input().focus());
+        type("sig");
+        expect(options()).toHaveLength(2);
+        act(() => input().blur());
+        expect(options()).toHaveLength(0);
+        expect(input().getAttribute("aria-expanded")).toBe("false");
+        expect(input().value).toBe("sig");
+    });
+
+    it("leaves Enter alone while its matches are closed", () => {
+        const { onPick } = show();
+        act(() => input().focus());
+        type("sig");
+        act(() => input().blur());
+        const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+        act(() => void input().dispatchEvent(enter));
+        expect(onPick).not.toHaveBeenCalled();
+        expect(enter.defaultPrevented).toBe(false);
+    });
+
     it("shows the matches only while the box has focus, and a pick closes them but keeps the query", () => {
         const { onPick } = show();
         act(() => input().focus());
@@ -193,5 +223,27 @@ describe("vibe search box, sheet", () => {
         show({ variant: "sheet", inert: true });
         type("sig");
         expect(dom.host.querySelector('[role="listbox"]')!.hasAttribute("inert")).toBe(true);
+    });
+});
+
+describe.each(["toolbar", "sheet"] as const)("vibe search box, %s, mounted with a query already typed", (variant) => {
+    it("starts with that query, and keeps searching for it instead of searching for nothing", () => {
+        const { onSearch } = show({ variant, initialQuery: "sig" });
+        expect(input().value).toBe("sig");
+        act(() => vi.advanceTimersByTime(150));
+        expect(onSearch).toHaveBeenCalledWith("sig");
+        expect(onSearch).not.toHaveBeenCalledWith("");
+    });
+
+    it("keeps the query across the page flipping to the other layout", () => {
+        const { onSearch, render } = show({ variant: variant === "sheet" ? "toolbar" : "sheet" });
+        type("sig");
+        act(() => vi.advanceTimersByTime(150));
+        expect(onSearch).toHaveBeenLastCalledWith("sig");
+        act(() => dom.root.render(null));
+        render({ variant, initialQuery: "sig" });
+        expect(input().value).toBe("sig");
+        act(() => vi.advanceTimersByTime(150));
+        expect(onSearch).toHaveBeenLastCalledWith("sig");
     });
 });

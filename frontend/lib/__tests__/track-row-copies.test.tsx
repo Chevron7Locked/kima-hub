@@ -210,8 +210,13 @@ describe("the Discover list of unavailable albums", () => {
 
     it("offers a stop on the album whose preview sounds", async () => {
         await open([album("1")], "1");
-        expect(button(/^(pause|stop)/)).toBeDefined();
+        expect(button("pause preview of Album 1")).toBeDefined();
         expect(button(/^play/)).toBeUndefined();
+    });
+
+    it("names the preview's button by what a press does: play when idle", async () => {
+        await open([album("1")]);
+        expect(button("play preview of Album 1")).toBeDefined();
     });
 
     it("gives an album with no preview no working play button", async () => {
@@ -236,7 +241,7 @@ describe("a Deezer playlist's songs", () => {
 
     it("plays a preview from the song's play button, and again from the row", async () => {
         await mount();
-        await press(button("play a preview of Has Preview"));
+        await press(button("play preview of Has Preview"));
         expect(preview.toggle).toHaveBeenCalledTimes(1);
         expect(preview.toggle.mock.calls[0][0]).toBe("d1");
 
@@ -249,7 +254,15 @@ describe("a Deezer playlist's songs", () => {
         preview.previewId = "d1";
         preview.playing = true;
         await mount();
-        expect(button("stop the preview of Has Preview")).toBeDefined();
+        expect(button("pause preview of Has Preview")).toBeDefined();
+    });
+
+    it("offers the same stop while that preview is still loading, since a press ends it", async () => {
+        preview.previewId = "d1";
+        preview.playing = false;
+        await mount();
+        expect(button("pause preview of Has Preview")).toBeDefined();
+        expect(button("play preview of Has Preview")).toBeUndefined();
     });
 
     it("marks a song with no preview, and neither its play button nor its row starts anything", async () => {

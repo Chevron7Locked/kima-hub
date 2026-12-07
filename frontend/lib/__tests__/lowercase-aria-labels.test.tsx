@@ -67,7 +67,6 @@ describe("accessible names", () => {
                     onAddToQueue={() => {}}
                     onAddToPlaylist={() => {}}
                     previewTrack={null}
-                    previewPlaying={false}
                     onPreview={() => {}}
                 />,
             ),

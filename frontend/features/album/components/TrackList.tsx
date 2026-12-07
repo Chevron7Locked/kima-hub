@@ -7,6 +7,7 @@ import { TrackRow } from "@/components/ui/TrackRow";
 import { useDoubleTap } from "@/hooks/useDoubleTap";
 import { cascadeStyle } from "@/lib/motion";
 import { shownTitle } from "@/lib/track-title";
+import { previewLabels } from "@/lib/preview-labels";
 import { usePlayRow } from "@/hooks/usePlayRow";
 import { useLatest } from "@/hooks/useLatest";
 
@@ -18,8 +19,8 @@ interface TrackListProps {
     onPlayTrack: (track: Track, index: number) => void;
     onAddToQueue: (track: Track) => void;
     onAddToPlaylist: (trackId: string) => void;
+    /** The song whose preview is loading or playing. */
     previewTrack: string | null;
-    previewPlaying: boolean;
     onPreview: (track: Track) => void;
 }
 
@@ -30,7 +31,7 @@ interface SongRowProps {
     isOwned: boolean;
     isPlaying: boolean;
     isSounding: boolean;
-    isPreviewPlaying: boolean;
+    isPreviewing: boolean;
     onPlayTrack: (track: Track, index: number, gesture?: "press" | "double") => void;
     onAddToQueue: (track: Track) => void;
     onAddToPlaylist: (trackId: string) => void;
@@ -45,7 +46,7 @@ const SongRow = memo(
         isOwned,
         isPlaying,
         isSounding,
-        isPreviewPlaying,
+        isPreviewing,
         onPlayTrack,
         onAddToQueue,
         onAddToPlaylist,
@@ -77,11 +78,11 @@ const SongRow = memo(
             else onPlayTrack(track, index);
         }, [isPreviewOnly, track, index, onPlayTrack, onPreview]);
 
-        // A double click or tap plays the song; on the one that is current it never pauses.
+        // A double click or tap plays the song; on the one that is current it never pauses, a preview included.
         const handleRowDouble = useCallback(() => {
-            if (isPreviewOnly) onPreview(track);
-            else onPlayTrack(track, index, "double");
-        }, [isPreviewOnly, track, index, onPlayTrack, onPreview]);
+            if (!isPreviewOnly) onPlayTrack(track, index, "double");
+            else if (!isPreviewing) onPreview(track);
+        }, [isPreviewOnly, isPreviewing, track, index, onPlayTrack, onPreview]);
 
         const doubleTapProps = useDoubleTap(handleRowDouble);
 
@@ -102,17 +103,10 @@ const SongRow = memo(
                 index={index}
                 trackNumber={displayTrackNumber}
                 // A preview-only song has the preview's own state: the library player says nothing about it.
-                current={isPreviewOnly ? isPreviewPlaying : isPlaying}
-                playing={isPreviewOnly ? isPreviewPlaying : isSounding}
+                current={isPreviewOnly ? isPreviewing : isPlaying}
+                playing={isPreviewOnly ? isPreviewing : isSounding}
                 onPlay={handleRowClick}
-                playLabels={
-                    isPreviewOnly
-                        ? {
-                              play: `play preview of ${shownTitle(track)}`,
-                              pause: `pause preview of ${shownTitle(track)}`,
-                          }
-                        : undefined
-                }
+                playLabels={isPreviewOnly ? previewLabels(shownTitle(track)) : undefined}
                 title={shownTitle(track)}
                 titleBadge={
                     <>
@@ -172,7 +166,7 @@ const SongRow = memo(
             prevProps.album === nextProps.album &&
             prevProps.isPlaying === nextProps.isPlaying &&
             prevProps.isSounding === nextProps.isSounding &&
-            prevProps.isPreviewPlaying === nextProps.isPreviewPlaying &&
+            prevProps.isPreviewing === nextProps.isPreviewing &&
             prevProps.index === nextProps.index &&
             prevProps.isOwned === nextProps.isOwned &&
             prevProps.onPlayTrack === nextProps.onPlayTrack &&
@@ -192,7 +186,6 @@ export const TrackList = memo(function TrackList({
     onAddToQueue,
     onAddToPlaylist,
     previewTrack,
-    previewPlaying,
     onPreview,
 }: TrackListProps) {
     const isOwned = source === "library";
@@ -224,8 +217,7 @@ export const TrackList = memo(function TrackList({
             >
                 {tracks.map((track, index) => {
                     const isPlaying = currentTrackId === track.id;
-                    const isPreviewPlaying =
-                        previewTrack === track.id && previewPlaying;
+                    const isPreviewing = previewTrack === track.id;
                     const discNumber = track.discNumber ?? 1;
                     const previousDiscNumber =
                         index > 0 ? tracks[index - 1]?.discNumber ?? 1 : null;
@@ -248,7 +240,7 @@ export const TrackList = memo(function TrackList({
                                 isOwned={isOwned}
                                 isPlaying={isPlaying}
                                 isSounding={isPlaying && audioPlaying}
-                                isPreviewPlaying={isPreviewPlaying}
+                                isPreviewing={isPreviewing}
                                 onPlayTrack={handlePlayTrack}
                                 onAddToQueue={handleAddToQueue}
                                 onAddToPlaylist={handleAddToPlaylist}

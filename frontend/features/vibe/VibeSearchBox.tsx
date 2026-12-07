@@ -17,6 +17,8 @@ interface VibeSearchBoxProps {
     onClear?: () => void;
     /** Bumped by the page whenever everything is cleared, so the box empties too. */
     clearSignal: number;
+    /** What the box starts with: the page's query, so a box mounted by a layout flip keeps the search under way. */
+    initialQuery?: string;
     /** Sheet: every change to what is typed. */
     onType?: (query: string) => void;
     /** Sheet: kept out of reach (the sheet's lowest stop). */
@@ -33,6 +35,7 @@ export function VibeSearchBox({
     onPick,
     onClear,
     clearSignal,
+    initialQuery,
     onType,
     inert,
     children,
@@ -46,6 +49,7 @@ export function VibeSearchBox({
         results,
         onPick: (id) => pick(id),
         clearSignal,
+        initialQuery,
     });
 
     function pick(id: string) {
@@ -89,7 +93,7 @@ export function VibeSearchBox({
                 onFocus={() => setOpen(true)}
                 onBlur={() => setOpen(false)}
                 onKeyDown={(event) => {
-                    if (event.key === "Escape" && query) {
+                    if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
                         event.preventDefault();
                         clear();
                         return;

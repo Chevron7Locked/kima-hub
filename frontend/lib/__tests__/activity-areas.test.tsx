@@ -47,6 +47,7 @@ globalThis.ResizeObserver ??= class {
 
 const dom = mountHost();
 
+const input = () => dom.host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 const shown = () => dom.host.querySelector('[data-testid="activity-content"]')?.textContent;
 const tabs = (list: string) =>
     [...dom.host.querySelectorAll<HTMLElement>(`[role="tablist"][aria-label="${list}"] [role="tab"]`)].map((t) => t.textContent?.trim());
@@ -92,5 +93,30 @@ describe("activity areas", () => {
         expect(tabs("activity")).toEqual(["all", "alerts2", "downloads1", "imports", "history"]);
         act(() => tab("activity", "downloads").click());
         expect(shown()).toBe("downloads");
+    });
+
+    it("the vibe sheet mounted with a search under way opens to show it, and a plain one stays at its lowest stop", () => {
+        const snap = () => dom.host.querySelector("[data-snap]")!.getAttribute("data-snap");
+        const sheet = (initialQuery?: string) =>
+            act(() =>
+                dom.root.render(
+                    <VibePanelSheet
+                        onSearch={() => {}}
+                        results={null}
+                        onPickResult={() => {}}
+                        clearSignal={0}
+                        initialQuery={initialQuery}
+                    />,
+                ),
+            );
+        sheet();
+        expect(snap()).toBe("peek");
+        act(() => dom.root.render(null));
+        sheet("sig");
+        expect(input().value).toBe("sig");
+        expect(snap()).toBe("half");
+        act(() => dom.root.render(null));
+        sheet("s");
+        expect(snap()).toBe("peek");
     });
 });

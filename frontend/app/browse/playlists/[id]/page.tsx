@@ -2,7 +2,7 @@
 
 import { pathFor } from "@/lib/paths";
 import { cn } from "@/lib/cn";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { formatHoursMinutes, plural } from "@/lib/format";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { usePreview } from "@/hooks/usePreview";
+import { DOUBLE_CLICK_MS } from "@/hooks/useDoubleTap";
 import { notify } from "@/lib/notify";
+import { previewLabels } from "@/lib/preview-labels";
 import { LoadingScreen } from "@/components/ui/LoadingScreen";
 import { PageMessage } from "@/components/ui/PageMessage";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -64,8 +66,7 @@ export default function DeezerPlaylistDetailPage() {
     const { isMuted } = useVolumeState();
     const { toggleMute } = useAudioControls();
     const preview = usePreview();
-    const playingTrackId = preview.previewId;
-    const isPreviewPlaying = preview.playing;
+    const previewingId = preview.previewId;
 
     useEffect(() => {
         async function fetchPlaylist() {
@@ -92,6 +93,18 @@ export default function DeezerPlaylistDetailPage() {
             return;
         }
         preview.toggle(track.deezerId, api.getTrackPreviewStreamUrl(track.artist, track.title));
+    };
+
+    // A click on the row toggles its preview; the second click of a double click or tap only ever starts it.
+    // The click count can read 1 on a touch screen, so a click soon after the last one counts as the second.
+    const lastRowClick = useRef({ id: "", at: 0 });
+    const clickRow = (e: React.MouseEvent, track: DeezerTrack) => {
+        const now = e.timeStamp;
+        const last = lastRowClick.current;
+        const second = e.detail > 1 || (last.id === track.deezerId && now - last.at < DOUBLE_CLICK_MS);
+        lastRowClick.current = { id: track.deezerId, at: now };
+        if (second && previewingId === track.deezerId) return;
+        handlePlayPreview(track);
     };
 
     const handleImport = () => {
@@ -196,7 +209,7 @@ export default function DeezerPlaylistDetailPage() {
                             <span>Import Playlist</span>
                         </Button>
 
-                        {playingTrackId && (
+                        {previewingId && (
                             <div className="flex items-center gap-2">
                                 <Button variant="icon" onClick={toggleMute} aria-label={isMuted ? "unmute" : "mute"}>
                                     {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -240,7 +253,7 @@ export default function DeezerPlaylistDetailPage() {
 
                             <div className="space-y-0.5">
                                 {playlist.tracks.map((track, index) => {
-                                    const isCurrentlyPlaying = playingTrackId === track.deezerId;
+                                    const isPreviewing = previewingId === track.deezerId;
                                     const hasPreview = !!track.previewUrl;
 
                                     return (
@@ -248,19 +261,16 @@ export default function DeezerPlaylistDetailPage() {
                                             key={track.deezerId}
                                             rowProps={{
                                                 "data-track-index": index,
-                                                onClick: hasPreview ? () => handlePlayPreview(track) : undefined,
+                                                onClick: hasPreview ? (e) => clickRow(e, track) : undefined,
                                             }}
                                             className="px-3"
                                             columns="grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px]"
                                             index={index}
-                                            current={isCurrentlyPlaying}
-                                            playing={isCurrentlyPlaying && isPreviewPlaying}
+                                            current={isPreviewing}
+                                            playing={isPreviewing}
                                             onPlay={() => handlePlayPreview(track)}
                                             unplayable={hasPreview ? undefined : "no preview available"}
-                                            playLabels={{
-                                                play: `play a preview of ${track.title}`,
-                                                pause: `stop the preview of ${track.title}`,
-                                            }}
+                                            playLabels={previewLabels(track.title)}
                                             title={track.title}
                                             subtitle={track.artist}
                                             coverUrl={track.coverUrl}
