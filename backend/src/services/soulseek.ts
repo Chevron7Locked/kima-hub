@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import { mkdir } from "fs/promises";
 import PQueue from "p-queue";
 import { SlskClient, resolveSlskClient } from "../lib/soulseek/client";
+import { PeerFaultError } from "../lib/soulseek/errors";
 import type { Download } from "../lib/soulseek/downloads";
 import { configureSlskd } from "../lib/soulseek/slskd-client";
 import type { FileSearchResponse } from "../lib/soulseek/messages/from/peer";
@@ -134,13 +135,13 @@ const PEER_FAULT_REASONS: Partial<Record<PeerFault, string>> = {
 const PEER_SOCKET_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH"]);
 
 /**
- * Whether an error is the peer's: a plain `Error` with no code or a socket code. A subclass (a database or Redis
- * error) or a file code (a missing `.part` file) is this machine's own.
+ * Whether an error is the peer's: the client's own `PeerFaultError`, or a socket error (a plain `Error` carrying a
+ * socket code). A file code (a missing `.part` file) and any other error are this machine's own.
  */
-function isPeerFault(err: unknown): err is Error {
-    if (!(err instanceof Error) || err.constructor !== Error) return false;
-    const { code } = err as { code?: unknown };
-    return code === undefined || (typeof code === "string" && PEER_SOCKET_CODES.has(code));
+export function isPeerFault(err: unknown): err is Error {
+    if (err instanceof PeerFaultError) return true;
+    const { code } = (err ?? {}) as { code?: unknown };
+    return err instanceof Error && typeof code === "string" && PEER_SOCKET_CODES.has(code);
 }
 
 /** `{ diskFault: true }` for an error whose code says the disk is full or read-only, else nothing. */

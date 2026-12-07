@@ -14,6 +14,7 @@ import {
   findDownloadForOffer,
   findPendingDownload,
 } from "../fileTransfer";
+import { PeerFaultError } from "../errors";
 
 const TOKEN = Buffer.from([0xde, 0xad, 0xbe, 0xef]);
 const TOKEN_HEX = "deadbeef";
@@ -263,6 +264,7 @@ describe("FileTransferReader", () => {
       expect(errors.map((e) => e.message)).toEqual([
         "Connection closed before transfer completed",
       ]);
+      expect(errors[0]).toBeInstanceOf(PeerFaultError);
     });
 
     it("tells a listener that the transfer was cut short", () => {

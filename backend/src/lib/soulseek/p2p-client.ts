@@ -10,6 +10,7 @@ import type TypedEventEmitter from 'typed-emitter'
 import type { Address } from './common'
 import type { Download, RequestedDownload, SlskDownloadEventEmitter } from './downloads'
 import { makeDownloadStatusData } from './downloads'
+import { PeerFaultError } from './errors'
 import {
   acceptTransferRequest,
   canBeDenied,
@@ -367,7 +368,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
     const result = await new Promise<GetPeerAddress>((resolve, reject) => {
       const timeout_ = setTimeout(() => {
         this.server.off('message', listener)
-        reject(new Error('getPeerAddress timed out'))
+        reject(new PeerFaultError('getPeerAddress timed out'))
       }, timeout)
 
       const listener = (msg: FromServerMessage) => {
@@ -571,7 +572,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       }>((resolve, reject) => {
         const timeout_ = setTimeout(() => {
           this.listen.off('message', listener)
-          reject(new Error('getPeerByUsername timed out'))
+          reject(new PeerFaultError('getPeerByUsername timed out'))
         }, timeout)
 
         const listener: SlskListenEvents['message'] = (msg, _address, socket) => {
@@ -612,7 +613,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       await new Promise<void>((resolve, reject) => {
         const connectTimeout = setTimeout(() => {
           peer.destroy()
-          reject(new Error('getByPeerInit connect timed out'))
+          reject(new PeerFaultError('getByPeerInit connect timed out'))
         }, timeout)
 
         peer.once('error', (error) => {

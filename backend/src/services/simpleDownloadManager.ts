@@ -159,20 +159,11 @@ class SimpleDownloadManager {
 
     private async updateActiveDownloadsMetric(): Promise<void> {
         try {
-            const [lidarrCount, soulseekCount] = await Promise.all([
+            const processingFrom = (source: downloadJobs.DownloadSource) =>
                 prisma.downloadJob.count({
-                    where: {
-                        status: 'processing',
-                        metadata: { path: ['currentSource'], equals: 'lidarr' },
-                    },
-                }),
-                prisma.downloadJob.count({
-                    where: {
-                        status: 'processing',
-                        metadata: { path: ['currentSource'], equals: 'soulseek' },
-                    },
-                }),
-            ]);
+                    where: { status: 'processing', metadata: { path: ['currentSource'], equals: source } },
+                });
+            const [lidarrCount, soulseekCount] = await Promise.all([processingFrom('lidarr'), processingFrom('soulseek')]);
 
             activeDownloads.set({ source: 'lidarr' }, lidarrCount);
             activeDownloads.set({ source: 'soulseek' }, soulseekCount);

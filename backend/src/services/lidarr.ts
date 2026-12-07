@@ -319,14 +319,14 @@ class LidarrService {
         if (unreadable) throw unreadable;
     }
 
-    /** The client, or null when Lidarr is off or its settings could not be read. */
-    private async clientIfOn(): Promise<AxiosInstance | null> {
+    /** The client, or null when Lidarr is off; settings that could not be read count as off. */
+    private async clientOrNull(): Promise<AxiosInstance | null> {
         await this.ensureInitialized();
         return this.enabled ? this.client : null;
     }
 
     /** The client, or null when Lidarr is off; throws `LidarrSettingsUnreadable` when its settings can't be read. */
-    private async clientOrOff(): Promise<AxiosInstance | null> {
+    private async clientOrThrowUnreadable(): Promise<AxiosInstance | null> {
         await this.requireSettings();
         return this.enabled ? this.client : null;
     }
@@ -834,7 +834,7 @@ class LidarrService {
      * Lidarr's settings could not be read.
      */
     async markDownloadFailed(downloadId: string): Promise<boolean> {
-        const client = await this.clientOrOff();
+        const client = await this.clientOrThrowUnreadable();
         if (!client) return false;
         const grabs = await this.grabHistory(client, downloadId);
         if (grabs.length === 0 || new Set(grabs.map((g) => g.albumId)).size > 1) return false;
@@ -847,7 +847,7 @@ class LidarrService {
      * Lidarr's settings could not be read, so an unknown is never read as "none".
      */
     async albumsBeingSearched(): Promise<Set<number>> {
-        const client = await this.clientOrOff();
+        const client = await this.clientOrThrowUnreadable();
         if (!client) return new Set();
         return new Set((await this.activeCommands(client, "AlbumSearch")).flatMap((c) => c.body?.albumIds ?? []));
     }
@@ -988,7 +988,7 @@ class LidarrService {
     }
 
     async getArtists(): Promise<LidarrArtist[]> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         return client ? this.artistsWith(client) : [];
     }
 
@@ -1176,7 +1176,7 @@ class LidarrService {
     async getMissingTracksByAlbumMbid(
         albumMbid: string
     ): Promise<Array<{ title: string; trackNumber: number | null }>> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         if (!client || !albumMbid) {
             return [];
         }
@@ -1300,7 +1300,7 @@ class LidarrService {
      * remembered id outlives the tag when someone deletes it in Lidarr.
      */
     async getOrCreateDiscoveryTag(): Promise<number | null> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         return client ? this.discoveryTagWith(client) : null;
     }
 
@@ -1335,13 +1335,13 @@ class LidarrService {
 
     /** Adds tags to an artist, keeping the ones it has: false when Lidarr is off or refuses. */
     async addTagsToArtist(artistId: number, tagIds: number[]): Promise<boolean> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         return !!client && this.changeArtistTags(client, artistId, "add", (tags) => [...new Set([...tags, ...tagIds])]);
     }
 
     /** Takes tags off an artist, keeping the rest: false when Lidarr is off or refuses. */
     async removeTagsFromArtist(artistId: number, tagIds: number[]): Promise<boolean> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         return !!client && this.untagArtist(client, artistId, tagIds);
     }
 
@@ -1374,7 +1374,7 @@ class LidarrService {
      * error when it does not answer or its settings could not be read, so neither is read as "no artist is tagged".
      */
     async readDiscoveryTaggedArtists(): Promise<LidarrArtist[] | null> {
-        const client = await this.clientOrOff();
+        const client = await this.clientOrThrowUnreadable();
         if (!client) return null;
         const tags: LidarrTag[] = (await client.get("/api/v1/tag")).data || [];
         const tag = tags.find((t) => t.label === DISCOVERY_TAG_LABEL);
@@ -1385,7 +1385,7 @@ class LidarrService {
 
     /** Takes the discovery tag off an artist, as when the user likes an album and the artist becomes owned. */
     async removeDiscoveryTagByMbid(artistMbid: string): Promise<boolean> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         if (!client) {
             return false;
         }
@@ -1671,7 +1671,7 @@ class LidarrService {
      * holds in full. Null when Lidarr is off, paused, or any fetch fails: a partial snapshot would read as missing.
      */
     async getReconciliationSnapshot(): Promise<ReconciliationSnapshot | null> {
-        const client = await this.clientIfOn();
+        const client = await this.clientOrNull();
         if (!client || (await sourcePauseController.isPaused("lidarr"))) return null;
 
         try {

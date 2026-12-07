@@ -21,6 +21,7 @@ import type {
     SlskDownloadEventEmitter,
 } from "../../lib/soulseek/downloads";
 import { FileTransferReader } from "../../lib/soulseek/fileTransfer";
+import { PeerFaultError } from "../../lib/soulseek/errors";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import PQueue from "p-queue";
 import { soulseekDownloadsTotal } from "../../utils/metrics";
@@ -218,7 +219,7 @@ describe("a failed download leaves no partial file", () => {
     });
 
     it("after an error on the stream, even one that arrives while the file is opening", async () => {
-        const { result, leftBehind } = await runEarly("stream-err", (d) => d.stream.destroy(new Error("read ECONNRESET")));
+        const { result, leftBehind } = await runEarly("stream-err", (d) => d.stream.destroy(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })));
         expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
         expect(leftBehind).toBe(false);
     });
@@ -233,9 +234,16 @@ describe("a failed download leaves no partial file", () => {
 describe("a failed transfer's reason", () => {
     it("says the connection broke when the peer closes it mid-transfer", async () => {
         const { result } = await runEarly("closed", (d) =>
-            d.events.emit("error", new Error("Connection closed before transfer completed")),
+            d.events.emit("error", new PeerFaultError("Connection closed before transfer completed")),
         );
         expect(result).toEqual({ success: false, error: "The connection to the Soulseek peer broke" });
+    });
+
+    it("does not blame the peer for a plain error that only says its connection closed", async () => {
+        const { result } = await runEarly("plain-closed", (d) =>
+            d.events.emit("error", new Error("Connection closed before transfer completed")),
+        );
+        expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
     });
 
     it("does not blame the peer for a fault of the server's own, whatever its message says", async () => {
@@ -319,7 +327,7 @@ describe("a download always settles", () => {
     it("with a failure when noting a stream error's peer throws, and leaves nothing behind", async () => {
         const { result, leftBehind, download, removeDownload } = await runEarly(
             "stream-throws",
-            (d) => d.stream.destroy(new Error("read ECONNRESET")),
+            (d) => d.stream.destroy(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })),
             { recordingFails: true }
         );
         expect(result).toEqual({ success: false, error: UNEXPECTED_FAILURE });
@@ -513,7 +521,7 @@ describe("a download is written beside its destination and moved in once whole",
 
     it.each([
         ["timeout", () => {}, { timeout: 1 }],
-        ["stream-error", (d: DownloadWithToken) => d.stream.destroy(new Error("read ECONNRESET")), {}],
+        ["stream-error", (d: DownloadWithToken) => d.stream.destroy(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), {}],
         [
             "size-mismatch",
             (d: DownloadWithToken) => {
@@ -744,7 +752,7 @@ describe("the active download count", () => {
 
 describe("the peer is cooled down before the failure is written to the database", () => {
     it("so a database that fails still leaves the peer cooled down", async () => {
-        const { cooledDown } = await runEarly("cool-first", (d) => d.stream.destroy(new Error("read ECONNRESET")), {
+        const { cooledDown } = await runEarly("cool-first", (d) => d.stream.destroy(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), {
             recordingFails: true,
         });
         expect(cooledDown).toBe(true);
@@ -777,7 +785,7 @@ describe("a fault on this machine while setting a download up", () => {
 
     it("a peer that cannot be reached is named plainly, with no address", async () => {
         jest.spyOn(fs, "createWriteStream").mockImplementation(() => {
-            throw new Error("peer connection failed: 203.0.113.7:2234");
+            throw new PeerFaultError("peer connection failed: 203.0.113.7:2234");
         });
         const { result } = await runEarly("setup-offline", () => {});
         expect(result).toEqual({ success: false, error: "The Soulseek peer is offline" });
@@ -1607,5 +1615,21 @@ describe("a stop reaches the transfers a batch or an album download is running",
         expect(answer.outcomes).toEqual([{ downloaded: false, error: expect.any(String) }]);
         expect(track).toHaveBeenCalledTimes(1);
         expect(track.mock.calls[0][4]).toEqual({ signal: stop.signal });
+    });
+});
+
+describe("isPeerFault", () => {
+    it("is true for the client's typed peer error and for a socket error", async () => {
+        const { isPeerFault } = await import("../soulseek");
+        expect(isPeerFault(new PeerFaultError("getPeerAddress timed out"))).toBe(true);
+        expect(isPeerFault(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))).toBe(true);
+    });
+
+    it("is false for a plain error, whatever its message says, and for a file or non-error fault", async () => {
+        const { isPeerFault } = await import("../soulseek");
+        expect(isPeerFault(new Error("Connection closed before transfer completed"))).toBe(false);
+        expect(isPeerFault(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))).toBe(false);
+        expect(isPeerFault("connection closed")).toBe(false);
+        expect(isPeerFault(undefined)).toBe(false);
     });
 });

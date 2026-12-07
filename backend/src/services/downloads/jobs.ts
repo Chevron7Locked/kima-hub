@@ -151,6 +151,12 @@ function metadataOf(job: { metadata?: Prisma.JsonValue }): Prisma.JsonObject {
     return metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
 }
 
+/** A metadata field's text; absent when the field is missing, blank or not text. */
+function textOf(metadata: Prisma.JsonObject, key: string): string | undefined {
+    const value = metadata[key];
+    return typeof value === "string" && value ? value : undefined;
+}
+
 /** Whether a settled job ended because the user stopped it, not because the download failed. */
 export function isCancelled(job: { metadata: Prisma.JsonValue }): boolean {
     return metadataOf(job).cancelled === true;
@@ -388,19 +394,18 @@ export function planRetry(job: {
         const file = manualFileOf(job);
         return file ? { kind: "manual", file } : { refused: `Cannot retry: ${SEARCH_AGAIN}` };
     }
-    const metadata = job.metadata && typeof job.metadata === "object" && !Array.isArray(job.metadata) ? job.metadata : {};
-    const text = (key: string) => (typeof metadata[key] === "string" && metadata[key] ? (metadata[key] as string) : undefined);
+    const metadata = metadataOf(job);
 
     if (metadata.downloadType === "pending-track-retry") {
-        const playlistId = text("playlistId");
-        const pendingTrackId = text("pendingTrackId");
+        const playlistId = textOf(metadata, "playlistId");
+        const pendingTrackId = textOf(metadata, "pendingTrackId");
         if (!playlistId || !pendingTrackId) return { refused: "Cannot retry: missing playlistId or pendingTrackId" };
         return { kind: "pending-track", playlistId, pendingTrackId };
     }
 
     if (metadata.downloadType === "spotify_import") {
-        const artistName = text("artistName");
-        const albumTitle = text("albumTitle");
+        const artistName = textOf(metadata, "artistName");
+        const albumTitle = textOf(metadata, "albumTitle");
         if (!artistName || !albumTitle) return { refused: "Cannot retry: missing artist/album info" };
         // A placeholder id is no album: nothing running can share it, and Lidarr has nothing to look for.
         const hasAlbumId = !!job.targetMbid && !job.targetMbid.startsWith(NO_ALBUM_ID);
@@ -412,8 +417,8 @@ export function planRetry(job: {
     return {
         kind: "album",
         targetMbid: job.targetMbid,
-        artistName: text("artistName") ?? (split > 0 ? job.subject.slice(0, split) : job.subject),
-        albumTitle: text("albumTitle") ?? (split > 0 ? job.subject.slice(split + 3) : job.subject),
+        artistName: textOf(metadata, "artistName") ?? (split > 0 ? job.subject.slice(0, split) : job.subject),
+        albumTitle: textOf(metadata, "albumTitle") ?? (split > 0 ? job.subject.slice(split + 3) : job.subject),
     };
 }
 
@@ -773,11 +778,10 @@ export function albumRequestOf(job: AlbumJobFields): {
     requestedTracks?: Array<{ title: string; position?: number }>;
 } {
     const metadata = metadataOf(job);
-    const text = (key: string) => (typeof metadata[key] === "string" && metadata[key] ? (metadata[key] as string) : undefined);
     const tracks = Array.isArray(metadata.requestedTracks) ? metadata.requestedTracks : undefined;
     return {
-        artistName: text("artistName"),
-        albumTitle: text("albumTitle"),
+        artistName: textOf(metadata, "artistName"),
+        albumTitle: textOf(metadata, "albumTitle"),
         mbid: job.targetMbid ?? undefined,
         ...(tracks && { requestedTracks: tracks as Array<{ title: string; position?: number }> }),
     };

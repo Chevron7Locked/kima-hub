@@ -44,8 +44,8 @@ function positionOf(raw: string | undefined): number | null {
     return raw === undefined || raw === "" ? 0 : wholeNumber(raw);
 }
 
-/** The person's saved queue as a reply body: `current` is added by the caller, the rest is shared. */
-async function savedQueue(req: Request) {
+/** The person's saved queue as parts of a play-queue reply: the caller adds `current`, the rest is shared. */
+async function playQueueReply(req: Request) {
     const state = await prisma.playbackState.findUnique({ where: { userId: req.user!.id } });
     const { queue, currentIndex, position } = await playableQueue(state);
     const entry = queue.map(mapQueueEntry);
@@ -63,12 +63,12 @@ async function savedQueue(req: Request) {
 }
 
 queueRouter.all("/getPlayQueue.view", wrap(async (req, res) => {
-    const { currentId, body } = await savedQueue(req);
+    const { currentId, body } = await playQueueReply(req);
     return subsonicOk(req, res, { playQueue: { "@_current": currentId, ...body } });
 }));
 
 queueRouter.all("/getPlayQueueByIndex.view", wrap(async (req, res) => {
-    const { currentIndex, body } = await savedQueue(req);
+    const { currentIndex, body } = await playQueueReply(req);
     return subsonicOk(req, res, { playQueueByIndex: { "@_currentIndex": currentIndex, ...body } });
 }));
 

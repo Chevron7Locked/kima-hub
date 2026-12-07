@@ -4,6 +4,7 @@ import type {
   DownloadWithToken,
 } from "./downloads";
 import { makeDownloadStatusData } from "./downloads";
+import { PeerFaultError } from "./errors";
 
 const TOKEN_BYTES = 4;
 
@@ -190,7 +191,7 @@ export class FileTransferReader {
     // A plain close mid-transfer carries no socket error: the download's own listeners and the stream
     // both get this message, the download's listeners first, so the service reads it as a broken
     // connection to the peer and does not put the peer on cooldown.
-    const error = new Error("Connection closed before transfer completed");
+    const error = new PeerFaultError("Connection closed before transfer completed");
     this.port.settle(download);
     this.tell(download, error);
     // A destroyed stream, not an ended one: a consumer must not take the cut-short file as whole.

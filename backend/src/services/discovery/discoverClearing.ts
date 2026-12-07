@@ -292,7 +292,8 @@ async function isKnownSoulseekAlbum(ref: AlbumRef, rgMbids: string[]): Promise<b
     const jobs = candidates.filter(
         (j) => (j.targetMbid !== null && rgMbids.includes(j.targetMbid)) || jobNamesRecord(j, ref),
     );
-    const source = (j: (typeof jobs)[number]) => (j.metadata as { currentSource?: string } | null)?.currentSource;
+    const source = (j: (typeof jobs)[number]) =>
+        (j.metadata as { currentSource?: downloadJobs.DownloadSource } | null)?.currentSource;
     if (jobs.some((j) => j.lidarrAlbumId !== null || source(j) === "lidarr")) return false;
     return jobs.some((j) => downloadJobs.isCompleted(j.status) && source(j) === "soulseek");
 }
