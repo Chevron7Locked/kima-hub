@@ -3,15 +3,15 @@
 import { useMemo } from "react";
 import { Download, CheckCircle, Music } from "lucide-react";
 import { LibraryTracksList } from "./LibraryTracksList";
-import { describeResult, getQualityBadge, qualityScore, resultKey } from "./soulseekHelpers";
+import { describeResult, downloadButtonLabel, getQualityBadge, qualityScore, resultKey } from "./soulseekHelpers";
 import type { LibraryTrack, SoulseekResult } from "../types";
 import { usePublicConfig } from "@/hooks/useQueries";
-import { ACQUIRE_LOCKED, ACQUIRE_LOCKED_LABEL } from "@/lib/acquire";
+import { ACQUIRE_LOCKED } from "@/lib/acquire";
 
 interface UnifiedSongsListProps {
     tracks: LibraryTrack[];
     soulseekResults: SoulseekResult[];
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     onDownload: (result: SoulseekResult) => void;
 }
 
@@ -22,7 +22,7 @@ const MAX_LIBRARY = 4;
 export function UnifiedSongsList({
     tracks,
     soulseekResults,
-    downloadingFiles,
+    startedFiles,
     onDownload,
 }: UnifiedSongsListProps) {
     // Disabled until the server answers; the operator-only message only once it has said no.
@@ -45,7 +45,7 @@ export function UnifiedSongsList({
             {soulseekSlice.map((result, index) => {
                 const parsed = describeResult(result);
                 const downloadKey = resultKey(result);
-                const isDownloading = downloadingFiles.has(downloadKey);
+                const isStarted = startedFiles.has(downloadKey);
 
                 return (
                     <div
@@ -53,13 +53,13 @@ export function UnifiedSongsList({
                         className="flex items-center gap-3 p-2 rounded-md hover:bg-white/5 transition-colors"
                     >
                         <button
-                            onClick={() => canAcquire && !isDownloading && onDownload(result)}
-                            disabled={!canAcquire || isDownloading}
+                            onClick={() => canAcquire && !isStarted && onDownload(result)}
+                            disabled={!canAcquire || isStarted}
                             title={locked ? ACQUIRE_LOCKED : "download"}
-                            aria-label={locked ? ACQUIRE_LOCKED_LABEL : "download from soulseek"}
+                            aria-label={downloadButtonLabel(locked, isStarted)}
                             className="w-10 h-10 flex items-center justify-center flex-shrink-0 disabled:opacity-40"
                         >
-                            {isDownloading ? (
+                            {isStarted ? (
                                 <CheckCircle className="w-4 h-4 text-success" />
                             ) : (
                                 <Download className="w-4 h-4 text-brand" />

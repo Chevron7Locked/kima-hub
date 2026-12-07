@@ -31,7 +31,7 @@ describe("Soulseek grouped view", () => {
                     isSearching={false}
                     isPolling={false}
                     uniqueUserCount={1}
-                    downloadingFiles={new Set()}
+                    startedFiles={new Set()}
                     onDownload={vi.fn()}
                     onBulkDownload={vi.fn()}
                 />,

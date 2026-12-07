@@ -41,7 +41,7 @@ export default function SearchPage() {
         isSoulseekSearching,
         isSoulseekPolling,
         soulseekEnabled,
-        downloadingFiles,
+        startedFiles,
         handleDownload,
         handleBulkDownload,
         uniqueUserCount,
@@ -92,7 +92,7 @@ export default function SearchPage() {
             <UnifiedSongsList
                 tracks={libraryResults?.tracks ?? []}
                 soulseekResults={soulseekResults}
-                downloadingFiles={downloadingFiles}
+                startedFiles={startedFiles}
                 onDownload={handleDownload}
             />
         ) : filterTab === "library" ? (
@@ -179,7 +179,7 @@ export default function SearchPage() {
                             isSearching={isSoulseekSearching}
                             isPolling={isSoulseekPolling}
                             uniqueUserCount={uniqueUserCount}
-                            downloadingFiles={downloadingFiles}
+                            startedFiles={startedFiles}
                             onDownload={handleDownload}
                             onBulkDownload={handleBulkDownload}
                         />

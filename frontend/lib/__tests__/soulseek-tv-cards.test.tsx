@@ -53,7 +53,7 @@ function Page(props: Props) {
                 isSearching={false}
                 isPolling={false}
                 uniqueUserCount={1}
-                downloadingFiles={new Set()}
+                startedFiles={new Set()}
                 onDownload={vi.fn()}
                 onBulkDownload={vi.fn()}
                 {...props}
@@ -196,11 +196,12 @@ describe("Soulseek filters, sort and bulk download on a TV", () => {
 });
 
 describe("Soulseek downloads on a TV", () => {
-    it("a download already running keeps its button focusable and ignores the press, so the remote keeps its place", () => {
+    it("a file already started keeps its button focusable and ignores the press, so the remote keeps its place", () => {
         const onDownload = vi.fn();
-        const running = new Set(["peer:A\\01 One.flac"]);
-        render({ onDownload, downloadingFiles: running });
-        const first = dom.host.querySelectorAll<HTMLButtonElement>('[aria-label="download from soulseek"]')[0];
+        const started = new Set(["peer:A\\01 One.flac"]);
+        render({ onDownload, startedFiles: started });
+        const first = button("download started") as HTMLButtonElement;
+        expect(button("download from soulseek")).toBeTruthy();
         expect(first.disabled).toBe(false);
         expect(first.hasAttribute("data-tv-card")).toBe(true);
         expect(first.getAttribute("aria-disabled")).toBe("true");
@@ -215,10 +216,37 @@ describe("Soulseek downloads on a TV", () => {
         focus(first());
         act(() => first().click());
         expect(onDownload).toHaveBeenCalledTimes(1);
-        render({ onDownload, downloadingFiles: new Set(["peer:A\\01 One.flac"]) });
-        expect(document.activeElement).toBe(first());
+        render({ onDownload, startedFiles: new Set(["peer:A\\01 One.flac"]) });
+        expect(document.activeElement).toBe(button("download started"));
         press("ArrowDown");
-        expect(document.activeElement).toBe(dom.host.querySelectorAll('[aria-label="download from soulseek"]')[1]);
+        expect(document.activeElement).toBe(button("download from soulseek"));
+    });
+});
+
+describe("Soulseek files already started", () => {
+    const started = new Set(["peer:A\\01 One.flac"]);
+
+    it("download-selected leaves the started rows out of its count and of what it sends", () => {
+        const onBulkDownload = vi.fn();
+        render({ onBulkDownload, startedFiles: started });
+        enter(card("select all shown"));
+        const bulk = [...dom.host.querySelectorAll("button")].find((b) => b.textContent?.includes("Download 1 selected"))!;
+        act(() => bulk.click());
+        expect(onBulkDownload).toHaveBeenCalledWith([expect.objectContaining({ path: "A\\02 Two.flac" })]);
+    });
+
+    it("download-selected is gone when every ticked row has already started", () => {
+        render({ startedFiles: started });
+        enter(card("select 01 One"));
+        expect([...dom.host.querySelectorAll("button")].some((b) => b.textContent?.includes("selected"))).toBe(false);
+    });
+
+    it("the started row's button says so, is aria-disabled, and stays a card", () => {
+        render({ startedFiles: started });
+        const done = button("download started");
+        expect(done.getAttribute("aria-disabled")).toBe("true");
+        expect(done.hasAttribute("data-tv-card")).toBe(true);
+        expect(button("download from soulseek").hasAttribute("aria-disabled")).toBe(false);
     });
 });
 

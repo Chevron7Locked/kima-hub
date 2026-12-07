@@ -5,7 +5,7 @@ import { CASCADE_WINDOW_MS } from "@/lib/motion";
 import { Download, CheckCircle, Music, List, Users } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
-import { describeResult, formatFileSize, getQualityBadge, qualityScore, resultKey } from "./soulseekHelpers";
+import { describeResult, downloadButtonLabel, formatFileSize, getQualityBadge, qualityScore, resultKey } from "./soulseekHelpers";
 import type {
     SoulseekResult,
     SoulseekSortField,
@@ -16,14 +16,14 @@ import { Button } from "@/components/ui/Button";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { usePublicConfig } from "@/hooks/useQueries";
 import { useIsTV } from "@/lib/tv-utils";
-import { ACQUIRE_LOCKED, ACQUIRE_LOCKED_LABEL } from "@/lib/acquire";
+import { ACQUIRE_LOCKED } from "@/lib/acquire";
 
 interface SoulseekBrowserProps {
     results: SoulseekResult[];
     isSearching: boolean;
     isPolling: boolean;
     uniqueUserCount: number;
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     onDownload: (result: SoulseekResult) => void;
     onBulkDownload: (results: SoulseekResult[]) => void;
 }
@@ -57,7 +57,7 @@ export function SoulseekBrowser({
     isSearching,
     isPolling,
     uniqueUserCount,
-    downloadingFiles,
+    startedFiles,
     onDownload,
     onBulkDownload,
 }: SoulseekBrowserProps) {
@@ -191,9 +191,10 @@ export function SoulseekBrowser({
         });
     }, [displayResults]);
 
+    // A file already started is not sent again, so it is not counted.
     const selectedResults = useMemo(
-        () => sorted.filter((r) => selectedKeys.has(resultKey(r))),
-        [sorted, selectedKeys],
+        () => sorted.filter((r) => selectedKeys.has(resultKey(r)) && !startedFiles.has(resultKey(r))),
+        [sorted, selectedKeys, startedFiles],
     );
 
     const handleBulkDownloadClick = useCallback(() => {
@@ -306,7 +307,7 @@ export function SoulseekBrowser({
                 <FlatView
                     results={displayResults}
                     selectedKeys={selectedKeys}
-                    downloadingFiles={downloadingFiles}
+                    startedFiles={startedFiles}
                     onToggleSelect={toggleSelect}
                     onToggleSelectAll={toggleSelectAll}
                     onDownload={onDownload}
@@ -316,7 +317,7 @@ export function SoulseekBrowser({
                     grouped={grouped}
                     expandedGroups={expandedGroups}
                     selectedKeys={selectedKeys}
-                    downloadingFiles={downloadingFiles}
+                    startedFiles={startedFiles}
                     onToggleGroup={toggleGroup}
                     onToggleSelect={toggleSelect}
                     onDownload={onDownload}
@@ -389,7 +390,7 @@ function rowKeys(results: SoulseekResult[]): string[] {
 interface FlatViewProps {
     results: SoulseekResult[];
     selectedKeys: Set<string>;
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     onToggleSelect: (key: string) => void;
     onToggleSelectAll: () => void;
     onDownload: (result: SoulseekResult) => void;
@@ -398,7 +399,7 @@ interface FlatViewProps {
 function FlatView({
     results,
     selectedKeys,
-    downloadingFiles,
+    startedFiles,
     onToggleSelect,
     onToggleSelectAll,
     onDownload,
@@ -428,7 +429,7 @@ function FlatView({
                     key={keys[index]}
                     result={result}
                     selectedKeys={selectedKeys}
-                    downloadingFiles={downloadingFiles}
+                    startedFiles={startedFiles}
                     onToggleSelect={onToggleSelect}
                     onDownload={onDownload}
                     animationDelay={index * Math.round(CASCADE_WINDOW_MS / Math.max(results.length, 1))}
@@ -443,7 +444,7 @@ function FlatView({
 interface ResultRowProps {
     result: SoulseekResult;
     selectedKeys: Set<string>;
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     onToggleSelect: (key: string) => void;
     onDownload: (result: SoulseekResult) => void;
     /** Rows of the flat list rise in a cascade, each this far behind the one above; grouped rows do not animate. */
@@ -457,7 +458,7 @@ interface ResultRowProps {
 function ResultRow({
     result,
     selectedKeys,
-    downloadingFiles,
+    startedFiles,
     onToggleSelect,
     onDownload,
     animationDelay,
@@ -466,7 +467,7 @@ function ResultRow({
     const { canAcquire, locked } = usePublicConfig();
     const key = resultKey(result);
     const isSelected = selectedKeys.has(key);
-    const isDownloading = downloadingFiles.has(key);
+    const isStarted = startedFiles.has(key);
     const parsed = describeResult(result);
 
     return (
@@ -498,25 +499,25 @@ function ResultRow({
 
             <div className="flex items-center justify-center">
                 <button
-                    // Not disabled while downloading: a disabled button loses focus, and the remote with it.
+                    // Not disabled once started: a disabled button loses focus, and the remote with it.
                     data-tv-card={canAcquire || undefined}
                     onClick={() => {
-                        if (!isDownloading) onDownload(result);
+                        if (!isStarted) onDownload(result);
                     }}
                     disabled={!canAcquire}
-                    aria-disabled={isDownloading || undefined}
+                    aria-disabled={isStarted || undefined}
                     title={locked ? ACQUIRE_LOCKED : undefined}
-                    aria-label={locked ? ACQUIRE_LOCKED_LABEL : "download from soulseek"}
+                    aria-label={downloadButtonLabel(locked, isStarted)}
                     className={cn(
                         "p-1.5 rounded-full transition-colors",
-                        isDownloading
+                        isStarted
                             ? "text-success cursor-not-allowed"
                             : !canAcquire
                               ? "text-brand opacity-40 cursor-not-allowed"
                               : "text-brand hover:bg-brand/10",
                     )}
                 >
-                    {isDownloading ? (
+                    {isStarted ? (
                         <CheckCircle className="w-4 h-4" />
                     ) : (
                         <Download className="w-4 h-4" />
@@ -533,7 +534,7 @@ interface GroupedViewProps {
     grouped: Map<string, SoulseekResult[]>;
     expandedGroups: Set<string>;
     selectedKeys: Set<string>;
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     onToggleGroup: (username: string) => void;
     onToggleSelect: (key: string) => void;
     onDownload: (result: SoulseekResult) => void;
@@ -543,7 +544,7 @@ function GroupedView({
     grouped,
     expandedGroups,
     selectedKeys,
-    downloadingFiles,
+    startedFiles,
     onToggleGroup,
     onToggleSelect,
     onDownload,
@@ -568,7 +569,7 @@ function GroupedView({
                                 key={keys[index]}
                                 result={result}
                                 selectedKeys={selectedKeys}
-                                downloadingFiles={downloadingFiles}
+                                startedFiles={startedFiles}
                                 onToggleSelect={onToggleSelect}
                                 onDownload={onDownload}
                             />

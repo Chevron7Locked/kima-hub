@@ -1,4 +1,5 @@
 import type { SoulseekResult } from "../types";
+import { ACQUIRE_LOCKED_LABEL } from "@/lib/acquire";
 
 export const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
@@ -71,3 +72,9 @@ export function describeResult(result: SoulseekResult): { artist: string; title:
     }
     return parseFilename(result.filename);
 }
+
+/** A download button's spoken label: the operator-only wording when locked, else whether the file has started. */
+export const downloadButtonLabel = (locked: boolean, started: boolean): string => {
+    if (locked) return ACQUIRE_LOCKED_LABEL;
+    return started ? "download started" : "download from soulseek";
+};

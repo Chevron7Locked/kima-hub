@@ -16,7 +16,7 @@ interface UseSoulseekSearchReturn {
     isSoulseekSearching: boolean;
     isSoulseekPolling: boolean;
     soulseekEnabled: boolean;
-    downloadingFiles: Set<string>;
+    startedFiles: Set<string>;
     handleDownload: (result: SoulseekResult) => Promise<void>;
     handleBulkDownload: (results: SoulseekResult[]) => Promise<void>;
     uniqueUserCount: number;
@@ -29,11 +29,25 @@ export function useSoulseekSearch({
     const [soulseekResults, setSoulseekResults] = useState<SoulseekResult[]>([]);
     const [isSoulseekSearching, setIsSoulseekSearching] = useState(false);
     const [soulseekEnabled, setSoulseekEnabled] = useState(false);
-    const [downloadingFiles, setDownloadingFiles] = useState<Set<string>>(new Set());
+    const [startedFiles, setStartedFiles] = useState<Set<string>>(new Set());
     const [isComplete, setIsComplete] = useState(false);
     const [hasActiveSearch, setHasActiveSearch] = useState(false);
 
     const searchIdRef = useRef<string | null>(null);
+    // Read at once by a second press that lands before the first one's state has rendered.
+    const startedRef = useRef<Set<string>>(new Set());
+    // Counts replaced result sets, so a start from an older set cannot mark or unmark the new one's files.
+    const generationRef = useRef(0);
+    const setStarted = useCallback((key: string, started: boolean) => {
+        if (started) startedRef.current.add(key);
+        else startedRef.current.delete(key);
+        setStartedFiles(new Set(startedRef.current));
+    }, []);
+    const clearStarted = useCallback(() => {
+        generationRef.current += 1;
+        startedRef.current.clear();
+        setStartedFiles(new Set());
+    }, []);
 
     useEffect(() => {
         const checkSoulseekStatus = async () => {
@@ -116,8 +130,10 @@ export function useSoulseekSearch({
             }
             setHasActiveSearch(false);
             setSoulseekResults([]);
+            // New results are a fresh page: a file that failed later in the tray can be started again from them.
+            clearStarted();
         };
-    }, [query, soulseekEnabled]);
+    }, [query, soulseekEnabled, clearStarted]);
 
     // The "complete" event can be lost, so the search is marked complete after a
     // ceiling. Only the spinner stops; late results still arrive.
@@ -127,11 +143,16 @@ export function useSoulseekSearch({
         return () => clearTimeout(timeout);
     }, [hasActiveSearch, isComplete]);
 
+    // A file the server started stays marked until the results are replaced; a failed or empty start is unmarked.
     const handleDownload = useCallback(async (result: SoulseekResult) => {
         const downloadKey = `${result.username}:${result.path}`;
+        if (startedRef.current.has(downloadKey)) return;
+        const generation = generationRef.current;
+        const unmark = () => {
+            if (generation === generationRef.current) setStarted(downloadKey, false);
+        };
+        setStarted(downloadKey, true);
         try {
-            setDownloadingFiles((prev) => new Set([...prev, downloadKey]));
-
             const reply = await api.downloadFromSoulseek(
                 result.username,
                 result.path,
@@ -142,29 +163,18 @@ export function useSoulseekSearch({
                 result.parsedTitle,
             );
 
-            const nothingFetched = noticeNothingFetched(reply, result.filename, downloadKey);
-            if (!nothingFetched && typeof window !== "undefined") {
+            if (noticeNothingFetched(reply, result.filename, downloadKey)) {
+                unmark();
+            } else if (typeof window !== "undefined") {
                 openActivityPanel("downloads");
                 queryClient.invalidateQueries({ queryKey: ["notifications"] });
             }
-
-            setTimeout(() => {
-                setDownloadingFiles((prev) => {
-                    const newSet = new Set(prev);
-                    newSet.delete(downloadKey);
-                    return newSet;
-                });
-            }, 5000);
         } catch (error) {
             console.error("Download error:", error);
             notify.error("failed to start download", { message: error instanceof Error ? error.message : undefined });
-            setDownloadingFiles((prev) => {
-                const newSet = new Set(prev);
-                newSet.delete(downloadKey);
-                return newSet;
-            });
+            unmark();
         }
-    }, [queryClient]);
+    }, [queryClient, setStarted]);
 
     const handleBulkDownload = useCallback(async (results: SoulseekResult[]) => {
         // Four concurrent kickoffs. handleDownload handles its own errors, so
@@ -195,7 +205,7 @@ export function useSoulseekSearch({
         isSoulseekSearching,
         isSoulseekPolling: !isComplete && !isSoulseekSearching && hasActiveSearch && !!query.trim() && soulseekEnabled,
         soulseekEnabled,
-        downloadingFiles,
+        startedFiles,
         handleDownload,
         handleBulkDownload,
         uniqueUserCount,

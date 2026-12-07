@@ -29,7 +29,7 @@ function render() {
                 isSearching={false}
                 isPolling={false}
                 uniqueUserCount={0}
-                downloadingFiles={new Set()}
+                startedFiles={new Set()}
                 onDownload={vi.fn()}
                 onBulkDownload={vi.fn()}
             />,
