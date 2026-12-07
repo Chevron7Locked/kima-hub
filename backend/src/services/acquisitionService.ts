@@ -286,9 +286,30 @@ class AcquisitionService {
      */
     private async importStopped(context: AcquisitionContext): Promise<boolean> {
         if (context.signal?.aborted) return true;
-        if (context.stillOpen && !(await context.stillOpen())) return true;
+        if (!(await this.importOpen(context))) return true;
         // A stop that landed during the check above also aborts the signal, so it is read again.
         return !!context.signal?.aborted;
+    }
+
+    /** Whether the caller's own check (`stillOpen`) still wants the download; one that cannot be read is logged
+     * and counts as open. */
+    private async importOpen(context: AcquisitionContext): Promise<boolean> {
+        if (!context.stillOpen) return true;
+        try {
+            return await context.stillOpen();
+        } catch (error: any) {
+            const owner = context.existingJobId
+                ? `job ${context.existingJobId}`
+                : context.spotifyImportJobId
+                  ? `import ${context.spotifyImportJobId}`
+                  : context.discoveryBatchId
+                    ? `week ${context.discoveryBatchId}`
+                    : `user ${context.userId}`;
+            logger.warn(
+                `[Acquisition] Could not read whether the download for ${owner} is still wanted; counting it wanted: ${error?.message ?? error}`
+            );
+            return true;
+        }
     }
 
     /**
@@ -389,14 +410,6 @@ class AcquisitionService {
     /** What a track a stopped import never downloaded answers. */
     private importCancelled(): AcquisitionResult {
         return { success: false, error: IMPORT_CANCELLED, stopped: true };
-    }
-
-    /** Whether the job is still active; a failed read is logged and counts as active, so the next source is tried. */
-    private stillActiveOrTrue(jobId: string): Promise<boolean> {
-        return downloadJobs.stillActive(jobId).catch((error) => {
-            logger.warn(`[Acquisition] Could not read whether job ${jobId} is still active: ${error?.message ?? error}`);
-            return true;
-        });
     }
 
     /** The answer for a job another path settled (the user cancelled it): not failed again, nor counted failed. */
@@ -505,7 +518,7 @@ class AcquisitionService {
                 break;
             }
             // A job the user cancelled or removed meanwhile is not tried again; an unreadable check counts as active.
-            if (index > 0 && albumJob.id && !(await this.stillActiveOrTrue(albumJob.id))) {
+            if (index > 0 && albumJob.id && !(await downloadJobs.stillActiveOrTrue(albumJob.id))) {
                 result = this.jobStopped(albumJob.id);
                 break;
             }
@@ -546,10 +559,10 @@ class AcquisitionService {
 
     /**
      * After an attempt fell short: only a stopped import makes it a stop, so any other failure keeps its own reason.
-     * A stop check that cannot be read counts as not stopped unless the signal aborted.
+     * A stop check that cannot be read counts as not stopped unless the signal aborted (`importOpen` logs it).
      */
     private async stoppedAfter(context: AcquisitionContext, outcome: unknown): Promise<boolean> {
-        const stopped = await this.importStopped(context).catch(() => !!context.signal?.aborted);
+        const stopped = await this.importStopped(context);
         if (stopped) logger.debug(`[Acquisition] Import stopped; the attempt ended with: ${String(outcome)}`);
         return stopped;
     }
@@ -557,8 +570,7 @@ class AcquisitionService {
     /** The time limit ended the attempt, and no one stopped the job or its import after it ran out. */
     private async limitEndedIt(context: AcquisitionContext, jobId: string): Promise<boolean> {
         if (!(context.signal?.reason instanceof AcquisitionTimeout)) return false;
-        const importOpen = !context.stillOpen || (await context.stillOpen().catch(() => true));
-        return importOpen && (await downloadJobs.stillActive(jobId).catch(() => true));
+        return (await this.importOpen(context)) && (await downloadJobs.stillActiveOrTrue(jobId));
     }
 
     /** Acquire individual tracks via Soulseek, for tracks with no album MBID. */
@@ -681,7 +693,9 @@ class AcquisitionService {
                     `[Acquisition/Soulseek] Using ${tracks.length} requested tracks (not full album)`
                 );
             } else {
-                // From MusicBrainz: with no track list, acquireAlbumInternal has checked there is an mbid
+                // From MusicBrainz. With no track list there is an mbid: `findable` gates acquireFromSources, and
+                // carryOnFromLidarr takes only a job Lidarr held, and Lidarr holds only an album with an mbid
+                // (`sourceOrder`, `soulseekCanTake`).
                 const mbTracks = await musicBrainzService.getAlbumCatalogue(request.mbid!);
                 if (mbTracks.kind === "answered") {
                     tracks = mbTracks.value.recordings.map((rec) => ({

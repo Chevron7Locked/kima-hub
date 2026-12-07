@@ -1529,10 +1529,16 @@ class PlaylistImportService {
         logger.debug(`[Quick Import] Could not ask whether ${lockKey} is held; asking again`, error);
         continue;
       }
-      const madeId = await redisClient.get(quickImportMadeKey(lockKey)).catch(() => null);
+      const madeId = await redisClient.get(quickImportMadeKey(lockKey)).catch((error) => {
+        logger.debug(`[Quick Import] Could not read the job made under ${lockKey}`, error);
+        return null;
+      });
       const made = madeId ? await prisma.spotifyImportJob.findUnique({ where: { id: madeId } }) : null;
       if (made) {
-        const refusedId = await redisClient.get(quickImportRefusedKey(lockKey)).catch(() => null);
+        const refusedId = await redisClient.get(quickImportRefusedKey(lockKey)).catch((error) => {
+          logger.debug(`[Quick Import] Could not read whether job ${made.id}'s start was refused`, error);
+          return null;
+        });
         if (made.status === "failed" || refusedId === made.id) {
           return { jobId: made.id, status: "failed", message: made.error ?? IMPORT_NOT_QUEUED };
         }
@@ -1562,7 +1568,8 @@ class PlaylistImportService {
     const madeKey = quickImportMadeKey(lockKey);
     const refusedKey = quickImportRefusedKey(lockKey);
     // An earlier holder's record is not this one's.
-    await redisClient.del(madeKey, refusedKey).catch(() => undefined);
+    await redisClient.del(madeKey, refusedKey).catch((error) =>
+      logger.debug(`[Quick Import] Could not clear an earlier holder's record under ${lockKey}`, error));
     const existingJobs = await this.getUserJobs(userId);
     const activeJob = existingJobs.find((j) => QUICK_IMPORT_ACTIVE.includes(j.status) && j.sourceUrl === normalizedUrl);
     if (activeJob) {

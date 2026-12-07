@@ -12,6 +12,7 @@ import * as downloadJobs from "../jobs";
 import { connectJobOwners } from "../owners";
 import { notificationPolicyService } from "../../notificationPolicyService";
 import { closeEngineConnections } from "../../../__tests__/helpers/engineConnections";
+import { expectLog } from "../../../__tests__/helpers/expectedLogs";
 
 jest.setTimeout(30_000);
 
@@ -787,6 +788,28 @@ describe("stillActive", () => {
         expect(await downloadJobs.stillActive(processing.id)).toBe(true);
         expect(await downloadJobs.stillActive(failed.id)).toBe(false);
         expect(await downloadJobs.stillActive("dl_still_gone")).toBe(false);
+    });
+});
+
+describe("stillActiveOrTrue", () => {
+    it("answers as stillActive does when the read works", async () => {
+        const processing = await job("dl_or_true_processing");
+        const failed = await job("dl_or_true_failed", { status: "failed" });
+
+        expect(await downloadJobs.stillActiveOrTrue(processing.id)).toBe(true);
+        expect(await downloadJobs.stillActiveOrTrue(failed.id)).toBe(false);
+        expect(await downloadJobs.stillActiveOrTrue("dl_or_true_gone")).toBe(false);
+    });
+
+    it("counts the job active, and warns with its id and the error, when the read fails", async () => {
+        const logged = expectLog("warn");
+        const read = jest.spyOn(prisma.downloadJob, "findUnique").mockRejectedValueOnce(new Error("db down"));
+
+        expect(await downloadJobs.stillActiveOrTrue("dl_or_true_unread")).toBe(true);
+
+        expect(read).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "dl_or_true_unread" } }));
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(logged).toHaveBeenCalledWith(expect.stringMatching(/dl_or_true_unread.*db down/));
     });
 });
 

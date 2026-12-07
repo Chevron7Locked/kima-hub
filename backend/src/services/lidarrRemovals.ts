@@ -137,6 +137,7 @@ async function removeDownload(
             (item) => !item,
             (error) => {
                 noteNoAnswer(error, opts.run);
+                logger.debug(`[LIDARR] Could not read the queue to see whether download ${downloadId} left it: ${error?.message ?? error}`);
                 return false;
             }
         );

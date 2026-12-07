@@ -211,6 +211,7 @@ describe("a Soulseek album", () => {
     it("fails with the download's own reason when the import's status cannot be read", async () => {
         search.mockRejectedValue(Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5030"), { code: "ECONNREFUSED" }));
         const stillOpen = jest.fn().mockResolvedValueOnce(true).mockRejectedValue(new Error("database gone"));
+        const logged = expectLog("warn");
         const job = await newDiscoverJob();
 
         const result = await (acquisitionService as any).acquireAlbumViaSoulseek(
@@ -219,6 +220,7 @@ describe("a Soulseek album", () => {
 
         expect(result).toMatchObject({ success: false, error: "Soulseek could not be reached" });
         expect(await read(job.id)).toMatchObject({ status: "failed", error: "Soulseek could not be reached" });
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining("database gone"));
     });
 
     it("tells the Discover batch its job belongs to, so the batch moves on", async () => {
@@ -576,13 +578,38 @@ describe("a fallback after the first source fails", () => {
         useSources("lidarr", "soulseek");
         startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
         search.mockResolvedValue({ successful: 4 });
-        jest.spyOn(downloadJobs, "stillActive").mockRejectedValueOnce(new Error("db down"));
+        const realRead = prisma.downloadJob.findUnique.bind(prisma.downloadJob) as (args: any) => Promise<unknown>;
+        let faulted = false;
+        const statusRead = jest.spyOn(prisma.downloadJob, "findUnique").mockImplementation(((args: any) => {
+            if (faulted || Object.keys(args.select ?? {}).join() !== "status") return realRead(args);
+            faulted = true;
+            return Promise.reject(new Error("db down"));
+        }) as any);
         const logged = expectLog("warn");
 
-        const result = await acquire();
+        try {
+            const result = await acquire();
+
+            expect(statusRead).toHaveBeenCalledWith(expect.objectContaining({ select: { status: true } }));
+            expect(result).toMatchObject({ success: true, source: "soulseek" });
+            expect(search).toHaveBeenCalledTimes(1);
+            expect(logged).toHaveBeenCalledWith(expect.stringMatching(/is still active.*db down/));
+            expect(await jobs()).toEqual([expect.objectContaining({ status: "completed", error: null })]);
+        } finally {
+            statusRead.mockRestore();
+        }
+    });
+
+    it("downloads on, and warns, when the check that the import is still open cannot be read", async () => {
+        useSources("soulseek", null);
+        search.mockResolvedValue({ successful: 4 });
+        const stillOpen = jest.fn().mockRejectedValue(new Error("db down"));
+        const logged = expectLog("warn");
+
+        const result = await acquisitionService.acquireAlbum(REQUEST, { userId: USER, stillOpen });
 
         expect(result).toMatchObject({ success: true, source: "soulseek" });
-        expect(search).toHaveBeenCalledTimes(1);
+        expect(stillOpen).toHaveBeenCalled();
         expect(logged).toHaveBeenCalledWith(expect.stringContaining("db down"));
         expect(await jobs()).toEqual([expect.objectContaining({ status: "completed", error: null })]);
     });
@@ -1205,19 +1232,22 @@ describe("a fallback after the first source fails", () => {
             useSources("lidarr", "soulseek");
             startDownload.mockResolvedValue({ success: false, error: "Lidarr has no such album" });
             const job = await newLibraryJob("pending", { targetMbid: REQUEST.mbid });
-            const stillOpen = jest.fn()
-                .mockResolvedValueOnce(true)
-                .mockResolvedValueOnce(true)
-                .mockRejectedValue(new Error("import status could not be read"));
+            const viaSoulseek = jest.spyOn(acquisitionService as any, "acquireAlbumViaSoulseek")
+                .mockRejectedValue(new Error("soulseek exploded"));
 
-            await expect(
-                acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id, stillOpen })
-            ).rejects.toThrow("import status could not be read");
-            await downloadJobs.whenIdle();
+            try {
+                await expect(
+                    acquisitionService.acquireAlbum(REQUEST, { userId: USER, existingJobId: job.id })
+                ).rejects.toThrow("soulseek exploded");
+                await downloadJobs.whenIdle();
 
-            expect(search).not.toHaveBeenCalled();
-            expect(await read(job.id)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
-            expect(await failedNotices()).toBe(1);
+                expect(viaSoulseek).toHaveBeenCalledTimes(1);
+                expect(search).not.toHaveBeenCalled();
+                expect(await read(job.id)).toMatchObject({ status: "failed", error: UNEXPECTED_FAILURE });
+                expect(await failedNotices()).toBe(1);
+            } finally {
+                viaSoulseek.mockRestore();
+            }
         });
 
         it("fails the job it carries on with that reason when no source is set up, with one notice", async () => {

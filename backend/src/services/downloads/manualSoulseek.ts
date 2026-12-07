@@ -146,7 +146,7 @@ const isLive = (transfer: Transfer) =>
 async function readLive(transfer: Transfer): Promise<{ job: downloadJobs.JobRef; active: boolean } | null> {
     const job = isLive(transfer) ? await transfer.opened : null;
     if (!job || !isLive(transfer)) return null;
-    const active = await activeOrAssumed(job.id);
+    const active = await downloadJobs.stillActiveOrTrue(job.id);
     return isLive(transfer) ? { job, active } : null;
 }
 
@@ -214,21 +214,13 @@ async function admit(
         transferOfJob.set(job.id, transfer);
         queueTransfer(transfer, job);
         // A job stopped while it was being opened had no transfer for its stop to reach, so it is stopped here.
-        if (!(await activeOrAssumed(job.id))) stopTransfer(transfer);
+        if (!(await downloadJobs.stillActiveOrTrue(job.id))) stopTransfer(transfer);
         return { kind: "started", jobId: job.id };
     } finally {
         // Told only once a stop during opening is known, so nobody waiting is answered with a stopped job.
         claimed.tellOpened(transfer.stop.signal.aborted ? null : job);
         if (!job) stopTransfer(transfer);
     }
-}
-
-/** A job whose state cannot be read is taken as active: it was just opened, and its transfer is queued. */
-function activeOrAssumed(jobId: string) {
-    return downloadJobs.stillActive(jobId).catch((error) => {
-        logger.warn(`[Soulseek] Could not read manual download ${jobId}; leaving it queued:`, error);
-        return true;
-    });
 }
 
 /** Opens and queues the download; see `admit`. The job is pending until its turn comes. */

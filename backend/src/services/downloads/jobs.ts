@@ -50,8 +50,9 @@
  * `failLeftBehind` fails those still left, begun before this process started, should that sweep have failed;
  * `failStalled` fails those still processing after `STALLED_AFTER_MS`, and `findStale` is the admin cleanup's wider
  * stale rule on the same clock. Retention deletes go through `deleteSettledBefore` (jobs) and `deleteIdleWeeksBefore`
- * (Discover weeks), both sparing what still holds an album at Lidarr. `stillActive` reads whether one job is running;
- * `findHeld` and `isHeldForLidarr` are the one test of a job held for Lidarr.
+ * (Discover weeks), both sparing what still holds an album at Lidarr. `stillActive` reads whether one job is running,
+ * and `stillActiveOrTrue` counts one it cannot read as running; `findHeld` and `isHeldForLidarr` are the one test of a
+ * job held for Lidarr.
  *
  * Whether a job is tried again is answered here, apart from the replacement of a retried pending song, which the retry
  * route makes through `retryOnce` because its pending-track rows live outside this module. A person's retry of a failed
@@ -793,6 +794,14 @@ export function findHeld(): Promise<Prisma.DownloadJobGetPayload<object>[]> {
 export async function stillActive(id: string): Promise<boolean> {
     const job = await prisma.downloadJob.findUnique({ where: { id }, select: { status: true } });
     return !!job && isActive(job.status);
+}
+
+/** `stillActive`, but a read that fails is logged at warn and counts as active: the caller carries on. */
+export function stillActiveOrTrue(id: string): Promise<boolean> {
+    return stillActive(id).catch((error) => {
+        logger.warn(`[Downloads] Could not read whether job ${id} is still active; counting it active: ${error?.message ?? error}`);
+        return true;
+    });
 }
 
 /** A job a grab took, with its status and metadata as the grab found them (read under the grab's row lock). */

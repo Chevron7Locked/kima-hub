@@ -254,7 +254,8 @@ export class SlskdClient extends EventEmitter {
         let responses: SlskdSearchResponse[]
         try {
           responses = await slskdGet(`/api/v0/searches/${searchId}/responses`)
-        } catch {
+        } catch (error: any) {
+          logger.debug(`[slskd] could not read the responses of search ${searchId}: ${error?.message ?? error}`)
           continue
         }
         if (!Array.isArray(responses)) continue
@@ -279,7 +280,9 @@ export class SlskdClient extends EventEmitter {
         if (results.length >= maxResponses) break
       }
     } finally {
-      slskdDelete(`/api/v0/searches/${searchId}`).catch(() => {})
+      slskdDelete(`/api/v0/searches/${searchId}`).catch((error: any) => {
+        logger.debug(`[slskd] could not delete search ${searchId}: ${error?.message ?? error}`)
+      })
     }
     return results
   }
@@ -368,7 +371,8 @@ export class SlskdClient extends EventEmitter {
       let transfers: SlskdTransferUserBlock[]
       try {
         transfers = await slskdGet('/api/v0/transfers/downloads')
-      } catch {
+      } catch (error: any) {
+        logger.debug(`[slskd] could not list transfers while waiting on ${username}'s ${filename}: ${error?.message ?? error}`)
         continue
       }
 
@@ -434,7 +438,10 @@ export class SlskdClient extends EventEmitter {
       let id = knownId
       const listed = await slskdGet('/api/v0/transfers/downloads').then(
         (transfers) => ({ file: this._findTransfer(transfers, username, filename) }),
-        () => null,
+        (err: any) => {
+          logger.debug(`[slskd] could not list transfers to cancel ${username}'s transfer of ${filename}: ${err?.message ?? err}`)
+          return null
+        },
       )
       if (listed) {
         if (!listed.file || (listed.file.state || '').toLowerCase().includes('completed')) return
