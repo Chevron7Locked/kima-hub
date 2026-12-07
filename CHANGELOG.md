@@ -103,7 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed playlist rename closes the editor, keeps the old name and warns once, whether you pressed Enter or clicked away.
 - Pressing Enter to confirm typed text in an input method (such as Japanese or Chinese) no longer plays a song row or saves a playlist rename.
 - Soulseek tells the network when a connection to a peer fails, including a file transfer that never connects, so the next source is tried sooner.
-- Audiobook and podcast progress saved just as your session expired is kept and sent again after you sign in.
+- When marking an audiobook or podcast episode finished fails, for example as your session expires, it is kept and sent again after you sign in, or with the next save once something else plays. If the server refuses it (the episode is gone, Audiobookshelf is off), you see the same failure as a first save refused. Other progress is not resent: the next save replaces it. Podcast progress at the position already saved is no longer sent twice.
 - Podcast progress from a player that sends no length, or a length of 0, is saved, and the episode's known length is kept.
 - Deleting a song, album or artist now says how many files could not be removed from disk, instead of only logging it.
 - The apps list in Settings marks each app key made before 1.13.1 with "replace for token login", so you know which keys Subsonic apps using token login can't sign in with.

@@ -1096,7 +1096,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 asked: isFinished,
                 atEnd: controllerRef.current?.hasEnded() ?? false,
                 position: totalBookTime,
-                skip: "same-position",
+                skipAtZero: false,
                 send: (finishing) =>
                     api.updateAudiobookProgress(
                         audiobook.id,
@@ -1148,7 +1148,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 asked: isFinished,
                 atEnd: controllerRef.current?.hasEnded() ?? false,
                 position: currentTime,
-                skip: "at-start",
+                skipAtZero: true,
                 send: (finishing) =>
                     api.updatePodcastEpisodeProgress(
                         podcastId,

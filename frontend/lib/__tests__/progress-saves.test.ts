@@ -52,15 +52,15 @@ interface Where {
     asked?: boolean;
     atEnd?: boolean;
 }
-/** One save of item `id`, shaped as the audiobook caller makes it (positions repeat) unless `skip` says otherwise. */
-const save = (id: string, where: Where = {}, skip: "same-position" | "at-start" = "same-position") => {
+/** One save of item `id`, shaped as the audiobook caller makes it (a book's position zero is sent) unless asked. */
+const save = (id: string, where: Where = {}, skipAtZero = false) => {
     const time = where.time ?? 0;
     return saves.run({
         id,
         asked: where.asked ?? false,
         atEnd: where.atEnd ?? false,
         position: time,
-        skip,
+        skipAtZero,
         send: async (finishing) => {
             server.sends.push({ id, time: finishing ? 600 : time, finished: finishing });
             if (server.gate) await server.gate;
@@ -113,18 +113,37 @@ describe("saving a position", () => {
         expect(server.sends).toHaveLength(3);
     });
 
-    it("skips an unfinished save at the start when the flow says so, and sends a finished one", async () => {
-        await save("episode", { time: 0 }, "at-start");
-        await save("episode", { time: 0 }, "at-start");
+    it("skips an unfinished save at zero when the flow says so, and sends a finished one", async () => {
+        await save("episode", { time: 0 }, true);
+        await save("episode", { time: 0 }, true);
         expect(server.sends).toHaveLength(0);
-        await save("episode", { time: 0, asked: true }, "at-start");
+        await save("episode", { time: 0, asked: true }, true);
         expect(server.sends).toEqual([{ id: "episode", time: 600, finished: true }]);
     });
 
-    it("does not skip a repeated position for a flow that does not ask for it", async () => {
-        await save("episode", { time: 50 }, "at-start");
-        await save("episode", { time: 50 }, "at-start");
-        expect(server.sends).toHaveLength(2);
+    it("sends a position at zero for a flow that does not skip it", async () => {
+        await save("book", { time: 0 });
+        expect(server.sends).toEqual([{ id: "book", time: 0, finished: false }]);
+    });
+
+    it("does not send a podcast position again once it was saved", async () => {
+        await save("episode", { time: 50 }, true);
+        await save("episode", { time: 50 }, true);
+        expect(server.sends).toHaveLength(1);
+    });
+
+    it("sends a podcast position again after its save failed", async () => {
+        server.outcomes = ["fail"];
+        await save("episode", { time: 50 }, true);
+        await save("episode", { time: 50 }, true);
+        expect(server.sends.map((s) => s.time)).toEqual([50, 50]);
+    });
+
+    it("sends a podcast position that moved, and a finished save at the same position", async () => {
+        await save("episode", { time: 50 }, true);
+        await save("episode", { time: 60 }, true);
+        await save("episode", { time: 60, asked: true }, true);
+        expect(server.sends.map((s) => s.time)).toEqual([50, 60, 600]);
     });
 
     it("hands each failure to the flow and never throws", async () => {
@@ -144,6 +163,15 @@ describe("saving a finished item", () => {
             { id: "book", time: 600, finished: true },
             { id: "book", time: 600, finished: true },
         ]);
+    });
+
+    it("does not send a finished save again when the server refused it, and tells the flow once", async () => {
+        server.outcomes = ["refused"];
+        await ends("book");
+        await save("book", { time: 600, atEnd: true });
+        await save("book", { time: 600, atEnd: true });
+        expect(finishedFor("book")).toBe(1);
+        expect(failures).toHaveLength(1);
     });
 
     it("lets an item scrubbed back from its end be saved at the new position after a failed finished save", async () => {
@@ -251,6 +279,39 @@ describe("a finished save left behind by the item that moved on", () => {
             await settle();
         }
         expect(finishedFor("book")).toBe(1);
+    });
+
+    it("hands a refused resend to the flow's failure once, as a refused first send would be", async () => {
+        await stranded();
+        failures.length = 0;
+        server.outcomes = ["refused", "ok", "ok"];
+        for (const time of [50, 60, 70]) {
+            await save("other", { time });
+            await settle();
+        }
+        expect(failures).toHaveLength(1);
+        expect((failures[0] as { status: number }).status).toBe(400);
+    });
+
+    it("hands the flow an item gone on a resend as not found", async () => {
+        await stranded();
+        failures.length = 0;
+        server.outcomes = ["gone", "ok", "ok"];
+        await save("other", { time: 50 });
+        await settle();
+        expect(failures).toHaveLength(1);
+        expect(isNotFound(failures[0])).toBe(true);
+    });
+
+    it("does not hand the flow a resend that will be tried again", async () => {
+        await stranded();
+        failures.length = 0;
+        server.outcomes = ["timeout", "ok", "limited", "ok", "expired", "ok", "ok", "ok"];
+        for (const time of [50, 60, 70, 80]) {
+            await save("other", { time });
+            await settle();
+        }
+        expect(failures).toHaveLength(0);
     });
 
     it("stops being sent once the item is gone", async () => {

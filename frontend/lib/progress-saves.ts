@@ -1,10 +1,10 @@
 /**
  * Progress saves for the item playing (an audiobook or a podcast episode). A save counts as done only once the server
  * took it. Interface: `createProgressSaves().run(flow)`, one call per save the player wants made.
- * - A failed save is tried again at the same position (a position saved, or being saved, is not sent twice).
+ * - A failed save is tried again at the same position; an unfinished save at the position last saved is not sent.
  * - A normal save of an item at its end is held while a finished save of it is out or being sent again.
- * - A failed finished save is sent again while its item is still at its end, or, once another item plays, with the
- *   next save, until the server takes it, refuses it (4xx other than 401, 408, 429), or a newer save worked.
+ * - Only a failed finished save is kept: sent again while its item is at its end, or, once another item plays, with
+ *   the next save, until taken, refused (4xx other than 401, 408, 429; `failed` hears it) or a newer save worked.
  */
 
 /** One progress save, as the two kinds of item differ in it. */
@@ -16,14 +16,13 @@ interface SaveFlow<T> {
     atEnd: boolean;
     /** Where the item is. */
     position: number;
-    /** When an unfinished save has nothing to send: at the same position as the last one saved (audiobooks), or while
-     * the position is still zero (podcasts). */
-    skip: "same-position" | "at-start";
+    /** An unfinished save at position zero has nothing to send (podcasts; a book's first save is sent). */
+    skipAtZero: boolean;
     /** Sends the save. A failed finished save is sent again later through this same call. */
     send: (finishing: boolean) => Promise<T>;
     /** The server took the save. Also called when a failed finished save is finally taken. */
     saved: (answer: T, finishing: boolean) => void;
-    /** The save failed. */
+    /** The save failed. Also called when a failed finished save is sent again and the server refuses it. */
     failed: (err: unknown) => void;
 }
 
@@ -47,6 +46,8 @@ interface FinishedSave {
     /** The order saves began in: a save that began later is newer. */
     seq: number;
     resend: () => Promise<unknown>;
+    /** The flow's failure, told when a resend is refused, as a refused first send is. */
+    failed: (err: unknown) => void;
     /** Out again right now: not sent a second time, and not counted as waiting. */
     sending?: boolean;
 }
@@ -79,26 +80,34 @@ function claimFinishedMark(
     seq: number,
     asked: boolean,
     atEnd: boolean,
-    resend: () => Promise<unknown>
+    resend: () => Promise<unknown>,
+    failed: (err: unknown) => void
 ): FinishedSave | null {
-    const failed = marks.retries.get(id);
+    const earlier = marks.retries.get(id);
     if (!asked && !atEnd) marks.retries.delete(id); // scrubbed back from the end
-    if (!asked && !(atEnd && failed && !failed.sending)) return null;
-    return (marks.finished = { id, seq, resend });
+    if (!asked && !(atEnd && earlier && !earlier.sending)) return null;
+    return (marks.finished = { id, seq, resend, failed });
 }
 
 /**
  * Settles a save that began as number `seq`. A save that worked ends any older failed finished save of its item. A
- * finished save that failed, if no later finished save has taken over, is given back and kept for a retry.
+ * finished save that failed, if no later finished save has taken over, is given back and kept for a retry, unless the
+ * server refused it.
  */
-function settleSave(marks: SaveMarks, id: string, seq: number, finished: FinishedSave | null, saved: boolean) {
-    if (saved) {
+function settleSave(
+    marks: SaveMarks,
+    id: string,
+    seq: number,
+    finished: FinishedSave | null,
+    outcome: "taken" | "failed" | "refused"
+) {
+    if (outcome === "taken") {
         marks.taken.set(id, Math.max(seq, marks.taken.get(id) ?? 0));
-        const failed = marks.retries.get(id);
-        if (failed && failed.seq < seq) marks.retries.delete(id);
+        const earlier = marks.retries.get(id);
+        if (earlier && earlier.seq < seq) marks.retries.delete(id);
     } else if (finished && marks.finished === finished) {
         marks.finished = null;
-        if ((marks.taken.get(id) ?? 0) < finished.seq) marks.retries.set(id, finished);
+        if (outcome === "failed" && (marks.taken.get(id) ?? 0) < finished.seq) marks.retries.set(id, finished);
     }
 }
 
@@ -114,8 +123,12 @@ function resendStrandedSaves(marks: SaveMarks, playingId: string) {
             },
             (err) => {
                 if (marks.retries.get(stranded.id) !== stranded) return;
-                if (isRefused(err)) marks.retries.delete(stranded.id);
-                else stranded.sending = false;
+                if (!isRefused(err)) {
+                    stranded.sending = false;
+                    return;
+                }
+                marks.retries.delete(stranded.id);
+                stranded.failed(err);
             }
         );
     }
@@ -131,25 +144,23 @@ export function createProgressSaves(): ProgressSaves {
 
         const seq = ++marks.seq;
         const resend = () => flow.send(true).then((answer) => flow.saved(answer, true));
-        const finishedSave = claimFinishedMark(marks, id, seq, flow.asked, flow.atEnd, resend);
+        const finishedSave = claimFinishedMark(marks, id, seq, flow.asked, flow.atEnd, resend, flow.failed);
         const finishing = finishedSave !== null;
 
-        let mine: SaveMarks["last"] = null;
-        if (flow.skip === "at-start") {
-            if (flow.position <= 0 && !finishing) return;
-        } else {
-            if (!finishing && marks.last?.id === id && marks.last.time === flow.position) return;
-            mine = marks.last = { id, time: flow.position };
+        if (!finishing) {
+            if (flow.skipAtZero && flow.position <= 0) return;
+            if (marks.last?.id === id && marks.last.time === flow.position) return;
         }
+        const mine = (marks.last = { id, time: flow.position });
 
         try {
             const answer = await flow.send(finishing);
-            settleSave(marks, id, seq, finishedSave, true);
+            settleSave(marks, id, seq, finishedSave, "taken");
             flow.saved(answer, finishing);
         } catch (err) {
-            settleSave(marks, id, seq, finishedSave, false);
+            settleSave(marks, id, seq, finishedSave, isRefused(err) ? "refused" : "failed");
             // A save that failed is not done: its position is free to be tried again.
-            if (mine && marks.last === mine) marks.last = null;
+            if (marks.last === mine) marks.last = null;
             flow.failed(err);
         }
     }
