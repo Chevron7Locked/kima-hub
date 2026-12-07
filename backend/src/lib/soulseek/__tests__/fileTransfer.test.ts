@@ -46,6 +46,7 @@ function setup(download: DownloadWithToken, { consume = true } = {}) {
   const settled: DownloadWithToken[] = [];
   const looked: string[] = [];
   let ended = 0;
+  let dropped = 0;
   const flow: string[] = [];
   const reader = new FileTransferReader({
     findDownload: (token) => {
@@ -55,6 +56,9 @@ function setup(download: DownloadWithToken, { consume = true } = {}) {
     reply: (b) => replies.push(b),
     end: () => {
       ended++;
+    },
+    drop: () => {
+      dropped++;
     },
     settle: (d) => settled.push(d),
     pause: () => flow.push("pause"),
@@ -73,6 +77,7 @@ function setup(download: DownloadWithToken, { consume = true } = {}) {
     completes,
     flow,
     ended: () => ended,
+    dropped: () => dropped,
   };
 }
 
@@ -220,7 +225,7 @@ describe("FileTransferReader", () => {
     });
   });
 
-  it("ends the connection once when its client lets go of the download mid-transfer, and reads no more of it", async () => {
+  it("drops the connection once when its client lets go of the download mid-transfer, and reads no more of it", async () => {
     const d = makeDownload(100n);
     const t = setup(d);
     const told: Error[] = [];
@@ -229,15 +234,29 @@ describe("FileTransferReader", () => {
     d.stream.destroy();
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(t.ended()).toBe(1);
+    expect(t.dropped()).toBe(1);
     expect(t.settled).toEqual([d]);
     t.reader.push(Buffer.from("defg"));
     t.reader.close();
     expect(d.receivedBytes).toBe(3n);
     expect(t.completes).toEqual([]);
     expect(told).toEqual([]);
-    expect(t.ended()).toBe(1);
+    expect(t.dropped()).toBe(1);
+    expect(t.ended()).toBe(0);
     expect(t.settled).toEqual([d]);
+  });
+
+  it("drops the connection when the download was let go of before its token arrived, and answers nothing", () => {
+    const d = makeDownload(100n);
+    const t = setup(d);
+    d.stream.destroy();
+    t.reader.push(Buffer.concat([TOKEN, Buffer.from("abc")]));
+
+    expect(t.dropped()).toBe(1);
+    expect(t.settled).toEqual([d]);
+    expect(t.replies).toEqual([]);
+    expect(d.receivedBytes).toBe(0n);
+    expect(d.status).toBe("connected");
   });
 
   it("writes nothing when a resumed offset is already past the full size", () => {

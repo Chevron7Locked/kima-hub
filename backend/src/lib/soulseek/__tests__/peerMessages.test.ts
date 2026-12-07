@@ -33,6 +33,23 @@ describe("a queue place for a file with no download", () => {
   });
 });
 
+describe("an offer for a file with no download", () => {
+  it("is refused as cancelled, so the peer frees its upload slot, and logged at debug", () => {
+    const { client, peerSends } = setup();
+    const debug = jest.spyOn(logger, "debug").mockImplementation(() => {});
+    const error = jest.spyOn(logger, "error").mockImplementation(() => {});
+    const peer = client.peers.get("peer") as unknown as { send: jest.Mock };
+    try {
+      peerSends({ kind: "transferRequest", direction: 1, filename: "gone.flac", token: "abcd", size: 5n });
+      expect(peer.send).toHaveBeenCalledWith("transferResponse", { token: "abcd", allowed: false, reason: "Cancelled" });
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      client.destroy();
+    }
+  });
+});
+
 describe("a denial", () => {
   it("is logged at debug and changes nothing when the peer already allowed the transfer", async () => {
     const { client, peerSends } = setup();

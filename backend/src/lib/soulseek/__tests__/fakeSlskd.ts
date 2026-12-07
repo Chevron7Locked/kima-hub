@@ -3,7 +3,7 @@
  * request is recorded in `unmatched` and answered 404, so a test that checks `unmatched` is empty fails on a route
  * slskd does not have. Every request is recorded in `requests`.
  *
- * Routes, each as slskd's own controller action answers it:
+ * Routes, each as slskd's own controller action answers it (`enqueueStatus` overrides the enqueue's):
  * - `GET /api/v0/application` (`ApplicationController`'s `[HttpGet]`): the server's connection state.
  * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.EnqueueAsync`): 201 `{ enqueued, failed }`.
  * - `GET /api/v0/transfers/downloads` (`TransfersController.GetDownloadsAsync`): transfers grouped by user and
@@ -38,6 +38,8 @@ export interface FakeSlskd {
   transfers: FakeTransfer[]
   /** The state a newly enqueued transfer starts in; null enqueues it without listing it yet. */
   enqueueState: string | null
+  /** The status an enqueue answers after queuing; set it to stand for a reply that failed after the transfer landed. */
+  enqueueStatus: number
   requests: FakeRequest[]
   unmatched: FakeRequest[]
   /** Clears the transfers and the recorded requests, and restores the default enqueue state. */
@@ -60,11 +62,13 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
     url: () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     transfers: [],
     enqueueState: DEFAULT_ENQUEUE_STATE,
+    enqueueStatus: 201,
     requests: [],
     unmatched: [],
     reset() {
       fake.transfers = []
       fake.enqueueState = DEFAULT_ENQUEUE_STATE
+      fake.enqueueStatus = 201
       fake.requests = []
       fake.unmatched = []
     },
@@ -129,7 +133,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
         if (fake.enqueueState !== null) fake.transfers.push(t)
         return t
       })
-      return { status: 201, body: { enqueued, failed: [] } }
+      return { status: fake.enqueueStatus, body: { enqueued, failed: [] } }
     }
 
     const cancel = path.match(/^\/api\/v0\/transfers\/downloads\/([^/]+)\/([^/]+)$/)

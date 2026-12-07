@@ -66,6 +66,19 @@ it('cancels a queued transfer by its id when the download is destroyed', async (
   expect(stateOf(id)).toBe('Completed, Cancelled')
 })
 
+it('cancels what slskd queued when its reply to the queue request fails, and reports the failure', async () => {
+  fake.enqueueStatus = 500
+  const dl = await client.download(PEER, FILE)
+  const errors: Error[] = []
+  dl.events.on('error', (e) => errors.push(e))
+  await dl.released
+  const id = fake.transfers[0].id
+
+  expect(deletes()).toEqual([expect.objectContaining(cancelOf(id))])
+  expect(stateOf(id)).toBe('Completed, Cancelled')
+  expect(errors.map((e) => e.message)).toEqual(['slskd could not queue the download'])
+})
+
 it('is released once slskd has cancelled its transfer, without waiting for the next poll', async () => {
   const slow = new SlskdClient({ pollMs: 5_000, maxPolls: 10 })
   try {

@@ -16,6 +16,8 @@ export type FileTransferPort = {
   reply: (data: Buffer) => void;
   /** Close the connection. */
   end: () => void;
+  /** Close the connection at once, discarding whatever the peer is still sending. */
+  drop: () => void;
   /** The download is complete: drop it from the client's list. */
   settle: (download: DownloadWithToken) => void;
   /** Stop reading from the peer until `resume`. */
@@ -148,6 +150,10 @@ export class FileTransferReader {
       return;
     }
     this.download = download;
+    if (download.stream.destroyed) {
+      this.stopIfLetGo(download);
+      return;
+    }
     download.stream.once("close", () => this.stopIfLetGo(download));
     download.status = "downloading";
     download.events.emit(
@@ -261,12 +267,13 @@ export class FileTransferReader {
     download.stream.once("close", resume);
   }
 
-  /** A stream closed before the transfer ended was let go of by its client: the peer's connection ends with it. */
+  /** A stream closed before the transfer ended was let go of by its client: the peer's connection is dropped with
+   * it, so a peer that stalls or keeps sending holds no socket. */
   private stopIfLetGo(download: DownloadWithToken): void {
     if (this.done || this.failed) return;
     this.letGo = true;
     this.done = true;
-    this.port.end();
+    this.port.drop();
     this.port.settle(download);
   }
 

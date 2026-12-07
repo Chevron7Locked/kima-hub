@@ -253,6 +253,7 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
       },
       reply: (data) => conn.write(data),
       end: () => conn.end(),
+      drop: () => conn.destroy(),
       settle: (done) => {
         this.downloads = this.downloads.filter((d) => d !== done)
       },
@@ -296,8 +297,11 @@ export class SlskClient extends (EventEmitter as new () => TypedEventEmitter<Sls
               // A live request is preferred over a stale entry for the same file.
               const download = findDownloadForOffer(this.downloads, peer.username, msg.filename)
 
+              // An offer after its download was let go of (cancelled, timed out) is routine: it is refused, so the
+              // peer frees the upload slot it holds for it.
               if (!download) {
-                logger.error(`[Soulseek] No download found for ${JSON.stringify(msg)}`)
+                logger.debug(`[Soulseek] Refused an offer with no download: ${msg.filename}`)
+                peer.send('transferResponse', { token: msg.token, allowed: false, reason: 'Cancelled' })
                 return
               }
 

@@ -1168,10 +1168,15 @@ class SoulseekService {
         return true;
     }
 
-    /** Takes a download off the client's list and closes its stream; settles once the backend is done with it. */
+    /** Closes a download's stream and takes it off the client's list; settles once the backend is done with it. */
     private async letGoOf(download: Download, client = this.client): Promise<void> {
         download.stream.destroy();
-        client?.removeDownload(download);
+        try {
+            client?.removeDownload(download);
+        } catch (err) {
+            // the closed stream already ends the transfer; a throw here must not hide the failure being reported
+            logger.debug(`[Soulseek] Could not drop a download from the client's list: ${(err as Error)?.message ?? err}`);
+        }
         await download.released;
     }
 
@@ -1457,8 +1462,8 @@ class SoulseekService {
             const download = await unlessStopped(pendingDownload, signal);
             if (download === STOPPED) {
                 // The peer may still hand the download over; it is let go of when it does.
-                // Only the P2P client hands over late (slskd's resolves at once), and it has no transfer of its
-                // own to wait out, so the stop does not wait for the hand-over.
+                // Only the P2P client can hand over after a stop: slskd's hands over in the same tick, after the
+                // stop check above. The P2P client has no transfer of its own to wait out, so the stop does not wait.
                 pendingDownload.then((late) => this.letGoOf(late, client)).catch((err) => logger.debug(`[Soulseek] Could not let go of a stopped download: ${err?.message ?? err}`));
                 return cancelled();
             }

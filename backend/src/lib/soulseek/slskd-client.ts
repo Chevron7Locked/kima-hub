@@ -378,6 +378,8 @@ export class SlskdClient extends EventEmitter {
       ;(dl as any).status = 'denied'
       logger.warn(`[slskd] Could not queue ${filename} from ${username}: ${err?.message ?? err}`)
       dl.events.emit('error', new IntegrationError('slskd could not queue the download', 'soulseek', true))
+      // A reply that timed out or failed may still have queued the transfer: cancel whatever is listed for it
+      await this._cancelTransfer(username, filename, undefined)
       return
     }
 
