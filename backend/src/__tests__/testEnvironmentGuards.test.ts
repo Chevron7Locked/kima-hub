@@ -1,8 +1,10 @@
 /**
  * The test environment fails a file that leaves what the next file in its worker would trip over: rows the global
- * sweeps read (`sweepInputsLeft`), and timers that hold the worker open past the run's end (`trackTimers`). Both
- * helpers are tested alone, then through the environment's teardown, which is the interface a file meets.
+ * sweeps read (`sweepInputsLeft`), and timers or sockets that hold the worker open past the run's end (`trackTimers`,
+ * `trackHandles`). Each helper is tested alone, then through the environment's teardown, which is the interface a file
+ * meets.
  */
+import net from "net";
 import { prisma } from "../utils/db";
 import { stopOwedOf } from "../services/downloads/jobs";
 import { clearDownloads } from "../services/__tests__/helpers/lidarrPipeline";
@@ -13,10 +15,13 @@ const { sweepInputsLeft } = require("../__mocks__/sweepInputs.cjs") as {
 const { trackTimers } = require("../__mocks__/openTimers.cjs") as {
     trackTimers: (g: Record<string, unknown>) => { pending: () => string[]; endLibraryTimers: () => void };
 };
+const { trackHandles } = require("../__mocks__/openHandles.cjs") as {
+    trackHandles: () => { left: () => Promise<string[]> };
+};
 const KimaTestEnvironment = require("../__mocks__/test-environment.cjs") as new (
     config: unknown,
     context: unknown,
-) => { global: Record<string, any>; teardown: () => Promise<void> };
+) => { global: Record<string, any>; setup: () => Promise<void>; teardown: () => Promise<void> };
 
 const USER = "env_guard_user";
 
@@ -221,6 +226,49 @@ describe("trackTimers", () => {
     });
 });
 
+describe("trackHandles", () => {
+    const servers: net.Server[] = [];
+    const listen = async () => {
+        const server = net.createServer();
+        servers.push(server);
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        return server;
+    };
+    afterEach(async () => {
+        await Promise.all(servers.splice(0).map((s) => new Promise((resolve) => s.close(resolve))));
+    });
+
+    it("says nothing when the file opened nothing, or only what it closed", async () => {
+        const handles = trackHandles();
+        const server = await listen();
+        await new Promise((resolve) => server.close(resolve));
+
+        expect(await handles.left()).toEqual([]);
+    });
+
+    it("names a server and a socket still open once the wait is over", async () => {
+        const handles = trackHandles();
+        const server = await listen();
+        const socket = net.connect((server.address() as net.AddressInfo).port, "127.0.0.1");
+        await new Promise((resolve) => socket.once("connect", resolve));
+
+        const left = await handles.left();
+        socket.destroy();
+
+        expect(left).toEqual(expect.arrayContaining(["1 TCPServerWrap", "2 TCPSocketWrap"]));
+    });
+
+    it("lets a handle that closes inside the wait go unnamed, and counts only what the file added", async () => {
+        const held = await listen();
+        const handles = trackHandles();
+        const server = await listen();
+        setTimeout(() => server.close(), 150);
+
+        expect(await handles.left()).toEqual([]);
+        expect(held.listening).toBe(true);
+    });
+});
+
 describe("the environment's teardown", () => {
     const made: Array<ReturnType<typeof setTimeout>> = [];
     const open = (testPath: string) => {
@@ -259,6 +307,57 @@ describe("the environment's teardown", () => {
 
         expect(error.message).toMatch(/broke 1 rule\(s\)/);
         expect(error.message).toMatch(/\[open-timers\] \/app\/src\/slow\.test\.ts left setTimeout\(3000 ms\) at /);
+    });
+
+    it("fails a file that left a server listening, naming the file and the handle", async () => {
+        const env = open("/app/src/listening.test.ts");
+        const server = net.createServer();
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+        const error = (await env.teardown().catch((e: Error) => e)) as Error;
+        await new Promise((resolve) => server.close(resolve));
+
+        expect(error.message).toMatch(/broke 1 rule\(s\)/);
+        expect(error.message).toMatch(/\[open-handles\] \/app\/src\/listening\.test\.ts left 1 TCPServerWrap open /);
+    });
+
+    it("still puts back the patched connect when the Redis reaper fails", async () => {
+        const patched = net.Socket.prototype.connect;
+        const env = open("/app/src/reaper.test.ts");
+        env.global.__reapRedisClients = async () => {
+            throw new Error("reaper failed");
+        };
+        await env.setup();
+        const during = net.Socket.prototype.connect;
+
+        await expect(env.teardown()).rejects.toThrow("reaper failed");
+
+        expect(during).not.toBe(patched);
+        expect(net.Socket.prototype.connect).toBe(patched);
+    });
+
+    it("still runs every other check, and reports them with the failure, when the Redis reaper fails", async () => {
+        const env = open("/app/src/reaper2.test.ts");
+        const disconnect = jest.fn(async () => undefined);
+        env.global.__prismaClients = [{ $queryRawUnsafe: prisma.$queryRawUnsafe.bind(prisma), $disconnect: disconnect }];
+        env.global.__reapRedisClients = async () => {
+            throw new Error("reaper failed");
+        };
+        let ticks = 0;
+        const parser = new Function("g", "tick", "return g.setInterval(tick, 20);\n//# sourceURL=/app/node_modules/redis-parser/lib/parser.js");
+        made.push(parser(env.global, () => ticks++));
+
+        await owe();
+
+        const error = (await env.teardown().catch((e: Error) => e)) as Error;
+        const after = ticks;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+
+        expect(error.message).toMatch(/broke 2 rule\(s\)/);
+        expect(error.message).toMatch(/\[redis-reaper\] \/app\/src\/reaper2\.test\.ts: .*reaper failed/);
+        expect(error.message).toMatch(/\[sweep-inputs\] .* left 1 release\(s\) owed to Lidarr/);
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        expect(ticks).toBe(after);
     });
 
     it("fails a file whose sweep inputs cannot be read, rather than passing it unchecked", async () => {

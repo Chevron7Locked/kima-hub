@@ -1,5 +1,5 @@
 /**
- * The node test environment. It does four jobs.
+ * The node test environment. It does five jobs.
  *
  * 1. Closes the Redis and Prisma clients a test file opened once the file is finished. Its teardown runs after every
  *    afterAll of the file, including the file's own cleanup, which queries (and so reconnects) after any hook a setup
@@ -15,13 +15,17 @@
  *    would count, pay or stop them.
  *
  * 4. Fails a file that leaves a timer holding its worker open (openTimers.cjs): the run ends "failed to exit".
+ *
+ * 5. Fails a file that leaves a socket, server or lookup open 500 ms after its own cleanup (openHandles.cjs): the same
+ *    "failed to exit", from a handle no timer check sees.
  */
 const net = require('net');
 const dns = require('dns');
 const { TestEnvironment } = require('jest-environment-node');
 const { DATABASE_URL_FALLBACK, REDIS_URL_FALLBACK } = require('./test-db-defaults.cjs');
 const { sweepInputsLeft } = require('./sweepInputs.cjs');
-const { trackTimers } = require('./openTimers.cjs');
+const { trackTimers, HOLDS_WORKER_MS } = require('./openTimers.cjs');
+const { trackHandles } = require('./openHandles.cjs');
 
 function hostOf(url) {
     try {
@@ -64,6 +68,7 @@ class KimaTestEnvironment extends TestEnvironment {
         this.violations = [];
         this.hosts = new Set();
         this.timers = trackTimers(this.global);
+        this.handles = trackHandles();
     }
 
     async setup() {
@@ -167,27 +172,39 @@ class KimaTestEnvironment extends TestEnvironment {
         }
     }
 
-    async teardown() {
+    /** Runs every check even when the Redis reaper fails: its failure is one more violation, reported with the rest. */
+    async collectViolations() {
         try {
             // Not guarded: if the reaper never loaded, teardown fails loudly instead of leaking clients.
             await this.global.__reapRedisClients();
-        } finally {
-            const clients = this.global.__prismaClients ?? [];
-            try {
-                for (const left of await sweepInputsLeft(clients)) {
-                    this.violations.push(`[sweep-inputs] ${this.testPath} left ${left}: clear it in the file's own cleanup`);
-                }
-            } catch (error) {
-                this.violations.push(`[sweep-inputs] ${this.testPath}: could not read what the sweeps read: ${error.message}`);
-            }
-            await Promise.all(clients.splice(0).map((client) => client.$disconnect().catch(() => {})));
+        } catch (error) {
+            this.violations.push(`[redis-reaper] ${this.testPath}: could not close the Redis clients: ${error?.message ?? error}`);
         }
+        const clients = this.global.__prismaClients ?? [];
+        try {
+            for (const left of await sweepInputsLeft(clients)) {
+                this.violations.push(`[sweep-inputs] ${this.testPath} left ${left}: clear it in the file's own cleanup`);
+            }
+        } catch (error) {
+            this.violations.push(`[sweep-inputs] ${this.testPath}: could not read what the sweeps read: ${error.message}`);
+        }
+        await Promise.all(clients.splice(0).map((client) => client.$disconnect().catch(() => {})));
         this.timers.endLibraryTimers();
         for (const t of this.timers.pending()) {
             this.violations.push(`[open-timers] ${this.testPath} left ${t}: clear it, or unref() it`);
         }
-        for (const undo of this.restore ?? []) undo();
-        await super.teardown();
+        for (const handle of await this.handles.left()) {
+            this.violations.push(`[open-handles] ${this.testPath} left ${handle} open ${HOLDS_WORKER_MS} ms after its cleanup: close it`);
+        }
+    }
+
+    async teardown() {
+        try {
+            await this.collectViolations();
+        } finally {
+            for (const undo of this.restore ?? []) undo();
+            await super.teardown();
+        }
         if (this.violations.length) {
             // Jest reports a throw here as "Test suite failed to run" with no failing test, so the first line says
             // which file broke a rule; the lines under it are each violation.

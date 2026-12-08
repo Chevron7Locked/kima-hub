@@ -62,4 +62,4 @@ function trackTimers(g) {
     };
 }
 
-module.exports = { trackTimers };
+module.exports = { trackTimers, HOLDS_WORKER_MS };
