@@ -206,6 +206,49 @@ describe("trackTimers", () => {
         expect(tracker.pending()).toEqual([]);
     });
 
+    it("counts a timeout's time left from its last refresh(), and hands the timer back", async () => {
+        const { tracker, timeout } = tracked();
+        const t = timeout(700);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(tracker.pending()).toEqual([]);
+
+        expect(t.refresh()).toBe(t);
+
+        expect(tracker.pending()).toEqual([expect.stringMatching(/^setTimeout\(700 ms\) at .*testEnvironmentGuards/)]);
+    });
+
+    it("lists a fired timeout once refresh() sets it going again", async () => {
+        const { tracker, timeout } = tracked();
+        const fired = timeout(520);
+        await new Promise((resolve) => setTimeout(resolve, 580));
+        expect(tracker.pending()).toEqual([]);
+
+        fired.refresh();
+
+        expect(tracker.pending()).toEqual([expect.stringMatching(/^setTimeout\(520 ms\) at .*testEnvironmentGuards/)]);
+        expect(await tracker.unseen()).toEqual([]);
+    });
+
+    it("lists nothing for a cleared timer that refresh() was called on", async () => {
+        const { tracker, timeout, g } = tracked();
+        const cleared = timeout(3000);
+        g.clearTimeout(cleared);
+        cleared.refresh();
+        const keptClear = timeout(3000);
+        clearTimeout(keptClear);
+        keptClear.refresh();
+
+        expect(tracker.pending()).toEqual([]);
+        expect(await tracker.unseen()).toEqual([]);
+    });
+
+    it("still throws for a callback that is not a function", () => {
+        const { g } = tracked();
+
+        expect(() => g.setTimeout("x" as never, 10)).toThrow(/callback/i);
+        expect(() => g.setInterval(undefined as never, 10)).toThrow(/callback/i);
+    });
+
     it("ends the interval redis-parser leaves after a large reply, and no other", () => {
         const { tracker, interval, g } = tracked();
         interval(50);

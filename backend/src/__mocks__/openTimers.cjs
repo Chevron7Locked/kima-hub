@@ -29,6 +29,7 @@ function trackTimers(g) {
     const track = (name, repeats) => {
         const orig = g[name];
         const wrapped = (fn, ms, ...rest) => {
+            if (typeof fn !== 'function') return orig.call(g, fn, ms, ...rest);
             const where = (new Error().stack || '').split('\n').find((l) => /^\s+at /.test(l) && !l.includes('openTimers.cjs'));
             let t;
             const run = repeats
@@ -38,7 +39,19 @@ function trackTimers(g) {
                       return fn(...args);
                   };
             t = orig.call(g, run, ms, ...rest);
-            live.set(t, { name, ms: Number(ms) || 0, startedAt: performance.now(), repeats, where: (where || '').trim().replace(/^at /, '') });
+            const meta = { name, ms: Number(ms) || 0, startedAt: performance.now(), repeats, where: (where || '').trim().replace(/^at /, '') };
+            live.set(t, meta);
+            if (typeof t.refresh === 'function') {
+                const refresh = t.refresh;
+                // refresh() restarts the wait and sets a fired timeout going again; holds() leaves a cleared one out.
+                const restart = function () {
+                    const result = refresh.call(this);
+                    meta.startedAt = performance.now();
+                    live.set(t, meta);
+                    return result;
+                };
+                Object.defineProperty(t, 'refresh', { value: restart, configurable: true, writable: true });
+            }
             return t;
         };
         // promisify(setTimeout) and the like read symbol-keyed properties of the original.
