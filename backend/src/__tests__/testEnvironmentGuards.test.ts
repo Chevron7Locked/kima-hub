@@ -5,6 +5,7 @@
  * meets.
  */
 import net from "net";
+import { setTimeout as sleep } from "timers/promises";
 import { prisma } from "../utils/db";
 import { stopOwedOf } from "../services/downloads/jobs";
 import { clearDownloads } from "../services/__tests__/helpers/lidarrPipeline";
@@ -13,7 +14,11 @@ const { sweepInputsLeft } = require("../__mocks__/sweepInputs.cjs") as {
     sweepInputsLeft: (clients: unknown[]) => Promise<string[]>;
 };
 const { trackTimers } = require("../__mocks__/openTimers.cjs") as {
-    trackTimers: (g: Record<string, unknown>) => { pending: () => string[]; endLibraryTimers: () => void };
+    trackTimers: (g: Record<string, unknown>) => {
+        pending: () => string[];
+        unseen: () => Promise<string[]>;
+        endLibraryTimers: () => void;
+    };
 };
 const { trackHandles } = require("../__mocks__/openHandles.cjs") as {
     trackHandles: () => { left: () => Promise<string[]> };
@@ -214,6 +219,57 @@ describe("trackTimers", () => {
         expect(tracker.pending()).toEqual([expect.stringMatching(/^setInterval\(50 ms\) at .*testEnvironmentGuards/)]);
     });
 
+    it("names a timers/promises timer still waiting once the wait is over", async () => {
+        const { tracker } = tracked();
+        const stop = new AbortController();
+        const waiting = sleep(3000, undefined, { signal: stop.signal }).catch(() => undefined);
+
+        const left = await tracker.unseen();
+        stop.abort();
+        await waiting;
+
+        expect(left).toEqual(["1 Timeout"]);
+    });
+
+    it("names a timer made with a setTimeout kept from before the wrapper", async () => {
+        const kept = setTimeout;
+        const { tracker } = tracked();
+        made.push(kept(() => undefined, 3000));
+
+        expect(await tracker.unseen()).toEqual(["1 Timeout"]);
+    });
+
+    it("leaves unnamed a timer the wrapper lists, an unref'd or cleared one, and one that ends inside the wait", async () => {
+        const kept = setTimeout;
+        const { tracker, timeout } = tracked();
+        timeout(3000);
+        const stop = new AbortController();
+        const waiting = sleep(3000, undefined, { ref: false, signal: stop.signal }).catch(() => undefined);
+        kept(() => undefined, 3000).unref();
+        clearTimeout(kept(() => undefined, 3000));
+        void sleep(150);
+
+        const left = await tracker.unseen();
+        stop.abort();
+        await waiting;
+
+        expect(left).toEqual([]);
+        expect(tracker.pending()).toHaveLength(1);
+    });
+
+    it("does not let a timer ended without the wrapper's clear hide one it never saw, or list it as pending", async () => {
+        const keptClear = clearTimeout;
+        const { tracker, timeout } = tracked();
+        keptClear(timeout(3000));
+        timeout(3000).close();
+        made.push(setTimeout(() => undefined, 3000));
+
+        const left = await tracker.unseen();
+
+        expect(left).toEqual(["1 Timeout"]);
+        expect(tracker.pending()).toEqual([]);
+    });
+
     it("passes a callback its arguments, and keeps what util.promisify reads off setTimeout", async () => {
         const { g } = tracked();
         const seen: unknown[] = [];
@@ -307,6 +363,19 @@ describe("the environment's teardown", () => {
 
         expect(error.message).toMatch(/broke 1 rule\(s\)/);
         expect(error.message).toMatch(/\[open-timers\] \/app\/src\/slow\.test\.ts left setTimeout\(3000 ms\) at /);
+    });
+
+    it("fails a file that left a timers/promises timer, naming the file", async () => {
+        const env = open("/app/src/promises.test.ts");
+        const stop = new AbortController();
+        const waiting = sleep(3000, undefined, { signal: stop.signal }).catch(() => undefined);
+
+        const error = (await env.teardown().catch((e: Error) => e)) as Error;
+        stop.abort();
+        await waiting;
+
+        expect(error.message).toMatch(/broke 1 rule\(s\)/);
+        expect(error.message).toMatch(/\[open-timers\] \/app\/src\/promises\.test\.ts left 1 Timeout open 500 ms after its cleanup/);
     });
 
     it("fails a file that left a server listening, naming the file and the handle", async () => {

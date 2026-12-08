@@ -5,10 +5,9 @@
  * (the time openTimers.cjs gives a timer), and lists what did not ("2 TCPSocketWrap"). Timers are openTimers.cjs's;
  * the worker's own pipes are not counted.
  */
-const { HOLDS_WORKER_MS } = require('./openTimers.cjs');
+const { HOLDS_WORKER_MS, POLL_MS } = require('./openTimers.cjs');
 
 const HOLDS_WORKER = /^(TCP|UDP|TLS|GetAddrInfoReq|GetNameInfoReq)/;
-const POLL_MS = 10;
 
 function open() {
     const counts = {};

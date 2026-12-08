@@ -14,7 +14,8 @@
  * 3. Fails a file that leaves rows the global sweeps read (sweepInputs.cjs): the next file in the worker's database
  *    would count, pay or stop them.
  *
- * 4. Fails a file that leaves a timer holding its worker open (openTimers.cjs): the run ends "failed to exit".
+ * 4. Fails a file that leaves a timer holding its worker open (openTimers.cjs), including one made by timers/promises
+ *    or a setTimeout kept from before the wrapper: the run ends "failed to exit".
  *
  * 5. Fails a file that leaves a socket, server or lookup open 500 ms after its own cleanup (openHandles.cjs): the same
  *    "failed to exit", from a handle no timer check sees.
@@ -192,6 +193,9 @@ class KimaTestEnvironment extends TestEnvironment {
         this.timers.endLibraryTimers();
         for (const t of this.timers.pending()) {
             this.violations.push(`[open-timers] ${this.testPath} left ${t}: clear it, or unref() it`);
+        }
+        for (const t of await this.timers.unseen()) {
+            this.violations.push(`[open-timers] ${this.testPath} left ${t} open ${HOLDS_WORKER_MS} ms after its cleanup: clear it, or unref() it`);
         }
         for (const handle of await this.handles.left()) {
             this.violations.push(`[open-handles] ${this.testPath} left ${handle} open ${HOLDS_WORKER_MS} ms after its cleanup: close it`);
