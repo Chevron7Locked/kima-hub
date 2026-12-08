@@ -144,13 +144,15 @@ async function runEarly(
     onPipe: (download: DownloadWithToken) => void,
     options: {
         timeout?: number; folderAtDest?: boolean; recordingFails?: boolean; existing?: string; signal?: AbortSignal;
-        keep?: () => Promise<boolean>; closedAtHandOver?: boolean; removeThrows?: boolean;
+        keep?: () => Promise<boolean>; closedAtHandOver?: boolean; removeThrows?: boolean; waitingForTurn?: boolean;
     } = {},
 ) {
     expectLog("error");
     const service = soulseekService as any;
     const download = makeDownload();
     (download as any).username = name;
+    // `waitingForTurn`: the client still holds the download back for its turn to ask when it hands it over
+    if (options.waitingForTurn) download.waitingForTurn = true;
     // the write stream is still opening when the failure arrives: microtasks run before the file system answers
     const pipe = download.stream.pipe.bind(download.stream);
     (download.stream as any).pipe = (dest: any) => {
@@ -459,6 +461,53 @@ describe("a finished download's size", () => {
         });
         expect(result).toEqual({ success: false, error: expect.stringMatching(/10 bytes.*12/) });
         expect(leftBehind).toBe(false);
+    });
+});
+
+describe("a download its client holds back for its turn to ask", () => {
+    const turn = (d: DownloadWithToken, waiting: boolean) => {
+        d.waitingForTurn = waiting;
+        d.events.emit("turn", waiting);
+    };
+
+    it("is not timed out, and its peer is not cooled down, until its time after the turn has run out", async () => {
+        const startedAt = Date.now();
+        let askedAt = 0;
+        const { result, markUserFailed } = await runEarly("held-then-asks", (d) => {
+            setTimeout(() => {
+                askedAt = Date.now();
+                turn(d, false);
+            }, 250);
+        }, { timeout: 100, waitingForTurn: true });
+        expect(result).toEqual({ success: false, error: "Download timed out" });
+        expect(askedAt).toBeGreaterThan(0);
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(250 + 100 - 20);
+        expect(markUserFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the time it spent asking before it was held back for a second turn", async () => {
+        const startedAt = Date.now();
+        const { result } = await runEarly("asks-held-asks", (d) => {
+            setTimeout(() => turn(d, true), 250);
+            setTimeout(() => turn(d, false), 400);
+        }, { timeout: 300 });
+        expect(result).toEqual({ success: false, error: "Download timed out" });
+        const took = Date.now() - startedAt;
+        // 50 ms of the 300 were left when it was held back: it ends near 450, not 700 as a full re-arm would
+        expect(took).toBeGreaterThanOrEqual(400 + 50 - 20);
+        expect(took).toBeLessThan(650);
+    });
+
+    it("ends at once, blaming no one, when it is let go of while it waits", async () => {
+        const { result, markUserFailed, cooledDown } = await runEarly("held-then-let-go", (d) => {
+            setTimeout(() => d.stream.destroy(), 150);
+        }, { timeout: 50, waitingForTurn: true });
+        expect(result).toEqual({
+            success: false,
+            error: "The Soulseek connection closed before the download finished",
+        });
+        expect(markUserFailed).not.toHaveBeenCalled();
+        expect(cooledDown).toBe(false);
     });
 });
 

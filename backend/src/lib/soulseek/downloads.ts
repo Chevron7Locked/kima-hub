@@ -18,6 +18,8 @@ type SlskDownloadEvents = {
   progress?: (metadata: { totalBytes: bigint; receivedBytes: bigint; progress: number }) => void
   complete?: (receivedBytes: bigint) => void
   error?: (error: Error) => void
+  /** The client began or stopped holding the download back for its turn to ask (a 429 included). */
+  turn?: (waiting: boolean) => void
 }
 export type SlskDownloadEventEmitter = TypedEventEmitter<SlskDownloadEvents>
 
@@ -31,6 +33,8 @@ export type RequestedDownload = {
   requestQueuePosition: () => void
   /** The first error the stream raised, kept for a consumer that attaches its listener later. */
   streamError?: Error
+  /** The client is holding the download back for its turn to ask; a timeout on the download does not run meanwhile. */
+  waitingForTurn?: boolean
   /** Settles once the backend's work on it has ended (its transfer cancelled or its file read); unset when none. */
   released?: Promise<void>
 }

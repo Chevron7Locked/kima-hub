@@ -64,6 +64,8 @@ export interface FakeSlskd {
   /** Takes `places` of the two queue-request places, as other users' requests would, until the returned function is
    *  called. */
   busyWith(places: number): () => void
+  /** How long a turned-away enqueue request waits before its 429 is written, until reset. */
+  answerAfterMs: number
   requests: FakeRequest[]
   /** The queue requests answered 429 because two were already in progress. */
   turnedAway: FakeRequest[]
@@ -122,6 +124,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       others.add(release)
       return release
     },
+    answerAfterMs: 0,
     requests: [],
     turnedAway: [],
     unmatched: [],
@@ -137,6 +140,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       for (const release of [...others]) release()
       fake.requests = []
       fake.turnedAway = []
+      fake.answerAfterMs = 0
       fake.unmatched = []
     },
     waitForRequest(match, ms = 5000) {
@@ -244,6 +248,7 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
         const enqueueing = recorded.method === 'POST' && /^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(recorded.path)
         if (enqueueing && inProgress >= ENQUEUES_AT_ONCE) {
           fake.turnedAway.push(recorded)
+          if (fake.answerAfterMs > 0) await new Promise((resolve) => setTimeout(resolve, fake.answerAfterMs))
           res.writeHead(429, { 'Content-Type': 'text/plain' })
           res.end('Only one concurrent operation is permitted. Wait until the previous request completes')
           return

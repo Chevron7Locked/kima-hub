@@ -1535,24 +1535,43 @@ class SoulseekService {
                         resolve(result);
                     };
 
-                    const timeoutId = setTimeout(
-                        () =>
-                            void finish(async () => {
-                                sessionLog(
-                                    "SOULSEEK",
-                                    `Download timed out after ${timeout / 1000}s: ${match.filename}`,
-                                    "WARN"
-                                );
-                                // A stream the peer has already ended got everything: only this machine's file
-                                // was slow to finish, so the peer is not blamed.
-                                if (!download.stream.writableEnded) {
-                                    await this.recordUserFailure(match.username);
-                                }
-                                await abandon();
-                                return { success: false, error: "Download timed out" };
-                            }),
-                        timeout
-                    );
+                    const onTimeout = () =>
+                        void finish(async () => {
+                            sessionLog(
+                                "SOULSEEK",
+                                `Download timed out after ${timeout / 1000}s: ${match.filename}`,
+                                "WARN"
+                            );
+                            // A stream the peer has already ended got everything: only this machine's file
+                            // was slow to finish, so the peer is not blamed.
+                            if (!download.stream.writableEnded) {
+                                await this.recordUserFailure(match.username);
+                            }
+                            await abandon();
+                            return { success: false, error: "Download timed out" };
+                        });
+
+                    // The timeout runs only while the client is not holding the download back for its turn to ask:
+                    // that wait is the client's own, and the peer has not been asked yet.
+                    let timeoutId: NodeJS.Timeout | undefined;
+                    let timeLeft = timeout;
+                    let armedAt = 0;
+                    const arm = () => {
+                        armedAt = Date.now();
+                        timeoutId = setTimeout(onTimeout, timeLeft);
+                    };
+                    const onTurn = (waiting: boolean) => {
+                        if (resolved) return;
+                        if (!waiting) {
+                            if (!armedAt) arm();
+                        } else if (armedAt) {
+                            clearTimeout(timeoutId);
+                            timeLeft -= Date.now() - armedAt;
+                            armedAt = 0;
+                        }
+                    };
+                    download.events.on("turn", onTurn);
+                    if (!download.waitingForTurn) arm();
 
                     // Declared before `finish` can run, which removes it.
                     function onAbort() {

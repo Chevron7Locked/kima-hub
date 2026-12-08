@@ -157,6 +157,32 @@ it('keeps its place until slskd answers a request its download gave up on', asyn
   await letGo(dl)
 })
 
+it('says a download is waiting for its turn until it asks, and not once it is let go of', async () => {
+  const releases = [fake.holdEnqueue(), fake.holdEnqueue()]
+  const holding = [await client.download(PEER, file(1)), await client.download(PEER, file(2))]
+  await until(() => posts().length === 2)
+  const waiting = await client.download(PEER, file(3))
+  const droppedWhileWaiting = await client.download(PEER, file(4))
+  const turns: boolean[] = []
+  waiting.events.on('turn', (w) => turns.push(w))
+  const stopped: boolean[] = []
+  droppedWhileWaiting.events.on('turn', (w) => stopped.push(w))
+  expect(holding.map((h) => h.waitingForTurn)).toEqual([false, false])
+  expect(waiting.waitingForTurn).toBe(true)
+
+  await letGo(droppedWhileWaiting)
+  expect(droppedWhileWaiting.waitingForTurn).toBe(false)
+  expect(stopped).toEqual([false])
+  expect(waiting.waitingForTurn).toBe(true)
+
+  releases[0]()
+  await until(() => waiting.waitingForTurn === false)
+  expect(turns).toEqual([false])
+  releases[1]()
+  await until(() => waiting.status === 'queued')
+  await letGo(waiting, ...holding)
+})
+
 describe('a 429 that comes back anyway', () => {
   it('is waited out and the queue request asked again, cancelling nothing', async () => {
     const logged = expectLog('warn')
@@ -211,17 +237,55 @@ describe('a 429 that comes back anyway', () => {
     await letGo(...downloads)
   })
 
+  it("holds a turned-away download back through slskd's answer and its pause, until it asks again", async () => {
+    expectLog('warn')
+    const slow = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, busyPauseMs: 200 })
+    others.push(slow)
+    fake.busyWith(1)
+    const release = fake.holdEnqueue()
+    const downloads = [await slow.download(PEER, file(1)), await slow.download(PEER, file(2))]
+    await until(() => fake.turnedAway.length >= 1)
+    await pause(60)
+    expect(downloads.filter((dl) => dl.waitingForTurn)).toHaveLength(1)
+
+    release()
+    await until(() => downloads.every((dl) => dl.status === 'queued'))
+    expect(downloads.map((dl) => dl.waitingForTurn)).toEqual([false, false])
+    await letGo(...downloads)
+  })
+
+  it('stops holding a turned-away download back when it is let go of during the pause', async () => {
+    expectLog('warn')
+    const slow = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, busyPauseMs: 300 })
+    others.push(slow)
+    fake.busyWith(1)
+    const release = fake.holdEnqueue()
+    const downloads = [await slow.download(PEER, file(1)), await slow.download(PEER, file(2))]
+    await until(() => fake.turnedAway.length >= 1)
+    const waiting = downloads.find((dl) => dl.waitingForTurn)!
+    const events: boolean[] = []
+    waiting.events.on('turn', (w) => events.push(w))
+
+    await letGo(waiting)
+    await pause(20)
+    expect(waiting.waitingForTurn).toBe(false)
+    expect(events).toEqual([false])
+    release()
+    await letGo(...downloads.filter((dl) => dl !== waiting))
+  })
+
   it('sweeps nothing for a 429 that comes after the download gave up on the request', async () => {
     const logged = expectLog('warn')
-    const hasty = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, enqueueWaitMs: 0 })
+    const hasty = new SlskdClient({ pollMs: POLL_MS, maxPolls: 10, enqueueWaitMs: 30 })
     others.push(hasty)
+    fake.answerAfterMs = 120
     fake.busyWith(2)
     fake.transfers.push({ id: '1c3e5a7b-2d4f-4a6c-8e0a-2b4d6f8a0c1e', username: PEER, filename: file(1), size: 0,
       state: 'Queued, Remotely', bytesTransferred: 0 })
     const dl = await hasty.download(PEER, file(1))
     await errorOf(dl)
     await until(() => fake.turnedAway.length === 1)
-    await pause(100)
+    await pause(250)
 
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('has not answered'))
     expect(deletes()).toEqual([])

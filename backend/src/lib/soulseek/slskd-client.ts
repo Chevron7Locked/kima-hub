@@ -525,7 +525,7 @@ export class SlskdClient extends EventEmitter {
     let request: QueueRequest
     let outcome: QueueOutcome | null
     for (;;) {
-      const giveBack = await takeTurn(dl.stream)
+      const giveBack = await this._waitForTurn(dl)
       if (!giveBack) return
       if (dl.stream.destroyed) return giveBack()
 
@@ -553,14 +553,16 @@ export class SlskdClient extends EventEmitter {
       if (!wasTurnedAway(outcome)) break
 
       logger.warn(`[slskd] slskd turned away the request to queue ${filename} from ${username} (HTTP 429)`)
+      this._holdBack(dl, true)
       await this._endRequest(request, false)
       asking += Date.now() - askedAt + this._busyPauseMs
       if (asking >= this._enqueueWaitMs) {
+        this._holdBack(dl, false)
         refuse('slskd was too busy to queue the download')
         return
       }
       await sleepUntilClosed(this._busyPauseMs, dl.stream)
-      if (dl.stream.destroyed) return
+      if (dl.stream.destroyed) return this._holdBack(dl, false)
     }
     if ('err' in outcome) {
       const err: any = outcome.err
@@ -662,6 +664,23 @@ export class SlskdClient extends EventEmitter {
 
     dl.events.emit('error', new IntegrationError('slskd download polling timed out', 'soulseek', true))
     await this._cancelTransfer(username, transferId)
+  }
+
+  /** Takes a turn to ask; the download counts as held back from a 429 until it has its next turn. Null if closed. */
+  private async _waitForTurn(dl: Download): Promise<(() => void) | null> {
+    this._holdBack(dl, true)
+    try {
+      return await takeTurn(dl.stream)
+    } finally {
+      this._holdBack(dl, false)
+    }
+  }
+
+  /** Tells the caller when the client starts or stops holding the download back, so its timeout runs while asking. */
+  private _holdBack(dl: Download, waiting: boolean): void {
+    if (!!dl.waitingForTurn === waiting) return
+    dl.waitingForTurn = waiting
+    dl.events.emit('turn', waiting)
   }
 
   /** The outcome of `answered` if it comes within `ms`, else null. */
