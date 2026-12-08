@@ -103,6 +103,21 @@ it('logs a health poll that cannot reach slskd, and counts the connection as los
   expect(warned).toHaveBeenCalledWith(expect.stringContaining('could not read its connection state (3 of 3 in a row)'))
 })
 
+it('says nothing of a health read that ends after its client was let go of', async () => {
+  const warned = expectLog('warn')
+  route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: true } }) })
+  const { client, poll } = await clientWithCapturedTimer()
+
+  const config = peekSlskdConfig()
+  configureSlskd({ url: 'http://127.0.0.1:1', apiKey: config.apiKey, downloads: config.downloads })
+  const reading = poll()
+  client.destroy()
+  await reading
+  configureSlskd(config)
+
+  expect(warned).not.toHaveBeenCalled()
+})
+
 it('keeps the connection through failed reads that a good read breaks up, so one blip never drops downloads', async () => {
   const warned = expectLog('warn')
   route = () => ({ status: 200, body: JSON.stringify({ server: { isConnected: true } }) })

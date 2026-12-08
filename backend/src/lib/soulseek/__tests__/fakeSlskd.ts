@@ -13,6 +13,9 @@
  *   more writes nothing. `holdEnqueue` stands for the peer lookup and connect that come before the write. How a
  *   `failed` entry is shaped is not known, so Kima only logs it and `failedEntry` builds one. `enqueueReply` gives
  *   a 201 body slskd never does, such as one naming no file, to test what Kima does with a reply it cannot read.
+ *   Two queue requests are admitted at a time, across every caller, each held until its reply is sent; a third is
+ *   answered 429 at once with nothing written, and is recorded in `turnedAway`. `busyWith` stands for other users'
+ *   requests holding the places.
  * - `GET /api/v0/transfers/downloads`: transfers grouped by user and directory; a removed entry is left out.
  * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=`: 400 for an id that is not a GUID, else 204 whether
  *   or not the id is known, as the cancel's result is ignored and `username` is unused. A transfer that has not
@@ -58,7 +61,12 @@ export interface FakeSlskd {
   /** Holds the next enqueue request to arrive, with nothing written, until the returned function is called. Each call
    *  holds one request of its own, and its release lifts only that hold. */
   holdEnqueue(): () => void
+  /** Takes `places` of the two queue-request places, as other users' requests would, until the returned function is
+   *  called. */
+  busyWith(places: number): () => void
   requests: FakeRequest[]
+  /** The queue requests answered 429 because two were already in progress. */
+  turnedAway: FakeRequest[]
   unmatched: FakeRequest[]
   /** Clears the transfers and the recorded requests, and restores the default enqueue state. */
   reset(): void
@@ -70,6 +78,7 @@ export interface FakeSlskd {
 const DEFAULT_ENQUEUE_STATE = 'Queued, Remotely'
 // slskd's `Failed` is a C# ValueTuple list, which System.Text.Json most likely writes as `{}`: no filename, no message
 const DEFAULT_FAILED_ENTRY = () => ({})
+const ENQUEUES_AT_ONCE = 2
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function directoryOf(filename: string): string {
@@ -78,6 +87,8 @@ function directoryOf(filename: string): string {
 }
 
 export async function startFakeSlskd(): Promise<FakeSlskd> {
+  let inProgress = 0
+  const others = new Set<() => void>()
   const holds = new Set<{ done: Promise<void>; release: () => void; claimed: boolean }>()
   const fake: FakeSlskd = {
     url: () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -102,7 +113,17 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       holds.add(hold)
       return hold.release
     },
+    busyWith(places) {
+      inProgress += places
+      const release = () => {
+        if (!others.delete(release)) return
+        inProgress -= places
+      }
+      others.add(release)
+      return release
+    },
     requests: [],
+    turnedAway: [],
     unmatched: [],
     reset() {
       fake.transfers = []
@@ -113,7 +134,9 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
       fake.failedEntry = DEFAULT_FAILED_ENTRY
       fake.newId = randomUUID
       for (const h of [...holds]) h.release()
+      for (const release of [...others]) release()
       fake.requests = []
+      fake.turnedAway = []
       fake.unmatched = []
     },
     waitForRequest(match, ms = 5000) {
@@ -219,16 +242,27 @@ export async function startFakeSlskd(): Promise<FakeSlskd> {
         }
         fake.requests.push(recorded)
         const enqueueing = recorded.method === 'POST' && /^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(recorded.path)
-        const hold = enqueueing ? [...holds].find((h) => !h.claimed) : undefined
-        if (hold) {
-          hold.claimed = true
-          await hold.done
+        if (enqueueing && inProgress >= ENQUEUES_AT_ONCE) {
+          fake.turnedAway.push(recorded)
+          res.writeHead(429, { 'Content-Type': 'text/plain' })
+          res.end('Only one concurrent operation is permitted. Wait until the previous request completes')
+          return
         }
-        const reply = answer(recorded)
-        if (!reply) fake.unmatched.push(recorded)
-        const { status, body } = reply ?? { status: 404, body: {} }
-        res.writeHead(status, { 'Content-Type': 'application/json' })
-        res.end(body === undefined ? undefined : JSON.stringify(body))
+        if (enqueueing) inProgress++
+        try {
+          const hold = enqueueing ? [...holds].find((h) => !h.claimed) : undefined
+          if (hold) {
+            hold.claimed = true
+            await hold.done
+          }
+          const reply = answer(recorded)
+          if (!reply) fake.unmatched.push(recorded)
+          const { status, body } = reply ?? { status: 404, body: {} }
+          res.writeHead(status, { 'Content-Type': 'application/json' })
+          res.end(body === undefined ? undefined : JSON.stringify(body))
+        } finally {
+          if (enqueueing) inProgress--
+        }
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'text/plain' })
         res.end(String(err))

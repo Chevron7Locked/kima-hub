@@ -123,7 +123,9 @@ export class IntegrationError extends Error {
   constructor(
     message: string,
     public integration: string,
-    public retryable: boolean = false
+    public retryable: boolean = false,
+    /** The HTTP status the integration answered with, when it answered. */
+    public status?: number
   ) {
     super(message);
     this.name = 'IntegrationError';

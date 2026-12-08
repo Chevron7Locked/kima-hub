@@ -74,7 +74,9 @@ function slskdRequest(method: string, urlPath: string, body?: unknown, timeoutMs
         if (res.statusCode! >= 400) {
           logger.warn(`[slskd] ${method} ${urlPath} answered ${res.statusCode}: ${data.slice(0, 200)}`)
           const retryable = res.statusCode! >= 500
-          reject(new IntegrationError(`slskd answered with an error (HTTP ${res.statusCode})`, 'soulseek', retryable))
+          reject(
+            new IntegrationError(`slskd answered with an error (HTTP ${res.statusCode})`, 'soulseek', retryable, res.statusCode)
+          )
           return
         }
         if (res.statusCode === 204 || !data) {
@@ -151,6 +153,7 @@ class FakeServerConn extends EventEmitter {
         this._failedReads = 0
         if (!app.server || !app.server.isConnected) this.markDisconnected()
       } catch (error: any) {
+        if (this.destroyed) return
         this._failedReads++
         logger.warn(
           `[slskd] could not read its connection state (${this._failedReads} of ${HEALTH_READS_TO_DROP} in a row): ${error?.message ?? error}`
@@ -233,6 +236,47 @@ type QueueOutcome = { reply: unknown } | { err: unknown }
 /** The ids of the transfers live downloads follow: the only ones this process owns. */
 const heldTransfers = new Set<string>()
 const queueRequests = new Set<QueueRequest>()
+/** How many queue requests slskd admits at once; a third is answered 429 with nothing queued. */
+const QUEUE_REQUESTS_AT_ONCE = 2
+let turnsTaken = 0
+const turnWaiters: Array<() => void> = []
+
+function grantTurns(): void {
+  while (turnsTaken < QUEUE_REQUESTS_AT_ONCE && turnWaiters.length > 0) {
+    turnsTaken++
+    turnWaiters.shift()!()
+  }
+}
+
+/**
+ * Waits for one of the process's two places to send a queue request, shared by every client and handed out in
+ * order. Resolves to the function that gives the place back, or null when the stream closed before its turn came.
+ */
+function takeTurn(stream: PassThrough): Promise<(() => void) | null> {
+  return new Promise((resolve) => {
+    if (stream.destroyed) return resolve(null)
+    let given = false
+    const giveBack = () => {
+      if (given) return
+      given = true
+      turnsTaken--
+      grantTurns()
+    }
+    const onClose = () => {
+      const at = turnWaiters.indexOf(granted)
+      if (at >= 0) turnWaiters.splice(at, 1)
+      resolve(null)
+    }
+    const granted = () => {
+      stream.off('close', onClose)
+      resolve(giveBack)
+    }
+    stream.once('close', onClose)
+    turnWaiters.push(granted)
+    grantTurns()
+  })
+}
+
 /** Files (peer and name) whose sweep stood down for an unanswered request: owed once the last one ends. */
 const owedSweeps = new Set<string>()
 
@@ -246,9 +290,22 @@ function endedReason(state: string): Error | null {
   return new IntegrationError('slskd stopped the download', 'soulseek')
 }
 
+/** The HTTP status slskd answered a queue request with, when it answered with an error. */
+function statusOf(outcome: QueueOutcome): number | undefined {
+  return 'err' in outcome && outcome.err instanceof IntegrationError ? outcome.err.status : undefined
+}
+
+/** Whether slskd answered a queue request that it is busy (429): nothing was queued, and asking again may work. */
+function wasTurnedAway(outcome: QueueOutcome): boolean {
+  return statusOf(outcome) === 429
+}
+
 /** Whether slskd wrote no transfer for a request: it refused it with a 4xx, or named the file in `failed`. */
 function wroteNothing(outcome: QueueOutcome): boolean {
-  if ('err' in outcome) return outcome.err instanceof IntegrationError && !outcome.err.retryable
+  if ('err' in outcome) {
+    const status = statusOf(outcome)
+    return status !== undefined && status >= 400 && status < 500
+  }
   const failed = (outcome.reply as { failed?: unknown } | null)?.failed
   return Array.isArray(failed) && failed.length > 0
 }
@@ -281,28 +338,34 @@ export class SlskdClient extends EventEmitter {
    * connects to the peer before it writes the transfer and answers), and 10 s inside the caller's retry timeout.
    */
   private static readonly ENQUEUE_WAIT_MS = DOWNLOAD_RETRY_TIMEOUT_MS - 10_000
+  /** How long a download waits after slskd answers 429 before it asks again. */
+  private static readonly BUSY_PAUSE_MS = 2000
   /** How long a request is kept open after its download gave up on it, to cancel what slskd writes late. */
   private static readonly ENQUEUE_CAP_MS = 180_000
   private readonly _pollMs: number
   private readonly _maxPolls: number
   private readonly _enqueueWaitMs: number
   private readonly _enqueueCapMs: number
+  private readonly _busyPauseMs: number
 
   /**
    * A download's transfer is polled every `pollMs` and given up on after `maxPolls` polls; its queue request is
-   * waited on for `enqueueWaitMs` and kept open for `enqueueCapMs`.
+   * waited on for `enqueueWaitMs` (not counting the wait for its turn) and kept open for `enqueueCapMs`, and asked
+   * again `busyPauseMs` after slskd answers 429.
    */
   constructor({
     pollMs = SlskdClient.POLL_MS,
     maxPolls = SlskdClient.MAX_POLLS,
     enqueueWaitMs = SlskdClient.ENQUEUE_WAIT_MS,
     enqueueCapMs = SlskdClient.ENQUEUE_CAP_MS,
+    busyPauseMs = SlskdClient.BUSY_PAUSE_MS,
   } = {}) {
     super()
     this._pollMs = pollMs
     this._maxPolls = maxPolls
     this._enqueueWaitMs = enqueueWaitMs
     this._enqueueCapMs = enqueueCapMs
+    this._busyPauseMs = busyPauseMs
     this.server = { conn: new FakeServerConn() }
     this._initConnection()
   }
@@ -457,23 +520,47 @@ export class SlskdClient extends EventEmitter {
       dl.events.emit('error', new IntegrationError(message, 'soulseek', true))
     }
 
-    const request: QueueRequest = { username, filename }
-    queueRequests.add(request)
-    const answered: Promise<QueueOutcome> = slskdPost(
-      `/api/v0/transfers/downloads/${userEnc}`,
-      [dlRequest],
-      this._enqueueCapMs,
-    ).then(
-      (reply) => ({ reply }),
-      (err) => ({ err }),
-    )
-    const outcome = await this._within(answered, this._enqueueWaitMs)
-    if (!outcome) {
-      // The request stays open: whatever slskd writes when it answers is cancelled, with nobody watching.
-      logger.warn(`[slskd] ${username} has not answered the request to queue ${filename}; waiting on in the background`)
-      void this._settleLate(answered, request)
-      refuse('slskd could not queue the download')
-      return
+    // Time spent asking slskd counts toward the reply wait; time spent waiting for a turn does not.
+    let asking = 0
+    let request: QueueRequest
+    let outcome: QueueOutcome | null
+    for (;;) {
+      const giveBack = await takeTurn(dl.stream)
+      if (!giveBack) return
+      if (dl.stream.destroyed) return giveBack()
+
+      request = { username, filename }
+      queueRequests.add(request)
+      const askedAt = Date.now()
+      const answered: Promise<QueueOutcome> = slskdPost(
+        `/api/v0/transfers/downloads/${userEnc}`,
+        [dlRequest],
+        this._enqueueCapMs,
+      ).then(
+        (reply) => ({ reply }),
+        (err) => ({ err }),
+      )
+      // slskd keeps its place until it answers, so Kima does too, even for a request its download gave up on.
+      void answered.then(giveBack)
+      outcome = await this._within(answered, this._enqueueWaitMs - asking)
+      if (!outcome) {
+        // The request stays open: whatever slskd writes when it answers is cancelled, with nobody watching.
+        logger.warn(`[slskd] ${username} has not answered the request to queue ${filename}; waiting on in the background`)
+        void this._settleLate(answered, request)
+        refuse('slskd could not queue the download')
+        return
+      }
+      if (!wasTurnedAway(outcome)) break
+
+      logger.warn(`[slskd] slskd turned away the request to queue ${filename} from ${username} (HTTP 429)`)
+      await this._endRequest(request, false)
+      asking += Date.now() - askedAt + this._busyPauseMs
+      if (asking >= this._enqueueWaitMs) {
+        refuse('slskd was too busy to queue the download')
+        return
+      }
+      await sleepUntilClosed(this._busyPauseMs, dl.stream)
+      if (dl.stream.destroyed) return
     }
     if ('err' in outcome) {
       const err: any = outcome.err

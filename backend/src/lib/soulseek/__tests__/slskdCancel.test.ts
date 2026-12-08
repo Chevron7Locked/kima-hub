@@ -91,7 +91,7 @@ it('reports the failure and cancels nothing when slskd fails the queue request',
 
 it('leaves another client\'s transfer alone when slskd refuses the queue request with a 4xx', async () => {
   expectLog('warn')
-  fake.enqueueStatus = 429
+  fake.enqueueStatus = 400
   fake.transfers.push(orphan())
   const dl = await client.download(PEER, FILE)
 
@@ -371,7 +371,9 @@ describe('a queue request slskd has not answered', () => {
   })
 
   it('is given up on inside the retry timeout of the caller that waits on the download', () => {
-    const wait = (new SlskdClient() as unknown as { _enqueueWaitMs: number })._enqueueWaitMs
+    const idle = new SlskdClient()
+    const wait = (idle as unknown as { _enqueueWaitMs: number })._enqueueWaitMs
+    idle.destroy()
     expect(wait).toBeGreaterThan(30_000)
     expect(wait).toBeLessThan(DOWNLOAD_RETRY_TIMEOUT_MS)
   })
