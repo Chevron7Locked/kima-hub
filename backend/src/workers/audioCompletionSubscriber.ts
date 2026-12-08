@@ -3,6 +3,7 @@ import { vibeQueue } from "./enrichmentQueues";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import * as stageRecords from "../services/stages/stageRecords";
+import { refusedReport } from "../services/stages/refusedReport";
 
 const CHANNEL = "audio:analysis:complete";
 
@@ -73,8 +74,11 @@ export async function startAudioCompletionSubscriber(): Promise<void> {
                 new Error(event.error ?? "analysis failed"),
                 { reported: "audio:analysis:complete" },
                 event.jobId,
-            ).catch((err: Error) =>
-                logger.warn(`[AudioSub] Failed to record analysis failure: ${err.message}`),
+            ).then(
+                (took) => {
+                    if (!took) logger.debug(`[AudioSub] ${refusedReport(event.trackId, "analysis", event.jobId)}`);
+                },
+                (err: Error) => logger.warn(`[AudioSub] Failed to record analysis failure: ${err.message}`),
             );
             return;
         }
@@ -85,8 +89,11 @@ export async function startAudioCompletionSubscriber(): Promise<void> {
             "analyzer",
             { syncedFrom: "audio:analysis:complete", answer: "completed" },
             event.jobId,
-        ).catch((err: Error) =>
-            logger.warn(`[AudioSub] Failed to record analysis success: ${err.message}`),
+        ).then(
+            (took) => {
+                if (!took) logger.debug(`[AudioSub] ${refusedReport(event.trackId, "analysis", event.jobId)}`);
+            },
+            (err: Error) => logger.warn(`[AudioSub] Failed to record analysis success: ${err.message}`),
         );
     });
 

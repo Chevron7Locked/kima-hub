@@ -18,6 +18,7 @@ import { logger } from "../../utils/logger";
 import { TimeoutError, withTimeout } from "../../utils/timeout";
 import { prisma } from "../../utils/db";
 import * as stageRecords from "../../services/stages/stageRecords";
+import { refusedReport } from "../../services/stages/refusedReport";
 import { persistAcoustidFingerprint } from "../../services/acoustidIdentification";
 import { FPCALC_TIMEOUT_MS, fpcalcService } from "../../services/fpcalc";
 import { featureDetection } from "../../services/featureDetection";
@@ -62,6 +63,11 @@ async function reopenRecordingThatNeverAskedAcoustid(trackId: string): Promise<v
     }
 }
 
+/** Says in the log that the record refused this item's report, its claim having been re-issued. */
+function logRefused(item: FingerprintItem): void {
+    logger.debug(`[Enrichment] ${refusedReport(item.trackId, "fingerprint", item.jobId)}`);
+}
+
 /** Answer one fingerprint question with local fpcalc and store the fingerprint
  * whatever identification later finds, since dedupe uses it too. A stored
  * fingerprint is reused, never recomputed. Failures go through stageRecords.fail. */
@@ -81,6 +87,7 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
                 characters: track.acoustidFingerprint.length,
             }, item.jobId);
             if (took) await reopenRecordingThatNeverAskedAcoustid(item.trackId);
+            else logRefused(item);
             return;
         }
 
@@ -104,7 +111,7 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
         const stored = await stageRecords.writeWhileClaimed(item.trackId, "fingerprint", item.jobId, (tx) =>
             persistAcoustidFingerprint(item.trackId, fingerprint.fingerprint, tx));
         if (!stored) {
-            logger.debug(`[Enrichment] Fingerprint for ${item.trackId} refused: its claim was re-issued`);
+            logRefused(item);
             return;
         }
         const took = await stageRecords.answer(item.trackId, "fingerprint", "fpcalc", {
@@ -112,6 +119,7 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
             duration: fingerprint.duration,
         }, item.jobId);
         if (took) await reopenRecordingThatNeverAskedAcoustid(item.trackId);
+        else logRefused(item);
     } catch (err) {
         // A song deleted since it was claimed has nothing left to fingerprint or fail.
         if (isEntityGone(err)) {
@@ -121,9 +129,10 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
         logger.debug(
             `[Enrichment] Fingerprint failed for ${item.trackId}: ${(err as Error).message}`,
         );
-        await stageRecords.fail(item.trackId, "fingerprint", "fpcalc", err, {
+        const took = await stageRecords.fail(item.trackId, "fingerprint", "fpcalc", err, {
             paths: ["fpcalc"],
         }, item.jobId);
+        if (!took) logRefused(item);
     }
 }
 
@@ -172,14 +181,22 @@ export function createFingerprintPool(options: { concurrency: number; budgetMs: 
                     logger.warn(
                         `[Enrichment] Fingerprint work for ${item.trackId} did not finish: ${(err as Error).message}`,
                     );
-                    await stageRecords.fail(
-                        item.trackId,
-                        "fingerprint",
-                        "fpcalc",
-                        err,
-                        { paths: ["fpcalc"], timedOut: err instanceof TimeoutError },
-                        item.jobId,
-                    );
+                    try {
+                        const took = await stageRecords.fail(
+                            item.trackId,
+                            "fingerprint",
+                            "fpcalc",
+                            err,
+                            { paths: ["fpcalc"], timedOut: err instanceof TimeoutError },
+                            item.jobId,
+                        );
+                        if (!took) logRefused(item);
+                    } catch (reportErr) {
+                        logger.warn(
+                            `[Enrichment] Could not record the fingerprint failure for ${item.trackId}: ` +
+                                (reportErr as Error).message,
+                        );
+                    }
                 })
                 .finally(() => {
                     work.delete(run);

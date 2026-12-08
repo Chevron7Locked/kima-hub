@@ -47,6 +47,7 @@ import express from "express";
 import request from "supertest";
 
 import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
 import analysisRouter from "../analysis";
 import { internalSecret } from "../../utils/internalSecret";
 import { waitForRedisReady } from "../../utils/redis";
@@ -162,6 +163,26 @@ describe("vibe report endpoints", () => {
         expect((await prisma.trackStage.findFirst({ where: { trackId, stage: "embedding" } }))?.status).toBe("working");
         expect((await prisma.track.findUnique({ where: { id: trackId } }))?.vibeAnalysisStatus).toBe("processing");
         await unseed("noclaim");
+    });
+
+    it.each(["success", "failure"])("logs a %s report whose claim was re-issued as refused, and still answers 200", async (kind) => {
+        const trackId = await seedTrack(`ref${kind}`);
+        const debug = jest.spyOn(logger, "debug").mockImplementation(() => undefined);
+        try {
+            const res = await request(app)
+                .post(`/api/analysis/vibe/${kind}`)
+                .set("x-internal-secret", secret)
+                .send({ trackId, jobId: `track-${trackId}-embedding-1-r1`, errorMessage: "onnx runtime aborted" });
+            expect(res.status).toBe(200);
+
+            const logged = debug.mock.calls.map((call) => String(call[0]));
+            expect(logged.some((line) =>
+                line.includes(`embedding for ${trackId}: refused`) && line.includes("no answer recorded"))).toBe(true);
+        } finally {
+            debug.mockRestore();
+        }
+        expect((await prisma.trackStage.findFirst({ where: { trackId, stage: "embedding" } }))?.status).toBe("working");
+        await unseed(`ref${kind}`);
     });
 
     it("reports without this server's secret are refused and write nothing", async () => {

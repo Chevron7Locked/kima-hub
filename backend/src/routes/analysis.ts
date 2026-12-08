@@ -7,6 +7,7 @@ import { eventBus } from "../services/eventBus";
 import { startEnrichmentNow } from "../workers/unifiedEnrichment";
 import { ownedSongSql } from "../utils/playableSong";
 import * as stageRecords from "../services/stages/stageRecords";
+import { refusedReport } from "../services/stages/refusedReport";
 import os from "os";
 import { isInternalSecret } from "../utils/internalSecret";
 import { invalidRequest } from "../utils/errors";
@@ -241,7 +242,7 @@ router.post("/vibe/failure", async (req, res) => {
         // reads TrackStage for track stages, so no EnrichmentFailure row is written.
         // Record the CLAP worker's failure on its retry ladder, so it closes when
         // the ladder runs out.
-        await stageRecords.fail(
+        const took = await stageRecords.fail(
             report.trackId,
             "embedding",
             "clap",
@@ -249,6 +250,7 @@ router.post("/vibe/failure", async (req, res) => {
             { reportedCode: errorCode, trackName },
             report.jobId,
         );
+        if (!took) logger.debug(`[Analysis] ${refusedReport(report.trackId, "embedding", report.jobId)}`);
 
         res.json({ message: "Failure recorded" });
         eventBus.emit({ type: "enrichment:progress", userId: "*", payload: { phase: "vibe" } });
@@ -343,7 +345,8 @@ router.post("/vibe/success", async (req, res) => {
 
         // The embedding stage record is the failure record, so answering it here also
         // clears it from the failures list.
-        await stageRecords.answer(report.trackId, "embedding", "clap", { outcome: "embedded" }, report.jobId);
+        const took = await stageRecords.answer(report.trackId, "embedding", "clap", { outcome: "embedded" }, report.jobId);
+        if (!took) logger.debug(`[Analysis] ${refusedReport(report.trackId, "embedding", report.jobId)}`);
 
         res.json({ message: "Stale failures resolved" });
         eventBus.emit({ type: "enrichment:progress", userId: "*", payload: { phase: "vibe" } });

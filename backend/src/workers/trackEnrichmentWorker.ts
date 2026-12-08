@@ -3,6 +3,7 @@ import { createWorkerConnection, QUEUE_NAMES } from "./enrichmentQueues";
 import { isEntityGone } from "./entityGone";
 import { identifyTrack } from "./enrichment/identification";
 import * as stageRecords from "../services/stages/stageRecords";
+import { refusedReport } from "../services/stages/refusedReport";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 
@@ -29,7 +30,7 @@ export async function startTrackEnrichmentWorker(): Promise<Worker> {
             const outcome = await identifyTrack(trackId, job.id);
             logger.debug(
                 outcome === "refused"
-                    ? `[TrackWorker] ${trackId}: refused, claim ${job.id} is no longer the open one; no answer recorded`
+                    ? `[TrackWorker] ${refusedReport(trackId, "recording", job.id)}`
                     : `[TrackWorker] ${trackId}: recording question settled (${outcome})`,
             );
         },
@@ -55,7 +56,10 @@ export async function startTrackEnrichmentWorker(): Promise<Worker> {
 
         // The stage record owns the attempt: its retry ladder decides when to stop
         // asking, and it is the only record of this failure the failures API reads.
-        await stageRecords.fail(trackId, "recording", "musicbrainz", err, { queueJobId: job.id }, job.id).catch(
+        await stageRecords.fail(trackId, "recording", "musicbrainz", err, { queueJobId: job.id }, job.id).then(
+            (took) => {
+                if (!took) logger.debug(`[TrackWorker] ${refusedReport(trackId, "recording", job.id)}`);
+            },
             (reportErr: Error) =>
                 logger.warn(`[TrackWorker] Could not record track ${trackId}'s failure: ${reportErr.message}`),
         );

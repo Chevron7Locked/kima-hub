@@ -28,6 +28,7 @@ jest.mock("../../../routes/library/trackPath", () => ({
 }));
 
 import { prisma } from "../../../utils/db";
+import { logger } from "../../../utils/logger";
 import * as stageRecords from "../../../services/stages/stageRecords";
 import { putStage } from "../../../__tests__/helpers/trackStage";
 import {
@@ -69,6 +70,13 @@ async function claimed(trackId: string, extra: Record<string, unknown> = {}): Pr
     if (result.kind !== "claimed") throw new Error(`expected a claim, got ${result.kind}`);
     const track = await prisma.track.findUniqueOrThrow({ where: { id: trackId }, select: { filePath: true } });
     return { trackId, filePath: track.filePath, jobId: result.jobId };
+}
+
+/** The debug lines saying the fingerprint record refused this song's report. */
+function refusals(trackId: string): string[] {
+    return (logger.debug as jest.Mock).mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes(`fingerprint for ${trackId}: refused`) && line.includes("no answer recorded"));
 }
 
 async function stageRow(trackId: string, stage = "fingerprint") {
@@ -194,6 +202,18 @@ describe("answerFingerprint", () => {
         expect(await storedFingerprint(id("a7"))).toBeNull();
         expect((await stageRow(id("a7")))?.status).toBe("pending");
         expect((await stageRow(id("a7"), "recording"))?.status).toBe("done");
+        expect(refusals(id("a7"))).toHaveLength(1);
+    });
+
+    it("logs a failure the record refused as refused, for a claim re-issued while fpcalc failed", async () => {
+        mockFingerprintFile.mockRejectedValue(new Error("fpcalc exited 3"));
+        const item = await claimed(id("a9"));
+        await stageRecords.askAgain({ stages: ["fingerprint"], trackIds: [id("a9")] });
+
+        await answerFingerprint(item);
+
+        expect((await stageRow(id("a9")))?.status).toBe("pending");
+        expect(refusals(id("a9"))).toHaveLength(1);
     });
 
     it("reopens nothing when the stored fingerprint's answer was refused", async () => {
@@ -204,6 +224,7 @@ describe("answerFingerprint", () => {
         await answerFingerprint(item);
 
         expect((await stageRow(id("a8"), "recording"))?.status).toBe("done");
+        expect(refusals(id("a8"))).toHaveLength(1);
     });
 
     it("leaves a recording answer alone when AcoustID was asked", async () => {
@@ -262,6 +283,37 @@ describe("the fingerprint pool", () => {
         for (const item of items) {
             expect((await stageRow(item.trackId))?.status).toBe("done");
             expect(await storedFingerprint(item.trackId)).toBe(FINGERPRINT);
+        }
+    });
+
+    it("logs a budget failure the record refused as refused, when the claim was re-issued while fpcalc hung", async () => {
+        mockFingerprintFile.mockImplementation(() => new Promise<never>(() => undefined));
+        const pool = createFingerprintPool({ concurrency: 1, budgetMs: 100 });
+        const item = await claimed(id("h3"));
+        await stageRecords.askAgain({ stages: ["fingerprint"], trackIds: [id("h3")] });
+
+        pool.start(item);
+        await pool.settled();
+
+        expect((await stageRow(id("h3")))?.status).toBe("pending");
+        expect(refusals(id("h3"))).toHaveLength(1);
+    });
+
+    it("warns, and settles, when recording a budget failure itself throws", async () => {
+        mockFingerprintFile.mockImplementation(() => new Promise<never>(() => undefined));
+        const failSpy = jest.spyOn(stageRecords, "fail").mockRejectedValue(new Error("db down"));
+        try {
+            const pool = createFingerprintPool({ concurrency: 1, budgetMs: 100 });
+            pool.start(await claimed(id("h4")));
+            await pool.settled();
+
+            expect(failSpy).toHaveBeenCalled();
+            expect((logger.warn as jest.Mock).mock.calls.map((c) => String(c[0])).join("\n")).toContain(
+                `Could not record the fingerprint failure for ${id("h4")}: db down`,
+            );
+            expect(refusals(id("h4"))).toHaveLength(0);
+        } finally {
+            failSpy.mockRestore();
         }
     });
 

@@ -1,16 +1,17 @@
 /**
  * The recording worker's turn for one job: it skips a job whose claim was re-issued before it starts, and says what
  * `identifyTrack` returned, so a refused report (a claim re-issued while it worked) is logged as refused and not as
- * a settled question. Redis, BullMQ and the identification job are mocked.
+ * a settled question; a failure the record refused is logged the same way. Redis, BullMQ and the job are mocked.
  */
 
 type Processor = (job: { id: string; data: { trackId: string; trackTitle: string } }) => Promise<void>;
 let processor: Processor | undefined;
+const handlers: Record<string, (...args: unknown[]) => Promise<void>> = {};
 
 jest.mock("bullmq", () => ({
     Worker: jest.fn().mockImplementation((_queue: string, run: Processor) => {
         processor = run;
-        return { on: jest.fn() };
+        return { on: jest.fn((event: string, cb: (...args: unknown[]) => Promise<void>) => { handlers[event] = cb; }) };
     }),
 }));
 
@@ -29,9 +30,10 @@ jest.mock("../enrichment/identification", () => ({
 }));
 
 const mockClaimIsCurrent = jest.fn();
+const mockFail = jest.fn();
 jest.mock("../../services/stages/stageRecords", () => ({
     claimIsCurrent: (...args: unknown[]) => mockClaimIsCurrent(...args),
-    fail: jest.fn(),
+    fail: (...args: unknown[]) => mockFail(...args),
 }));
 
 const mockDebug = jest.fn();
@@ -71,6 +73,20 @@ describe("the recording worker's turn", () => {
             expect(logged().some((line) => line.includes(`settled (${outcome})`))).toBe(true);
             expect(logged().some((line) => line.includes("refused"))).toBe(false);
         }
+    });
+
+    it("logs a job failure the record refused as refused, and one it took as nothing of the kind", async () => {
+        const failed = (): Promise<void> => handlers.failed(job, new Error("musicbrainz timed out"));
+
+        mockFail.mockResolvedValue(false);
+        await failed();
+        expect(logged().some((line) =>
+            line.includes("recording for t1: refused") && line.includes("no answer recorded"))).toBe(true);
+
+        mockDebug.mockClear();
+        mockFail.mockResolvedValue(true);
+        await failed();
+        expect(logged().some((line) => line.includes("refused"))).toBe(false);
     });
 
     it("does not start a job whose claim was re-issued before it began", async () => {

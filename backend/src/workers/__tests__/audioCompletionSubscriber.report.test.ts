@@ -43,6 +43,7 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
 import { startAudioCompletionSubscriber, stopAudioCompletionSubscriber } from "../audioCompletionSubscriber";
 
 jest.setTimeout(30_000);
@@ -170,5 +171,19 @@ describe("audio completion reports: the analyzer reports, the backend writes", (
         await emit({ trackId: "trk_sub_new", status: "complete" });
         expect(await prisma.trackStage.count({ where: { trackId: "trk_sub_new" } })).toBe(0);
         await unseed("trk_sub_new");
+    });
+
+    it.each(["failed", "complete"])("logs a %s report whose claim was re-issued as refused, and settles nothing", async (status) => {
+        const id = `trk_sub_ref_${status}`;
+        await seedTrack(id, "processing");
+        (logger.debug as jest.Mock).mockClear();
+
+        await emit({ trackId: id, status, error: "decode frame failed: transient", jobId: `track-${id}-analysis-1-r1` });
+
+        const logged = (logger.debug as jest.Mock).mock.calls.map((call) => String(call[0]));
+        expect(logged.some((line) =>
+            line.includes(`analysis for ${id}: refused`) && line.includes("no answer recorded"))).toBe(true);
+        expect((await prisma.trackStage.findFirst({ where: { trackId: id, stage: "analysis" } }))?.status).toBe("working");
+        await unseed(id);
     });
 });

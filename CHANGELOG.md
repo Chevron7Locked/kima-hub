@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The all-in-one image updates its database at start with the same steps as the separate backend image, and logs the same `[MIGRATE]` lines; like it, it now stops at start when it cannot mark an older database's first migration applied, instead of carrying on. The separate backend image no longer waits 3 seconds before that update.
 
 ### Fixed
+- Re-deciding everything now drops the enrichment jobs still waiting in the queue, also reopens songs a worker was in the middle of, and counts only the songs it actually reopened. A recording or fingerprint job that finishes after its song was reopened writes nothing, and the log says its late answer was refused.
 - A library scan after you remove a lot of music at once (a drive, a big folder, or a large album of untagged files) no longer stalls or fails and rolls back the whole scan. Songs that have another copy still hand their plays, likes, playlist entries and share links over to it.
 - Playlist, browsed playlist and Discover lengths are rounded to the nearest minute like a mix's, a playlist of short songs says "1 min" instead of "0 min", and a length on the hour reads "2 hr".
 - Discover generation logs (`logs/discovery`) no longer pile up: starting a generation keeps the newest 20.
