@@ -620,9 +620,14 @@ describe("reconcileDeletedTracks", () => {
     describe("a drive's worth of songs", () => {
         // A statement takes at most 32767 bind parameters: a sweep that retires more songs than that passes its id
         // lists as arrays. The library is built inside a transaction that is rolled back, so no other test ever sees
-        // it.
+        // it. A dozen songs to an album, as in a real one, keeps the replacement self-join on albumId small, and
+        // slices keep each insert short: a statement past the database's 60 s cap fails under load, not alone.
         const RETIRING = 32_800;
         const LIVE = 300_000;
+        const SONGS = RETIRING + LIVE;
+        const SONGS_PER_ALBUM = 12;
+        const ALBUMS = Math.ceil(SONGS / SONGS_PER_ALBUM);
+        const SLICE_ROWS = 25_000;
         class Rollback extends Error {}
 
         it("retires more songs than a statement has bind parameters", async () => {
@@ -634,15 +639,18 @@ describe("reconcileDeletedTracks", () => {
                     await tx.$executeRaw`
                         INSERT INTO "Album" (id, "artistId", "rgMbid", "identityKey", title, "primaryType")
                         SELECT 'reconbig' || n, 'reconart', 'reconbigrg' || n, 'reconbigak' || n, 'Big ' || n, 'Album'
-                          FROM generate_series(0, 399) n`;
-                    await tx.$executeRaw`
-                        INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "missingSince", "moodTags", "essentiaGenres", "updatedAt")
-                        SELECT 'reconbigt' || i, 'reconbig' || (i % 400), 'song ' || i, i / 400 + 1, 200,
-                               '/tmp/reconbigt' || i || '.flac', now(), 1,
-                               CASE WHEN i < ${RETIRING} THEN now() - interval '5 minutes' END, '{}'::text[], '{}'::text[], now()
-                          FROM generate_series(0, ${RETIRING + LIVE - 1}) i`;
+                          FROM generate_series(0, ${ALBUMS - 1}) n`;
+                    for (let from = 0; from < SONGS; from += SLICE_ROWS) {
+                        await tx.$executeRaw`
+                            INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "missingSince", "moodTags", "essentiaGenres", "updatedAt")
+                            SELECT 'reconbigt' || i, 'reconbig' || (i % ${ALBUMS}), 'song ' || i, i / ${ALBUMS} + 1, 200,
+                                   '/tmp/reconbigt' || i || '.flac', now(), 1,
+                                   CASE WHEN i < ${RETIRING} THEN now() - interval '5 minutes' END, '{}'::text[], '{}'::text[], now()
+                              FROM generate_series(${from}, ${Math.min(from + SLICE_ROWS, SONGS) - 1}) i`;
+                    }
                     // The planner knows the size of the library, as it does of a real one (without this it plans for
                     // the handful of rows other tests left, and a join over 300 thousand rows runs for minutes).
+                    await tx.$executeRaw`ANALYZE "Album"`;
                     await tx.$executeRaw`ANALYZE "Track"`;
                     outcome = await reconcileDeletedTracks(tx, scanStartedAt());
                     left = await tx.track.count({ where: { id: { startsWith: `${P}bigt` } } });
