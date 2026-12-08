@@ -35,9 +35,11 @@ module.exports = {
     ],
     // The ts-jest preset only claims .ts/.tsx; the second entry is what actually
     // transforms the ESM above. Scoped to .js/.mjs so nothing else changes.
+    // Transpile only (tsconfig.jest.json): a full type-check keeps a TypeScript program in every worker, about
+    // 1 GB, and a worker that heavy can outlive jest-worker's 500 ms exit window. `npm run typecheck` checks types.
     transform: {
-        '^.+\\.tsx?$': ['ts-jest', {}],
-        '^.+\\.m?js$': ['ts-jest', { tsconfig: { allowJs: true, module: 'commonjs' } }],
+        '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.jest.json' }],
+        '^.+\\.m?js$': ['ts-jest', { tsconfig: { allowJs: true, module: 'commonjs', isolatedModules: true } }],
     },
     moduleNameMapper: {
         // p-queue is pure ESM and cannot be required() by Jest's CJS runner.
