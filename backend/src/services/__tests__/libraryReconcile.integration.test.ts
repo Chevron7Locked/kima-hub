@@ -618,10 +618,10 @@ describe("reconcileDeletedTracks", () => {
     });
 
     describe("a drive's worth of songs", () => {
-        // A statement takes at most 32767 bind parameters: a sweep that retires more songs than that passes its id
-        // lists as arrays. The library is built inside a transaction that is rolled back, so no other test ever sees
-        // it. A dozen songs to an album, as in a real one, keeps the replacement self-join on albumId small, and
-        // slices keep each insert short: a statement past the database's 60 s cap fails under load, not alone.
+        // A sweep that retires more songs than a statement has bind parameters (32767) passes its ids as arrays. The
+        // library is built in a transaction that is rolled back, a dozen songs to an album as in a real one (untagged
+        // albums are tested below). Slices keep each insert short: one past `STATEMENT_TIMEOUT` (60 s, test global
+        // setup) fails under load only.
         const RETIRING = 32_800;
         const LIVE = 300_000;
         const SONGS = RETIRING + LIVE;
@@ -649,7 +649,7 @@ describe("reconcileDeletedTracks", () => {
                               FROM generate_series(${from}, ${Math.min(from + SLICE_ROWS, SONGS) - 1}) i`;
                     }
                     // The planner knows the size of the library, as it does of a real one (without this it plans for
-                    // the handful of rows other tests left, and a join over 300 thousand rows runs for minutes).
+                    // the handful of rows other tests left, and the sweep's joins over 300 thousand rows crawl).
                     await tx.$executeRaw`ANALYZE "Album"`;
                     await tx.$executeRaw`ANALYZE "Track"`;
                     outcome = await reconcileDeletedTracks(tx, scanStartedAt());
@@ -663,6 +663,70 @@ describe("reconcileDeletedTracks", () => {
             expect(logged).toBe(RETIRING);
             expect(await prisma.track.count({ where: { id: { startsWith: `${P}bigt` } } })).toBe(0);
         }, 180_000);
+    });
+
+    describe("an album of untagged songs", () => {
+        // A folder of files with no track numbers: every song is track 0 with no disc, so every song shares a slot with
+        // every other. The copies are told apart by title alone, so the work must follow the titles, not the pairs.
+        const GONE = 3_000;
+        const FILLER = 40_000;
+        class Rollback extends Error {}
+
+        it("finds the copy of each song on an album of untagged songs by title, ignoring case, inside a statement budget", async () => {
+            let reasons = new Map<string, string>();
+            let played: Array<string | null> = [];
+            await expect(
+                prisma.$transaction(async (tx) => {
+                    await tx.$executeRaw`
+                        INSERT INTO "Album" (id, "artistId", "rgMbid", "identityKey", title, "primaryType")
+                        VALUES ('reconuntag', 'reconart', 'reconuntagrg', 'reconuntagak', 'Untagged', 'Album'),
+                               ('reconfill', 'reconart', 'reconfillrg', 'reconfillak', 'Filler', 'Album')`;
+                    // Half the retiring songs have a copy in another case, the rest none; one in ten is non-ASCII.
+                    await tx.$executeRaw`
+                        INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "missingSince", "moodTags", "essentiaGenres", "updatedAt")
+                        SELECT 'reconug' || i, 'reconuntag',
+                               CASE WHEN i % 10 = 0 THEN 'Été ' || i ELSE 'song ' || i END, 0, 200,
+                               '/tmp/reconug' || i || '.flac', now(), 1, now() - interval '5 minutes', '{}'::text[], '{}'::text[], now()
+                          FROM generate_series(0, ${GONE - 1}) i`;
+                    await tx.$executeRaw`
+                        INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "moodTags", "essentiaGenres", "updatedAt")
+                        SELECT 'reconul' || i, 'reconuntag',
+                               CASE WHEN i >= ${GONE / 2} THEN 'other ' || i WHEN i % 10 = 0 THEN 'ÉTÉ ' || i ELSE 'SONG ' || i END, 0, 200,
+                               '/tmp/reconul' || i || '.flac', now(), 1, '{}'::text[], '{}'::text[], now()
+                          FROM generate_series(0, ${GONE - 1}) i`;
+                    await tx.$executeRaw`
+                        INSERT INTO "Play" (id, "userId", "trackId", "playedAt")
+                        SELECT 'reconugp' || i, 'reconuser', 'reconug' || i, now() - interval '3 minutes'
+                          FROM generate_series(0, ${GONE - 1}) i`;
+                    await tx.$executeRaw`
+                        INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "moodTags", "essentiaGenres", "updatedAt")
+                        SELECT 'reconfl' || i, 'reconfill', 'filler ' || i, i + 1, 200,
+                               '/tmp/reconfl' || i || '.flac', now(), 1, '{}'::text[], '{}'::text[], now()
+                          FROM generate_series(0, ${FILLER - 1}) i`;
+                    await tx.$executeRaw`ANALYZE "Album"`;
+                    await tx.$executeRaw`ANALYZE "Track"`;
+                    // Matching every song to every other takes minutes here; the sweep takes seconds. The budget holds
+                    // the sweep's later statements too, with room for a loaded machine.
+                    await tx.$executeRaw`SET LOCAL statement_timeout = '30s'`;
+                    await reconcileDeletedTracks(tx, scanStartedAt());
+                    const log = await tx.removalLog.findMany({ where: { filePath: { startsWith: `/tmp/${P}ug` } } });
+                    reasons = new Map(log.map((l) => [l.filePath, l.reason]));
+                    played = (await tx.play.findMany({ where: { id: { startsWith: `${P}ugp` } } })).map((p) => p.trackId);
+                    throw new Rollback();
+                }, { timeout: 120_000, maxWait: 30_000 }),
+            ).rejects.toBeInstanceOf(Rollback);
+            expect(reasons.size).toBe(GONE);
+            // Each play went to its own song's copy, and the songs with no copy kept theirs.
+            expect(played.filter((t) => t !== null).sort()).toEqual(
+                Array.from({ length: GONE / 2 }, (_, i) => `${P}ul${i}`).sort(),
+            );
+            expect(played.length).toBe(GONE);
+            for (let i = 0; i < GONE; i++) {
+                expect(reasons.get(`/tmp/${P}ug${i}.flac`)).toBe(
+                    i < GONE / 2 ? "replaced-by-another-file" : "file-missing-confirmed",
+                );
+            }
+        }, 150_000);
     });
 
     it("a play reported for a retiring song while the sweep is under way is refused, never recorded and lost", async () => {
@@ -1088,6 +1152,22 @@ describe("which copy takes over", () => {
         await sweep();
 
         expect(await where()).toEqual({ play: `${P}z-mp3`, like: `${P}z-mp3`, item: `${P}z-mp3`, queue: [`${P}z-mp3`], stateTrack: `${P}z-mp3` });
+    });
+
+    it("a corrupt copy in the song's slot takes the history, and a playable copy of its recording elsewhere takes the queue", async () => {
+        await seedGone();
+        await prisma.track.update({ where: { id: `${P}g` }, data: { recordingMbid: `${P}-rec` } });
+        await seedCopy("bad", { corrupt: true });
+        await prisma.track.update({ where: { id: `${P}bad` }, data: { recordingMbid: `${P}-rec` } });
+        await prisma.track.create({
+            data: { id: `${P}other`, albumId: `${P}alb`, trackNo: 2, title: "Schema (remaster)", duration: 200, filePath: `/tmp/${P}other.bin`,
+                fileModified: new Date(), fileSize: 1, mime: "MPEG 1 Layer 3", recordingMbid: `${P}-rec` },
+        });
+        await seedHistoryAndQueue();
+
+        await sweep();
+
+        expect(await where()).toEqual({ play: `${P}bad`, like: `${P}bad`, item: `${P}bad`, queue: [`${P}other`], stateTrack: `${P}other` });
     });
 
     it("of two playable copies, the lossless one wins even when its id sorts later", async () => {

@@ -27,7 +27,7 @@ import { nodeClock } from "../utils/nodeClock";
 import { bestCopyFirst, playableSongSql } from "../utils/playableSong";
 import { playlistsHoldingTrackIds, type HeldPlaylist } from "./playlistEvents";
 import { deleteSongs } from "./library/albumDelete";
-import { carryHistory, holdCopies, pairsOf, recordingCopies, type Replacement } from "./library/songHistory";
+import { carryHistory, holdCopies, recordingCopies, type Replacement } from "./library/songHistory";
 import { songsWithBusyPlayHistory } from "./playRecording";
 import { entriesOf, hydrateQueue, ON_LIBRARY_ALBUM_LOCATION, type QueueEntry } from "./savedQueue";
 
@@ -302,39 +302,100 @@ async function updateSavedQueues(tx: Prisma.TransactionClient, retired: string[]
     }
 }
 
-// The copies of each retiring track from one query: same album slot first (disc, track number, title ignoring case),
-// then the same recording id in another slot, then its recording (`recordingMbid`) on another library album. Different
-// recording ids are different recordings. A Discover or missing copy is none; a corrupt one is for history only. Best:
-// playable, lossless, higher bitrate (`Track.bitrate`, else size over duration; none ranks last), lower id.
+// The copies of each retiring track: same album slot first (disc, track number, and title ignoring case or recording
+// id), then the same recording id in another slot, then its recording (`recordingMbid`) on another library album.
+// Different recording ids are different recordings. A Discover or missing copy is none; a corrupt one is for history
+// only. Best: playable, lossless, higher bitrate (`Track.bitrate`, else size over duration; none ranks last), lower id.
 async function findReplacements(tx: Prisma.TransactionClient, ids: string[]): Promise<Replacement[]> {
-    // Titles are compared here, not in SQL: the database lower-cases ASCII only.
-    const sameSlot = await tx.$queryRaw<
-        Array<{ gone: string; kept: string; playable: boolean; goneTitle: string; keptTitle: string; goneMbid: string | null; keptMbid: string | null }>
-    >`
-        SELECT g.id AS gone, k.id AS kept, (${playableSongSql("k", "ka")}) AS playable, g.title AS "goneTitle", k.title AS "keptTitle",
-               g."recordingMbid" AS "goneMbid", k."recordingMbid" AS "keptMbid"
+    const gone = await tx.$queryRaw<SlotSong[]>`
+        SELECT g.id, g."albumId", g."trackNo", g."discNumber", g.title, g."recordingMbid"
           FROM "Track" g
-          JOIN "Track" k
-            ON k."albumId" = g."albumId"
-           AND k.id <> g.id
-           AND ((k."trackNo" = g."trackNo" AND k."discNumber" IS NOT DISTINCT FROM g."discNumber")
-                OR (g."recordingMbid" IS NOT NULL AND k."recordingMbid" = g."recordingMbid"))
-          JOIN "Album" ka ON ka.id = k."albumId" AND ka.location = 'LIBRARY'
+          JOIN "Album" ga ON ga.id = g."albumId" AND ga.location = 'LIBRARY'
          WHERE g.id = ANY(${ids}::text[])
+         ORDER BY g.id`;
+    const albums = [...new Set(gone.map((g) => g.albumId))];
+    // Each album's live songs are read once, best copy first, and matched to the retiring ones here: an album of songs
+    // with no track numbers all share one slot, and joining them in the database pairs every song with every other.
+    const kept = await tx.$queryRaw<SlotSong[]>`
+        SELECT k.id, k."albumId", k."trackNo", k."discNumber", k.title, k."recordingMbid", (${playableSongSql("k", "ka")}) AS playable
+          FROM "Track" k
+          JOIN "Album" ka ON ka.id = k."albumId" AND ka.location = 'LIBRARY'
+         WHERE k."albumId" = ANY(${albums}::text[])
            AND k."missingSince" IS NULL
-         ORDER BY g.id,
-                  (k."trackNo" = g."trackNo" AND k."discNumber" IS NOT DISTINCT FROM g."discNumber") DESC,
-                  ${bestCopyFirst()}
-    `;
-    const pairs = pairsOf(
-        sameSlot.filter((row) =>
-            row.goneMbid && row.keptMbid ? row.goneMbid === row.keptMbid : row.goneTitle.toLowerCase() === row.keptTitle.toLowerCase(),
-        ),
-    );
+         ORDER BY ${bestCopyFirst()}`;
+    const pairs = sameAlbumPairs(gone, kept);
     // A song with no copy on its own album follows its recording to a library copy on another album (match by
     // MusicBrainz recording id only; a song with no id follows nothing).
     const found = new Set(pairs.map((p) => p.gone));
     pairs.push(...(await recordingCopies(tx, ids.filter((id) => !found.has(id)), ids)));
+    return pairs;
+}
+
+interface SlotSong {
+    id: string;
+    albumId: string;
+    trackNo: number;
+    discNumber: number | null;
+    title: string;
+    recordingMbid: string | null;
+    playable?: boolean;
+}
+
+// A run of live copies in best-first order, and the first of them a person can play.
+interface Run {
+    all: SlotSong[];
+    playable: SlotSong | undefined;
+}
+
+// A live song is a copy of a retiring one in its slot (disc and track number) when the recording ids are equal, or
+// when either has none and the titles are equal ignoring case; and elsewhere on the album when only the ids are equal.
+// Titles go through `toLowerCase`, not SQL: the database lower-cases ASCII only. Songs are indexed by slot and title,
+// so one costs its copies, not its album. `live` is best copy first; the result follows `gone`.
+function sameAlbumPairs(gone: SlotSong[], live: SlotSong[]): Replacement[] {
+    const retiring = new Set(gone.map((g) => g.id));
+    const kept = live.filter((k) => !retiring.has(k.id));
+    const rank = new Map(kept.map((k, i) => [k.id, i]));
+    const add = (index: Map<string, Run>, key: string, song: SlotSong) => {
+        const run = index.get(key) ?? { all: [], playable: undefined };
+        run.all.push(song);
+        if (song.playable && !run.playable) run.playable = song;
+        index.set(key, run);
+    };
+    const slotKey = (s: SlotSong) => `${s.albumId}\0${s.discNumber ?? "-"}\0${s.trackNo}`;
+    const titleKey = (s: SlotSong) => `${slotKey(s)}\0${s.title.toLowerCase()}`;
+    const byTitle = new Map<string, Run>(); // every live song, by slot and title
+    const byBlankTitle = new Map<string, Run>(); // live songs with no recording id, by slot and title
+    const byRecording = new Map<string, Run>(); // live songs with a recording id, by slot and id
+    const byAlbumRecording = new Map<string, Run>(); // the same, by album and id
+    for (const k of kept) {
+        add(byTitle, titleKey(k), k);
+        if (k.recordingMbid) {
+            add(byRecording, `${slotKey(k)}\0${k.recordingMbid}`, k);
+            add(byAlbumRecording, `${k.albumId}\0${k.recordingMbid}`, k);
+        } else add(byBlankTitle, titleKey(k), k);
+    }
+    const best = (runs: Array<Run | undefined>, playableOnly: boolean): SlotSong | undefined => {
+        let found: SlotSong | undefined;
+        for (const run of runs) {
+            const song = run && (playableOnly ? run.playable : run.all[0]);
+            if (song && (!found || rank.get(song.id)! < rank.get(found.id)!)) found = song;
+        }
+        return found;
+    };
+    const pairs: Replacement[] = [];
+    for (const g of gone) {
+        const inSlot = g.recordingMbid
+            ? [byBlankTitle.get(titleKey(g)), byRecording.get(`${slotKey(g)}\0${g.recordingMbid}`)]
+            : [byTitle.get(titleKey(g))];
+        // The same recording elsewhere on the album, after every copy in the slot.
+        const elsewhere = g.recordingMbid
+            ? (byAlbumRecording.get(`${g.albumId}\0${g.recordingMbid}`)?.all ?? []).filter((k) => slotKey(k) !== slotKey(g))
+            : [];
+        const history = best(inSlot, false) ?? elsewhere[0];
+        if (!history) continue;
+        const queue = best(inSlot, true) ?? elsewhere.find((k) => k.playable);
+        pairs.push({ gone: g.id, history: history.id, queue: queue?.id ?? null });
+    }
     return pairs;
 }
 

@@ -63,7 +63,7 @@ export async function recordingCopies(tx: Tx, ids: string[], leaving: string[] =
 }
 
 /** Folds candidate copies, best first within each leaving song, into one `Replacement` per song. */
-export function pairsOf(rows: Array<{ gone: string; kept: string; playable: boolean }>): Replacement[] {
+function pairsOf(rows: Array<{ gone: string; kept: string; playable: boolean }>): Replacement[] {
     const pairs: Replacement[] = [];
     for (const row of rows) {
         const last = pairs.at(-1);
