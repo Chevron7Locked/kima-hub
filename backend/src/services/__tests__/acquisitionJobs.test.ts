@@ -557,6 +557,21 @@ describe("a fallback after the first source fails", () => {
             expect((await read(result.downloadJobId!)).metadata).toMatchObject({ statusText: "Lidarr not answering" });
         });
 
+        it("reads Lidarr refused the API key when Lidarr refused it, and Soulseek still had its turn", async () => {
+            useSources("lidarr", "soulseek");
+            startDownload.mockResolvedValue({
+                success: false, error: "Lidarr refused the API key", errorType: AcquisitionErrorType.LIDARR_KEY_REFUSED,
+            });
+            search.mockResolvedValue({ successful: 0 });
+
+            const result = await acquire();
+
+            expect(search).toHaveBeenCalled();
+            const failed = await read(result.downloadJobId!);
+            expect(failed.error).toMatch(/^Lidarr: Lidarr refused the API key; Soulseek: /);
+            expect(failed.metadata).toMatchObject({ statusText: "Lidarr refused the API key" });
+        });
+
         it("reads failed to start when Lidarr failed without a known reason", async () => {
             useSources("lidarr", "soulseek");
             startDownload.mockRejectedValue(new Error("socket hang up"));

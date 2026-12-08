@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { AxiosInstance } from "axios";
 import { logger } from "../utils/logger";
 import { config } from "../config";
 import { getSystemSettings } from "../utils/systemSettings";
 import { onSystemSettingsChange } from "../utils/systemSettingsListeners";
-import { createLidarrClient, isNotLidarrsReply } from "./lidarrClient";
+import { createLidarrClient, isKeyRefused, isNotLidarrsReply } from "./lidarrClient";
 import { isUnreachableCode } from "../lib/soulseek/errors";
 import { sourcePauseController } from "./sourcePauseController";
 import { IntegrationError, LidarrSettingsUnreadable, UserFacingError } from "../utils/errors";
@@ -25,6 +26,7 @@ export enum AcquisitionErrorType {
     NO_RELEASES_AVAILABLE = "NO_RELEASES_AVAILABLE",
     ALREADY_OWNED = "ALREADY_OWNED",
     LIDARR_UNAVAILABLE = "LIDARR_UNAVAILABLE",
+    LIDARR_KEY_REFUSED = "LIDARR_KEY_REFUSED",
 }
 
 /** What Activity shows for a Lidarr download that could not start, by why it failed. */
@@ -32,10 +34,28 @@ export function lidarrFailureLabel(type?: AcquisitionErrorType): string {
     if (type === AcquisitionErrorType.NO_RELEASES_AVAILABLE) return "No sources available";
     if (type === AcquisitionErrorType.ALBUM_NOT_FOUND) return "Not in Lidarr";
     if (type === AcquisitionErrorType.LIDARR_UNAVAILABLE) return "Lidarr not answering";
+    if (type === AcquisitionErrorType.LIDARR_KEY_REFUSED) return KEY_REFUSED_MESSAGE;
     return "Failed to start";
 }
 
 const ARTIST_ALREADY_REMOVED = "Artist already removed";
+const KEY_REFUSED_MESSAGE = "Lidarr refused the API key";
+
+// Set while a download's start or search check runs: a refused key there fails the job, and is not an outage.
+const keyRefusalFailsJob = new AsyncLocalStorage<true>();
+
+/** Lets a refused key through a catch that would swallow it, while a job's start or search check is running. */
+function rethrowRefusedKey(error: unknown): void {
+    if (keyRefusalFailsJob.getStore() === true && isKeyRefused(error)) throw error;
+}
+
+/** A key the address refused, as the failure of a job's start or search check: waiting does not mend it. */
+function keyRefusedFailure(error: unknown): AcquisitionError | null {
+    if (!isKeyRefused(error)) return null;
+    const failure = new AcquisitionError(KEY_REFUSED_MESSAGE, AcquisitionErrorType.LIDARR_KEY_REFUSED, false, error);
+    markWatchedAlbum(failure, watchedAlbumOf(error));
+    return failure;
+}
 
 /** An acquisition failure carrying its type and whether the fallback may try again. */
 export class AcquisitionError extends Error {
@@ -259,7 +279,11 @@ class LidarrService {
     private createClient(baseURL: string, apiKey: string): AxiosInstance {
         const client = createLidarrClient(baseURL, apiKey, this.API_TIMEOUT_DEFAULT);
         client.interceptors.response.use(undefined, (error) => {
-            if (isTransient(error)) for (const listener of this.outageListeners) listener();
+            const failsJob = isKeyRefused(error) && keyRefusalFailsJob.getStore() === true;
+            // A listener runs outside the scope, so a timer it sets does not carry the scope on.
+            if (isTransient(error) && !failsJob) {
+                for (const listener of this.outageListeners) keyRefusalFailsJob.exit(listener);
+            }
             return Promise.reject(error);
         });
         return client;
@@ -490,6 +514,19 @@ class LidarrService {
     }
 
     async addAlbum(
+        rgMbid: string,
+        artistName: string,
+        albumTitle: string,
+        rootFolderPath: string,
+        artistMbid?: string,
+        discovery?: DiscoveryAdd
+    ): Promise<{ album: LidarrAlbum; searchCommandId?: number; searchStartedAt?: Date } | null> {
+        return keyRefusalFailsJob.run(true, () =>
+            this.addAlbumScoped(rgMbid, artistName, albumTitle, rootFolderPath, artistMbid, discovery)
+        );
+    }
+
+    private async addAlbumScoped(
         rgMbid: string,
         artistName: string,
         albumTitle: string,
@@ -738,6 +775,8 @@ class LidarrService {
             markWatchedAlbum(error, watchedAlbumId);
             if (error instanceof AcquisitionError) throw error;
             logger.error("Lidarr add album error:", error.response?.data || error.message);
+            const refused = keyRefusedFailure(error);
+            if (refused) throw refused;
             if (isTransient(error)) {
                 // An address that is not Lidarr says why in its own words, so a person reads what to check.
                 const unavailable = new AcquisitionError(
@@ -776,12 +815,14 @@ class LidarrService {
     async searchStatus(commandId: number): Promise<SearchCommand> {
         const client = await this.requireClient();
         try {
-            const { status, message, body } = (await client.get(`/api/v1/command/${commandId}`)).data;
+            const { status, message, body } = (
+                await keyRefusalFailsJob.run(true, () => client.get(`/api/v1/command/${commandId}`))
+            ).data;
             const running = status === "queued" || status === "started";
             return { commandId, status: running ? "running" : status, message: message || body?.records?.[0]?.message || "" };
         } catch (error: any) {
             if (error.response?.status === 404) return { commandId, status: "completed", message: "" };
-            throw error;
+            throw keyRefusedFailure(error) ?? error;
         }
     }
 
@@ -798,8 +839,14 @@ class LidarrService {
         after?: string
     ): Promise<void> {
         if (!nothingGrabbed(search, albumTitle)) return;
-        if (!allowBundle && !(await this.getAlbum(albumId))) throw albumGone(albumId, albumTitle);
-        await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
+        try {
+            await keyRefusalFailsJob.run(true, async () => {
+                if (!allowBundle && !(await this.getAlbum(albumId))) throw albumGone(albumId, albumTitle);
+                await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
+            });
+        } catch (error) {
+            throw keyRefusedFailure(error) ?? error;
+        }
     }
 
     private async afterNothingGrabbed(
@@ -1326,6 +1373,7 @@ class LidarrService {
             const response = await client.get("/api/v1/tag");
             return response.data || [];
         } catch (error: any) {
+            rethrowRefusedKey(error);
             logger.error("[LIDARR] Failed to get tags:", error.message);
             return [];
         }
@@ -1339,6 +1387,7 @@ class LidarrService {
             );
             return response.data;
         } catch (error: any) {
+            rethrowRefusedKey(error);
             logger.error("[LIDARR] Failed to create tag:", error.message);
             return null;
         }
@@ -1374,6 +1423,7 @@ class LidarrService {
 
             return null;
         } catch (error: any) {
+            rethrowRefusedKey(error);
             logger.error(
                 "[LIDARR] Failed to get/create discovery tag:",
                 error.message

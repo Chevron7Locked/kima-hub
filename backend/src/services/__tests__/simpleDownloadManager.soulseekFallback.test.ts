@@ -657,6 +657,32 @@ describe("an exit where Lidarr gave up, with no Soulseek to follow it", () => {
         expect(soulseekDownload).not.toHaveBeenCalled();
     });
 
+    it("a search check Lidarr refuses its API key to fails the job at once, as a refused key", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        lidarr!.refuse("GET", "/api/v1/command/952", "refusedKey");
+        const refused = await job(NATURALLY, { lidarrAlbumId: NATURALLY.lidarrId }, { searchCommandId: 952 });
+
+        await manager.checkWaitingJobs(emptySnapshot());
+
+        expect(lidarr!.asked.filter((a) => a.path === "/api/v1/command/952")).toHaveLength(1);
+        expect(await settled(refused.id)).toMatchObject({
+            status: "failed", error: "Lidarr refused the API key",
+            metadata: expect.objectContaining({ statusText: "Lidarr refused the API key" }),
+        });
+        expect(soulseekDownload).not.toHaveBeenCalled();
+    });
+
+    it("a search check Lidarr refuses its API key to goes on to Soulseek when Soulseek follows", async () => {
+        await scenario("nothing-found");
+        lidarr!.refuse("GET", "/api/v1/command/952", "refusedKey");
+        const refused = await job(NATURALLY, { lidarrAlbumId: NATURALLY.lidarrId }, { searchCommandId: 952 });
+
+        await manager.checkWaitingJobs(emptySnapshot());
+
+        expect(await settled(refused.id)).toMatchObject({ status: "completed" });
+        expect(soulseekDownload).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
         ["a Discover job", async () => {
             const week = await prisma.discoveryBatch.create({

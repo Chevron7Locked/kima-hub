@@ -7,7 +7,7 @@
 
 import http from "http";
 import type { AddressInfo } from "net";
-import { createLidarrClient } from "../lidarrClient";
+import { createLidarrClient, isKeyRefused } from "../lidarrClient";
 import { lidarrApiCallsTotal, lidarrApiDuration } from "../../utils/metrics";
 import {
     LIDARRS,
@@ -88,6 +88,15 @@ describe.each(LIDARRS)("%s", (who) => {
         expect(error.isAxiosError).toBe(true);
         expect(error.message).toBe("The address answered 401: check the Lidarr API key");
     });
+
+    it("carries the refused key as a field on its 401, and on no other fault", async () => {
+        const wrong = await refusal(createLidarrClient(lidarr.url, "wrong").get("/api/v1/system/status"));
+        const unknownRoute = await refusal(createLidarrClient(lidarr.url, "key").get("/api/v1/nonexistent"));
+
+        expect(isKeyRefused(wrong)).toBe(true);
+        expect(wrong.keyRefused).toBe(true);
+        expect(isKeyRefused(unknownRoute)).toBe(false);
+    });
 });
 
 describe.each([
@@ -112,6 +121,30 @@ describe.each([
         expect(error.message).toBe(`The address answered ${status}: check the Lidarr API key`);
         expect(await count("/api/v1/system/status", "failed")).toBe(before + 1);
     });
+
+    it("carries the refused key as a field", async () => {
+        expect(isKeyRefused(await refusal(createLidarrClient(url, "key").get("/api/v1/system/status")))).toBe(true);
+    });
+});
+
+describe("a 401 that carries Lidarr's own JSON message", () => {
+    let server: http.Server;
+    let url: string;
+    beforeAll(async () => {
+        server = http.createServer((_req, res) =>
+            res.writeHead(401, { "content-type": "application/json" }).end('{"message":"Unauthorized"}')
+        );
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+    afterAll(() => new Promise((resolve) => server.close(resolve)));
+
+    it("is a refused key too, and keeps its response", async () => {
+        const error = await refusal(createLidarrClient(url, "key").get("/api/v1/system/status"));
+
+        expect(isKeyRefused(error)).toBe(true);
+        expect(error.response.status).toBe(401);
+    });
 });
 
 describe.each(PROXIES)("%s", (who) => {
@@ -135,6 +168,7 @@ describe.each(PROXIES)("%s", (who) => {
         expect(error.response).toBeUndefined();
         expect(error.isAxiosError).toBe(true);
         expect(error.message).toBe(`The address answered ${status}, but not as Lidarr`);
+        expect(isKeyRefused(error)).toBe(false);
     });
 
     it("counts the refused call as failed, not as a success", async () => {

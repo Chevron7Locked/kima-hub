@@ -51,6 +51,9 @@ beforeEach(() => {
     ensureTag.mockReset().mockResolvedValue("not Discover's");
 });
 
+const refusedKey = () =>
+    Object.assign(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR), { keyRefused: true });
+
 const untagged = () => client.put.mock.calls.some(([url, body]) => url === "/api/v1/artist/5" && body.tags.length === 0);
 
 const addForDiscover = (rgMbid: string, title: string) =>
@@ -273,13 +276,24 @@ describe("a search that grabs nothing", () => {
         await expect(addForLibrary()).rejects.toMatchObject({ message: "Lidarr unavailable (its database is locked)" });
     });
 
-    it("keeps the address's own words when it answered but is not Lidarr, still as Lidarr being unavailable", async () => {
-        client.post.mockRejectedValue(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
+    it("keeps the address's own words when it answered but is not Lidarr's, still as Lidarr being unavailable", async () => {
+        client.post.mockRejectedValue(new AxiosError("The address answered 502, but not as Lidarr", NOT_LIDARR));
 
         await expect(addForLibrary()).rejects.toMatchObject({
             type: AcquisitionErrorType.LIDARR_UNAVAILABLE,
             isRecoverable: true,
-            message: "Lidarr unavailable: The address answered 401: check the Lidarr API key",
+            message: "Lidarr unavailable: The address answered 502, but not as Lidarr",
+        });
+    });
+
+    it("says Lidarr refused the API key when the address answered 401, and that waiting does not help", async () => {
+        client.post.mockRejectedValue(refusedKey());
+
+        await expect(addForLibrary()).rejects.toMatchObject({
+            type: AcquisitionErrorType.LIDARR_KEY_REFUSED,
+            isRecoverable: false,
+            message: "Lidarr refused the API key",
+            lidarrAlbumId: 7,
         });
     });
 

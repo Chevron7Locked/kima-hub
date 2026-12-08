@@ -4,7 +4,8 @@
  * A reply counts as Lidarr's only with its marks: a 2xx carries `X-Application-Version`, an error is a JSON
  * object with a string `message` (or a validation 400's list of `errorMessage`). Any other reply (a proxy with no
  * route to Lidarr, or a refused API key) is a fault with no `response`, as if nothing had answered, and counts as
- * failed.
+ * failed. A 401 or 403 from the address, Lidarr's own or not, also carries `keyRefused` (`isKeyRefused`), so a caller
+ * that must tell a wrong key from an outage reads the field, not the text.
  */
 
 import axios, { AxiosError, AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from "axios";
@@ -12,13 +13,15 @@ import { lidarrApiCallsTotal, lidarrApiDuration } from "../utils/metrics";
 
 export const NOT_LIDARR = "ERR_NOT_LIDARR";
 
+const refusesKey = (status: number | undefined) => status === 401 || status === 403;
+
 /**
  * The fault for a reply that is not Lidarr's. It names the status only: the reply may echo the API key. A 401 or 403
  * is read as a refused API key (Lidarr's own wrong-key 401 has no body); it still carries no `response`.
  */
 function unmarkedReplyFault(response: AxiosResponse): AxiosError {
-    const keyRefused = response.status === 401 || response.status === 403;
-    return new AxiosError(
+    const keyRefused = refusesKey(response.status);
+    const fault = new AxiosError(
         keyRefused
             ? `The address answered ${response.status}: check the Lidarr API key`
             : `The address answered ${response.status}, but not as Lidarr`,
@@ -26,6 +29,15 @@ function unmarkedReplyFault(response: AxiosResponse): AxiosError {
         response.config,
         response.request
     );
+    if (keyRefused) (fault as KeyRefusedError).keyRefused = true;
+    return fault;
+}
+
+type KeyRefusedError = AxiosError & { keyRefused: true };
+
+/** Whether the address answered 401 or 403: the API key is refused, which no wait mends. */
+export function isKeyRefused(error: unknown): error is KeyRefusedError {
+    return error instanceof AxiosError && (error as Partial<KeyRefusedError>).keyRefused === true;
 }
 
 /** Whether a call failed because the address answered without Lidarr's marks; its message says why, with the status. */
@@ -78,6 +90,7 @@ export function createLidarrClient(baseURL: string, apiKey: string, timeout = 30
             if (error.response && !hasLidarrsMessage(error.response.data)) {
                 return Promise.reject(unmarkedReplyFault(error.response));
             }
+            if (error instanceof AxiosError && refusesKey(error.response?.status)) (error as KeyRefusedError).keyRefused = true;
             return Promise.reject(error);
         }
     );

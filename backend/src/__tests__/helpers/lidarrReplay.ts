@@ -58,8 +58,9 @@ export interface LidarrReplay {
     replay: (upTo: number) => void;
     /** Answer with Lidarr's state at exchange `seq`. */
     at: (seq: number) => void;
-    /** Answer 500 to every request with this method whose path starts with `path`, until `allow()`. */
-    refuse: (method: string, path: string) => void;
+    /** Answer 500 to every request with this method whose path starts with `path`, until `allow()`. With `refusedKey`
+     * it answers 401 with no body, as Lidarr does to a wrong API key. */
+    refuse: (method: string, path: string, refusedKey?: "refusedKey") => void;
     allow: () => void;
     /** Answers each request with one of these exchanges' method and path (query included) with its reply, ahead of
      * the scenario's own. One lent for a method and path answers any body; of several, only the one recorded with the
@@ -89,7 +90,7 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
     }
     let cursor = Infinity;
     let inOrder = false;
-    let refused: { method: string; path: string }[] = [];
+    let refused: { method: string; path: string; key: boolean }[] = [];
     const meanwhile: { method: string; path: string; act: () => Promise<unknown> }[] = [];
     const borrowed = new Map<string, Exchange[]>();
     const served = new Map<string, number>();
@@ -121,8 +122,8 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
             cursor = seq;
             inOrder = false;
         },
-        refuse: (method, path) => {
-            refused.push({ method, path });
+        refuse: (method, path, refusedKey) => {
+            refused.push({ method, path, key: refusedKey === "refusedKey" });
         },
         allow: () => {
             refused = [];
@@ -146,7 +147,13 @@ export async function startLidarrReplay(scenario: LidarrScenario, change?: Reply
         lidarr.asked.push({ method: req.method ?? "", path: url, body });
         for (const hook of meanwhile.filter((m) => m.method === req.method && url.startsWith(m.path))) await hook.act();
 
-        if (refused.some((r) => r.method === req.method && url.startsWith(r.path))) {
+        const refusal = refused.find((r) => r.method === req.method && url.startsWith(r.path));
+        if (refusal?.key) {
+            res.writeHead(401);
+            res.end();
+            return;
+        }
+        if (refusal) {
             res.writeHead(500, { "content-type": "application/json" });
             res.end(JSON.stringify({ message: "refused by the test" }));
             return;

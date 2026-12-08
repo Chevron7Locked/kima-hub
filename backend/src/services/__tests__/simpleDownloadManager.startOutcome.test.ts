@@ -145,30 +145,59 @@ it("reads Lidarr not answering, not failed to start, when a start fails because 
 });
 
 describe("an address that answers but is not Lidarr", () => {
-    const WRONG_KEY = "Lidarr unavailable: The address answered 401: check the Lidarr API key";
+    const NOT_AS_LIDARR = "Lidarr unavailable: The address answered 502, but not as Lidarr";
     // The real `addAlbum` runs against a client every call of which is refused as not Lidarr's.
-    const notLidarr = (paused: boolean) => {
-        const refused = () => Promise.reject(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
+    const notLidarr = (fault: AxiosError, paused: boolean) => {
+        const refused = () => Promise.reject(fault);
         jest.spyOn(lidarrService as any, "requireClient").mockResolvedValue({ get: refused, post: refused, put: refused });
         // `addAlbum` asks once before it calls Lidarr; its retries ask again, and a pause stops them.
-        jest.spyOn(sourcePauseController, "isPaused").mockResolvedValueOnce(false).mockResolvedValue(paused);
+        return jest.spyOn(sourcePauseController, "isPaused").mockResolvedValueOnce(false).mockResolvedValue(paused);
     };
+    const badGateway = () => new AxiosError("The address answered 502, but not as Lidarr", NOT_LIDARR);
+    const wrongKey = () =>
+        Object.assign(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR), { keyRefused: true });
 
-    it("is held as an outage is", async () => {
+    it("is held as an outage is, when it answered 502", async () => {
         await job("sdm_wrong_held");
-        notLidarr(true);
+        notLidarr(badGateway(), true);
 
         expect(await start("sdm_wrong_held")).toMatchObject({ success: true, outcome: "held" });
     });
 
-    it("fails a start with the address's own words as its reason", async () => {
+    it("fails a start with the address's own words as its reason, when it answered 502", async () => {
         await job("sdm_wrong_failed");
-        notLidarr(true);
+        notLidarr(badGateway(), true);
         const failed = await simpleDownloadManager.startDownload(
             "sdm_wrong_failed", "Brad Sucks", "Guess Who’s a Mess", MBID, false, { soulseekNext: true }
         );
-        expect(failed).toMatchObject({ success: false, error: WRONG_KEY, errorType: AcquisitionErrorType.LIDARR_UNAVAILABLE });
+        expect(failed).toMatchObject({ success: false, error: NOT_AS_LIDARR, errorType: AcquisitionErrorType.LIDARR_UNAVAILABLE });
         expect(await row("sdm_wrong_failed")).toMatchObject({ status: "failed" });
+    });
+
+    it("fails a start at once when it refused the API key: not held, not retried, and Soulseek is next", async () => {
+        await job("sdm_key_refused");
+        const asked = notLidarr(wrongKey(), false);
+        const failed = await simpleDownloadManager.startDownload(
+            "sdm_key_refused", "Brad Sucks", "Guess Who’s a Mess", MBID, false, { soulseekNext: true }
+        );
+
+        expect(failed).toMatchObject({
+            success: false, error: "Lidarr refused the API key", errorType: AcquisitionErrorType.LIDARR_KEY_REFUSED,
+        });
+        expect(failed).not.toHaveProperty("outcome");
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(await row("sdm_key_refused")).toMatchObject({
+            status: "failed", error: "Lidarr refused the API key",
+            metadata: expect.objectContaining({ statusText: "Lidarr refused the API key" }),
+        });
+    });
+
+    it("fails the job when it refused the API key and no Soulseek follows, rather than holding it", async () => {
+        await job("sdm_key_refused_alone");
+        notLidarr(wrongKey(), false);
+
+        expect(await start("sdm_key_refused_alone")).toMatchObject({ success: false, error: "Lidarr refused the API key" });
+        expect(await row("sdm_key_refused_alone")).toMatchObject({ status: "failed" });
     });
 });
 
