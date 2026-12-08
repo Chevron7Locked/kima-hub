@@ -665,6 +665,65 @@ describe("reconcileDeletedTracks", () => {
         }, 180_000);
     });
 
+    describe("a sweep that hands history to copies", () => {
+        class Rollback extends Error {}
+        const SONGS_PER_ALBUM = 12;
+
+        it("hands the history of many songs to their copies on other albums in a few statements, not a few per song", async () => {
+            const MOVING = 3_000;
+            const COPIES = MOVING / 2;
+            const LIVE_SONGS = 10 * MOVING;
+            const ALBUMS_HERE = Math.ceil((MOVING + LIVE_SONGS) / SONGS_PER_ALBUM);
+            let played: Array<string | null> = [];
+            let statements = 0;
+            await expect(
+                prisma.$transaction(async (tx) => {
+                    await tx.$executeRaw`
+                        INSERT INTO "Album" (id, "artistId", "rgMbid", "identityKey", title, "primaryType")
+                        SELECT 'reconrec' || n, 'reconart', 'reconrecrg' || n, 'reconrecak' || n, 'Rec ' || n, 'Album'
+                          FROM generate_series(0, ${ALBUMS_HERE - 1}) n`;
+                    // Songs below MOVING retire, each with a recording; the first COPIES of them have a live copy on
+                    // another album (the song MOVING above it), the rest none.
+                    await tx.$executeRaw`
+                        INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "filePath", "fileModified", "fileSize", "missingSince", "recordingMbid", "moodTags", "essentiaGenres", "updatedAt")
+                        SELECT 'reconrect' || i, 'reconrec' || (i % ${ALBUMS_HERE}), 'song ' || i, i / ${ALBUMS_HERE} + 1, 200,
+                               '/tmp/reconrect' || i || '.flac', now(), 1,
+                               CASE WHEN i < ${MOVING} THEN now() - interval '5 minutes' END,
+                               CASE WHEN i < ${MOVING} THEN 'reconrecording' || i
+                                    WHEN i < ${MOVING + COPIES} THEN 'reconrecording' || (i - ${MOVING}) END,
+                               '{}'::text[], '{}'::text[], now()
+                          FROM generate_series(0, ${MOVING + LIVE_SONGS - 1}) i`;
+                    await tx.$executeRaw`
+                        INSERT INTO "Play" (id, "userId", "trackId", "playedAt")
+                        SELECT 'reconrecp' || i, 'reconuser', 'reconrect' || i, now() - interval '3 minutes'
+                          FROM generate_series(0, ${MOVING - 1}) i`;
+                    await tx.$executeRaw`ANALYZE "Album"`;
+                    await tx.$executeRaw`ANALYZE "Track"`;
+                    const counted = new Proxy(tx, {
+                        get(target, key) {
+                            const value = (target as any)[key];
+                            if (typeof value !== "function") return value;
+                            if (typeof key === "string" && key.startsWith("$")) {
+                                return (...args: unknown[]) => { statements++; return value.apply(target, args); };
+                            }
+                            return value.bind(target);
+                        },
+                    });
+                    await reconcileDeletedTracks(counted as typeof tx, scanStartedAt());
+                    played = (await tx.play.findMany({ where: { id: { startsWith: `${P}recp` } } })).map((p) => p.trackId);
+                    throw new Rollback();
+                }, { timeout: 120_000, maxWait: 30_000 }),
+            ).rejects.toBeInstanceOf(Rollback);
+            expect(played.length).toBe(MOVING);
+            expect(played.filter((t) => t !== null).sort()).toEqual(
+                Array.from({ length: COPIES }, (_, i) => `${P}rect${MOVING + i}`).sort(),
+            );
+            // Seven statements a song would be over ten thousand here. Only `$`-calls on the transaction are counted,
+            // which is all the hand-over uses; a model call per song would need counting too.
+            expect(statements).toBeLessThan(300);
+        }, 150_000);
+    });
+
     describe("an album of untagged songs", () => {
         // A folder of files with no track numbers: every song is track 0 with no disc, so every song shares a slot with
         // every other. The copies are told apart by title alone, so the work must follow the titles, not the pairs.
@@ -1269,6 +1328,53 @@ describe("which copy takes over", () => {
             await expect(probe("FOR NO KEY UPDATE", `${P}chosen`)).resolves.toBeUndefined();
             await expect(probe("FOR UPDATE", `${P}other`)).resolves.toBeUndefined();
         }, { timeout: 30_000 });
+    });
+
+    it("two retiring songs naming one copy both hand it their history: one like, bookmark and audit choice stay, the earlier like wins", async () => {
+        const other = `${P}user2`;
+        await prisma.user.create({ data: { id: other, username: other, passwordHash: "x", role: "user", tokenVersion: 0 } });
+        await seedGone("g1");
+        await seedGone("g2");
+        await seedCopy("c");
+        const early = new Date("2024-01-01T00:00:00Z");
+        const late = new Date("2025-01-01T00:00:00Z");
+        for (const g of ["g1", "g2"]) {
+            await prisma.play.create({ data: { userId: `${P}user`, trackId: `${P}${g}`, playedAt: new Date(Date.now() - 3 * MIN) } });
+            await prisma.subsonicBookmark.create({ data: { userId: `${P}user`, trackId: `${P}${g}`, position: g === "g1" ? 1 : 2 } });
+            await prisma.playAuditIgnore.create({ data: { userId: `${P}user`, trackId: `${P}${g}` } });
+            await prisma.shareLink.create({ data: { token: `${P}tok-${g}`, entityType: "track", entityId: `${P}${g}`, createdBy: `${P}user` } });
+        }
+        await prisma.likedTrack.createMany({
+            data: [
+                { userId: `${P}user`, trackId: `${P}g1`, likedAt: late },
+                { userId: `${P}user`, trackId: `${P}g2`, likedAt: early },
+                { userId: other, trackId: `${P}g1`, likedAt: early },
+                { userId: other, trackId: `${P}c`, likedAt: late },
+            ],
+        });
+        await prisma.playlist.create({
+            data: { id: `${P}pl`, userId: `${P}user`, name: "Recon", items: { create: [
+                { trackId: `${P}g1`, rank: "a", sort: 0 }, { trackId: `${P}g2`, rank: "b", sort: 1 },
+            ] } },
+        });
+
+        try {
+            await sweep();
+
+            expect((await prisma.play.findMany({ where: { userId: `${P}user` } })).map((x) => x.trackId)).toEqual([`${P}c`, `${P}c`]);
+            const likes = await prisma.likedTrack.findMany({ where: { trackId: `${P}c` }, orderBy: { userId: "asc" } });
+            expect(likes.map((l) => [l.userId, l.likedAt.toISOString()])).toEqual([
+                [`${P}user`, early.toISOString()],
+                [other, early.toISOString()],
+            ]);
+            expect(await prisma.subsonicBookmark.count({ where: { trackId: `${P}c` } })).toBe(1);
+            expect(await prisma.playAuditIgnore.count({ where: { trackId: `${P}c` } })).toBe(1);
+            expect(await prisma.shareLink.count({ where: { entityId: `${P}c` } })).toBe(2);
+            expect((await prisma.playlistItem.findMany({ where: { playlistId: `${P}pl` } })).map((i) => i.trackId)).toEqual([`${P}c`, `${P}c`]);
+        } finally {
+            await prisma.likedTrack.deleteMany({ where: { userId: other } });
+            await prisma.user.deleteMany({ where: { id: other } });
+        }
     });
 
     describe("a copy on the same album is the same recording", () => {

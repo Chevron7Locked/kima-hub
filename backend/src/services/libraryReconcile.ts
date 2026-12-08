@@ -349,8 +349,8 @@ interface Run {
 
 // A live song is a copy of a retiring one in its slot (disc and track number) when the recording ids are equal, or
 // when either has none and the titles are equal ignoring case; and elsewhere on the album when only the ids are equal.
-// Titles go through `toLowerCase`, not SQL: the database lower-cases ASCII only. Songs are indexed by slot and title,
-// so one costs its copies, not its album. `live` is best copy first; the result follows `gone`.
+// Titles go through `toLowerCase`, not SQL, which lower-cases ASCII only. Songs are indexed by slot and title. A
+// retiring song is never a copy. `live` is best copy first; the result follows `gone`.
 function sameAlbumPairs(gone: SlotSong[], live: SlotSong[]): Replacement[] {
     const retiring = new Set(gone.map((g) => g.id));
     const kept = live.filter((k) => !retiring.has(k.id));

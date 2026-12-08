@@ -100,30 +100,42 @@ export async function holdCopies(tx: Tx, pairs: Replacement[]): Promise<Replacem
 // Moves the history of each leaving song onto its copy. A bookmark or audit choice already on the copy stays, and the
 // leaving row's duplicate goes; a like both had keeps the earlier `likedAt`. Every playlist entry moves. A share link
 // follows the song. The caller holds the shared play-history lock of every listener whose plays move, when it must not
-// wait for a repair (the sweep).
+// wait for a repair (the sweep). A round of statements takes one song per copy, so no two songs' rows meet on one copy.
 export async function carryHistory(tx: Tx, pairs: Replacement[]): Promise<Map<string, string>> {
-    for (const { gone, history: kept } of pairs) {
-        await tx.$executeRaw`UPDATE "Play" SET "trackId" = ${kept} WHERE "trackId" = ${gone}`;
+    const rounds: Replacement[][] = [];
+    const named = new Map<string, number>();
+    for (const pair of pairs) {
+        const round = named.get(pair.history) ?? 0;
+        named.set(pair.history, round + 1);
+        (rounds[round] ??= []).push(pair);
+    }
+    for (const round of rounds) {
+        const gone = round.map((p) => p.gone);
+        const kept = round.map((p) => p.history);
+        const moves = Prisma.sql`unnest(${gone}::text[], ${kept}::text[]) AS m(gone, kept)`;
+        await tx.$executeRaw`UPDATE "Play" p SET "trackId" = m.kept FROM ${moves} WHERE p."trackId" = m.gone`;
         await tx.$executeRaw`
             UPDATE "LikedTrack" o SET "likedAt" = LEAST(o."likedAt", l."likedAt")
-              FROM "LikedTrack" l
-             WHERE l."trackId" = ${gone} AND o."trackId" = ${kept} AND o."userId" = l."userId"`;
+              FROM ${moves}, "LikedTrack" l
+             WHERE l."trackId" = m.gone AND o."trackId" = m.kept AND o."userId" = l."userId"`;
         await tx.$executeRaw`
-            UPDATE "LikedTrack" l SET "trackId" = ${kept}
-             WHERE l."trackId" = ${gone}
-               AND NOT EXISTS (SELECT 1 FROM "LikedTrack" o WHERE o."userId" = l."userId" AND o."trackId" = ${kept})`;
+            UPDATE "LikedTrack" l SET "trackId" = m.kept
+              FROM ${moves}
+             WHERE l."trackId" = m.gone
+               AND NOT EXISTS (SELECT 1 FROM "LikedTrack" o WHERE o."userId" = l."userId" AND o."trackId" = m.kept)`;
+        await tx.$executeRaw`UPDATE "PlaylistItem" i SET "trackId" = m.kept FROM ${moves} WHERE i."trackId" = m.gone`;
         await tx.$executeRaw`
-            UPDATE "PlaylistItem" SET "trackId" = ${kept} WHERE "trackId" = ${gone}`;
+            UPDATE share_links s SET "entityId" = m.kept FROM ${moves} WHERE s."entityType" = 'track' AND s."entityId" = m.gone`;
         await tx.$executeRaw`
-            UPDATE share_links SET "entityId" = ${kept} WHERE "entityType" = 'track' AND "entityId" = ${gone}`;
+            UPDATE subsonic_bookmarks b SET "trackId" = m.kept
+              FROM ${moves}
+             WHERE b."trackId" = m.gone
+               AND NOT EXISTS (SELECT 1 FROM subsonic_bookmarks o WHERE o."userId" = b."userId" AND o."trackId" = m.kept)`;
         await tx.$executeRaw`
-            UPDATE subsonic_bookmarks b SET "trackId" = ${kept}
-             WHERE b."trackId" = ${gone}
-               AND NOT EXISTS (SELECT 1 FROM subsonic_bookmarks o WHERE o."userId" = b."userId" AND o."trackId" = ${kept})`;
-        await tx.$executeRaw`
-            UPDATE "PlayAuditIgnore" a SET "trackId" = ${kept}
-             WHERE a."trackId" = ${gone}
-               AND NOT EXISTS (SELECT 1 FROM "PlayAuditIgnore" o WHERE o."userId" = a."userId" AND o."trackId" = ${kept})`;
+            UPDATE "PlayAuditIgnore" a SET "trackId" = m.kept
+              FROM ${moves}
+             WHERE a."trackId" = m.gone
+               AND NOT EXISTS (SELECT 1 FROM "PlayAuditIgnore" o WHERE o."userId" = a."userId" AND o."trackId" = m.kept)`;
     }
     if (pairs.length > 0) logger.info(`[History] ${pairs.length} leaving song(s) handed their history to another copy of the same recording`);
     return new Map(pairs.map((p) => [p.gone, p.history]));
