@@ -681,7 +681,8 @@ export async function retryFailedAndBlocked(
 
 /** "Re-decide everything": reopen every stage question, answered or not, for
  * when the answers are known to be wrong. A track that already has a
- * recordingMbid keeps its recording answer. No answer rows are deleted. */
+ * recordingMbid keeps its recording answer. No answer rows are deleted. A
+ * question a worker holds is reopened too; the worker's late report is refused. */
 export async function redecideEverything(): Promise<{ reopened: number }> {
     // The records and the status columns that show them move together; the missing-file closure after it closes (and
     // mirrors) the records of songs whose file is gone.

@@ -1125,7 +1125,9 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
     const evidenceSql = spec.evidence === undefined
         ? ""
         : `, evidence = ${spec.evidence === null ? "NULL" : `${p(JSON.stringify(spec.evidence))}::jsonb`}`;
-    // Locks the picked rows in song order, as every move does; a record claimed meanwhile is kept.
+    // Locks the picked rows in song order, as every move does. A held claim is reopened unless the filter leaves out
+    // `working` (`reopenableOnly`, or `statuses` without it); its worker's late report is refused as a stale claim
+    // (ticket 35).
     const pickSql = `SELECT ts.id FROM "TrackStage" ts
               WHERE ${where.join("\n                AND ")}
               ORDER BY ts."trackId", ts.stage${spec.limit !== undefined ? `\n              LIMIT ${Math.max(0, Math.floor(spec.limit))}` : ""}

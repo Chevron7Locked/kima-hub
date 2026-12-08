@@ -159,6 +159,66 @@ describe("re-deciding everything", () => {
         expect(after.analysisStatus).toBe("pending");
         expect(after.vibeAnalysisStatus).toBe("pending");
     });
+
+    // A claimed record is reopened too: the in-flight answer is refused, the question is asked again, and the late
+    // report of the old attempt never lands on the new one.
+    describe.each(["analysis", "embedding", "fingerprint", "recording"] as const)("a %s record a worker holds", (stage) => {
+        // Only analysis and embedding show on the song's columns.
+        const column = ({ analysis: "analysisStatus", embedding: "vibeAnalysisStatus" } as const)[
+            stage as "analysis" | "embedding"
+        ];
+        const expectColumn = async (status: string) => {
+            if (column) expect((await columns())[column]).toBe(status);
+        };
+
+        async function claimThenRedecide() {
+            await seedTrack({ analysisStatus: "pending", vibeAnalysisStatus: "pending" });
+            await put(stage, "pending");
+            const held = await stageRecords.claim(T, stage, { jobKey: "k" });
+            if (held.kind !== "claimed") throw new Error("expected a claim");
+            expect((await record(stage)).status).toBe("working");
+            await expectColumn("processing");
+            await redecideEverything();
+            return held;
+        }
+
+        it("is reopened, and the worker's answer for the old claim is refused", async () => {
+            const held = await claimThenRedecide();
+            const reopened = await record(stage);
+            expect(reopened.status).toBe("pending");
+            expect(reopened.startedAt).toBeNull();
+
+            await stageRecords.answer(T, stage, "test", { late: true }, held.jobId);
+            await stageRecords.fail(T, stage, "test", new Error("late failure"), {}, held.jobId);
+
+            const after = await record(stage);
+            expect(after.status).toBe("pending");
+            expect(after.evidence).toEqual({ reason: "re-decided" });
+            expect(after.failures).toBe(0);
+            expect(after.lastErrorCode).toBeNull();
+            expect(after.attempt).toBe(held.attempt);
+            expect(after.redelivered).toBe(0);
+            await expectColumn("pending");
+        });
+
+        it("is asked again as a new attempt, which only its own answer settles", async () => {
+            const held = await claimThenRedecide();
+
+            const next = await stageRecords.claim(T, stage, { jobKey: "k" });
+            if (next.kind !== "claimed") throw new Error("expected a second claim");
+            expect(next.attempt).toBe(held.attempt + 1);
+            expect(next.jobId).not.toBe(held.jobId);
+
+            await stageRecords.answer(T, stage, "test", { late: true }, held.jobId);
+            expect((await record(stage)).status).toBe("working");
+
+            await stageRecords.answer(T, stage, "test", { fresh: true }, next.jobId);
+            const done = await record(stage);
+            expect(done.status).toBe("done");
+            expect(done.evidence).toEqual({ fresh: true });
+            await expectColumn("completed");
+        });
+    });
 });
 
 describe("reading the analyzers' answers back", () => {
