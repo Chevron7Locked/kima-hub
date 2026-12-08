@@ -183,6 +183,29 @@ describe("answerFingerprint", () => {
         expect((await stageRow(id("a5"), "recording"))?.status).toBe("pending");
     });
 
+    it("stores nothing and reopens nothing for a claim that was re-issued before it wrote", async () => {
+        mockFingerprintFile.mockResolvedValue({ fingerprint: FINGERPRINT, duration: 218 });
+        const item = await claimed(id("a7"));
+        await putStage(id("a7"), "recording", "done", { evidence: { acoustid: ACOUSTID_NOT_ASKED } });
+        await stageRecords.askAgain({ stages: ["fingerprint"], trackIds: [id("a7")] });
+
+        await answerFingerprint(item);
+
+        expect(await storedFingerprint(id("a7"))).toBeNull();
+        expect((await stageRow(id("a7")))?.status).toBe("pending");
+        expect((await stageRow(id("a7"), "recording"))?.status).toBe("done");
+    });
+
+    it("reopens nothing when the stored fingerprint's answer was refused", async () => {
+        const item = await claimed(id("a8"), { acoustidFingerprint: FINGERPRINT });
+        await putStage(id("a8"), "recording", "done", { evidence: { acoustid: ACOUSTID_NOT_ASKED } });
+        await stageRecords.askAgain({ stages: ["fingerprint"], trackIds: [id("a8")] });
+
+        await answerFingerprint(item);
+
+        expect((await stageRow(id("a8"), "recording"))?.status).toBe("done");
+    });
+
     it("leaves a recording answer alone when AcoustID was asked", async () => {
         mockFingerprintFile.mockResolvedValue({ fingerprint: FINGERPRINT, duration: 218 });
         const item = await claimed(id("a6"));

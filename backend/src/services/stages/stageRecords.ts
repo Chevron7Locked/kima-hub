@@ -12,10 +12,13 @@
  * - `claim` / `release`: a worker is handed the question for a lease, or hands it back. A claim that was never
  *   delivered leaves the record exactly as it was (status, attempt, redelivery count, claim time, retry time).
  * - `answer` / `absent`: the question is answered (absent: the sources have nothing, which is an answer).
+ * - `writeWhileClaimed`: a job's writes before its answer (ids, genres, album facts) run only while its claim is the
+ *   record's open one, and hold it until they commit.
  * - `settleLandedAnswers`: working records whose analyzer saved its answer after the claim are answered, in one
  *   statement guarded on the claim it read, for the analyzers that never write the record themselves. An older sound
  *   vector is the previous answer: it stays readable for the vibe map and answers nothing.
- * - `fail` / `failOutcome`: an attempt failed, was parked by a rate limit, or can never be answered.
+ * - `fail` / `failOutcome`: an attempt failed, was parked by a rate limit, or can never be answered. They answer
+ *   whether the record took it (false: a stale report, dropped), as `answer` and `absent` do.
  * - `closeDependents`: a question that needs a closed question's output is closed with it.
  * - `closeForMissingFiles`: the open questions of songs whose file is gone are closed, so nothing waits on them and the
  *   hang watchdog does not fire on gone files.
@@ -166,6 +169,35 @@ export async function claimIsCurrent(trackId: string, stage: StageName, jobId: s
         select: { status: true, attempt: true, redelivered: true },
     });
     return row?.status === "working" && row.attempt === claim.attempt && row.redelivered === claim.redelivered;
+}
+
+/**
+ * Runs a job's writes in one transaction holding its claim (the record share-locked, so a re-issue waits); a
+ * re-issued claim writes nothing. Answers whether they ran; an id naming no claim always runs them. A deadlock
+ * victim runs `write` again, so it must be safe to repeat.
+ */
+export async function writeWhileClaimed(
+    trackId: string,
+    stage: StageName,
+    jobId: string | undefined,
+    write: (tx: Prisma.TransactionClient) => Promise<void>,
+): Promise<boolean> {
+    const claim = claimOf(jobId);
+    return retryOnDeadlock(`${stage}: ${trackId} claimed write`, () => prisma.$transaction(async (tx) => {
+        if (claim) {
+            const held = await tx.$queryRawUnsafe<unknown[]>(
+                `SELECT 1 FROM "TrackStage" WHERE "trackId" = $1 AND stage = $2 AND status = 'working'
+                    AND attempt = $3 AND redelivered = $4 FOR SHARE`,
+                trackId,
+                stage,
+                claim.attempt,
+                claim.redelivered,
+            );
+            if (held.length === 0) return false;
+        }
+        await write(tx);
+        return true;
+    }));
 }
 
 // ── The status columns ───────────────────────────────────────────────────
@@ -706,10 +738,10 @@ async function lockedCounts(
     return row ?? { attempt: seen?.attempt ?? 0, failures: seen?.failures ?? 0, status: seen?.status };
 }
 
-// Records a failed attempt. A rate limit pauses only that source and parks the record `pending` without consuming an
-// attempt. A file the analyzers could not find flags the song missing and asks for a scan. Any other error writes
-// `failed` with its class and a retry time, and closes the record at STAGE_RETRY_CAP or at once on a corruption
-// signature. A closed record is never reopened here.
+// Records a failed attempt; false when the record refused it. A rate limit pauses only that source and parks the record
+// `pending` without consuming an attempt. A file the analyzers could not find flags the song missing and asks for a
+// scan. Any other error writes `failed` with its class and a retry time, closing at STAGE_RETRY_CAP or on a corruption
+// signature; a closed record is never reopened here.
 export async function fail(
     trackId: string,
     stage: StageName,
@@ -717,15 +749,18 @@ export async function fail(
     err: unknown,
     evidence?: Record<string, unknown>,
     jobId?: string,
-): Promise<void> {
+): Promise<boolean> {
     const message = err instanceof Error ? err.message : String(err);
     const open = await failureMaySettle(trackId, stage, jobId);
-    if (!open) return;
+    if (!open) return false;
     // A file an analyzer could not find: the song is flagged missing and a scan asked for, which removes it once it
     // confirms the file is gone (flagVanishedTrack); a file that is there after all is an ordinary failure, and so is
     // a report that names no claim, since only a claim says whose attempt found the file gone.
     const held = claimOf(jobId);
-    if (held && stage !== "recording" && FILE_GONE.test(message) && (await flagVanishedTrack(trackId, stage, held, jobId)) !== "file-present") return;
+    if (held && stage !== "recording" && FILE_GONE.test(message)) {
+        const flag = await flagVanishedTrack(trackId, stage, held, jobId);
+        if (flag !== "file-present") return flag === "flagged";
+    }
     const { current, writeGuard } = open;
 
     if (await sourcePauseController.handleRateLimit(source, err, evidence)) {
@@ -760,11 +795,11 @@ export async function fail(
                 })
                 .catch(() => undefined);
         }
-        return;
+        return parked;
     }
 
     const failureClass = classifyFailure(err);
-    await prisma.$transaction(async (tx) => {
+    return prisma.$transaction(async (tx) => {
         // A `working` record's claim already named this attempt; anything else moves to the next one (at least 1).
         // Only reported failures use up retries: terminal classes close the record at once; INCONCLUSIVE stays
         // retryable until the cap.
@@ -807,6 +842,7 @@ export async function fail(
             failures,
         );
         if (written > 0) await mirror(tx, stage, [trackId]);
+        return written > 0;
     });
 }
 
@@ -815,7 +851,8 @@ export type FailureOutcome = Extract<Outcome<unknown>, { kind: "rateLimited" | "
 
 /**
  * Records an external call's failure by its Outcome kind: rate limited parks with no attempt consumed, permanent closes
- * with the outcome's code, transient takes the retry ladder. `answered` and `absent` are the caller's to handle.
+ * with the outcome's code, transient takes the retry ladder; false when the record refused it. `answered` and `absent`
+ * are the caller's to handle.
  */
 export async function failOutcome(
     trackId: string,
@@ -824,9 +861,9 @@ export async function failOutcome(
     outcome: FailureOutcome,
     evidence?: Record<string, unknown>,
     jobId?: string,
-): Promise<void> {
+): Promise<boolean> {
     if (outcome.kind !== "rateLimited" && outcome.kind !== "permanent") {
-        await fail(
+        return fail(
             trackId,
             stage,
             source,
@@ -834,13 +871,12 @@ export async function failOutcome(
             { kind: "transient", ...evidence },
             jobId,
         );
-        return;
     }
     const open = await failureMaySettle(trackId, stage, jobId);
-    if (!open) return;
+    if (!open) return false;
     const { current, writeGuard } = open;
     if (outcome.kind === "rateLimited") {
-        await parkOnRateLimit(
+        return parkOnRateLimit(
             trackId,
             stage,
             source,
@@ -849,9 +885,8 @@ export async function failOutcome(
             outcome.evidence,
             writeGuard,
         );
-        return;
     }
-    await prisma.$transaction(async (tx) => {
+    return prisma.$transaction(async (tx) => {
         const counts = await lockedCounts(tx, trackId, stage, current);
         const written = await tx.$executeRawUnsafe(
             `INSERT INTO "TrackStage"
@@ -884,6 +919,7 @@ export async function failOutcome(
             counts.failures + 1,
         );
         if (written > 0) await mirror(tx, stage, [trackId]);
+        return written > 0;
     });
 }
 
@@ -1132,9 +1168,9 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
     const evidenceSql = spec.evidence === undefined
         ? ""
         : `, evidence = ${spec.evidence === null ? "NULL" : `${p(JSON.stringify(spec.evidence))}::jsonb`}`;
-    // Locks the picked rows in song order, as every move does. A held claim is reopened unless the filter leaves out
-    // `working` (`reopenableOnly`, `keepIdentifiedRecordings`, or `statuses` without it); its worker's late report is
-    // refused as a stale claim (ticket 35).
+    // Locks the picked rows in song order, as every move does. A held claim is reopened unless the filter leaves it
+    // out (`reopenableOnly`, `statuses` without `working`, or `keepIdentifiedRecordings` on a known song's recording);
+    // its worker's late report is refused as a stale claim (ticket 35).
     const pickSql = `SELECT ts.id FROM "TrackStage" ts
               WHERE ${where.join("\n                AND ")}
               ORDER BY ts."trackId", ts.stage${spec.limit !== undefined ? `\n              LIMIT ${Math.max(0, Math.floor(spec.limit))}` : ""}

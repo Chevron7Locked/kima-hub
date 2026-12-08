@@ -175,10 +175,9 @@ async function forgetAlbumVerdicts(): Promise<void> {
 export async function rerunEnrichment(from: RerunStep): Promise<EnrichmentWipe> {
     const clears = STEP_CLEARS[from];
     const trackWork = clears.recording || clears.analysis || clears.vectors;
-    // Queued jobs go first, then every open record is reset, the claimed ones too. A job claimed
-    // before the reset holds a claim that no longer matches and is refused when it reports; one
-    // claimed after it is a real claim. Emptying the queues after the reset would drop real jobs
-    // and leave their records claimed until the lease ran out.
+    // Queued jobs go first, then each cleared step's undecided records are asked again, claimed ones too (a recording
+    // only where it was answered or is being asked). A job claimed before the reset is refused when it reports.
+    // Emptying the queues after the reset would drop real jobs and leave their records claimed until the lease ran out.
     if (trackWork) {
         await dropQueuedStageJobs();
     }

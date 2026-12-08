@@ -6,6 +6,7 @@
  */
 
 import { parseFile } from "music-metadata";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { resolveWithinMusicRoot } from "../routes/library/trackPath";
 import { logger } from "../utils/logger";
@@ -233,9 +234,10 @@ async function askAcoustid(
  */
 export async function persistAcoustidFingerprint(
     trackId: string,
-    fingerprint: string
+    fingerprint: string,
+    db: Prisma.TransactionClient = prisma,
 ): Promise<void> {
-    await prisma.track.update({
+    await db.track.update({
         where: { id: trackId },
         data: { acoustidFingerprint: fingerprint },
     });

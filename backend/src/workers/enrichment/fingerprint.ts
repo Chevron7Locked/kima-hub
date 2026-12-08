@@ -76,11 +76,11 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
         }
 
         if (track.acoustidFingerprint) {
-            await stageRecords.answer(item.trackId, "fingerprint", "fpcalc", {
+            const took = await stageRecords.answer(item.trackId, "fingerprint", "fpcalc", {
                 reason: "fingerprint already stored",
                 characters: track.acoustidFingerprint.length,
             }, item.jobId);
-            await reopenRecordingThatNeverAskedAcoustid(item.trackId);
+            if (took) await reopenRecordingThatNeverAskedAcoustid(item.trackId);
             return;
         }
 
@@ -100,12 +100,18 @@ export async function answerFingerprint(item: FingerprintItem): Promise<void> {
         // exit code and stderr, so classifyFailure below sees the true reason.
         const fingerprint = await fpcalcService.fingerprintFile(absolutePath);
 
-        await persistAcoustidFingerprint(item.trackId, fingerprint.fingerprint);
-        await stageRecords.answer(item.trackId, "fingerprint", "fpcalc", {
+        // A claim re-issued while fpcalc ran stores nothing and reopens nothing.
+        const stored = await stageRecords.writeWhileClaimed(item.trackId, "fingerprint", item.jobId, (tx) =>
+            persistAcoustidFingerprint(item.trackId, fingerprint.fingerprint, tx));
+        if (!stored) {
+            logger.debug(`[Enrichment] Fingerprint for ${item.trackId} refused: its claim was re-issued`);
+            return;
+        }
+        const took = await stageRecords.answer(item.trackId, "fingerprint", "fpcalc", {
             characters: fingerprint.fingerprint.length,
             duration: fingerprint.duration,
         }, item.jobId);
-        await reopenRecordingThatNeverAskedAcoustid(item.trackId);
+        if (took) await reopenRecordingThatNeverAskedAcoustid(item.trackId);
     } catch (err) {
         // A song deleted since it was claimed has nothing left to fingerprint or fail.
         if (isEntityGone(err)) {
@@ -159,14 +165,14 @@ export function createFingerprintPool(options: { concurrency: number; budgetMs: 
                     `Timeout fingerprinting ${item.filePath ?? item.trackId}`,
                 ),
             )
-                .catch((err: unknown) => {
+                .catch(async (err: unknown) => {
                     // The per-call budget expired (or the pool itself broke):
                     // record it as the failure it is, never a silent drop or an
                     // unhandled rejection.
                     logger.warn(
                         `[Enrichment] Fingerprint work for ${item.trackId} did not finish: ${(err as Error).message}`,
                     );
-                    return stageRecords.fail(
+                    await stageRecords.fail(
                         item.trackId,
                         "fingerprint",
                         "fpcalc",

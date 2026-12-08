@@ -201,6 +201,7 @@ describe("identifyTrack: the identification order", () => {
         expect(mockPersistAcoustidFingerprint).toHaveBeenCalledWith(
             TRACK_ID,
             FINGERPRINT,
+            expect.anything(),
         );
         // The answer lands on Track and on the stage record.
         expect((await trackRow()).recordingMbid).toBe(RECORDING);
@@ -250,7 +251,7 @@ describe("identifyTrack: the identification order", () => {
         // `done` on the no-match evidence, and the Track row is not written.
         expect(result).toBe("no_match");
         expect(await trackRow()).toEqual(before);
-        expect(mockPersistAcoustidFingerprint).toHaveBeenCalledWith(TRACK_ID, FINGERPRINT);
+        expect(mockPersistAcoustidFingerprint).toHaveBeenCalledWith(TRACK_ID, FINGERPRINT, expect.anything());
         expect(await stageWrittenDone("acoustid")).toBe(true);
     });
 
@@ -293,7 +294,7 @@ describe("identifyTrack: the identification order", () => {
         // The ISRC and the genres come from the tracklist row; the album row gets
         // its year, label and genres filled from the same fetch.
         expect(await trackRow()).toMatchObject({ isrc: "GBAYE0601498", isrcSource: "musicbrainz" });
-        expect(mockPopulateTrackGenres).toHaveBeenCalledWith(TRACK_ID, ["trip-hop"]);
+        expect(mockPopulateTrackGenres).toHaveBeenCalledWith(TRACK_ID, ["trip-hop"], expect.anything());
         expect(await albumRow()).toMatchObject({
             year: 1997,
             label: "Some Labels",
@@ -568,6 +569,156 @@ describe("the album's tracklist answers before any per-track MusicBrainz call", 
     });
 });
 
+describe("a job whose claim was re-issued writes nothing", () => {
+    const JOB = `${TRACK_ID}-1-r0`;
+    const reissue = () => stageRecords.askAgain({ stages: ["recording"], trackIds: [TRACK_ID] });
+    const claimed = () =>
+        putStage(TRACK_ID, "recording", "working", { attempt: 1, seedError: false, source: "musicbrainz" });
+    const tracklistFor = (isrc: string) =>
+        answeredWith({
+            releaseGroupMbid: RG_MBID,
+            releaseMbid: REL_MBID,
+            originalYear: 2015,
+            label: "Mysterious Label",
+            genres: [{ name: "synthwave", count: 3 }],
+            recordings: [
+                {
+                    recordingId: RECORDING,
+                    title: "Cheerleader Effect",
+                    durationMs: 218400,
+                    isrcs: [isrc],
+                    artists: ["Carpenter Brut"],
+                    genres: [{ name: "synthwave", count: 2 }],
+                },
+            ],
+        });
+
+    it("records no recording id when the claim was re-issued while the sources were asked", async () => {
+        await claimed();
+        mockIdentifyRecording.mockImplementation(async () => {
+            await reissue();
+            return answeredWith({ id: "rec-from-late-search" });
+        });
+
+        const result = await identifyTrack(TRACK_ID, JOB);
+
+        expect(result).toBe("refused");
+        expect((await trackRow()).recordingMbid).toBeNull();
+        expect(mockPopulateTrackGenres).not.toHaveBeenCalled();
+        expect((await recordingStage())?.status).toBe("pending");
+    });
+
+    it("stores no fingerprint for a claim that was re-issued", async () => {
+        await claimed();
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: FINGERPRINT, artists: [], duration: 218 });
+        mockGetRecordingGenres.mockImplementation(async () => answeredWith({ genres: [] }));
+        await reissue();
+
+        const result = await identifyTrack(TRACK_ID, JOB);
+
+        expect(result).toBe("refused");
+        expect(mockPersistAcoustidFingerprint).not.toHaveBeenCalled();
+        expect((await trackRow()).recordingMbid).toBeNull();
+    });
+
+    it("writes no ISRC and no genres when the claim was re-issued while the recording's details were fetched", async () => {
+        await claimed();
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: null, artists: [], duration: 218 });
+        mockGetRecordingIsrc.mockImplementation(async () => {
+            await reissue();
+            return answeredWith("USRC17607839");
+        });
+        mockGetRecordingGenres.mockResolvedValue(answeredWith({ genres: [{ name: "synthwave", count: 2 }] }));
+
+        const result = await identifyTrack(TRACK_ID, JOB);
+
+        expect(result).toBe("refused");
+        expect((await trackRow()).isrc).toBeNull();
+        expect(mockPopulateTrackGenres).not.toHaveBeenCalled();
+        expect((await recordingStage())?.status).toBe("pending");
+    });
+
+    it("fills no album and writes no ISRC from a tracklist when the claim was re-issued, even by a second write step", async () => {
+        await seedTrack({ rgMbid: RG_MBID });
+        await claimed();
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: null, artists: [], duration: 218 });
+        mockGetAlbumCatalogue.mockImplementation(async () => {
+            await reissue();
+            return tracklistFor("FRX451500123");
+        });
+
+        const result = await identifyTrack(TRACK_ID, JOB);
+
+        expect(result).toBe("refused");
+        expect(await trackRow()).toMatchObject({ isrc: null, recordingMbid: null });
+        expect(await albumRow()).toMatchObject({ label: null });
+        expect(mockPopulateTrackGenres).not.toHaveBeenCalled();
+    });
+
+    it("holds the claim while it writes: a re-run waits for the ISRC, genres and album to commit together", async () => {
+        await seedTrack({ rgMbid: RG_MBID });
+        await claimed();
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: null, artists: [], duration: 218 });
+        mockGetAlbumCatalogue.mockResolvedValue(tracklistFor("FRX451500123"));
+        let rerun: Promise<number> | undefined;
+        let rerunDoneWhileWriting = false;
+        mockPopulateTrackGenres.mockImplementationOnce(async () => {
+            rerun = reissue();
+            rerunDoneWhileWriting = await Promise.race([
+                rerun.then(() => true),
+                new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 400)),
+            ]);
+        });
+
+        await identifyTrack(TRACK_ID, JOB);
+        await rerun;
+
+        // The re-run could not take the record while the job's writes were open, so they are all there.
+        expect(rerunDoneWhileWriting).toBe(false);
+        expect(await trackRow()).toMatchObject({ recordingMbid: RECORDING, isrc: "FRX451500123", isrcSource: "musicbrainz" });
+        expect(await albumRow()).toMatchObject({ label: "Mysterious Label" });
+        expect((await recordingStage())?.status).toBe("pending");
+    });
+
+    it("rolls back its ISRC when its genres cannot be written, and records the failure", async () => {
+        await seedTrack({ rgMbid: RG_MBID });
+        await claimed();
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: null, artists: [], duration: 218 });
+        mockGetAlbumCatalogue.mockResolvedValue(tracklistFor("FRX451500123"));
+        mockPopulateTrackGenres.mockRejectedValueOnce(new Error("genre write failed"));
+
+        const result = await identifyTrack(TRACK_ID, JOB);
+
+        expect(result).toBe("deferred");
+        expect((await trackRow()).isrc).toBeNull();
+        expect((await recordingStage())?.status).toBe("failed");
+    });
+
+    it("says refused, as it does for an answer, when a failure it reports is dropped", async () => {
+        await seedTrack({ rgMbid: RG_MBID });
+        await claimed();
+        mockGetAlbumCatalogue.mockImplementation(async () => {
+            await reissue();
+            return { kind: "transient", error: { code: "NETWORK", message: "boom", retryable: true, retryAfterMs: 60_000 } };
+        });
+
+        expect(await identifyTrack(TRACK_ID, JOB)).toBe("refused");
+        expect((await recordingStage())?.status).toBe("pending");
+    });
+
+    it("says refused when the pause it parks on was reported for a claim that was re-issued", async () => {
+        await claimed();
+        await reissue();
+        const pause = jest.spyOn(sourcePauseController, "getPause").mockResolvedValue({
+            source: "acoustid", until: new Date(Date.now() + 30 * 60_000), code: "RATE_LIMITED", message: null,
+        } as any);
+
+        expect(await identifyTrack(TRACK_ID, JOB)).toBe("refused");
+        expect((await recordingStage())?.status).toBe("pending");
+        pause.mockRestore();
+    });
+});
+
 describe("AcoustID paused", () => {
     it("the question waits for the pause to end and uses up no retry", async () => {
         const until = new Date(Date.now() + 30 * 60_000);
@@ -659,7 +810,7 @@ describe("AcoustID first, and the album it names", () => {
         expect(mockGetAlbumCatalogue).toHaveBeenCalledWith(DANGEROUS_DAYS);
         expect(mockGetRecordingIsrc).not.toHaveBeenCalled();
         expect(mockGetRecordingGenres).not.toHaveBeenCalled();
-        expect(mockPopulateTrackGenres).toHaveBeenCalledWith(TRACK_ID, ["electronic", "synthwave"]);
+        expect(mockPopulateTrackGenres).toHaveBeenCalledWith(TRACK_ID, ["electronic", "synthwave"], expect.anything());
         expect(await trackRow()).toMatchObject({ isrc: "TCABW1462862", isrcSource: "musicbrainz" });
         const stage = await recordingStage();
         expect(stage?.status).toBe("done");

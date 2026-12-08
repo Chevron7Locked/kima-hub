@@ -5,7 +5,8 @@
  * Interface:
  *  - `identifyTrack(trackId, jobId?)`: one claimed question, settled on its stage record (done, absent, or failed
  *    with its cause) and returned as "identified", "no_match" or "deferred"; "refused" when the claim it answers was
- *    re-issued, so its answer was dropped.
+ *    re-issued: it writes nothing more (no id, ISRC, genres, album or fingerprint) and its answer or failure is
+ *    dropped. Each write holds the claim only for its own transaction, so what an earlier write stored stays.
  *  - `runIdentification(offer)`: the scheduler's turn for the stage: look ahead, prepare, and queue the window.
  *  - `queueIdentification(item)`: queue one claimed song's job (also how a retry re-queues it).
  *  - `prepareIdentification(upcoming)`: before dispatch, ask AcoustID about the coming songs in batches and name
@@ -17,6 +18,7 @@
  * matches AcoustID only by length goes last. The scheduler claims the record and queues the job; nothing here does.
  */
 
+import type { Prisma } from "@prisma/client";
 import { logger } from "../../utils/logger";
 import { TimeoutError, withTimeout } from "../../utils/timeout";
 import { prisma } from "../../utils/db";
@@ -218,12 +220,12 @@ export async function identifyTrack(
             // AcoustID comes first and can be asked when its pause ends: the question waits until
             // then, uses up no retry, and no lower source answers in its place. A reply already
             // saved needs no request, so it is used even while paused.
-            await stageRecords.failOutcome(track.id, "recording", "acoustid", {
+            const parked = await stageRecords.failOutcome(track.id, "recording", "acoustid", {
                 kind: "rateLimited",
                 retryAfter: pause.until,
                 evidence: { asked, acoustid: "paused" },
             }, { asked }, jobId);
-            return "deferred";
+            return parked ? "deferred" : "refused";
         } else {
             asked.push("acoustid");
             const identified = await askWithinBudget(
@@ -351,20 +353,24 @@ export async function identifyTrack(
     }
 
     if (fingerprintToStore && fingerprintToStore !== track.acoustidFingerprint) {
+        const fingerprint = fingerprintToStore;
         try {
-            await persistAcoustidFingerprint(track.id, fingerprintToStore);
+            const stored = await stageRecords.writeWhileClaimed(track.id, "recording", jobId, (tx) =>
+                persistAcoustidFingerprint(track.id, fingerprint, tx),
+            );
+            if (!stored) return "refused";
         } catch (err) {
             // A failed fingerprint write is a real failure: the record keeps the
             // actual error and the question stays open on its own schedule.
-            await stageRecords.fail(track.id, "recording", "acoustid", err, {
+            const failed = await stageRecords.fail(track.id, "recording", "acoustid", err, {
                 stage: "persisting the fingerprint on Track",
             }, jobId);
-            return "deferred";
+            return failed ? "deferred" : "refused";
         }
     }
 
     if (failedAsk) {
-        await stageRecords.failOutcome(
+        const failed = await stageRecords.failOutcome(
             track.id,
             "recording",
             failedAsk.source,
@@ -372,7 +378,7 @@ export async function identifyTrack(
             { asked, ...(acoustidSkipped ? { acoustid: acoustidSkipped.reason } : {}) },
             jobId,
         );
-        return "deferred";
+        return failed ? "deferred" : "refused";
     }
 
     if (!recordingMbid) {
@@ -388,12 +394,12 @@ export async function identifyTrack(
     }
 
     const mbid = recordingMbid;
-    // Asking took time: a claim re-issued meanwhile (a wipe, a changed file) owns the answer now.
-    if (!(await stageRecords.claimIsCurrent(track.id, "recording", jobId))) return "refused";
-    await prisma.track.update({
-        where: { id: track.id },
-        data: { recordingMbid: mbid },
+    // Asking took time: a claim re-issued meanwhile (a wipe, a changed file) owns the answer now. Each guarded write
+    // below is its own transaction holding this job's claim, so a re-issue waits for it; one lands between two of them.
+    const named = await stageRecords.writeWhileClaimed(track.id, "recording", jobId, async (tx) => {
+        await tx.track.update({ where: { id: track.id }, data: { recordingMbid: mbid } });
     });
+    if (!named) return "refused";
     // A recording that comes back to the library (a re-added or re-filed album) takes back the plays kept when it left.
     await adoptKeptPlays(prisma, [mbid]);
 
@@ -405,13 +411,17 @@ export async function identifyTrack(
 
     if (catalogueAnswer) {
         try {
-            if (storeRecordingIsrc) await replaceRecordingIsrc(track.id, catalogueAnswer.entry.isrcs[0] ?? null);
+            const { entry } = catalogueAnswer;
             // A track's genres are its recording's curated genres, whichever way it was identified.
-            const topGenres = topVoted(catalogueAnswer.entry.genres, 5);
-            await trackIdentityService.populateTrackGenres(track.id, topGenres);
-            // The same fetch answers the album: original year, label, and genres,
-            // filled only where the row is still blank, and only for the album the row names.
-            if (rowAlbum) await fillAlbumFromCatalogue(track.album, rowAlbum);
+            const topGenres = topVoted(entry.genres, 5);
+            const written = await stageRecords.writeWhileClaimed(track.id, "recording", jobId, async (tx) => {
+                if (storeRecordingIsrc) await replaceRecordingIsrc(track.id, entry.isrcs[0] ?? null, tx);
+                await trackIdentityService.populateTrackGenres(track.id, topGenres, tx);
+                // The same fetch answers the album: original year, label, and genres,
+                // filled only where the row is still blank, and only for the album the row names.
+                if (rowAlbum) await fillAlbumFromCatalogue(track.album, rowAlbum, tx);
+            });
+            if (!written) return "refused";
             const settled = await stageRecords.answer(track.id, "recording", answerSource, {
                 recordingMbid: mbid,
                 reason: answerSource === "file_tag"
@@ -430,11 +440,11 @@ export async function identifyTrack(
             }, jobId);
             return settled ? "identified" : "refused";
         } catch (err) {
-            await stageRecords.fail(track.id, "recording", "musicbrainz", err, {
+            const failed = await stageRecords.fail(track.id, "recording", "musicbrainz", err, {
                 recordingMbid: mbid,
                 stage: "writing the album-chain answer",
             }, jobId);
-            return "deferred";
+            return failed ? "deferred" : "refused";
         }
     }
 
@@ -446,11 +456,6 @@ export async function identifyTrack(
                   (err) => ({ isrc: unansweredAsk(err), genres: unansweredAsk(err) }),
               )
             : null;
-        if (details?.isrc.kind === "answered") {
-            await replaceRecordingIsrc(track.id, details.isrc.value);
-        } else if (details?.isrc.kind === "absent") {
-            await replaceRecordingIsrc(track.id, null);
-        }
         const genres =
             details?.genres ??
             (await askWithinBudget(
@@ -458,49 +463,58 @@ export async function identifyTrack(
                 timeoutMs,
                 `Timeout fetching MB genres: ${track.title}`,
             ));
-        // The album row's own tracklist answered though this recording is not on it: the
-        // album is still filled from that fetch.
-        if (rowAlbum) await fillAlbumFromCatalogue(track.album, rowAlbum);
+        const topGenres = genres.kind === "answered" ? topVoted(genres.value.genres, 5) : [];
+        const written = await stageRecords.writeWhileClaimed(track.id, "recording", jobId, async (tx) => {
+            if (details?.isrc.kind === "answered") {
+                await replaceRecordingIsrc(track.id, details.isrc.value, tx);
+            } else if (details?.isrc.kind === "absent") {
+                await replaceRecordingIsrc(track.id, null, tx);
+            }
+            // Identified with no genres is an answer too: it clears what an earlier answer left.
+            if (genres.kind === "answered" || genres.kind === "absent") {
+                await trackIdentityService.populateTrackGenres(track.id, topGenres, tx);
+            }
+            // The album row's own tracklist answered though this recording is not on it: the
+            // album is still filled from that fetch.
+            if (rowAlbum) await fillAlbumFromCatalogue(track.album, rowAlbum, tx);
+        });
+        if (!written) return "refused";
         const evidence = { recordingMbid: mbid, reason: `identified via ${answerSource}`, ...evidenceFromAcoustid };
         if (genres.kind === "answered") {
-            const topGenres = topVoted(genres.value.genres, 5);
-            await trackIdentityService.populateTrackGenres(track.id, topGenres);
             const settled = await stageRecords.answer(
                 track.id, "recording", answerSource, { ...evidence, tags: topGenres }, jobId,
             );
             return settled ? "identified" : "refused";
         }
         if (genres.kind === "absent") {
-            // Identified, and the recording has no genres: an answer, not a failure.
-            await trackIdentityService.populateTrackGenres(track.id, []);
             const settled = await stageRecords.answer(track.id, "recording", answerSource, {
                 ...evidence,
                 reason: `identified via ${answerSource}, recording carries no genres`,
             }, jobId);
             return settled ? "identified" : "refused";
         }
-        await stageRecords.failOutcome(track.id, "recording", "musicbrainz", genres, {
+        const failed = await stageRecords.failOutcome(track.id, "recording", "musicbrainz", genres, {
             recordingMbid: mbid,
             stage: "fetching genres/isrc for an identified recording",
         }, jobId);
-        return "deferred";
+        return failed ? "deferred" : "refused";
     } catch (err) {
         // An unexpected throw (a DB write, not a source answer): record it with its
         // real error so the question is re-asked on the record's own schedule.
-        await stageRecords.fail(track.id, "recording", answerSource, err, {
+        const failed = await stageRecords.fail(track.id, "recording", answerSource, err, {
             recordingMbid: mbid,
             stage: "fetching genres/isrc for an identified recording",
         }, jobId);
-        return "deferred";
+        return failed ? "deferred" : "refused";
     }
 }
 
 /**
  * Set the ISRC MusicBrainz gives for the identified recording, or clear an earlier MusicBrainz one when it has none.
  */
-async function replaceRecordingIsrc(trackId: string, isrc: string | null): Promise<void> {
+async function replaceRecordingIsrc(trackId: string, isrc: string | null, db: Prisma.TransactionClient): Promise<void> {
     const code = normalizeIsrc(isrc);
-    await prisma.track.update({
+    await db.track.update({
         where: { id: trackId },
         data: code ? { isrc: code, isrcSource: "musicbrainz" } : { isrc: null, isrcSource: null },
     });

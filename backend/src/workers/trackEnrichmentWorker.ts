@@ -25,11 +25,11 @@ export async function startTrackEnrichmentWorker(): Promise<Worker> {
             }
             logger.debug(`[TrackWorker] Processing ${trackId} (${trackTitle})`);
             // identifyTrack settles the stage record itself (done, absent, failed with its cause, or left pending
-            // for a paused source), or reports "refused" when the claim was re-issued; don't settle it again.
+            // for a paused source), or reports "refused" when the claim was re-issued: it then wrote nothing more.
             const outcome = await identifyTrack(trackId, job.id);
             logger.debug(
                 outcome === "refused"
-                    ? `[TrackWorker] ${trackId}: answer refused, claim ${job.id} was re-issued`
+                    ? `[TrackWorker] ${trackId}: refused, claim ${job.id} is no longer the open one; no answer recorded`
                     : `[TrackWorker] ${trackId}: recording question settled (${outcome})`,
             );
         },

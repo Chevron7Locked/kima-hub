@@ -383,7 +383,7 @@ describe("getNextWork over TrackStage", () => {
     });
 });
 
-// ── (b) Re-decide everything: re-opens answers, never re-runs AcoustID ──
+// ── (b) Re-decide everything: re-opens answers, keeps a known recording ──
 
 describe("redecideEverything", () => {
     it("re-opens a `done` answer, but skips a track whose recordingMbid is already set", async () => {

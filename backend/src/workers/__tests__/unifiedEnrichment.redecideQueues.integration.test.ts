@@ -1,6 +1,7 @@
 /**
  * A re-decide drops the jobs queued for the questions it reopens, so a claim it took back cannot still run from the
- * queue beside the one that replaces it. Real test database, real Redis and real queues.
+ * queue beside the one that replaces it, and counts only the records it reopened that stay open. Real test database,
+ * real Redis and real queues.
  */
 import { prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
@@ -12,10 +13,14 @@ import { closeEngineConnections } from "../../__tests__/helpers/engineConnection
 const P = "rdq";
 const T = `${P}_t`;
 const KNOWN = `${P}_known`;
+const LIVE = `${P}_live`;
+const GONE = `${P}_gone`;
+const GONE_TOO = `${P}_gone2`;
+const ALL = [T, KNOWN, LIVE, GONE, GONE_TOO];
 
 async function wipe(): Promise<void> {
-    await prisma.$executeRawUnsafe(`DELETE FROM "TrackStage" WHERE "trackId" IN ($1, $2)`, T, KNOWN);
-    await prisma.$executeRawUnsafe(`DELETE FROM "Track" WHERE id IN ($1, $2)`, T, KNOWN);
+    await prisma.$executeRawUnsafe(`DELETE FROM "TrackStage" WHERE "trackId" = ANY($1::text[])`, ALL);
+    await prisma.$executeRawUnsafe(`DELETE FROM "Track" WHERE id = ANY($1::text[])`, ALL);
     await prisma.$executeRawUnsafe(`DELETE FROM "Album" WHERE id = $1`, `${P}_alb`);
     await prisma.$executeRawUnsafe(`DELETE FROM "Artist" WHERE id = $1`, `${P}_art`);
 }
@@ -103,5 +108,57 @@ describe("re-deciding everything with jobs queued", () => {
         expect(row.evidence).toEqual({ reason: "kept" });
         const track = await prisma.track.findUniqueOrThrow({ where: { id: KNOWN } });
         expect(track.recordingMbid).toBe(`${P}-recording`);
+    });
+});
+
+describe("the count of records a re-decide reopened", () => {
+    async function seedSong(id: string, trackNo: number, extra: Record<string, unknown> = {}): Promise<void> {
+        await prisma.track.create({
+            data: {
+                id, albumId: `${P}_alb`, title: id, trackNo, duration: 180, filePath: `/tmp/${id}.flac`,
+                fileModified: new Date(), fileSize: 1000, ...extra,
+            },
+        });
+    }
+    async function seedRecord(trackId: string, stage: string, status: string): Promise<void> {
+        await prisma.trackStage.create({
+            data: {
+                id: `${trackId}__${stage}`, trackId, stage, status, source: "test", attempt: 1, retryable: true,
+                evidence: {},
+            },
+        });
+    }
+
+    it("counts only the records it reopened that stay open, never fewer than none", async () => {
+        await seedSong(LIVE, 3);
+        await seedRecord(LIVE, "recording", "done");
+        await seedRecord(LIVE, "analysis", "done");
+        // A kept recording already pending on a song whose file is gone: the re-decide closes it first and never
+        // counts it.
+        await seedSong(GONE, 4, { recordingMbid: `${P}-gone-recording`, missingSince: new Date() });
+        await seedRecord(GONE, "recording", "pending");
+        await seedSong(GONE_TOO, 5, { missingSince: new Date() });
+        await seedRecord(GONE_TOO, "analysis", "done");
+        await seedRecord(GONE_TOO, "embedding", "done");
+        // The other songs in the test database are not this test's to count: both moves see only these three.
+        const scope = [LIVE, GONE, GONE_TOO];
+        const askAgain = stageRecords.askAgain;
+        const closeForMissingFiles = stageRecords.closeForMissingFiles;
+        const asking = jest.spyOn(stageRecords, "askAgain").mockImplementation((spec, within) =>
+            askAgain({ ...spec, trackIds: scope }, within));
+        const closing = jest.spyOn(stageRecords, "closeForMissingFiles").mockImplementation((within) =>
+            closeForMissingFiles(within, scope));
+        try {
+            const { reopened } = await redecideEverything();
+
+            // The live song's recording and analysis; the missing songs' records end closed, so none of them count.
+            expect(reopened).toBe(2);
+        } finally {
+            asking.mockRestore();
+            closing.mockRestore();
+        }
+        const rows = await prisma.trackStage.findMany({ where: { trackId: { in: [GONE, GONE_TOO] } } });
+        expect(rows).toHaveLength(3);
+        expect(rows.every((r) => r.status === "failed" && r.failureClass === "FILE_MISSING")).toBe(true);
     });
 });

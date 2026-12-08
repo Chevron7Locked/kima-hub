@@ -527,6 +527,141 @@ describe("fail", () => {
     });
 });
 
+describe("fail and failOutcome say whether the record took the report", () => {
+    const transient = { kind: "transient", error: { code: "NETWORK", message: "boom", retryable: true } } as const;
+    const permanent = { kind: "permanent", error: { code: "BAD", message: "no", retryable: false } } as const;
+    const limited = (): Parameters<typeof stageRecords.failOutcome>[3] => ({
+        kind: "rateLimited",
+        retryAfter: new Date(Date.now() + 60_000),
+        evidence: {},
+    });
+
+    it("true for the open claim, false for a claim that was re-issued, whatever the kind of failure", async () => {
+        const id = await seedTrack("fb1");
+        await put(id, "recording", "working", { attempt: 2, failures: 0 });
+        const mine = `track-${id}-2-r0`;
+        const old = `track-${id}-1-r0`;
+
+        expect(await stageRecords.fail(id, "recording", "musicbrainz", new Error("upstream hiccup"), {}, old)).toBe(false);
+        expect(await stageRecords.failOutcome(id, "recording", "musicbrainz", transient, {}, old)).toBe(false);
+        expect(await stageRecords.failOutcome(id, "recording", "musicbrainz", permanent, {}, old)).toBe(false);
+        expect(await stageRecords.failOutcome(id, "recording", "musicbrainz", limited(), {}, old)).toBe(false);
+        expect((await record(id, "recording"))?.status).toBe("working");
+
+        expect(await stageRecords.failOutcome(id, "recording", "musicbrainz", transient, {}, mine)).toBe(true);
+        expect((await record(id, "recording"))?.status).toBe("failed");
+    });
+
+    it("true for a rate limit and a permanent outcome that the open claim reports", async () => {
+        const parked = await seedTrack("fb2");
+        await put(parked, "recording", "working", { attempt: 1 });
+        expect(await stageRecords.failOutcome(parked, "recording", "musicbrainz", limited(), {}, `track-${parked}-1-r0`)).toBe(true);
+        expect((await record(parked, "recording"))?.status).toBe("pending");
+
+        const closed = await seedTrack("fb3");
+        await put(closed, "recording", "working", { attempt: 1 });
+        expect(await stageRecords.failOutcome(closed, "recording", "musicbrainz", permanent, {}, `track-${closed}-1-r0`)).toBe(true);
+        expect(await record(closed, "recording")).toMatchObject({ status: "failed", retryable: false });
+    });
+
+    it("false for a report that reaches an answered record", async () => {
+        const id = await seedTrack("fb4");
+        await put(id, "recording", "done", { attempt: 1, decided: true });
+        expect(await stageRecords.fail(id, "recording", "musicbrainz", new Error("late"), {}, `track-${id}-1-r0`)).toBe(false);
+        expect((await record(id, "recording"))?.status).toBe("done");
+    });
+});
+
+describe("writeWhileClaimed", () => {
+    it("runs its writes while the claim is the record's open one, and says so", async () => {
+        const id = await seedTrack("w1");
+        await put(id, "recording", "working", { attempt: 2, redelivered: 1 });
+
+        const ran = await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-2-r1`, async (tx) => {
+            await tx.track.update({ where: { id }, data: { recordingMbid: "written" } });
+        });
+
+        expect(ran).toBe(true);
+        expect((await prisma.track.findUniqueOrThrow({ where: { id } })).recordingMbid).toBe("written");
+    });
+
+    it("writes nothing for a claim that was re-issued: another attempt, another redelivery, or a record not working", async () => {
+        const id = await seedTrack("w2");
+        await put(id, "recording", "working", { attempt: 2, redelivered: 1 });
+        const write = jest.fn(async () => undefined);
+
+        expect(await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-1-r1`, write)).toBe(false);
+        expect(await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-2-r0`, write)).toBe(false);
+        await put(id, "recording", "pending", { attempt: 2, redelivered: 1 });
+        expect(await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-2-r1`, write)).toBe(false);
+
+        expect(write).not.toHaveBeenCalled();
+    });
+
+    it("treats a job id with no claim as current, as claimIsCurrent does", async () => {
+        const id = await seedTrack("w3");
+        const write = jest.fn(async () => undefined);
+        expect(await stageRecords.writeWhileClaimed(id, "recording", undefined, write)).toBe(true);
+        expect(write).toHaveBeenCalledTimes(1);
+    });
+
+    it("rolls every write back when one throws, and the throw reaches the caller", async () => {
+        const id = await seedTrack("w4");
+        await put(id, "recording", "working", { attempt: 1 });
+
+        await expect(
+            stageRecords.writeWhileClaimed(id, "recording", `track-${id}-1-r0`, async (tx) => {
+                await tx.track.update({ where: { id }, data: { recordingMbid: "half" } });
+                throw new Error("second write failed");
+            }),
+        ).rejects.toThrow("second write failed");
+
+        expect((await prisma.track.findUniqueOrThrow({ where: { id } })).recordingMbid).toBeNull();
+    });
+
+    it("makes a move that re-issues the claim wait until the writes commit", async () => {
+        const id = await seedTrack("w5");
+        await put(id, "recording", "working", { attempt: 1 });
+        let reissued: Promise<number> | undefined;
+
+        const ran = await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-1-r0`, async (tx) => {
+            reissued = stageRecords.askAgain({ stages: ["recording"], trackIds: [id] });
+            await waitUntilBlocked();
+            // The re-issue is waiting on the held record: nothing has changed under the writes.
+            expect((await record(id, "recording"))?.status).toBe("working");
+            await tx.track.update({ where: { id }, data: { recordingMbid: "kept" } });
+        });
+
+        expect(ran).toBe(true);
+        expect(await reissued).toBe(1);
+        expect((await record(id, "recording"))?.status).toBe("pending");
+        expect((await prisma.track.findUniqueOrThrow({ where: { id } })).recordingMbid).toBe("kept");
+    });
+
+    it("runs its writes once more when Postgres ends them as a deadlock victim, and gives up after that", async () => {
+        const id = await seedTrack("w6");
+        await put(id, "recording", "working", { attempt: 1 });
+        let tries = 0;
+
+        const ran = await stageRecords.writeWhileClaimed(id, "recording", `track-${id}-1-r0`, async (tx) => {
+            tries++;
+            if (tries === 1) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+            await tx.track.update({ where: { id }, data: { recordingMbid: "second run" } });
+        });
+
+        expect(ran).toBe(true);
+        expect(tries).toBe(2);
+        expect((await prisma.track.findUniqueOrThrow({ where: { id } })).recordingMbid).toBe("second run");
+
+        let again = 0;
+        await expect(stageRecords.writeWhileClaimed(id, "recording", `track-${id}-1-r0`, async () => {
+            again++;
+            throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+        })).rejects.toThrow("deadlock detected");
+        expect(again).toBe(2);
+    });
+});
+
 describe("closeDependents", () => {
     it("closes an embedding whose analysis closed for good, mirroring the column", async () => {
         const id = await seedTrack("d1");

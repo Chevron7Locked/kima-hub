@@ -106,26 +106,30 @@ export type AlbumToFill = {
     userGenres: Prisma.JsonValue;
 };
 
-/** Fill the album's original year, label and top five genres, each only where
- * still blank, so scan tags and manual edits are never overwritten. A year or genre list
- * that changes what a client shows is noted for the library-changed marker
- * (services/shownChanges.ts); the caller flushes at the end of its run. */
-export async function fillAlbumFromCatalogue(album: AlbumToFill, answer: AlbumFacts): Promise<void> {
+/** Fill the album's original year, label and top five genres, each only where still blank, so scan tags and manual
+ * edits are never overwritten. A year or genre change a client shows is noted for the library-changed marker
+ * (services/shownChanges.ts; the caller flushes). Writes inside `db`'s transaction when given. */
+export async function fillAlbumFromCatalogue(
+    album: AlbumToFill,
+    answer: AlbumFacts,
+    db: Prisma.TransactionClient = prisma,
+): Promise<void> {
     // Each field is its own write that holds only while the column is still blank, so a value set between the read and
-    // here (a scan, a person's edit) is kept, and a change is noted only for a write that landed.
+    // here (a scan, a person's edit) is kept, and a change is noted only for a write that matched. In a caller's
+    // transaction the note is made before its commit, so a rollback leaves a marker for a change that never landed.
     if (album.year == null && answer.originalYear != null) {
         const year = answer.originalYear;
-        const { count } = await prisma.album.updateMany({ where: { id: album.id, year: null }, data: { year } });
+        const { count } = await db.album.updateMany({ where: { id: album.id, year: null }, data: { year } });
         if (count > 0) noteYearChange(album.id, { was: album, now: { ...album, year } });
     }
     if (!album.label && answer.label) {
-        await prisma.album.updateMany({ where: { id: album.id, OR: [{ label: null }, { label: "" }] }, data: { label: answer.label } });
+        await db.album.updateMany({ where: { id: album.id, OR: [{ label: null }, { label: "" }] }, data: { label: answer.label } });
     }
     const existing = album.genres as string[] | null;
     if ((existing == null || existing.length === 0) && answer.albumGenres.length > 0) {
         const genres = topVoted(answer.albumGenres, 5);
         const blank = [{ genres: { equals: Prisma.DbNull } }, { genres: { equals: Prisma.JsonNull } }, { genres: { equals: [] } }];
-        const { count } = await prisma.album.updateMany({ where: { id: album.id, OR: blank }, data: { genres } });
+        const { count } = await db.album.updateMany({ where: { id: album.id, OR: blank }, data: { genres } });
         if (count > 0) noteGenresChange("album", album.id, { was: album, now: { ...album, genres } });
     }
 }

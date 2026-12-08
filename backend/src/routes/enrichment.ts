@@ -321,8 +321,8 @@ router.post("/retry-failed-and-blocked", async (_req, res) => {
 });
 
 /** POST /enrichment/re-decide-everything
- * Re-open every stage question so the sweep asks again. Deletes no answers and
- * never re-runs AcoustID on a track that has a recordingMbid. Admin only. */
+ * Re-open every stage question so the sweep asks again. Deletes no answers. A song with a recordingMbid keeps its
+ * recording answer unless a worker holds it: that one is asked again, AcoustID included. Admin only. */
 router.post("/re-decide-everything", async (_req, res) => {
   try {
     const { reopened } = await redecideEverything();

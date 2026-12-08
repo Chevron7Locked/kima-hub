@@ -689,19 +689,20 @@ export async function retryFailedAndBlocked(
     return work;
 }
 
-/** "Re-decide everything": reopen every stage question, answered or not, for
- * when the answers are known to be wrong. A track that already has a
- * recordingMbid keeps its recording answer. No answer rows are deleted. Queued
- * jobs are dropped; a question a worker holds is reopened and its report refused. */
+/** "Re-decide everything": reopen every stage question, answered or not, for when the answers are known to be wrong.
+ * A song with a recordingMbid keeps its recording answer; no answer rows are deleted. Queued jobs are dropped; a
+ * question a worker holds is reopened and its report refused. `reopened` counts records that end open. */
 export async function redecideEverything(): Promise<{ reopened: number }> {
     // Queued jobs go first, as `rerunEnrichment` does, so no record is left claimed with its job gone.
     await dropQueuedStageJobs();
-    // The records and the status columns that show them move together; the missing-file closure after it closes (and
-    // mirrors) the records of songs whose file is gone.
+    // Records already open on a missing-file song close first, so the closure after the reopening closes only what the
+    // reopening opened and `reopened` does not go below zero.
+    await stageRecords.closeForMissingFiles();
+    // The records and the status columns that show them move together.
     let reopened = await stageRecords.askAgain({
         stages: STAGE_ORDER,
         clearDecision: true,
-        // AcoustID dedup guard: never re-ask a recording we found.
+        // AcoustID dedup guard: a recording we found is not re-asked (one a worker holds is, just below).
         keepIdentifiedRecordings: true,
         evidence: { reason: "re-decided" },
     });

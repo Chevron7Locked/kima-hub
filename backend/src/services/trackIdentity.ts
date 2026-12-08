@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { songLinkService, SongLinkResult } from "./songlink";
@@ -99,11 +100,11 @@ class TrackIdentityService {
     // The track's genres are its identified recording's: this set replaces whatever an earlier answer left, and each
     // keeps its place in `genreNames` (most voted first) as its rank. Songs of one album finish together with the same
     // new genres: inserts skip duplicates, wait for a genre another song is creating, and go in name order so two songs
-    // never wait on each other.
-    async populateTrackGenres(trackId: string, genreNames: string[]): Promise<void> {
+    // never wait on each other. A caller's transaction (`within`) holds the writes when given.
+    async populateTrackGenres(trackId: string, genreNames: string[], within?: Prisma.TransactionClient): Promise<void> {
         const ordered = [...new Set(genreNames)];
         const names = [...ordered].sort();
-        await prisma.$transaction(async (tx) => {
+        const write = async (tx: Prisma.TransactionClient): Promise<void> => {
             if (names.length > 0) {
                 await tx.genre.createMany({ data: names.map((name) => ({ name })), skipDuplicates: true });
             }
@@ -125,7 +126,9 @@ class TrackIdentityService {
                 }
             }
             await tx.trackGenre.deleteMany({ where: { trackId, genreId: { notIn: ids } } });
-        });
+        };
+        if (within) await write(within);
+        else await prisma.$transaction(write);
     }
 }
 
