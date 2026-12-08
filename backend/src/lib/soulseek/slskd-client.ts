@@ -11,6 +11,7 @@ import fs from 'fs'
 
 import { logger } from '../../utils/logger'
 import { IntegrationError } from '../../utils/errors'
+import { PeerFaultError } from './errors'
 import { findFinishedFile } from './finishedFile'
 import type { Download, SlskDownloadEventEmitter } from './downloads'
 import type { FileSearchResponse } from './messages/from/peer'
@@ -38,6 +39,7 @@ export function peekSlskdConfig(): { url: string; apiKey: string; downloads: str
 
 function slskdRequest(method: string, urlPath: string, body?: unknown, timeoutMs = 30000): Promise<any> {
   return new Promise((resolve, reject) => {
+    let timedOut = false
     const base = new URL(SLSKD_URL)
     // An https:// slskd goes over TLS, never plaintext, which would leak the API key
     const isHttps = base.protocol === 'https:'
@@ -54,7 +56,20 @@ function slskdRequest(method: string, urlPath: string, body?: unknown, timeoutMs
 
     const req = transport.request(opts, (res) => {
       let data = ''
+      // A reply cut off part way ends with 'error' and 'close', never 'end'.
+      let cutOffSeen = false
+      const cutOff = () => {
+        if (cutOffSeen || timedOut) return
+        cutOffSeen = true
+        logger.debug(`[slskd] ${method} ${urlPath} was cut off part way through its reply`)
+        reject(new IntegrationError('slskd cut off its reply', 'soulseek', true))
+      }
+      res.setEncoding('utf8')
       res.on('data', (chunk: string) => (data += chunk))
+      res.on('error', cutOff)
+      res.on('close', () => {
+        if (!res.complete) cutOff()
+      })
       res.on('end', () => {
         if (res.statusCode! >= 400) {
           logger.warn(`[slskd] ${method} ${urlPath} answered ${res.statusCode}: ${data.slice(0, 200)}`)
@@ -76,6 +91,7 @@ function slskdRequest(method: string, urlPath: string, body?: unknown, timeoutMs
     })
     req.on('error', reject)
     req.on('timeout', () => {
+      timedOut = true
       req.destroy()
       logger.debug(`[slskd] ${method} ${urlPath} timed out`)
       reject(new IntegrationError('slskd took too long to answer', 'soulseek', true))
@@ -212,6 +228,24 @@ interface QueueRequest {
 }
 type QueueOutcome = { reply: unknown } | { err: unknown }
 
+// What this process owns at slskd, shared by every client: a reconnect makes a new client while the old one's
+// downloads and queue requests are still ending, and a sweep by either must see both.
+/** The ids of the transfers live downloads follow: the only ones this process owns. */
+const heldTransfers = new Set<string>()
+const queueRequests = new Set<QueueRequest>()
+/** Files (peer and name) whose sweep stood down for an unanswered request: owed once the last one ends. */
+const owedSweeps = new Set<string>()
+
+/** Why a transfer slskd ended without a file failed, in words a person reads; null for a state that has not ended. */
+function endedReason(state: string): Error | null {
+  if (!['completed', 'failed', 'cancelled', 'timedout', 'errored'].some((s) => state.includes(s))) return null
+  if (state.includes('timedout')) return new PeerFaultError('slskd download timed out', 'timeout')
+  if (state.includes('rejected')) return new IntegrationError('The Soulseek peer refused the download', 'soulseek')
+  if (state.includes('errored')) return new IntegrationError('slskd could not finish the download', 'soulseek')
+  if (state.includes('cancelled')) return new IntegrationError('The download was cancelled in slskd', 'soulseek')
+  return new IntegrationError('slskd stopped the download', 'soulseek')
+}
+
 /** Whether slskd wrote no transfer for a request: it refused it with a 4xx, or named the file in `failed`. */
 function wroteNothing(outcome: QueueOutcome): boolean {
   if ('err' in outcome) return outcome.err instanceof IntegrationError && !outcome.err.retryable
@@ -253,11 +287,6 @@ export class SlskdClient extends EventEmitter {
   private readonly _maxPolls: number
   private readonly _enqueueWaitMs: number
   private readonly _enqueueCapMs: number
-  /** The ids of the transfers live downloads of this client follow: the only ones it owns. */
-  private readonly _held = new Set<string>()
-  private readonly _requests = new Set<QueueRequest>()
-  /** Files (peer and name) whose sweep stood down for an unanswered request: owed once the last one ends. */
-  private readonly _owed = new Set<string>()
 
   /**
    * A download's transfer is polled every `pollMs` and given up on after `maxPolls` polls; its queue request is
@@ -281,6 +310,8 @@ export class SlskdClient extends EventEmitter {
   private async _initConnection(): Promise<void> {
     try {
       const app = await slskdGet('/api/v0/application')
+      // A client destroyed before slskd answered stays destroyed: connecting it would start its health poll.
+      if (this.server.conn.destroyed) return
       if (app && app.server) {
         this.server.conn.markConnected()
       } else {
@@ -427,7 +458,7 @@ export class SlskdClient extends EventEmitter {
     }
 
     const request: QueueRequest = { username, filename }
-    this._requests.add(request)
+    queueRequests.add(request)
     const answered: Promise<QueueOutcome> = slskdPost(
       `/api/v0/transfers/downloads/${userEnc}`,
       [dlRequest],
@@ -462,12 +493,12 @@ export class SlskdClient extends EventEmitter {
       return
     }
 
-    this._held.add(transferId)
+    heldTransfers.add(transferId)
     void this._endRequest(request, false)
     try {
       await this._followTransfer(dl, username, filename, transferId)
     } finally {
-      this._held.delete(transferId)
+      heldTransfers.delete(transferId)
     }
   }
 
@@ -517,14 +548,10 @@ export class SlskdClient extends EventEmitter {
         return
       }
 
-      if (
-        state.includes('completed') ||
-        state.includes('failed') ||
-        state.includes('cancelled') ||
-        state.includes('timedout') ||
-        state.includes('errored')
-      ) {
-        dl.events.emit('error', new IntegrationError('slskd download ' + file.state, 'soulseek'))
+      const ended = endedReason(state)
+      if (ended) {
+        logger.warn(`[slskd] ${username}'s transfer ${transferId} of ${filename} ended as "${file.state}"`)
+        dl.events.emit('error', ended)
         return
       }
 
@@ -580,21 +607,21 @@ export class SlskdClient extends EventEmitter {
    * down for it. A sweep waits for the last unanswered request of the file. Never throws.
    */
   private async _endRequest(request: QueueRequest, sweepWanted: boolean): Promise<void> {
-    this._requests.delete(request)
+    queueRequests.delete(request)
     const key = `${request.username}\0${request.filename}`
     if (this._unanswered(request.username, request.filename)) {
-      if (sweepWanted) this._owed.add(key)
+      if (sweepWanted) owedSweeps.add(key)
       return
     }
-    if (this._owed.delete(key) || sweepWanted) await this._sweep(request.username, request.filename)
+    if (owedSweeps.delete(key) || sweepWanted) await this._sweep(request.username, request.filename)
   }
 
   private _unanswered(username: string, filename: string): boolean {
-    return [...this._requests].some((r) => r.username === username && r.filename === filename)
+    return [...queueRequests].some((r) => r.username === username && r.filename === filename)
   }
 
   /**
-   * Cancels each transfer of a file from its peer that no live download of this client follows, since a queue
+   * Cancels each transfer of a file from its peer that no live download of this process follows, since a queue
    * request that went wrong may have left one. It stands down, owing the sweep, while a request for the file is
    * unanswered, as that one's transfer has no id held yet. Never throws.
    */
@@ -603,9 +630,9 @@ export class SlskdClient extends EventEmitter {
       const transfers = await this._listTransfers()
       for (const f of this._filesOf(transfers, username)) {
         if (f.filename !== filename || (f.state || '').toLowerCase().includes('completed')) continue
-        if (!f.id || this._held.has(f.id)) continue
+        if (!f.id || heldTransfers.has(f.id)) continue
         if (this._unanswered(username, filename)) {
-          this._owed.add(`${username}\0${filename}`)
+          owedSweeps.add(`${username}\0${filename}`)
           return
         }
         await this._cancelTransfer(username, f.id)

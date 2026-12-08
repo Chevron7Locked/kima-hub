@@ -1,27 +1,23 @@
 /**
  * A local HTTP server answering the slskd routes Kima calls, with slskd's reply shapes, and nothing else: any other
  * request is recorded in `unmatched` and answered 404, so a test that checks `unmatched` is empty fails on a route
- * slskd does not have. Every request is recorded in `requests`.
+ * slskd does not have. Every request is recorded in `requests`. Where each behaviour comes from in slskd's source is
+ * in the "slskd source" section of ticket 36.
  *
- * Routes, each as slskd's own source answers it (file and line from slskd's `TransfersController.cs` and
- * `DownloadService.cs`; `enqueueStatus` overrides the enqueue's):
- * - `GET /api/v0/application` (`ApplicationController`'s `[HttpGet]`): the server's connection state.
- * - `POST /api/v0/transfers/downloads/{username}` (`TransfersController.cs:276-278`): 201 `{ Enqueued, Failed }`,
- *   which ASP.NET Core writes in camelCase (an assumption: not in the source). A transfer's `Id` is a new GUID
- *   (`DownloadService.cs:443,484`), written in state `Queued, Locally` before the reply (`:482-492,528`). A file whose
- *   transfer has not completed is answered in `failed` as "Skipped: Already in progress" and left alone
- *   (`:405-406,458`). A completed entry for the file is marked `Removed` and superseded by the new one (`:498-501`).
- *   A status of 400 or more (the controller's 500 at `TransfersController.cs:282-283`) writes nothing.
- *   `holdEnqueue` stands for the peer lookup and connect that come before the write. The source cannot settle the
- *   shape of a `failed` entry (a `(Filename, Message)` tuple, with a per-file `Error: <message>` at `:672`), so Kima
- *   only logs it and `failedEntry` builds one. `enqueueReply` gives a 201 body the source never does, such as one
- *   naming no file, to test what Kima does with a reply it cannot read.
- * - `GET /api/v0/transfers/downloads` (`TransfersController.cs:445-469`): transfers grouped by user and directory;
- *   a `Removed` entry is left out (`DownloadService.cs:916`).
- * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=` (`TransfersController.cs:91-121`): 400 for an id that
- *   is not a GUID, else 204 whether or not the id is known: `TryCancel`'s answer is ignored, and `username` is unused.
- *   `TryCancel` (`DownloadService.cs:1013-1045`) cancels a transfer that has not completed to `Completed, Cancelled`,
- *   which stays listed, and leaves a completed one alone. `remove=true` only hides a completed one (`:975-998`).
+ * Routes (`enqueueStatus` overrides the enqueue's status):
+ * - `GET /api/v0/application`: the server's connection state.
+ * - `POST /api/v0/transfers/downloads/{username}`: 201 `{ enqueued, failed }`, in camelCase (an assumption; slskd's
+ *   other replies are). A transfer's id is a new GUID, and its entry is written, in state `Queued, Locally`, before
+ *   the reply. A file whose transfer has not completed is answered in `failed` as "Skipped: Already in progress" and
+ *   left alone. A completed entry for the file is marked removed and superseded by the new one. A status of 400 or
+ *   more writes nothing. `holdEnqueue` stands for the peer lookup and connect that come before the write. How a
+ *   `failed` entry is shaped is not known, so Kima only logs it and `failedEntry` builds one. `enqueueReply` gives
+ *   a 201 body slskd never does, such as one naming no file, to test what Kima does with a reply it cannot read.
+ * - `GET /api/v0/transfers/downloads`: transfers grouped by user and directory; a removed entry is left out.
+ * - `DELETE /api/v0/transfers/downloads/{username}/{id}?remove=`: 400 for an id that is not a GUID, else 204 whether
+ *   or not the id is known, as the cancel's result is ignored and `username` is unused. A transfer that has not
+ *   completed becomes `Completed, Cancelled` and stays listed; a completed one is left alone, and `remove=true` only
+ *   hides it.
  */
 import http from 'http'
 import { randomUUID } from 'crypto'
