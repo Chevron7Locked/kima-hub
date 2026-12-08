@@ -688,6 +688,21 @@ describe("askAgain", () => {
         for (const id of [decided, open]) await expectColumnsMatch(id);
     });
 
+    it("reopens only the recordings already identified when asked to", async () => {
+        const identified = await seedTrack("k10b", { recordingMbid: "mbid-2" });
+        await put(identified, "recording", "working", { attempt: 1 });
+        const unidentified = await seedTrack("k11b");
+        await put(unidentified, "recording", "working", { attempt: 1 });
+
+        await stageRecords.askAgain({
+            stages: ["recording"], trackIds: [identified, unidentified], statuses: ["working"],
+            onlyIdentifiedRecordings: true,
+        });
+
+        expect((await record(identified, "recording"))?.status).toBe("pending");
+        expect((await record(unidentified, "recording"))?.status).toBe("working");
+    });
+
     it("reopens only what a bulk re-ask may: not running, not parked, file present", async () => {
         const working = await seedTrack("k12");
         await put(working, "analysis", "working", { attempt: 1, nextRetryAt: new Date(Date.now() + 60_000) });

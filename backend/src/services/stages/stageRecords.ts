@@ -405,14 +405,14 @@ export async function release(
 // Answers a question `done` by `source`, with evidence. With a job id it settles only that claim; without one it
 // creates or settles the record, unless a person parked it or a claim is open on it (only the claim's holder can answer
 // its attempt). Idempotent. A dependent closed because this stage failed for good (`DEPENDENCY_CLOSED`) is asked again,
-// and a sound answer re-blends valence and arousal.
+// and a sound answer re-blends valence and arousal. Returns whether it settled: false means it answered no open claim.
 export async function answer(
     trackId: string,
     stage: StageName,
     source: string,
     evidence?: Record<string, unknown>,
     jobId?: string,
-): Promise<void> {
+): Promise<boolean> {
     const claimed = claimOf(jobId);
     const settled = await prisma.$transaction(async (tx) => {
         const written = claimed
@@ -465,6 +465,7 @@ export async function answer(
     if (!settled) {
         logger.debug(`[Enrichment] ${stage}: ignored a success for ${trackId} that answers no open claim (${jobId ?? "no job id"})`);
     }
+    return settled;
 }
 
 // What an answer sets in motion, inside the answering transaction: a dependent closed because this stage failed for
@@ -537,8 +538,8 @@ export async function absent(
     source: string,
     evidence?: Record<string, unknown>,
     jobId?: string,
-): Promise<void> {
-    await answer(trackId, stage, source, evidence ?? { reason: "sources have nothing" }, jobId);
+): Promise<boolean> {
+    return answer(trackId, stage, source, evidence ?? { reason: "sources have nothing" }, jobId);
 }
 
 
@@ -1072,6 +1073,8 @@ export interface AskAgainSpec {
     clearDecision?: boolean;
     /** Never re-ask the recording of a song that already has one (the AcoustID dedup guard). */
     keepIdentifiedRecordings?: boolean;
+    /** Of recordings, only those of a song that already has one (the reverse of `keepIdentifiedRecordings`). */
+    onlyIdentifiedRecordings?: boolean;
     /** Only records a bulk re-ask may touch: not running, not parked by a person, file present. */
     reopenableOnly?: boolean;
     /**
@@ -1112,6 +1115,10 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
         where.push(`NOT (ts.stage = 'recording' AND EXISTS (
             SELECT 1 FROM "Track" known WHERE known.id = ts."trackId" AND known."recordingMbid" IS NOT NULL))`);
     }
+    if (spec.onlyIdentifiedRecordings) {
+        where.push(`(ts.stage <> 'recording' OR EXISTS (
+            SELECT 1 FROM "Track" known WHERE known.id = ts."trackId" AND known."recordingMbid" IS NOT NULL))`);
+    }
     if (spec.reopenableOnly) where.push(reopenable("ts"));
     if (spec.songFileThere) {
         where.push(`NOT EXISTS (SELECT 1 FROM "Track" gone WHERE gone.id = ts."trackId" AND gone."missingSince" IS NOT NULL)`);
@@ -1126,8 +1133,8 @@ export async function askAgain(spec: AskAgainSpec, within?: Tx): Promise<number>
         ? ""
         : `, evidence = ${spec.evidence === null ? "NULL" : `${p(JSON.stringify(spec.evidence))}::jsonb`}`;
     // Locks the picked rows in song order, as every move does. A held claim is reopened unless the filter leaves out
-    // `working` (`reopenableOnly`, or `statuses` without it); its worker's late report is refused as a stale claim
-    // (ticket 35).
+    // `working` (`reopenableOnly`, `keepIdentifiedRecordings`, or `statuses` without it); its worker's late report is
+    // refused as a stale claim (ticket 35).
     const pickSql = `SELECT ts.id FROM "TrackStage" ts
               WHERE ${where.join("\n                AND ")}
               ORDER BY ts."trackId", ts.stage${spec.limit !== undefined ? `\n              LIMIT ${Math.max(0, Math.floor(spec.limit))}` : ""}

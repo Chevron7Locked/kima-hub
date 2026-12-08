@@ -8,8 +8,7 @@ import { prisma } from "../utils/db";
 import { redisClient } from "../utils/redis";
 import { retryOnDeadlock } from "../utils/dbConflict";
 import { logger } from "../utils/logger";
-import { trackQueue, vibeQueue } from "../workers/enrichmentQueues";
-import { STAGE_QUEUES } from "../workers/unifiedEnrichment";
+import { dropQueuedStageJobs } from "../workers/unifiedEnrichment";
 import * as stageRecords from "./stages/stageRecords";
 import { RERUN_TIMEOUT_MS } from "./matching/state";
 import { artistHasPlayableSongSql } from "./libraryFilters";
@@ -181,9 +180,7 @@ export async function rerunEnrichment(from: RerunStep): Promise<EnrichmentWipe> 
     // claimed after it is a real claim. Emptying the queues after the reset would drop real jobs
     // and leave their records claimed until the lease ran out.
     if (trackWork) {
-        await redisClient.del(STAGE_QUEUES.analysis);
-        await vibeQueue.drain();
-        await trackQueue.drain();
+        await dropQueuedStageJobs();
     }
     // The whole reset is one transaction, so a conflict that makes Postgres end it leaves nothing behind, and it
     // runs once more.

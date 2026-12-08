@@ -551,6 +551,21 @@ describe("the album's tracklist answers before any per-track MusicBrainz call", 
         expect(result).toBe("identified");
         expect(mockGetRecordingGenres).toHaveBeenCalledWith(RECORDING);
     });
+
+    it("says the answer was refused, not identified, when the claim it answers was re-issued while it asked", async () => {
+        mockReadTags.mockResolvedValue({ recordingMbid: RECORDING, fingerprint: null, artists: [], duration: 218 });
+        await putStage(TRACK_ID, "recording", "working", { attempt: 1, seedError: false, source: "musicbrainz" });
+        // A re-decide reopens the question while its genres are being fetched.
+        mockGetRecordingGenres.mockImplementation(async () => {
+            await stageRecords.askAgain({ stages: ["recording"], trackIds: [TRACK_ID] });
+            return answeredWith({ genres: [{ name: "synthwave", count: 2 }] });
+        });
+
+        const result = await identifyTrack(TRACK_ID, `${TRACK_ID}-1-r0`);
+
+        expect(result).toBe("refused");
+        expect((await recordingStage())?.status).toBe("pending");
+    });
 });
 
 describe("AcoustID paused", () => {

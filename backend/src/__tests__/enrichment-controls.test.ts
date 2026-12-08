@@ -24,18 +24,22 @@ jest.mock("../workers/enrichmentQueues", () => ({
     artistQueue: {
         add: mockQueueAdd, clean: mockQueueClean, getJob: mockQueueGetJob,
         resume: mockQueueResume, pause: jest.fn().mockResolvedValue(undefined),
+        drain: jest.fn().mockResolvedValue(undefined),
     },
     trackQueue: {
         add: mockQueueAdd, clean: mockQueueClean, getJob: mockQueueGetJob,
         resume: mockQueueResume, pause: jest.fn().mockResolvedValue(undefined),
+        drain: jest.fn().mockResolvedValue(undefined),
     },
     vibeQueue: {
         add: mockQueueAdd, clean: mockQueueClean, getJob: mockQueueGetJob,
         resume: mockQueueResume, pause: jest.fn().mockResolvedValue(undefined),
+        drain: jest.fn().mockResolvedValue(undefined),
     },
     podcastQueue: {
         add: mockQueueAdd, clean: mockQueueClean, getJob: mockQueueGetJob,
         resume: mockQueueResume, pause: jest.fn().mockResolvedValue(undefined),
+        drain: jest.fn().mockResolvedValue(undefined),
     },
     createWorkerConnection: () => ({ host: "localhost", port: 6379 }),
     closeEnrichmentQueues: jest.fn().mockResolvedValue(undefined),

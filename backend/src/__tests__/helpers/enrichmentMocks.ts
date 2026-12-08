@@ -26,6 +26,7 @@ function queueMock() {
         getJob: mockQueueGetJob,
         resume: mockQueueResume,
         pause: jest.fn().mockResolvedValue(undefined),
+        drain: jest.fn().mockResolvedValue(undefined),
     };
 }
 

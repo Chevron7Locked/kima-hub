@@ -4,7 +4,8 @@
  *
  * Interface:
  *  - `identifyTrack(trackId, jobId?)`: one claimed question, settled on its stage record (done, absent, or failed
- *    with its cause) and returned as "identified", "no_match" or "deferred".
+ *    with its cause) and returned as "identified", "no_match" or "deferred"; "refused" when the claim it answers was
+ *    re-issued, so its answer was dropped.
  *  - `runIdentification(offer)`: the scheduler's turn for the stage: look ahead, prepare, and queue the window.
  *  - `queueIdentification(item)`: queue one claimed song's job (also how a retry re-queues it).
  *  - `prepareIdentification(upcoming)`: before dispatch, ask AcoustID about the coming songs in batches and name
@@ -141,7 +142,7 @@ function matchCatalogueRecording(
 export async function identifyTrack(
     trackId: string,
     jobId?: string,
-): Promise<"identified" | "no_match" | "deferred"> {
+): Promise<"identified" | "no_match" | "deferred" | "refused"> {
     const track = await prisma.track.findUnique({
         where: { id: trackId },
         include: {
@@ -378,17 +379,17 @@ export async function identifyTrack(
         // Every source that can be asked said "nothing" (AcoustID cannot be, when the
         // file's fingerprint question closed for good): close `done` with evidence
         // naming who was asked. A scan that finds the file changed asks again.
-        await stageRecords.absent(track.id, "recording", "acoustid", {
+        const settled = await stageRecords.absent(track.id, "recording", "acoustid", {
             reason: "no source has a recording that is this track",
             asked,
             ...(acoustidSkipped ? { acoustid: ACOUSTID_NOT_ASKED } : {}),
         }, jobId);
-        return "no_match";
+        return settled ? "no_match" : "refused";
     }
 
     const mbid = recordingMbid;
     // Asking took time: a claim re-issued meanwhile (a wipe, a changed file) owns the answer now.
-    if (!(await stageRecords.claimIsCurrent(track.id, "recording", jobId))) return "deferred";
+    if (!(await stageRecords.claimIsCurrent(track.id, "recording", jobId))) return "refused";
     await prisma.track.update({
         where: { id: track.id },
         data: { recordingMbid: mbid },
@@ -411,7 +412,7 @@ export async function identifyTrack(
             // The same fetch answers the album: original year, label, and genres,
             // filled only where the row is still blank, and only for the album the row names.
             if (rowAlbum) await fillAlbumFromCatalogue(track.album, rowAlbum);
-            await stageRecords.answer(track.id, "recording", answerSource, {
+            const settled = await stageRecords.answer(track.id, "recording", answerSource, {
                 recordingMbid: mbid,
                 reason: answerSource === "file_tag"
                     ? "the file's own recording id, found in the album's tracklist"
@@ -427,7 +428,7 @@ export async function identifyTrack(
                 tags: topGenres,
                 ...evidenceFromAcoustid,
             }, jobId);
-            return "identified";
+            return settled ? "identified" : "refused";
         } catch (err) {
             await stageRecords.fail(track.id, "recording", "musicbrainz", err, {
                 recordingMbid: mbid,
@@ -464,17 +465,19 @@ export async function identifyTrack(
         if (genres.kind === "answered") {
             const topGenres = topVoted(genres.value.genres, 5);
             await trackIdentityService.populateTrackGenres(track.id, topGenres);
-            await stageRecords.answer(track.id, "recording", answerSource, { ...evidence, tags: topGenres }, jobId);
-            return "identified";
+            const settled = await stageRecords.answer(
+                track.id, "recording", answerSource, { ...evidence, tags: topGenres }, jobId,
+            );
+            return settled ? "identified" : "refused";
         }
         if (genres.kind === "absent") {
             // Identified, and the recording has no genres: an answer, not a failure.
             await trackIdentityService.populateTrackGenres(track.id, []);
-            await stageRecords.answer(track.id, "recording", answerSource, {
+            const settled = await stageRecords.answer(track.id, "recording", answerSource, {
                 ...evidence,
                 reason: `identified via ${answerSource}, recording carries no genres`,
             }, jobId);
-            return "identified";
+            return settled ? "identified" : "refused";
         }
         await stageRecords.failOutcome(track.id, "recording", "musicbrainz", genres, {
             recordingMbid: mbid,

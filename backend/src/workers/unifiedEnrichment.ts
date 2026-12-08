@@ -8,7 +8,8 @@ import { prisma } from "../utils/db";
 import Redis from "ioredis";
 import { config } from "../config";
 import type { Worker as BullWorker } from "bullmq";
-import { closeEnrichmentQueues, QUEUE_NAMES } from "./enrichmentQueues";
+import { closeEnrichmentQueues, QUEUE_NAMES, trackQueue, vibeQueue } from "./enrichmentQueues";
+import { redisClient } from "../utils/redis";
 import { ARTIST_BATCH_SIZE, artistProgress, queueOwedArtists, startArtistWorker } from "./enrichment/artists";
 import { startTrackEnrichmentWorker } from "./trackEnrichmentWorker";
 import { queueStalePodcasts, startPodcastWorker } from "./enrichment/podcasts";
@@ -64,6 +65,15 @@ export const STAGE_QUEUES: Record<StageName, string> = {
     embedding: QUEUE_NAMES.VIBE,
     fingerprint: "inline",
 };
+
+/** Empties the queues the stage jobs wait in, before their records are reset: a job queued for a claim that is taken
+ * back would otherwise still run beside the claim that replaces it. A job a worker already holds is not here; its
+ * report is refused. A claim made between this and the reset is reopened with its job left queued, which is skipped. */
+export async function dropQueuedStageJobs(): Promise<void> {
+    await redisClient.del(STAGE_QUEUES.analysis);
+    await vibeQueue.drain();
+    await trackQueue.drain();
+}
 
 /** The statuses a record can be due in by its `nextRetryAt`; a `working` record whose lease ran out is due as well. */
 const DUE_STATUSES = ["pending", "failed"] as const;
@@ -681,9 +691,11 @@ export async function retryFailedAndBlocked(
 
 /** "Re-decide everything": reopen every stage question, answered or not, for
  * when the answers are known to be wrong. A track that already has a
- * recordingMbid keeps its recording answer. No answer rows are deleted. A
- * question a worker holds is reopened too; the worker's late report is refused. */
+ * recordingMbid keeps its recording answer. No answer rows are deleted. Queued
+ * jobs are dropped; a question a worker holds is reopened and its report refused. */
 export async function redecideEverything(): Promise<{ reopened: number }> {
+    // Queued jobs go first, as `rerunEnrichment` does, so no record is left claimed with its job gone.
+    await dropQueuedStageJobs();
     // The records and the status columns that show them move together; the missing-file closure after it closes (and
     // mirrors) the records of songs whose file is gone.
     let reopened = await stageRecords.askAgain({
@@ -692,6 +704,10 @@ export async function redecideEverything(): Promise<{ reopened: number }> {
         // AcoustID dedup guard: never re-ask a recording we found.
         keepIdentifiedRecordings: true,
         evidence: { reason: "re-decided" },
+    });
+    // A kept recording a worker holds lost its queued job above: reopened too, its answer and evidence as they were.
+    reopened += await stageRecords.askAgain({
+        stages: ["recording"], statuses: ["working"], onlyIdentifiedRecordings: true,
     });
 
     reopened -= await stageRecords.closeForMissingFiles();
