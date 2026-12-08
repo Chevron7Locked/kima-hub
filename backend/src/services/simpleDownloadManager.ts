@@ -1354,7 +1354,7 @@ class SimpleDownloadManager {
     // turn; a download Kima runs itself fails after `STALLED_AFTER_MS`. A job with no download takes the one Lidarr
     // queued for its album unless Kima removed it under a minute ago, and fails with Lidarr's reason when its search
     // grabs nothing, runs 15 minutes without finishing, or 15 minutes pass since the last. Returns how many failed.
-    async checkWaitingJobs(snapshot: ReconciliationSnapshot | null): Promise<number> {
+    async checkWaitingJobs(snapshot: ReconciliationSnapshot | null, run: LidarrRun = newRun()): Promise<number> {
         const now = Date.now();
         const active = await prisma.downloadJob.findMany({
             where: { status: { in: downloadJobs.ACTIVE_STATUSES } },
@@ -1366,23 +1366,23 @@ class SimpleDownloadManager {
         const sweptUp = [...(await downloadJobs.failStalled()), ...(await downloadJobs.failLeftBehind())];
         failed += sweptUp.length;
         await removeInterruptedPartFiles(sweptUp, downloadJobs.PROCESS_STARTED_AT);
-        if (!snapshot) return failed;
+        // No snapshot is no look at Lidarr's queue, unless the key was refused: a search check then fails its job.
+        if (!snapshot && !run.keyRefused) return failed;
 
         const queuedForAlbum = new Map<number, LidarrQueueItem[]>();
-        for (const item of snapshot.queueItems) {
+        for (const item of snapshot?.queueItems ?? []) {
             if (!item.albumId) continue;
             queuedForAlbum.set(item.albumId, [...(queuedForAlbum.get(item.albumId) ?? []), item]);
         }
 
         let searching: Set<number> | undefined;
-        const run = newRun();
         for (const job of active) {
             if (job.status !== "processing") continue;
             try {
                 const meta = (job.metadata as any) ?? {};
 
                 if (job.lidarrRef) {
-                    const item = snapshot.queue.get(job.lidarrRef);
+                    const item = snapshot?.queue.get(job.lidarrRef);
                     if (item) await this.recordProgress(job.id, meta, item);
                     continue;
                 }
@@ -1407,6 +1407,13 @@ class SimpleDownloadManager {
                 if (!job.lidarrAlbumId) continue;
                 // Waiting for an album's missing tracks, not for a grab.
                 if (meta.parked) continue;
+                // The key was refused earlier this cycle: this search check fails without asking Lidarr again.
+                // A job with no search command stays waiting, and is asked about once the key works.
+                if (run.keyRefused && meta.searchCommandId) {
+                    const refused = lidarrFailureLabel(AcquisitionErrorType.LIDARR_KEY_REFUSED);
+                    failed += await this.giveUpOnLidarr([job], refused, { statusText: refused }, run);
+                    continue;
+                }
                 // Lidarr gave no answer to an earlier ask this cycle: this job is asked about next cycle.
                 if (run.silent) continue;
 

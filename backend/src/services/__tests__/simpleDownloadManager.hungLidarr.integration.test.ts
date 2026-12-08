@@ -172,6 +172,32 @@ describe("retryReleasesOwed while Lidarr answers each write with an error", () =
     });
 });
 
+describe("retryReleasesOwed while Lidarr refuses the API key", () => {
+    it("is no answer: one write is sent, and every record stays owed", async () => {
+        lidarr.refuse("PUT", "/api/v1/album/monitor", "refusedKey");
+        lidarr.refuse("GET", "/api/v1/album/", "refusedKey");
+        for (const id of ALBUM_IDS) await owe(id);
+
+        expect(await manager.retryReleasesOwed()).toBe(0);
+
+        expect(asked("PUT", "/api/v1/album/monitor")).toHaveLength(1);
+        expect(await owedCount()).toBe(4);
+    });
+});
+
+describe("retryReleasesOwed while Lidarr refuses the API key with its own 401 reply", () => {
+    it("is no answer: one write is sent, and every record stays owed", async () => {
+        lidarr.refuse("PUT", "/api/v1/album/monitor", "refusedKeyBodied");
+        lidarr.refuse("GET", "/api/v1/album/", "refusedKeyBodied");
+        for (const id of ALBUM_IDS) await owe(id);
+
+        expect(await manager.retryReleasesOwed()).toBe(0);
+
+        expect(asked("PUT", "/api/v1/album/monitor")).toHaveLength(1);
+        expect(await owedCount()).toBe(4);
+    });
+});
+
 describe("retryReleasesOwed when Lidarr's read after a refused unmonitor gets no answer", () => {
     it("asks of no other record", async () => {
         lidarr.refuse("PUT", "/api/v1/album/monitor");

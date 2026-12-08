@@ -44,6 +44,7 @@ import {
 } from "./librarySyncCron";
 import { runDataIntegrityCheck } from "./dataIntegrity";
 import { simpleDownloadManager } from "../services/simpleDownloadManager";
+import type { LidarrRun } from "../services/lidarr";
 import { sweepFailedDownloads } from "../services/lidarrFailures";
 import { queueCleaner } from "../jobs/queueCleaner";
 import { warmRadioCovers } from "../services/mixes/radioRow";
@@ -243,10 +244,11 @@ async function runReconciliationCycle() {
         if (activeJobs === 0) return;
 
         const { lidarrService, QUEUE_READ_LONGEST_MS } = await import("../services/lidarr");
+        const run: LidarrRun = { silent: false };
         // A slow Lidarr may take a whole queue read (ticket 125), answered or failed within its asks' timeouts; this
         // limit is that plus room for the settings read and the album list beside it.
         const snapshot = await withTimeout(
-            lidarrService.getReconciliationSnapshot(),
+            lidarrService.getReconciliationSnapshot(run),
             QUEUE_READ_LONGEST_MS + 30000,
             "Lidarr snapshot timed out"
         );
@@ -255,7 +257,7 @@ async function runReconciliationCycle() {
             ["complete from the library", () => queueCleaner.reconcileWithLocalLibrary()],
             ["judge Lidarr's queue", () => (snapshot ? sweepFailedDownloads(snapshot) : Promise.resolve())],
             ["follow replaced downloads", () => simpleDownloadManager.syncWithLidarrQueue(snapshot)],
-            ["check waiting jobs", () => simpleDownloadManager.checkWaitingJobs(snapshot)],
+            ["check waiting jobs", () => simpleDownloadManager.checkWaitingJobs(snapshot, run)],
         ];
         // Each step stands alone: one that fails must not stop the others this cycle.
         for (const [name, step] of steps) {

@@ -683,6 +683,68 @@ describe("an exit where Lidarr gave up, with no Soulseek to follow it", () => {
         expect(soulseekDownload).toHaveBeenCalledTimes(1);
     });
 
+    it("a run that met a refused API key fails the search checks after it without asking Lidarr again", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        lidarr!.refuse("GET", "/api/v1/command/", "refusedKey");
+        const first = await job(OUT_OF_IT, { lidarrAlbumId: OUT_OF_IT.lidarrId }, { searchCommandId: 951 });
+        const second = await job(NATURALLY, { lidarrAlbumId: NATURALLY.lidarrId }, { searchCommandId: 952 });
+
+        await manager.checkWaitingJobs(emptySnapshot());
+
+        expect(lidarr!.asked.filter((a) => a.path.startsWith("/api/v1/command/"))).toHaveLength(1);
+        for (const { id } of [first, second]) {
+            expect(await settled(id)).toMatchObject({
+                status: "failed", error: "Lidarr refused the API key",
+                metadata: expect.objectContaining({ statusText: "Lidarr refused the API key" }),
+            });
+        }
+    });
+
+    it("a snapshot Lidarr refused its API key for fails the waiting search checks, without asking Lidarr for them", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        lidarr!.refuse("GET", "/api/v1/", "refusedKey");
+        const checking = await job(OUT_OF_IT, { lidarrAlbumId: OUT_OF_IT.lidarrId }, { searchCommandId: 951 });
+        const run = { silent: false };
+
+        const snapshot = await lidarrService.getReconciliationSnapshot(run);
+        await manager.checkWaitingJobs(snapshot, run);
+
+        expect(snapshot).toBeNull();
+        expect(lidarr!.asked.filter((a) => a.path.startsWith("/api/v1/command/"))).toHaveLength(0);
+        expect(await settled(checking.id)).toMatchObject({ status: "failed", error: "Lidarr refused the API key" });
+    });
+
+    it("a snapshot refused with Lidarr's own 401 reply is no answer, and fails the search checks the same", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        lidarr!.refuse("GET", "/api/v1/", "refusedKeyBodied");
+        const checking = await job(OUT_OF_IT, { lidarrAlbumId: OUT_OF_IT.lidarrId }, { searchCommandId: 951 });
+        const run = { silent: false };
+
+        const snapshot = await lidarrService.getReconciliationSnapshot(run);
+        await manager.checkWaitingJobs(snapshot, run);
+
+        expect(run).toEqual({ silent: true, keyRefused: true });
+        expect(await settled(checking.id)).toMatchObject({ status: "failed", error: "Lidarr refused the API key" });
+    });
+
+    it("a search check with no search command stays waiting while the run knows the key is refused", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        const waiting = await job(OUT_OF_IT, { lidarrAlbumId: OUT_OF_IT.lidarrId });
+
+        await manager.checkWaitingJobs(null, { silent: true, keyRefused: true });
+
+        expect((await row(waiting.id)).status).toBe("processing");
+    });
+
+    it("a snapshot Lidarr gave no answer to leaves the waiting search checks waiting", async () => {
+        await scenario("nothing-found", { downloadSource: "lidarr", primaryFailureFallback: "none" });
+        const checking = await job(OUT_OF_IT, { lidarrAlbumId: OUT_OF_IT.lidarrId }, { searchCommandId: 951 });
+
+        await manager.checkWaitingJobs(null, { silent: true });
+
+        expect((await row(checking.id)).status).toBe("processing");
+    });
+
     it.each([
         ["a Discover job", async () => {
             const week = await prisma.discoveryBatch.create({

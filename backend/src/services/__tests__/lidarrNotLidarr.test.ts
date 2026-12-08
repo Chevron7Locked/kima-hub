@@ -40,7 +40,7 @@ describe.each(LIDARRS)("%s", (who) => {
         expect(await lidarrService.removeQueueItem({ id: MISSING }, { blocklist: false, skipRedownload: false })).toBe(true);
     });
 
-    it("does not read a wrong API key as an album it does not have, and tells the outage listeners", async () => {
+    it("does not read a wrong API key as an album it does not have, and tells no outage listener", async () => {
         await useLidarr(lidarr.url, { lidarrApiKey: encryptField("wrong") });
         const heard = jest.fn();
         const stop = lidarrService.onOutage(heard);
@@ -51,10 +51,10 @@ describe.each(LIDARRS)("%s", (who) => {
             await useLidarr(lidarr.url);
         }
 
-        expect(heard).toHaveBeenCalled();
+        expect(heard).not.toHaveBeenCalled();
     });
 
-    describe("with a wrong API key, for a download's start and its search check", () => {
+    describe("with a wrong API key", () => {
         const REFUSED = { type: AcquisitionErrorType.LIDARR_KEY_REFUSED, message: "Lidarr refused the API key" };
         // Runs `ask` on the wrong key; whether the outage listeners heard of it.
         async function withWrongKey(ask: () => Promise<unknown>): Promise<{ error: unknown; heard: boolean }> {
@@ -76,6 +76,15 @@ describe.each(LIDARRS)("%s", (who) => {
             );
 
             expect(error).toMatchObject(REFUSED);
+            expect(heard).toBe(false);
+        });
+
+        it("gives a caller asking for the Discover tag alone no tag, and tells no outage listener", async () => {
+            const { error, heard } = await withWrongKey(async () => {
+                expect(await lidarrService.getOrCreateDiscoveryTag()).toBeNull();
+            });
+
+            expect(error).toBeUndefined();
             expect(heard).toBe(false);
         });
 
@@ -103,30 +112,20 @@ describe.each(LIDARRS)("%s", (who) => {
             }
         });
 
-        it("keeps the scope off a timer an outage listener sets, which then asks as any other call", async () => {
-            await useLidarr("http://127.0.0.1:1");
-            let heard = 0;
-            let laterAsk!: Promise<{ before: number; after: number }>;
-            const stop = lidarrService.onOutage(() => {
-                heard++;
-                laterAsk ??= new Promise((resolve) =>
-                    setTimeout(async () => {
-                        await useLidarr(lidarr.url, { lidarrApiKey: encryptField("wrong") });
-                        const before = heard;
-                        await lidarrService.getAlbum(MISSING).catch(() => undefined);
-                        resolve({ before, after: heard });
-                    }, 0)
-                );
-            });
+        it("tells the run that the key was refused when it cannot fetch the snapshot", async () => {
+            const run = { silent: false, keyRefused: false };
+            await useLidarr(lidarr.url, { lidarrApiKey: encryptField("wrong") });
+            const heard = jest.fn();
+            const stop = lidarrService.onOutage(heard);
             try {
-                await lidarrService.searchStatus(1).catch(() => undefined);
-                await lidarrService.addAlbum("mbid", "Brad Sucks", "Out of It", "/music", "artist-mbid").catch(() => undefined);
-                const { before, after } = await laterAsk;
-                expect(after).toBeGreaterThan(before);
+                expect(await lidarrService.getReconciliationSnapshot(run)).toBeNull();
             } finally {
                 stop();
                 await useLidarr(lidarr.url);
             }
+
+            expect(run).toEqual({ silent: true, keyRefused: true });
+            expect(heard).not.toHaveBeenCalled();
         });
 
         it("fails the finish of a search as a refused key, and tells no outage listener", async () => {

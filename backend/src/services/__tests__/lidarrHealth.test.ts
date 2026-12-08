@@ -1,7 +1,8 @@
 /**
  * Lidarr's health: a failed status call or a fresh database error in its log
  * pauses Lidarr with backoff and alerts admins once; recovery undoes both and
- * resumes held downloads.
+ * resumes held downloads. A refused API key is no outage: it pauses nothing,
+ * releases an earlier pause, and alerts admins once until the key works.
  */
 
 const lidarr = { get: jest.fn() };
@@ -81,15 +82,59 @@ it("pauses with a reason free of the error's raw text, which holds the host and 
     expect(lidarrHealthMonitor.getState()).toMatchObject({ reason: "Lidarr did not answer: connect ECONNREFUSED 10.0.0.5:8686" });
 });
 
-it("names a refused API key as the reason, not as Lidarr being down", async () => {
+const refusedKey = () => {
     const { AxiosError } = require("axios");
     const { NOT_LIDARR } = require("../lidarrClient");
-    lidarr.get.mockRejectedValue(new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR));
-    await lidarrHealthMonitor.check();
+    const error = new AxiosError("The address answered 401: check the Lidarr API key", NOT_LIDARR);
+    error.keyRefused = true;
+    lidarr.get.mockRejectedValue(error);
+};
 
-    expect(lidarrHealthMonitor.getState()).toMatchObject({
-        status: "unhealthy",
-        reason: "The address answered 401: check the Lidarr API key",
+describe("an address that refuses the API key", () => {
+    it("pauses nothing, alerts admins once, and is no outage", async () => {
+        refusedKey();
+        const delays = [];
+        for (let i = 0; i < 3; i++) delays.push(await lidarrHealthMonitor.check());
+
+        expect(delays).toEqual([60_000, 60_000, 60_000]);
+        expect(sourcePauseController.pause).not.toHaveBeenCalled();
+        expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+        expect(notificationService.notifyAdmins).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "error", title: "Lidarr refused the API key", groupKey: "lidarr-health" })
+        );
+        expect(lidarrHealthMonitor.getState()).toMatchObject({ status: "keyRefused", reason: "Lidarr refused the API key" });
+    });
+
+    it("frees a pause an earlier outage left, and starts the jobs it held", async () => {
+        down();
+        await lidarrHealthMonitor.check();
+        sourcePauseController.release.mockClear();
+        refusedKey();
+        await lidarrHealthMonitor.check();
+
+        expect(sourcePauseController.release).toHaveBeenCalledWith("lidarr", LIDARR_UNHEALTHY);
+        expect(simpleDownloadManager.resumeHeldDownloads).toHaveBeenCalled();
+        expect(lidarrHealthMonitor.getState().status).toBe("keyRefused");
+    });
+
+    it("clears its alert once the key works", async () => {
+        refusedKey();
+        await lidarrHealthMonitor.check();
+        healthy();
+        await lidarrHealthMonitor.check();
+
+        expect(notificationService.resolve).toHaveBeenCalledWith("lidarr-health");
+        expect(lidarrHealthMonitor.getState().status).toBe("ok");
+    });
+
+    it("leaves a wrong address (not Lidarr) an outage that pauses", async () => {
+        const { AxiosError } = require("axios");
+        const { NOT_LIDARR } = require("../lidarrClient");
+        lidarr.get.mockRejectedValue(new AxiosError("The address answered 200, but not as Lidarr", NOT_LIDARR));
+        await lidarrHealthMonitor.check();
+
+        expect(sourcePauseController.pause).toHaveBeenCalledTimes(1);
+        expect(lidarrHealthMonitor.getState().status).toBe("unhealthy");
     });
 });
 

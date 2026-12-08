@@ -86,6 +86,14 @@ it("does not add when Lidarr will not take the tag back", async () => {
     expect(client.post).not.toHaveBeenCalled();
 });
 
+it("throws a refused API key from the tag changers instead of answering false", async () => {
+    client.get.mockRejectedValue(refusedKey());
+
+    await expect(lidarrService.addTagsToArtist(5, [TAG])).rejects.toMatchObject({ keyRefused: true });
+    await expect(lidarrService.removeTagsFromArtist(5, [TAG])).rejects.toMatchObject({ keyRefused: true });
+    expect(client.put).not.toHaveBeenCalled();
+});
+
 it("does not fetch another edition when the asked MBID is missing", async () => {
     jest.spyOn(service, "getArtistList").mockResolvedValue([artist([TAG])]);
     catalog = [album("rg-live", "Antics (Live)")];
@@ -295,6 +303,18 @@ describe("a search that grabs nothing", () => {
             message: "Lidarr refused the API key",
             lidarrAlbumId: 7,
         });
+    });
+
+    it("fails by the refused API key when the tag change of a library request is the ask it refuses", async () => {
+        jest.spyOn(service, "getArtistList").mockResolvedValue([artist([TAG])]);
+        catalog = [album("rg-asked", "Antics")];
+        client.put.mockImplementation(async (url: string, body: { tags: number[] }) => {
+            if (url === "/api/v1/artist/5" && body.tags.length === 0) throw refusedKey();
+            return { data: body };
+        });
+
+        await expect(addForLibrary()).rejects.toMatchObject({ type: AcquisitionErrorType.LIDARR_KEY_REFUSED });
+        expect(client.post).not.toHaveBeenCalled();
     });
 
     it("names the album it took when the search then finds nothing, or Lidarr drops out", async () => {

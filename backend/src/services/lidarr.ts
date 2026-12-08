@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { AxiosInstance } from "axios";
 import { logger } from "../utils/logger";
 import { config } from "../config";
@@ -41,14 +40,6 @@ export function lidarrFailureLabel(type?: AcquisitionErrorType): string {
 const ARTIST_ALREADY_REMOVED = "Artist already removed";
 const KEY_REFUSED_MESSAGE = "Lidarr refused the API key";
 
-// Set while a download's start or search check runs: a refused key there fails the job, and is not an outage.
-const keyRefusalFailsJob = new AsyncLocalStorage<true>();
-
-/** Lets a refused key through a catch that would swallow it, while a job's start or search check is running. */
-function rethrowRefusedKey(error: unknown): void {
-    if (keyRefusalFailsJob.getStore() === true && isKeyRefused(error)) throw error;
-}
-
 /** A key the address refused, as the failure of a job's start or search check: waiting does not mend it. */
 function keyRefusedFailure(error: unknown): AcquisitionError | null {
     if (!isKeyRefused(error)) return null;
@@ -84,20 +75,33 @@ export class AcquisitionError extends Error {
 }
 
 /** What one run of Lidarr asks knows (one check cycle, one import failure, one retry of owed releases or stops):
- * `silent` once an ask got no answer, after which the run asks Lidarr nothing more. */
+ * `silent` once an ask got no answer, after which the run asks Lidarr nothing more; `keyRefused` once the cause was
+ * the API key, so the run fails the starts and search checks it reaches instead of leaving them for later. */
 export interface LidarrRun {
     silent: boolean;
+    keyRefused?: boolean;
 }
 
-/** Whether an ask got no answer from Lidarr (it timed out, was refused, or its settings could not be read). */
+/**
+ * Whether an ask got no answer from Lidarr: it timed out, was refused, its API key was refused (the reason the run
+ * then fails its starts and search checks), or its settings could not be read.
+ */
 export function gaveNoAnswer(error: unknown): boolean {
+    if (isKeyRefusal(error)) return true;
     if (error instanceof AcquisitionError) return error.type === AcquisitionErrorType.LIDARR_UNAVAILABLE;
     return (error as any)?.isAxiosError === true && !(error as any).response;
 }
 
-/** Marks `run` silent when `error` is no answer from Lidarr. */
+/** Whether Lidarr's address refused the API key: the raw fault, or a job's start or search check failed by it. */
+function isKeyRefusal(error: unknown): boolean {
+    return isKeyRefused(error) || (error instanceof AcquisitionError && error.type === AcquisitionErrorType.LIDARR_KEY_REFUSED);
+}
+
+/** Marks `run` silent when `error` is no answer from Lidarr, and as refused when the cause is the API key. */
 export function noteNoAnswer(error: unknown, run?: LidarrRun): void {
-    if (run && gaveNoAnswer(error)) run.silent = true;
+    if (!run || !gaveNoAnswer(error)) return;
+    run.silent = true;
+    if (isKeyRefusal(error)) run.keyRefused = true;
 }
 
 // The name from before Kima was renamed: it is the tag already on users' Lidarr artists, so it stays.
@@ -193,8 +197,9 @@ const HISTORY_PAGE_SIZE = 100;
 
 type SearchCommand = { commandId: number; status: string; message: string };
 
-/** Connection failures, 5xx and Lidarr's SQLite lock clear on their own. */
+/** Connection failures, 5xx and Lidarr's SQLite lock clear on their own. A refused API key does not. */
 function isTransient(error: any): boolean {
+    if (isKeyRefused(error)) return false;
     if (error?.response) return error.response.status >= 500;
     return error?.isAxiosError === true || /database is locked/i.test(error?.message ?? "");
 }
@@ -210,7 +215,7 @@ export function outageDetail(error: any): string {
 
 /**
  * What a Discover caller brings to `addAlbum`: the check that puts Discover's tag back on an artist Kima's records show
- * is Discover's. A library request passes nothing.
+ * is Discover's. A library request passes nothing. A refused API key throws, and `addAlbum` fails by it.
  */
 interface DiscoveryAdd {
     restoreTag(artist: LidarrArtist, tagId: number): Promise<"tagged" | "not Discover's" | "refused">;
@@ -279,11 +284,7 @@ class LidarrService {
     private createClient(baseURL: string, apiKey: string): AxiosInstance {
         const client = createLidarrClient(baseURL, apiKey, this.API_TIMEOUT_DEFAULT);
         client.interceptors.response.use(undefined, (error) => {
-            const failsJob = isKeyRefused(error) && keyRefusalFailsJob.getStore() === true;
-            // A listener runs outside the scope, so a timer it sets does not carry the scope on.
-            if (isTransient(error) && !failsJob) {
-                for (const listener of this.outageListeners) keyRefusalFailsJob.exit(listener);
-            }
+            if (isTransient(error)) for (const listener of this.outageListeners) listener();
             return Promise.reject(error);
         });
         return client;
@@ -514,19 +515,6 @@ class LidarrService {
     }
 
     async addAlbum(
-        rgMbid: string,
-        artistName: string,
-        albumTitle: string,
-        rootFolderPath: string,
-        artistMbid?: string,
-        discovery?: DiscoveryAdd
-    ): Promise<{ album: LidarrAlbum; searchCommandId?: number; searchStartedAt?: Date } | null> {
-        return keyRefusalFailsJob.run(true, () =>
-            this.addAlbumScoped(rgMbid, artistName, albumTitle, rootFolderPath, artistMbid, discovery)
-        );
-    }
-
-    private async addAlbumScoped(
         rgMbid: string,
         artistName: string,
         albumTitle: string,
@@ -815,9 +803,7 @@ class LidarrService {
     async searchStatus(commandId: number): Promise<SearchCommand> {
         const client = await this.requireClient();
         try {
-            const { status, message, body } = (
-                await keyRefusalFailsJob.run(true, () => client.get(`/api/v1/command/${commandId}`))
-            ).data;
+            const { status, message, body } = (await client.get(`/api/v1/command/${commandId}`)).data;
             const running = status === "queued" || status === "started";
             return { commandId, status: running ? "running" : status, message: message || body?.records?.[0]?.message || "" };
         } catch (error: any) {
@@ -840,10 +826,8 @@ class LidarrService {
     ): Promise<void> {
         if (!nothingGrabbed(search, albumTitle)) return;
         try {
-            await keyRefusalFailsJob.run(true, async () => {
-                if (!allowBundle && !(await this.getAlbum(albumId))) throw albumGone(albumId, albumTitle);
-                await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
-            });
+            if (!allowBundle && !(await this.getAlbum(albumId))) throw albumGone(albumId, albumTitle);
+            await this.afterNothingGrabbed(await this.requireClient(), albumId, albumTitle, allowBundle, after);
         } catch (error) {
             throw keyRefusedFailure(error) ?? error;
         }
@@ -1373,7 +1357,7 @@ class LidarrService {
             const response = await client.get("/api/v1/tag");
             return response.data || [];
         } catch (error: any) {
-            rethrowRefusedKey(error);
+            if (isKeyRefused(error)) throw error;
             logger.error("[LIDARR] Failed to get tags:", error.message);
             return [];
         }
@@ -1387,7 +1371,7 @@ class LidarrService {
             );
             return response.data;
         } catch (error: any) {
-            rethrowRefusedKey(error);
+            if (isKeyRefused(error)) throw error;
             logger.error("[LIDARR] Failed to create tag:", error.message);
             return null;
         }
@@ -1399,9 +1383,16 @@ class LidarrService {
      */
     async getOrCreateDiscoveryTag(): Promise<number | null> {
         const client = await this.clientOrNull();
-        return client ? this.discoveryTagWith(client) : null;
+        if (!client) return null;
+        // addAlbum needs the refusal, to fail by it; a caller asking for the tag alone gets no tag.
+        return this.discoveryTagWith(client).catch((error) => {
+            if (!isKeyRefused(error)) throw error;
+            logger.debug("[LIDARR] Discovery tag not read: Lidarr refused the API key");
+            return null;
+        });
     }
 
+    /** The tag's id; a refused API key throws, as an addAlbum that went on untagged would leave the artist unmarked. */
     private async discoveryTagWith(client: AxiosInstance): Promise<number | null> {
         try {
             const tags = await this.getTags(client);
@@ -1423,7 +1414,7 @@ class LidarrService {
 
             return null;
         } catch (error: any) {
-            rethrowRefusedKey(error);
+            if (isKeyRefused(error)) throw error;
             logger.error(
                 "[LIDARR] Failed to get/create discovery tag:",
                 error.message
@@ -1432,13 +1423,13 @@ class LidarrService {
         }
     }
 
-    /** Adds tags to an artist, keeping the ones it has: false when Lidarr is off or refuses. */
+    /** Adds tags to an artist, keeping the ones it has: false when Lidarr is off or fails; a refused API key throws. */
     async addTagsToArtist(artistId: number, tagIds: number[]): Promise<boolean> {
         const client = await this.clientOrNull();
         return !!client && this.changeArtistTags(client, artistId, "add", (tags) => [...new Set([...tags, ...tagIds])]);
     }
 
-    /** Takes tags off an artist, keeping the rest: false when Lidarr is off or refuses. */
+    /** Takes tags off an artist, keeping the rest: false when Lidarr is off or fails; a refused API key throws. */
     async removeTagsFromArtist(artistId: number, tagIds: number[]): Promise<boolean> {
         const client = await this.clientOrNull();
         return !!client && this.untagArtist(client, artistId, tagIds);
@@ -1448,7 +1439,7 @@ class LidarrService {
         return this.changeArtistTags(client, artistId, "remove", (tags) => tags.filter((t) => !tagIds.includes(t)));
     }
 
-    /** Reads the artist, writes it back with its tags changed, and drops the cached artist list so the change shows. */
+    /** Writes the artist back with its tags changed and drops the cached artist list; a refused key throws. */
     private async changeArtistTags(
         client: AxiosInstance,
         artistId: number,
@@ -1463,6 +1454,7 @@ class LidarrService {
             logger.debug(`[LIDARR] Artist ${artist.artistName} now has tags [${tags}]`);
             return true;
         } catch (error: any) {
+            if (isKeyRefused(error)) throw error;
             logger.error(`[LIDARR] Failed to ${verb} tags on artist:`, error.message);
             return false;
         }
@@ -1768,8 +1760,9 @@ class LidarrService {
     /**
      * Everything the download watcher needs in one fetch: Lidarr's queue as it reports each item, and the albums it
      * holds in full. Null when Lidarr is off, paused, or any fetch fails: a partial snapshot would read as missing.
+     * A fetch the address refused for its API key also marks `run`.
      */
-    async getReconciliationSnapshot(): Promise<ReconciliationSnapshot | null> {
+    async getReconciliationSnapshot(run?: LidarrRun): Promise<ReconciliationSnapshot | null> {
         const client = await this.clientOrNull();
         if (!client || (await sourcePauseController.isPaused("lidarr"))) return null;
 
@@ -1804,6 +1797,8 @@ class LidarrService {
             return snapshot;
         } catch (error: any) {
             logger.warn(`[LIDARR] Snapshot skipped this cycle: ${error.message}`);
+            // A refused key is told to `run`, so its checks fail the jobs waiting on Lidarr instead of waiting on.
+            if (isKeyRefused(error)) noteNoAnswer(error, run);
             return null;
         }
     }
