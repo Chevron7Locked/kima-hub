@@ -21,7 +21,8 @@ jest.mock("../../utils/ssrf", () => ({ fetchChecked: jest.fn() }));
 
 import { prisma } from "../../utils/db";
 import { fetchChecked } from "../../utils/ssrf";
-import { backfillAllImages, getImageBackfillProgress } from "../imageBackfill";
+import { logger } from "../../utils/logger";
+import { backfillAllImages } from "../imageBackfill";
 import { versionOfFile } from "../imageStorage";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
@@ -39,6 +40,11 @@ async function jpeg(): Promise<Buffer> {
 
 function reply(body: Buffer): Response {
     return new Response(new Uint8Array(body), { status: 200, headers: { "content-type": "image/jpeg" } });
+}
+
+/** The closing line of the run: its counts. */
+function closingLine(info: jest.SpyInstance): string {
+    return info.mock.calls.map((call) => String(call[0])).find((l) => /Image backfill (complete|stopped)/.test(l)) ?? "";
 }
 
 /** Answers the one address under test; a row another test left behind finds nothing. */
@@ -82,13 +88,14 @@ describe("backfillAllImages and the picture a person stored while it downloaded"
         await seedAlbum();
         const downloaded = await jpeg();
         serve(async () => reply(downloaded));
+        const info = jest.spyOn(logger, "info").mockImplementation(() => {});
 
         await backfillAllImages();
 
         expect(fs.readFileSync(path.join(albums, `${P}-al.jpg`)).equals(downloaded)).toBe(true);
         const stored = (await prisma.album.findUniqueOrThrow({ where: { id: `${P}-al` } })).coverUrl;
         expect(stored).toBe(`native:albums/${P}-al.jpg?v=${await versionOfFile(path.join(albums, `${P}-al.jpg`))}`);
-        expect(getImageBackfillProgress()).toMatchObject({ success: 1, skipped: 0, failed: 0 });
+        expect(closingLine(info)).toMatch(/1 success, 0 failed, 0 skipped/);
         expect(fs.readdirSync(albums)).toEqual([`${P}-al.jpg`]);
     });
 
@@ -104,12 +111,13 @@ describe("backfillAllImages and the picture a person stored while it downloaded"
             });
             return reply(await jpeg());
         });
+        const info = jest.spyOn(logger, "info").mockImplementation(() => {});
 
         await backfillAllImages();
 
         expect(fs.readFileSync(mine).equals(theirs)).toBe(true);
         expect((await prisma.album.findUniqueOrThrow({ where: { id: `${P}-al` } })).coverUrl).toMatch(/^native:albums\/.*\?v=/);
-        expect(getImageBackfillProgress()).toMatchObject({ success: 0, skipped: 1, failed: 0 });
+        expect(closingLine(info)).toMatch(/0 success, 0 failed, 1 skipped/);
         expect(fs.readdirSync(albums)).toEqual([`${P}-al.jpg`]);
     });
 
@@ -117,11 +125,12 @@ describe("backfillAllImages and the picture a person stored while it downloaded"
         await seedAlbum();
         serve(async () => reply(await jpeg()));
         jest.spyOn(fs.promises, "rename").mockRejectedValueOnce(new Error("swap failed"));
+        const info = jest.spyOn(logger, "info").mockImplementation(() => {});
 
         await backfillAllImages();
 
         expect((await prisma.album.findUniqueOrThrow({ where: { id: `${P}-al` } })).coverUrl).toBe("http://example.invalid/c.jpg");
-        expect(getImageBackfillProgress()).toMatchObject({ success: 0, failed: 1 });
+        expect(closingLine(info)).toMatch(/0 success, 1 failed, 0 skipped/);
         expect(fs.readdirSync(albums)).toEqual([]);
     });
 });

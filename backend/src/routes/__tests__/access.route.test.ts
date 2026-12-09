@@ -324,7 +324,6 @@ describe("the declared families are enforced in front of the routers", () => {
                 "GET /cover-art/:id?",
                 "GET /decades",
                 "GET /genres",
-                "GET /image-backfill/status",
                 "GET /radio",
                 "GET /radio/row",
                 "GET /radio/stations",

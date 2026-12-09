@@ -19,27 +19,8 @@ interface BackfillCounts {
     skipped: number;
 }
 
-interface BackfillProgress extends BackfillCounts {
-    inProgress: boolean;
-}
-
-let backfillProgress: BackfillCounts = {
-    total: 0,
-    processed: 0,
-    success: 0,
-    failed: 0,
-    skipped: 0,
-};
-
 // Claimed by `backfillAllImages` before its first await, so two callers in the same tick cannot both run.
 let running = false;
-
-/**
- * Get current backfill progress
- */
-export function getImageBackfillProgress(): BackfillProgress {
-    return { ...backfillProgress, inProgress: running };
-}
 
 /**
  * Check if image backfill is needed
@@ -133,10 +114,15 @@ function countExternal(kind: BackfillKind): Promise<number> {
 }
 
 /**
- * One kind's pass, adding to the run's one progress object. Answers whether it went through every row: false when a
+ * One kind's pass, adding to the run's counts. Answers whether it went through every row: false when a
  * stop ended it first.
  */
-async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: AbortSignal): Promise<boolean> {
+async function backfillImages(
+    kind: BackfillKind,
+    stop: StopCheck,
+    signal: AbortSignal,
+    counts: BackfillCounts,
+): Promise<boolean> {
     const shouldStop = stop.shouldStop ?? (() => false);
     if (shouldStop()) return false;
     const { noun, cacheKey, cacheTtlSeconds } = BACKFILLS[kind];
@@ -157,13 +143,13 @@ async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: Abort
             await Promise.all(
                 batch.map(async (row) => {
                     const skipEdited = () => {
-                        backfillProgress.skipped++;
-                        backfillProgress.processed++;
+                        counts.skipped++;
+                        counts.processed++;
                     };
                     try {
                         if (!row.url || isNativePath(row.url)) {
-                            backfillProgress.skipped++;
-                            backfillProgress.processed++;
+                            counts.skipped++;
+                            counts.processed++;
                             return;
                         }
 
@@ -209,21 +195,21 @@ async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: Abort
                                 // Redis errors non-critical
                             }
 
-                            backfillProgress.success++;
+                            counts.success++;
                             logger.debug(`[ImageBackfill] Downloaded ${noun} for ${row.label}`);
                         } else {
                             // A download a stop cut short is neither done nor failed: the next start takes it again.
                             if (signal.aborted) return;
-                            backfillProgress.failed++;
+                            counts.failed++;
                             logger.debug(`[ImageBackfill] Failed to download ${noun} for ${row.label}`);
                         }
                     } catch (error: any) {
                         if (signal.aborted) return;
-                        backfillProgress.failed++;
+                        counts.failed++;
                         logger.debug(`[ImageBackfill] Error processing ${row.label}: ${error.message}`);
                     }
 
-                    backfillProgress.processed++;
+                    counts.processed++;
                 })
             );
 
@@ -241,7 +227,7 @@ async function backfillImages(kind: BackfillKind, stop: StopCheck, signal: Abort
 }
 
 // Backfills all images (artists and albums), one run at a time: a call made while one runs does nothing. The run keeps
-// one progress object, covering both kinds. `shouldStop` is asked before each page, each batch of downloads and each
+// one set of counts, covering both kinds. `shouldStop` is asked before each page, each batch of downloads and each
 // kind, and cuts the pause between batches short: once yes, the backfill ends with a "stopped" line carrying its
 // counts, leaving the rest for the next start.
 export async function backfillAllImages(stop: StopCheck = {}): Promise<void> {
@@ -253,15 +239,14 @@ export async function backfillAllImages(stop: StopCheck = {}): Promise<void> {
     // The signal ends a download under way as soon as the stop comes, rather than after its own 30 s.
     const { signal, release } = stopSignal(stop);
     try {
-        // Reset first, so a failed count never leaves the last run's numbers on the status page.
-        backfillProgress = { total: 0, processed: 0, success: 0, failed: 0, skipped: 0 };
+        const counts: BackfillCounts = { total: 0, processed: 0, success: 0, failed: 0, skipped: 0 };
         const [artists, albums] = await Promise.all([countExternal("artist"), countExternal("album")]);
-        backfillProgress.total = artists + albums;
+        counts.total = artists + albums;
         logger.info(`[ImageBackfill] Found ${artists} artists and ${albums} albums with external URLs`);
 
-        const finished = (await backfillImages("artist", stop, signal)) && (await backfillImages("album", stop, signal));
+        const finished = (await backfillImages("artist", stop, signal, counts)) && (await backfillImages("album", stop, signal, counts));
 
-        const { processed, total, success, failed, skipped } = backfillProgress;
+        const { processed, total, success, failed, skipped } = counts;
         logger.info(
             finished
                 ? `[ImageBackfill] Image backfill complete: ${success} success, ${failed} failed, ${skipped} skipped`

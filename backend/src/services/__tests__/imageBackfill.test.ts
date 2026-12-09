@@ -1,6 +1,6 @@
 /**
- * One progress object covers the whole image backfill run (artists, then albums), and the run's closing log line says
- * whether it finished or was stopped. Real database; the download is replaced.
+ * The image backfill run (artists, then albums) counts both kinds together, and its closing log line says whether it
+ * finished or was stopped. Real database; the download is replaced.
  */
 
 jest.mock("../imageStorage", () => ({
@@ -10,7 +10,7 @@ jest.mock("../imageStorage", () => ({
 
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
-import { backfillAllImages, getImageBackfillProgress } from "../imageBackfill";
+import { backfillAllImages } from "../imageBackfill";
 import { stageDownloadedImage } from "../imageStorage";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { markerMoves } from "../../__tests__/helpers/libraryMarker";
@@ -83,48 +83,6 @@ afterAll(async () => {
 
 const infoLines = (info: jest.SpyInstance) => info.mock.calls.map((call) => String(call[0]));
 
-describe("backfillAllImages progress", () => {
-    it("counts the artists and the albums of one run in one object, so the status page shows the whole run", async () => {
-        await seed();
-
-        await backfillAllImages();
-
-        const progress = getImageBackfillProgress();
-        expect(progress.inProgress).toBe(false);
-        expect(progress.success).toBe(5);
-        expect(progress.failed).toBe(0);
-        expect(progress.processed).toBe(progress.total);
-        expect(progress.total).toBeGreaterThanOrEqual(5);
-    });
-
-    it("starts a new run from zero", async () => {
-        await seed();
-        await backfillAllImages();
-        expect(getImageBackfillProgress().success).toBe(5);
-
-        await backfillAllImages();
-
-        // Everything stored in the first run now holds a native path, so nothing is left to do.
-        const again = getImageBackfillProgress();
-        expect(again.success).toBe(0);
-        expect(again.processed).toBe(again.total);
-    });
-
-    it("shows the artists' total and the albums' together while the artists are still being downloaded", async () => {
-        await seed();
-        let during: ReturnType<typeof getImageBackfillProgress> | undefined;
-        download.mockImplementation(async (_url: string, id: string) => {
-            during ??= getImageBackfillProgress();
-            return ours(id) ? staged(`native:x/${id}.jpg`) : null;
-        });
-
-        await backfillAllImages();
-
-        expect(during!.inProgress).toBe(true);
-        expect(during!.total).toBeGreaterThanOrEqual(5);
-    });
-});
-
 describe("backfillAllImages and an address edited while it downloads", () => {
     it("leaves the newer address a person set, for the next start, and counts the row as skipped, not stored", async () => {
         await seed();
@@ -134,13 +92,15 @@ describe("backfillAllImages and an address edited while it downloads", () => {
             return ours(id) ? staged(`native:x/${id}.jpg`) : null;
         });
 
+        const info = jest.spyOn(logger, "info").mockImplementation(() => {});
+
         await backfillAllImages();
 
         expect((await prisma.artist.findUniqueOrThrow({ where: { id: `${P}-ar-1` } })).heroUrl).toBe("http://example.invalid/edited.jpg");
         expect((await prisma.artist.findUniqueOrThrow({ where: { id: `${P}-ar-2` } })).heroUrl).toBe(`native:x/${P}-ar-2.jpg`);
         expect((await prisma.album.findUniqueOrThrow({ where: { id: `${P}-al-1` } })).coverUrl).toBe("http://example.invalid/edited-cover.jpg");
         expect((await prisma.album.findUniqueOrThrow({ where: { id: `${P}-al-2` } })).coverUrl).toBe(`native:x/${P}-al-2.jpg`);
-        expect(getImageBackfillProgress()).toMatchObject({ success: 3, skipped: 2, failed: 0 });
+        expect(infoLines(info).find((l) => /complete/i.test(l)) ?? "").toMatch(/3 success, 0 failed, 2 skipped/);
         // The picture of an edited row is thrown away, not put in place.
         expect(placed[`native:x/${P}-ar-1.jpg`]).toBe("discarded");
         expect(placed[`native:x/${P}-al-1.jpg`]).toBe("discarded");

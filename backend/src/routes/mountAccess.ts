@@ -77,7 +77,6 @@ export const mountAccess: Record<string, MountAccess> = {
                 "GET /cover-art/:id?": "signed-in",
                 "GET /decades": "signed-in",
                 "GET /genres": "signed-in",
-                "GET /image-backfill/status": "signed-in",
                 "GET /radio": "signed-in",
                 "GET /radio/row": "signed-in",
                 "GET /radio/stations": "signed-in",

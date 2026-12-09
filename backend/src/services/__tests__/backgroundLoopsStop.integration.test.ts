@@ -10,9 +10,10 @@ jest.mock("../imageStorage", () => ({
 }));
 
 import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
 import { backfillAllArtistCounts } from "../artistCountsService";
-import { backfillAllImages, getImageBackfillProgress } from "../imageBackfill";
+import { backfillAllImages } from "../imageBackfill";
 import { stageDownloadedImage } from "../imageStorage";
 import { dataCacheService } from "../dataCache";
 import { audiobookCacheService } from "../audiobookCache";
@@ -212,11 +213,13 @@ describe("backfillAllImages", () => {
             return null;
         });
 
+        const info = jest.spyOn(logger, "info").mockImplementation(() => {});
+
         await backfillAllImages({ shouldStop: () => stop });
 
         expect(abortedBy).toBe("signal");
-        // A download the stop cut short is not a failure the status page should show.
-        expect(getImageBackfillProgress()).toMatchObject({ failed: 0, processed: 0 });
+        // A download the stop cut short is not a failure: the closing line counts none.
+        expect(info.mock.calls.map((call) => String(call[0])).find((l) => /stopped/i.test(l)) ?? "").toMatch(/0\/\d+ done, 0 success, 0 failed/);
     });
 
     describe("on a library bigger than a page", () => {
@@ -292,14 +295,6 @@ describe("backfillAllImages", () => {
         await backfillAllImages();
 
         expect(download.mock.calls.filter(([, id]) => String(id).startsWith(P))).toHaveLength(1);
-        expect(getImageBackfillProgress().inProgress).toBe(false);
-    });
-
-    it("reports itself in progress from the moment it is called", async () => {
-        const running = backfillAllImages();
-        expect(getImageBackfillProgress().inProgress).toBe(true);
-        await running;
-        expect(getImageBackfillProgress().inProgress).toBe(false);
     });
 });
 
