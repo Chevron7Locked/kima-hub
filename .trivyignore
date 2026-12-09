@@ -9,4 +9,9 @@
 # what the exposure actually is and when to revisit, otherwise this file quietly
 # turns into a place where problems go to be forgotten.
 #
-# Currently empty.
+# pip 26.3 (the newest) lists setuptools 70.3.0 in its own bundled-parts list, for the pkg_resources file it carries.
+# None of these touch pkg_resources: PackageIndex, sdist and Windows legacy wheels. The installed setuptools is 84.2.1.
+# Accepted by Kevin, 2026-12-08, for the analyzer and all-in-one images. Revisit when pip bundles a newer setuptools.
+CVE-2025-47273
+CVE-2026-59890
+GHSA-xmj3-9gf7-h52w
