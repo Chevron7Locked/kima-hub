@@ -4,6 +4,7 @@
  * Run: npx tsx scripts/verify-stats.ts */
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { prisma } from "../src/utils/db";
 import { redisClient } from "../src/utils/redis";
 import { closeClient } from "../src/utils/closeRedisClient";
@@ -339,9 +340,9 @@ async function main() {
     // if a cap moves, this fails and names the file that must move with it.
     console.log("\nshared limits");
     const playableSrc = readFileSync(
-        new URL("../src/services/stats/playable.ts", import.meta.url), "utf8");
+        join(__dirname, "../src/services/stats/playable.ts"), "utf8");
     const routeSrc = readFileSync(
-        new URL("../src/routes/stats.ts", import.meta.url), "utf8");
+        join(__dirname, "../src/routes/stats.ts"), "utf8");
     check("playable MAX_TRACKS is 100", /const MAX_TRACKS = 100;/.test(playableSrc), true,
         "frontend/features/stats/components/Finding.tsx SLICE_CAP must match");
     check("route MAX_TRACKS_PER_ACTION is 2000", /const MAX_TRACKS_PER_ACTION = 2000;/.test(routeSrc), true,

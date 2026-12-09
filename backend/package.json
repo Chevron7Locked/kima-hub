@@ -15,7 +15,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "lint": "eslint",
-    "typecheck": "node scripts/check-prisma-client.mjs && tsc --noEmit",
+    "typecheck": "node scripts/check-prisma-client.mjs && tsc -p tsconfig.typecheck.json",
     "test": "jest",
     "check:doc-refs": "node scripts/check-doc-refs.mjs",
     "check:comments": "node scripts/check-comment-height.mjs",
