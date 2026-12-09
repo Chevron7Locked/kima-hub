@@ -74,6 +74,8 @@ Everything Kima keeps apart from your music is in `/data` inside the container: 
 
 Keep the copy of `/data/secrets` with the database. Without the encryption key, the credentials saved in Settings cannot be read.
 
+If Redis's saved file is damaged (most often after the disk filled up), the all-in-one image repairs it at start and keeps a copy of the damaged files in a dated `aof-damaged-` folder inside `/data/redis`. If it cannot be repaired, Redis starts empty and everyone signs in again; the database is not touched. The log line starting `[redis-start]` says which happened.
+
 ## Health check
 
 The all-in-one image reports itself healthy only when the whole stack is: the web app answers, the API server's `/health` is OK (which covers Postgres and Redis), the audio analyzer is running and the sound-vector analyzer is running. The sound-vector check is skipped when `DISABLE_CLAP` is `true` or `1`. A check that fails prints one line saying which part failed; `docker inspect --format '{{json .State.Health}}' kima` shows it. The container gets 300 seconds after it starts before failures count. If you wrote your own `healthcheck:` block in a Compose file, replace it with `test: ["CMD", "node", "/app/healthcheck.js"]` and `start_period: 300s` to get the same check. The all-in-one Compose files in this repository (`docker-compose.prod.yml` and `docker-compose.server.yml`) already do. The split `docker-compose.yml` has separate checks for each service instead, and the backend's checks cover only the backend.

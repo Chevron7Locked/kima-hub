@@ -88,6 +88,8 @@ With plain `docker run`, pull the image, remove the container and run the same c
 
 Every update runs any new database migrations when the container starts. Updating from 1.11 to 1.12 also redoes your library's enrichment in the background: the update removes the old sound vectors and analyses every song again, then works out new sound vectors and moods. Your music, playlists, plays, likes, edits, identification and artists stay. Search by sound fills in as songs are done; similar tracks, the vibe map and the mood stations come back once every song has its new sound vector; see the [README](../README.md#how-songs-are-analysed) for timings. From 1.10 or earlier, read the 1.11.0 entry in [CHANGELOG.md](../CHANGELOG.md) first. Migrations do not roll back, so take a copy of the `/data` volume before a major update if you might want to go back.
 
+Once 1.13.1 or later has started, 1.13.0 and earlier fail to start on the same `/data`: Redis 8 saves its file in a format older Redis cannot read. To go back, restore `/data/redis` from a copy made before the update, or remove it (everyone signs in again).
+
 ## Release channels
 
 ### Stable
