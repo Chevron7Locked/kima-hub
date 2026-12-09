@@ -7,6 +7,7 @@ import { notificationService } from "../../services/notificationService";
 import { coversBasePath } from "../../services/imageStorage";
 import { markLibraryChanged } from "../../services/libraryChanged";
 import { forgetOwnedIndex } from "../../services/discovery/ownedIndexVersion";
+import { prisma } from "../../utils/db";
 import { failedForGood } from "../failedForGood";
 import { organizeSingles } from "../organizeSingles";
 
@@ -27,6 +28,7 @@ export interface ScanJobData {
 }
 
 const SCAN_RESULT_KEY = "library-scan";
+const GENERIC_SCAN_FAILURE = "the scan stopped with an error; an admin has been told";
 
 type ScanCounts = Pick<ScanResult, "tracksAdded" | "tracksUpdated" | "tracksMissing" | "tracksRemoved" | "tracksCorrupt">;
 
@@ -44,7 +46,8 @@ function scanSummary(r: ScanCounts): string {
 /**
  * Tells the person who asked for a scan that it failed, from the worker's `failed` event, which also fires for a job
  * BullMQ fails without running it (stalled too often). Said once, after the last try: the person's event and tray
- * row, whatever started the scan, and the admins too (bar that person), since the whole library is affected.
+ * row, whatever started the scan, and the admins too (bar that person), since the whole library is affected. Only an
+ * admin's row, and the admins' own, carry the error text, which can name a path.
  */
 export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Promise<void> {
     const { userId } = job.data;
@@ -61,13 +64,15 @@ export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Pr
             .notifyAdmins(notice, { except: userId })
             .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to tell the admins the scan failed:`, e));
     if (!userId) return tellAdmins();
+    const starter = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } }).catch(() => null);
+    const message = starter?.role === "admin" ? notice.message : GENERIC_SCAN_FAILURE;
     eventBus.emit({
         type: "scan:complete",
         userId,
-        payload: { jobId: String(job.id), error: error.message || "Scan failed" },
+        payload: { jobId: String(job.id), error: message || "Scan failed" },
     });
     await notificationService
-        .create({ userId, ...notice })
+        .create({ userId, ...notice, message })
         .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
     await tellAdmins();
 }
@@ -174,7 +179,6 @@ export async function processScan(
         // A Lidarr import can bring a new artist: queue its enrichment now.
         if (source === "lidarr-webhook" && albumMbid) {
             try {
-                const { prisma } = await import("../../utils/db");
                 const album = await prisma.album.findFirst({
                     where: { rgMbid: albumMbid },
                     include: { artist: true },

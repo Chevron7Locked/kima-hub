@@ -27,7 +27,7 @@ import { processScan, reportScanFailure, type ScanJobData } from "../scanProcess
 
 const job = (data: ScanJobData, attemptsMade: number, attempts?: number) =>
     ({ id: "scan-full", data, attemptsMade, opts: { attempts }, updateProgress: jest.fn().mockResolvedValue(undefined) }) as unknown as Job<ScanJobData>;
-const manual: ScanJobData = { source: "manual-scan", userId: "u1" };
+const manual: ScanJobData = { source: "manual-scan", userId: "sf_user" };
 
 beforeEach(() => {
     jest.restoreAllMocks();
@@ -39,9 +39,22 @@ beforeEach(() => {
     mockScanLibrary.mockRejectedValue(new Error("disk gone"));
 });
 
+beforeAll(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: ["sf_user", "sf_admin"] } } });
+    await prisma.user.createMany({
+        data: [
+            { id: "sf_user", username: "sf_user", passwordHash: "x", role: "user", tokenVersion: 0 },
+            { id: "sf_admin", username: "sf_admin", passwordHash: "x", role: "admin", tokenVersion: 0 },
+        ],
+    });
+});
+
 afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: ["sf_user", "sf_admin"] } } });
     await prisma.$disconnect();
 });
+
+const GENERIC = "the scan stopped with an error; an admin has been told";
 
 const failure = (message = "disk gone") => new Error(message);
 
@@ -56,11 +69,11 @@ it("reports the failure once, when the attempt BullMQ will not retry has failed"
     await reportScanFailure(job(manual, 3, 3), failure());
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
     expect(eventBus.emit).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "scan:complete", userId: "u1", payload: { jobId: "scan-full", error: "disk gone" } }),
+        expect.objectContaining({ type: "scan:complete", userId: "sf_user", payload: { jobId: "scan-full", error: GENERIC } }),
     );
     expect(notificationService.create).toHaveBeenCalledTimes(1);
     expect(notificationService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Library scan failed", groupKey: "library-scan", type: "error", message: "disk gone" }),
+        expect.objectContaining({ title: "Library scan failed", groupKey: "library-scan", type: "error", message: GENERIC }),
     );
 });
 
@@ -78,24 +91,47 @@ it("reports a job with a single attempt, or none set, on its only try", async ()
 });
 
 it("files a person's row for any scan they started, whatever started it, under the same key and text", async () => {
-    await reportScanFailure(job({ source: "subsonic-scan", userId: "u1" }, 1, 1), failure());
+    await reportScanFailure(job({ source: "subsonic-scan", userId: "sf_user" }, 1, 1), failure());
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
     expect(notificationService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "u1", title: "Library scan failed", groupKey: "library-scan", type: "error", message: "disk gone" }),
+        expect.objectContaining({ userId: "sf_user", title: "Library scan failed", groupKey: "library-scan", type: "error", message: GENERIC }),
     );
-    await reportScanFailure(job({ userId: "u1" }, 1, 1), failure());
+    await reportScanFailure(job({ userId: "sf_user" }, 1, 1), failure());
     expect(notificationService.create).toHaveBeenCalledTimes(2);
 });
 
+it("gives a non-admin a row with no error text or path, and an admin who started the scan the raw text", async () => {
+    const pathError = failure("ENOENT: no such file or directory, scandir '/music/Soulseek'");
+    await reportScanFailure(job({ source: "discover-cleanup", userId: "sf_user" }, 1, 1), pathError);
+    await reportScanFailure(job({ source: "manual-scan", userId: "sf_admin" }, 1, 1), pathError);
+    const [person, admin] = (notificationService.create as jest.Mock).mock.calls.map(([p]) => p);
+    expect(person.message).toBe(GENERIC);
+    expect(admin.message).toBe(pathError.message);
+    const events = (eventBus.emit as jest.Mock).mock.calls.map(([e]) => e.payload.error);
+    expect(events).toEqual([GENERIC, pathError.message]);
+    for (const [notice] of (notificationService.notifyAdmins as jest.Mock).mock.calls) {
+        expect(notice.message).toBe(pathError.message);
+    }
+});
+
+it("treats a starter it cannot find, or cannot look up, as a non-admin and still tells the admins", async () => {
+    await reportScanFailure(job({ source: "manual-scan", userId: "sf_gone" }, 1, 1), failure());
+    jest.spyOn(prisma.user, "findUnique").mockRejectedValueOnce(new Error("db down"));
+    await reportScanFailure(job({ source: "manual-scan", userId: "sf_admin" }, 1, 1), failure());
+    const rows = (notificationService.create as jest.Mock).mock.calls.map(([p]) => p.message);
+    expect(rows).toEqual([GENERIC, GENERIC]);
+    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(2);
+});
+
 it("also tells the admins, leaving out the person who started it, who has their own row", async () => {
-    await reportScanFailure(job({ source: "discover-cleanup", userId: "u1" }, 2, 3), failure());
+    await reportScanFailure(job({ source: "discover-cleanup", userId: "sf_user" }, 2, 3), failure());
     expect(notificationService.notifyAdmins).not.toHaveBeenCalled();
-    await reportScanFailure(job({ source: "discover-cleanup", userId: "u1" }, 3, 3), failure());
+    await reportScanFailure(job({ source: "discover-cleanup", userId: "sf_user" }, 3, 3), failure());
     expect(notificationService.create).toHaveBeenCalledTimes(1);
     expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
     expect(notificationService.notifyAdmins).toHaveBeenCalledWith(
         expect.objectContaining({ type: "error", title: "Library scan failed", groupKey: "library-scan", message: "disk gone" }),
-        { except: "u1" },
+        { except: "sf_user" },
     );
 });
 
