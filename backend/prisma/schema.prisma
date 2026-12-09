@@ -40,7 +40,6 @@ model Album {
   @@unique([artistId, identityKey])
   @@index([title])
   @@index([sortName])
-  @@index([artistId])
   @@index([artistId, location])
   @@index([hasUserOverrides])
   @@index([location])
@@ -64,7 +63,6 @@ model ApiKey {
   createdAt    DateTime @default(now())
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([keyHash])
   @@index([lastUsed])
   @@index([userId])
 }
@@ -100,7 +98,6 @@ model Artist {
   similarFrom         SimilarArtist[]          @relation("FromArtist")
   similarTo           SimilarArtist[]          @relation("ToArtist")
 
-  @@index([enrichmentStatus])
   @@index([enrichmentStatus, lastEnriched])
   @@index([discoveryAlbumCount])
   @@index([hasUserOverrides])
@@ -220,7 +217,6 @@ model DiscoveryAlbum {
   @@unique([userId, weekStartDate, rgMbid])
   @@index([downloadedAt])
   @@index([status])
-  @@index([userId, weekStartDate])
 }
 
 model DiscoveryBatch {
@@ -286,12 +282,10 @@ model DownloadJob {
   user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([artistMbid])
-  @@index([correlationId])
   @@index([discoveryBatchId])
   @@index([lidarrRef])
   @@index([startedAt])
   @@index([status, completedAt])
-  @@index([status])
   @@index([targetMbid])
   @@index([userId, status])
 }
@@ -334,7 +328,6 @@ model HiddenPlaylist {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, playlistId])
-  @@index([userId])
 }
 
 model LikedTrack {
@@ -346,7 +339,6 @@ model LikedTrack {
 
   @@id([userId, trackId])
   @@index([likedAt])
-  @@index([userId])
 }
 
 model Notification {
@@ -366,7 +358,6 @@ model Notification {
   @@index([userId, cleared, read])
   @@index([userId, cleared, createdAt])
   @@index([createdAt])
-  @@index([userId, cleared])
   @@index([userId, read])
 }
 
@@ -377,7 +368,6 @@ model OwnedAlbum {
   artist   Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
 
   @@id([artistId, rgMbid])
-  @@index([artistId])
 }
 
 model Play {
@@ -428,8 +418,6 @@ model PlaybackState {
   updatedAt    DateTime @updatedAt
   createdAt    DateTime @default(now())
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
 }
 
 model Playlist {
@@ -454,7 +442,6 @@ model Playlist {
   @@unique([userId, idempotencyKey])
   @@index([isPublic])
   @@index([spotifyPlaylistId])
-  @@index([userId])
 }
 
 model PlaylistItem {
@@ -467,7 +454,6 @@ model PlaylistItem {
   track      Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
 
   @@unique([playlistId, rank])
-  @@index([playlistId, rank])
   @@index([playlistId, trackId])
 }
 
@@ -488,10 +474,8 @@ model PlaylistPendingTrack {
   playlist         Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
 
   @@unique([playlistId, rank])
-  @@index([playlistId, rank])
   @@index([albumMbid])
   @@index([artistMbid])
-  @@index([playlistId])
 }
 
 model Podcast {
@@ -516,7 +500,6 @@ model Podcast {
   episodes         PodcastEpisode[]
   subscriptions    PodcastSubscription[]
 
-  @@index([itunesId])
   @@index([lastRefreshed])
   @@index([searchVector], type: Gin)
 }
@@ -534,7 +517,6 @@ model PodcastDownload {
 
   @@unique([userId, episodeId])
   @@index([lastAccessedAt])
-  @@index([userId])
 }
 
 model PodcastEpisode {
@@ -588,7 +570,6 @@ model PodcastSubscription {
 
   @@id([userId, podcastId])
   @@index([podcastId])
-  @@index([userId])
 }
 
 model SimilarArtist {
@@ -599,7 +580,6 @@ model SimilarArtist {
   toArtist     Artist @relation("ToArtist", fields: [toArtistId], references: [id], onDelete: Cascade)
 
   @@id([fromArtistId, toArtistId])
-  @@index([fromArtistId])
 }
 
 model SpotifyImportJob {
@@ -787,17 +767,12 @@ model Track {
   playAuditIgnores  PlayAuditIgnore[]
   trackStages       TrackStage[]
 
-  @@index([analysisStatus])
   @@index([vibeAnalysisStatus])
   @@index([analysisStatus, vibeAnalysisStatus])
   @@index([isrc])
   @@index([albumId])
-  @@index([acousticness])
-  @@index([analysisMode])
   @@index([arousal])
   @@index([bpm])
-  @@index([danceability])
-  @@index([energy])
   @@index([fileModified])
   @@index([hasUserOverrides])
   @@index([instrumentalness])
@@ -832,7 +807,6 @@ model TranscodedFile {
 
   @@unique([trackId, quality])
   @@index([lastAccessed])
-  @@index([trackId, quality])
 }
 
 model UnavailableAlbum {
@@ -856,7 +830,6 @@ model UnavailableAlbum {
   @@unique([userId, weekStartDate, albumMbid])
   @@index([originalAlbumId])
   @@index([userId, weekStartDate, attemptNumber])
-  @@index([userId, weekStartDate])
 }
 
 model User {
@@ -924,8 +897,6 @@ model UserMoodMix {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   User           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
 }
 
 // The songs a listener was served for one mood, oldest first, cut to the most recent few hundred; one row per mood.
@@ -983,7 +954,6 @@ model WebhookEvent {
 
   @@index([correlationId])
   @@index([createdAt])
-  @@index([processed])
   @@index([processed, createdAt])
   @@index([source, eventType])
 }
@@ -1222,7 +1192,6 @@ model ReleaseAcknowledgement {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, version])
-  @@index([userId])
 }
 
 /// A decision on one opt-in. Closing the release window without touching a toggle
@@ -1241,7 +1210,6 @@ model ReleaseChoice {
   user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, key])
-  @@index([userId])
   @@index([key])
 }
 
@@ -1280,7 +1248,6 @@ model PlayAuditIgnore {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, trackId])
-  @@index([userId])
 }
 
 /// One answer per track per stage: `stage` is the question ("recording", "analysis",

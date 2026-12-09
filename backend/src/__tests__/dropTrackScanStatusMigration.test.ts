@@ -98,5 +98,5 @@ it("drops the scan columns and every index on them, and leaves the tracks and th
     expect(await scanIndexes()).toEqual([]);
     expect(await scratch.track.count()).toBe(1);
     const indexes = await scratch.$queryRawUnsafe<{ indexname: string }[]>(`SELECT indexname FROM pg_indexes WHERE tablename = 'Track'`);
-    expect(indexes.map((i) => i.indexname)).toContain("Track_analysisStatus_idx");
+    expect(indexes.map((i) => i.indexname)).toContain("Track_albumId_idx");
 });
