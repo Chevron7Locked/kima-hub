@@ -12,6 +12,12 @@ jest.mock("../../utils/logger", () => ({
 import { titlesAgree } from "../albumIdentity";
 
 describe("titlesAgree", () => {
+    it("never agrees on a missing or empty title", () => {
+        expect(titlesAgree(undefined as unknown as string, "x")).toBe(false);
+        expect(titlesAgree("x", null as unknown as string)).toBe(false);
+        expect(titlesAgree("", "")).toBe(false);
+    });
+
     it("does not match two different Japanese titles", () => {
         expect(titlesAgree("東京事変", "ロンドン")).toBe(false);
         expect(titlesAgree("教育", "大人")).toBe(false);

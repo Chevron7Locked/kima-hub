@@ -1,5 +1,5 @@
 /**
- * The owned-album snapshot behind Discover's fuzzy ownership check is rebuilt after the prune removes an album that
+ * The owned-album snapshot behind Discover's name ownership check is rebuilt after the prune removes an album that
  * holds no songs. The test reads the answer once (so the snapshot is cached), prunes through the real writer, and asks
  * again. Real database; no Lidarr set up.
  */
@@ -24,7 +24,7 @@ async function wipeRows() {
     await prisma.artist.deleteMany({ where: { id: { startsWith: P } } });
 }
 
-/** The fuzzy check of isAlbumOwned, under a release id no row knows, so only the cached names can answer. */
+/** The name check of isAlbumOwned, under a release id no row knows, so only the cached names can answer. */
 const owned = () => discoverySeeding.isAlbumOwned(`${P}other-rg`, USER, NAME, TITLE, null);
 
 beforeAll(async () => {

@@ -60,12 +60,12 @@ afterAll(async () => {
 });
 
 describe("an owned album suppresses a recommendation only for the same artist", () => {
-    const ownedByName = (artistMbid: string | null) => (discoverWeeklyService as any).isAlbumOwnedByName(NAME, TITLE, artistMbid);
+    const ownedByName = (artistMbid: string | null) => discoverySeeding.isOwnedUnderName(NAME, TITLE, artistMbid);
     const owned = (artistMbid: string | null) => discoverySeeding.isAlbumOwned(`${P}other-rg`, USER, NAME, TITLE, artistMbid);
 
     describe.each([
-        ["isAlbumOwnedByName", ownedByName],
-        ["the fuzzy check of isAlbumOwned", owned],
+        ["isOwnedUnderName", ownedByName],
+        ["isAlbumOwned by names", owned]
     ])("%s", (_which, check) => {
         it("does not count a namesake's album", async () => {
             await seed(NAMESAKE, "LIBRARY");

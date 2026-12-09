@@ -1,5 +1,5 @@
 /**
- * The owned-album snapshot behind Discover's fuzzy ownership check is rebuilt after whatever changes it: an album taken
+ * The owned-album snapshot behind Discover's name ownership check is rebuilt after whatever changes it: an album taken
  * into the library, an unlike, an artist's MusicBrainz id backfilled or reassigned. Each test reads the answer once (so
  * the snapshot is cached), makes the change through the real writer, and asks again. Real database; no Lidarr set up.
  */
@@ -39,7 +39,7 @@ async function seed(mbid: string | null, location: "LIBRARY" | "DISCOVER") {
     });
 }
 
-/** The fuzzy check of isAlbumOwned, under a release id no row knows, so only the cached names can answer. */
+/** The name check of isAlbumOwned, under a release id no row knows, so only the cached names can answer. */
 const owned = (artistMbid: string | null) => discoverySeeding.isAlbumOwned(`${P}other-rg`, USER, NAME, TITLE, artistMbid);
 
 beforeAll(async () => {

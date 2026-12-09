@@ -6,7 +6,7 @@
 import { randomUUID } from "crypto";
 import { logger } from "../utils/logger";
 import { failureReason } from "./downloads/failureReason";
-import { artistNamed, isArtistNamed, isMbid, normalizeArtistName } from "./artistIdentity";
+import { artistNamed, isArtistNamed, isMbid } from "./artistIdentity";
 import { hasRealArtistId, sameArtist, sameName } from "./discovery/discoverEvidence";
 import { titlesAgree } from "./albumIdentity";
 import { nameWords } from "./nameFold";
@@ -2033,36 +2033,6 @@ class DiscoverWeeklyService {
         return false;
     }
 
-    /**
-     * Owned under another id: the same artist (sameArtist: by MusicBrainz id when both have a real one, else by name
-     * once folded) and agreeing titles.
-     */
-    private async isAlbumOwnedByName(
-        artistName: string,
-        albumTitle: string,
-        artistMbid?: string | null
-    ): Promise<boolean> {
-        const wantedArtist = normalizeArtistName(artistName);
-        if (!wantedArtist) return false;
-        const foldedNames = (owner: string) => normalizeArtistName(owner) === wantedArtist;
-        const ownedBySame = (o: { artistName: string; artistMbid: string | null }) =>
-            sameArtist(o, { artistName, artistMbid }, foldedNames);
-
-        const { albums, ownedAlbumArtists, albumTitleByRgMbid } =
-            await discoverySeeding.getOwnedAlbumIndex();
-
-        const owned =
-            albums.some((a) => ownedBySame(a) && titlesAgree(a.title, albumTitle)) ||
-            ownedAlbumArtists.some((o) => {
-                const title = albumTitleByRgMbid.get(o.rgMbid);
-                return !!title && ownedBySame(o) && titlesAgree(title, albumTitle);
-            });
-        if (owned) {
-            logger.debug(`     [OWNED-NAME] Found "${albumTitle}" by "${artistName}"`);
-        }
-        return owned;
-    }
-
     /** Whether the album was picked for this listener within their `exclusionMonths` (a row not yet expired). */
     private async isAlbumExcluded(
         albumMbid: string,
@@ -2079,7 +2049,7 @@ class DiscoverWeeklyService {
     }
 
     /**
-     * Whether an album is a valid, not-owned, not-excluded candidate. The three
+     * Whether an album is a valid, not-owned, not-excluded candidate. The two
      * independent lookups run concurrently; a check that throws means "not valid".
      */
     private async isValidUnownedAlbum(
@@ -2090,18 +2060,17 @@ class DiscoverWeeklyService {
         artistMbid?: string | null
     ): Promise<{ valid: boolean; reason: "owned" | "excluded" | "error" | null }> {
         const ERROR = Symbol("error");
-        const [owned, ownedByName, excluded] = await Promise.all([
+        const [owned, excluded] = await Promise.all([
             discoverySeeding
                 .isAlbumOwned(albumMbid, userId, artistName, albumTitle, artistMbid)
                 .catch(() => ERROR),
-            this.isAlbumOwnedByName(artistName, albumTitle, artistMbid).catch(() => ERROR),
             this.isAlbumExcluded(albumMbid, userId).catch(() => ERROR),
         ]);
 
-        if (owned === ERROR || ownedByName === ERROR || excluded === ERROR) {
+        if (owned === ERROR || excluded === ERROR) {
             return { valid: false, reason: "error" };
         }
-        if (owned || ownedByName) {
+        if (owned) {
             return { valid: false, reason: "owned" };
         }
         if (excluded) {

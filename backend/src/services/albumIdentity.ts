@@ -194,16 +194,37 @@ export async function resolveAlbum(
     }
 }
 
+/** A title's three comparison forms, folded once so a title compared against many others is not refolded each time. */
+export interface FoldedTitle {
+    empty: boolean;
+    exact: string;
+    key: string;
+    bare: string;
+}
+
+export function foldTitle(title: string): FoldedTitle {
+    return {
+        empty: !title,
+        exact: title.normalize("NFKC").toLowerCase().trim(),
+        key: nameKey(title),
+        bare: nameKey(stripTitleNotes(title)),
+    };
+}
+
+/** `titlesAgree` for titles already folded by `foldTitle`. */
+export function foldedTitlesAgree(a: FoldedTitle, b: FoldedTitle): boolean {
+    if (a.empty || b.empty) return false;
+    // Identical text agrees even when nothing survives the fold ("!!!"); an empty fold never matches different text.
+    if (a.exact !== "" && a.exact === b.exact) return true;
+    const same = (x: string, y: string) => x !== "" && x === y;
+    return same(a.key, b.key) || same(a.bare, b.bare);
+}
+
 /**
  * Whether two titles (of albums or of songs) name the same thing: exact, then by nameKey, then without edition
  * markers. It only compares, never renames, so "Playing the Angel (Deluxe)" stays its own album locally.
  */
 export function titlesAgree(a: string, b: string): boolean {
-    const bare = (t: string) => nameKey(stripTitleNotes(t));
     if (!a || !b) return false;
-    // Identical text agrees even when nothing survives the fold ("!!!"); an empty fold never matches different text.
-    const exact = (t: string) => t.normalize("NFKC").toLowerCase().trim();
-    if (exact(a) !== "" && exact(a) === exact(b)) return true;
-    const same = (x: string, y: string) => x !== "" && x === y;
-    return same(nameKey(a), nameKey(b)) || same(bare(a), bare(b));
+    return foldedTitlesAgree(foldTitle(a), foldTitle(b));
 }

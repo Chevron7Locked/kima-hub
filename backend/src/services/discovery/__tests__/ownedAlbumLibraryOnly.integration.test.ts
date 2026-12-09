@@ -6,7 +6,6 @@
 import { prisma } from "../../../utils/db";
 import { discoverySeeding } from "../discoverySeeding";
 import { forgetOwnedIndex } from "../ownedIndexVersion";
-import { discoverWeeklyService } from "../../discoverWeekly";
 import { artistIdentityKey } from "../../artistIdentity";
 import { useNoLidarr } from "../../../__tests__/helpers/lidarrSettings";
 import { closeEngineConnections } from "../../../__tests__/helpers/engineConnections";
@@ -38,8 +37,8 @@ const seedAlbum = (location: "LIBRARY" | "DISCOVER") =>
 const ownedById = () => discoverySeeding.isAlbumOwned(RG, USER);
 /** The check by artist and title under a release-group id no row knows, so only the names can answer. */
 const ownedByNames = () => discoverySeeding.isAlbumOwned(`${P}other-rg`, USER, NAME, TITLE, null);
-/** Discover's other check, by names alone. */
-const ownedByName = (): Promise<boolean> => (discoverWeeklyService as any).isAlbumOwnedByName(NAME, TITLE, null);
+/** The name check alone, with no release-group id. */
+const ownedByName = (): Promise<boolean> => discoverySeeding.isOwnedUnderName(NAME, TITLE, null);
 
 beforeAll(async () => {
     await prisma.user.deleteMany({ where: { id: { in: [USER, OTHER] } } });

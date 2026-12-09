@@ -7,6 +7,8 @@ import { subWeeks } from 'date-fns';
 import { normalizeForMatching, stringSimilarity } from '../../utils/normalization';
 import { LIBRARY_LOCATION } from '../libraryFilters';
 import { hasRealArtistId, sameArtist } from './discoverEvidence';
+import { normalizeArtistName } from '../artistIdentity';
+import { foldTitle, foldedTitlesAgree, type FoldedTitle } from '../albumIdentity';
 import { librarySong, listenCounts } from '../stats/listens';
 import { ownedIndexVersion } from './ownedIndexVersion';
 import { ACTIVE_STATUSES } from '../downloads/jobStatuses';
@@ -17,14 +19,23 @@ export interface SeedArtist {
     mbid?: string | null;
 }
 
+/** An owned album's artist and title, each folded once for both name rules (see `isOwnedUnderName`). */
+interface OwnedName {
+    artistName: string;
+    artistMbid: string | null;
+    /** The strict rule's artist fold, and the fuzzy rule's (no leading article, no edition notes). */
+    artistFolded: string;
+    artistLoose: string;
+    title: FoldedTitle;
+    titleLoose: string;
+}
+
 /**
  * Owned-album snapshot, rebuilt once per TTL instead of queried per candidate. Only a library album counts as owned:
- * `albums` holds LIBRARY rows alone, and `ownedAlbumArtists` leaves out a Discover-only release group.
+ * `owned` lists LIBRARY rows plus ownership records, leaving out a Discover-only release group.
  */
 interface OwnedAlbumIndex {
-    albums: Array<{ artistName: string; artistMbid: string | null; title: string; rgMbid: string }>;
-    ownedAlbumArtists: Array<{ artistName: string; artistMbid: string | null; rgMbid: string }>;
-    albumTitleByRgMbid: Map<string, string>;
+    owned: OwnedName[];
 }
 
 export class DiscoverySeeding {
@@ -185,28 +196,28 @@ export class DiscoverySeeding {
             if (!albumTitles.has(record.rgMbid)) albumTitles.set(record.rgMbid, record.albumTitle);
         }
 
-        const albums = libraryRows.map((a) => ({
-            artistName: a.artist.name,
-            artistMbid: a.artist.mbid,
-            title: a.title,
-            rgMbid: a.rgMbid,
-        }));
-
-        return {
-            albums,
-            ownedAlbumArtists: ownedRows.map((o) => ({
-                artistName: o.artist.name,
-                artistMbid: o.artist.mbid,
-                rgMbid: o.rgMbid,
-            })),
-            albumTitleByRgMbid: albumTitles,
-        };
+        const named = (artistName: string, artistMbid: string | null, title: string): OwnedName => ({
+            artistName,
+            artistMbid,
+            artistFolded: normalizeArtistName(artistName),
+            artistLoose: normalizeForMatching(artistName),
+            title: foldTitle(title),
+            titleLoose: normalizeForMatching(title),
+        });
+        // An owned album whose album row is gone is still owned, under the title a suggestion recorded.
+        const owned = libraryRows.map((a) => named(a.artist.name, a.artist.mbid, a.title));
+        for (const o of ownedRows) {
+            const title = albumTitles.get(o.rgMbid);
+            if (title) owned.push(named(o.artist.name, o.artist.mbid, title));
+        }
+        return { owned };
     }
 
     /**
-     * Whether an album is owned: OwnedAlbum, Album, pending downloads, Lidarr, recent failures, then fuzzy names. A
-     * past Discover pick is not owned: how long it stays out is the listener's `exclusionMonths`. Fuzzy names never
-     * take an owned album of a namesake: another real MusicBrainz id than `artistMbid` is another artist.
+     * Whether an album is owned: OwnedAlbum, Album, pending downloads, Lidarr, recent failures, then names
+     * (`isOwnedUnderName`). A past Discover pick is not owned: how long it stays out is the listener's
+     * `exclusionMonths`. Names never take an owned album of a namesake: another real MusicBrainz id than
+     * `artistMbid` is another artist.
      */
     async isAlbumOwned(
         albumMbid: string,
@@ -244,41 +255,40 @@ export class DiscoverySeeding {
         const unavailable = await this.isAlbumUnavailable(albumMbid, userId);
         if (unavailable) return true;
 
-        if (artistName && albumTitle) {
-            const normArtist = normalizeForMatching(artistName);
-            const artistFirstWord = normArtist.split(' ')[0];
+        return !!artistName && !!albumTitle && (await this.isOwnedUnderName(artistName, albumTitle, artistMbid));
+    }
 
-            // Allow 2+ character names (handles U2, AC/DC, M83, etc.)
-            if (artistFirstWord && artistFirstWord.length >= 2) {
-                // Scan the cached owned-album snapshot in-memory instead of a
-                // startsWith/contains query per candidate. Library albums and OwnedAlbum records both count:
-                // an owned album whose album row is gone is still owned.
-                const { albums, ownedAlbumArtists, albumTitleByRgMbid } = await this.getOwnedAlbumIndex();
-                // Both sides normalised the same way: no leading article, no edition suffix.
-                const normTitle = normalizeForMatching(albumTitle);
-                const candidates: Array<{ artistName: string; artistMbid: string | null; title: string }> = [...albums];
-                for (const owned of ownedAlbumArtists) {
-                    const title = albumTitleByRgMbid.get(owned.rgMbid);
-                    if (title) candidates.push({ artistName: owned.artistName, artistMbid: owned.artistMbid, title });
-                }
+    /**
+     * Whether an owned album has this artist and title under another id. Either rule counts: strict (artist folded
+     * equal, titles agree) or fuzzy (artist sharing its first word and title both 75% alike; not asked of a one-letter
+     * first word). The same artist is told by MusicBrainz id when both have a real one (`sameArtist`), so a namesake's
+     * album never counts.
+     */
+    async isOwnedUnderName(artistName: string, albumTitle: string, artistMbid?: string | null): Promise<boolean> {
+        if (!artistName || !albumTitle) return false;
+        const asked = { artistName, artistMbid };
+        const strictArtist = normalizeArtistName(artistName);
+        const looseArtist = normalizeForMatching(artistName);
+        const firstWord = looseArtist.split(' ')[0];
+        // Allow 2+ character names (handles U2, AC/DC, M83, etc.)
+        const fuzzy = !!firstWord && firstWord.length >= 2;
+        const askedTitle = foldTitle(albumTitle);
+        const looseTitle = normalizeForMatching(albumTitle);
+        if (!strictArtist && !fuzzy) return false;
 
-                const similarArtistNames = (owner: string) =>
-                    normalizeForMatching(owner).startsWith(artistFirstWord) &&
-                    stringSimilarity(normArtist, normalizeForMatching(owner)) >= 75;
-
-                for (const album of candidates) {
-                    if (
-                        sameArtist(album, { artistName, artistMbid }, similarArtistNames) &&
-                        stringSimilarity(normTitle, normalizeForMatching(album.title)) >= 75
-                    ) {
-                        logger.debug(`[DiscoverySeeding] Fuzzy match: ${artistName} - ${albumTitle} = ${album.artistName} - ${album.title}`);
-                        return true;
-                    }
-                }
-            }
+        const { owned } = await this.getOwnedAlbumIndex();
+        const match = owned.find((o) =>
+            (!!strictArtist &&
+                sameArtist(o, asked, () => o.artistFolded === strictArtist) &&
+                foldedTitlesAgree(o.title, askedTitle)) ||
+            (fuzzy &&
+                sameArtist(o, asked, () => o.artistLoose.startsWith(firstWord) && stringSimilarity(looseArtist, o.artistLoose) >= 75) &&
+                stringSimilarity(looseTitle, o.titleLoose) >= 75)
+        );
+        if (match) {
+            logger.debug(`[DiscoverySeeding] Owned under another id: ${artistName} - ${albumTitle} = ${match.artistName}`);
         }
-
-        return false;
+        return !!match;
     }
 
     /** Whether the album failed to download for this user in the last 4 weeks. */
