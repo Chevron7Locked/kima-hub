@@ -7,13 +7,18 @@ interface SearchSession {
 
 type Listener = () => void;
 
+/** How many cleared searches are remembered, so a batch arriving after its search ended is dropped. */
+const REMEMBERED_CLEARED = 50;
+
 class SearchResultStore {
     private sessions = new Map<string, SearchSession>();
     private listeners = new Map<string, Set<Listener>>();
+    private cleared = new Set<string>();
 
     push(searchId: string, results: SoulseekResult[]): void {
+        if (this.cleared.has(searchId)) return;
         const session = this.sessions.get(searchId) || { results: [], complete: false };
-        session.results = [...session.results, ...results];
+        for (const result of results) session.results.push(result);
         this.sessions.set(searchId, session);
         this.notify(searchId);
     }
@@ -46,6 +51,8 @@ class SearchResultStore {
     clear(searchId: string): void {
         this.sessions.delete(searchId);
         this.listeners.delete(searchId);
+        this.cleared.add(searchId);
+        if (this.cleared.size > REMEMBERED_CLEARED) this.cleared.delete(this.cleared.values().next().value!);
     }
 
     private notify(searchId: string): void {

@@ -1004,7 +1004,7 @@ describe("an album search on a full disk", () => {
             return run;
         }) as any);
         jest.spyOn(service, "rateLimitedSearch").mockResolvedValue(responses);
-        jest.spyOn(service, "isUserBlocked").mockResolvedValue(false);
+        jest.spyOn(service, "blockedUsersAmong").mockResolvedValue(new Set());
         const track = jest
             .spyOn(service, "downloadTrack")
             .mockResolvedValue({ success: false, error: "Write error: ENOSPC: write failed", diskFault: true });
@@ -1158,7 +1158,7 @@ describe("an album search and its abort listener", () => {
         jest.spyOn(service, "rateLimitedSearch").mockResolvedValue([
             { username: "u1", slotsFree: true, files: [1, 2].map(file) },
         ]);
-        jest.spyOn(service, "isUserBlocked").mockResolvedValue(false);
+        jest.spyOn(service, "blockedUsersAmong").mockResolvedValue(new Set());
         jest.spyOn(service, "downloadTrack").mockResolvedValue({ success: true });
         const signal = new AbortController().signal;
         const added: unknown[] = [];
@@ -1325,7 +1325,7 @@ describe("an album search with groups to try", () => {
     function setUp(titles: string[]) {
         jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
         jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue(respond(titles));
-        jest.spyOn(service(), "isUserBlocked").mockResolvedValue(false);
+        jest.spyOn(service(), "blockedUsersAmong").mockResolvedValue(new Set());
         // no fallback walk to the network
         jest.spyOn(service(), "searchAndDownloadBatch").mockResolvedValue({ successful: 0, failed: 0, files: [], errors: [] });
     }
@@ -1750,7 +1750,7 @@ describe("a stop reaches the transfers a batch or an album download is running",
                 files: ["one", "two"].map((title, i) => ({ filename: `${user}\\album\\0${i + 1} - ${title}.flac`, size: 10n, attrs: new Map() })),
             }));
             jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue(responses);
-            jest.spyOn(service(), "isUserBlocked").mockResolvedValue(false);
+            jest.spyOn(service(), "blockedUsersAmong").mockResolvedValue(new Set());
             const stop = new AbortController();
 
             const album = service().searchAndDownloadAlbum(
@@ -1906,7 +1906,7 @@ describe("the number of Soulseek downloads at once is the one setting", () => {
 
         beforeEach(() => {
             jest.spyOn(service(), "sweepStalePartFiles").mockResolvedValue(undefined);
-            jest.spyOn(service(), "isUserBlocked").mockResolvedValue(false);
+            jest.spyOn(service(), "blockedUsersAmong").mockResolvedValue(new Set());
             jest.spyOn(service(), "rateLimitedSearch").mockResolvedValue([
                 { username: "u1", slotsFree: true, files: titles.map((_, i) => file("u1", i + 1)) },
             ]);

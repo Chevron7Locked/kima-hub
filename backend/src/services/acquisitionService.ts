@@ -269,9 +269,7 @@ class AcquisitionService {
         const alternative = userPrimary === "soulseek" ? "lidarr" : "soulseek";
 
         // Auto-enable fallback if both sources are configured and no explicit setting
-        let useFallback =
-            primaryFailureFallback !== "none" &&
-            primaryFailureFallback === alternative;
+        let useFallback = primaryFailureFallback === alternative;
 
         // Only auto-enable fallback if the setting is truly undefined/null (first-time users)
         // "none" is the explicit "skip track" choice and stays off

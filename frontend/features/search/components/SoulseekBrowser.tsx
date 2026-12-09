@@ -77,7 +77,7 @@ export function SoulseekBrowser({
 
     const handleFormatToggle = useCallback((filter: SoulseekFormatFilter) => {
         setFormatFilters((prev) => {
-            if (filter === "all") return new Set(["all"]);
+            if (filter === "all") return prev.size === 1 && prev.has("all") ? prev : new Set(["all"]);
             const next = new Set(prev);
             next.delete("all");
             if (next.has(filter)) {
@@ -113,10 +113,12 @@ export function SoulseekBrowser({
         }
     }, [filtered, sortField]);
 
-    const [prevSorted, setPrevSorted] = useState(sorted);
-    if (prevSorted !== sorted) {
-        setPrevSorted(sorted);
-        setDisplayLimit(PAGE_SIZE);
+    // Paging starts over when the filter or sort changes or a new search replaces the results, not as a batch arrives.
+    const [paged, setPaged] = useState({ formatFilters, sortField, count: results.length });
+    if (paged.formatFilters !== formatFilters || paged.sortField !== sortField || paged.count !== results.length) {
+        const restarted = paged.formatFilters !== formatFilters || paged.sortField !== sortField || results.length < paged.count;
+        if (restarted) setDisplayLimit(PAGE_SIZE);
+        setPaged({ formatFilters, sortField, count: results.length });
     }
 
     const displayResults = sorted.slice(0, displayLimit);

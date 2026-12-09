@@ -86,7 +86,10 @@ export function useSoulseekSearch({
 
             try {
                 const { searchId } = await api.searchSoulseek(query);
-                if (cancelled) return;
+                if (cancelled) {
+                    searchResultStore.clear(searchId);
+                    return;
+                }
 
                 searchIdRef.current = searchId;
                 setIsSoulseekSearching(false);

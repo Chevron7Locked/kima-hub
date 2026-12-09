@@ -4,7 +4,9 @@
  * stood in for (nobody is blocked).
  */
 
-jest.mock("../../utils/redis", () => ({ redisClient: { get: jest.fn().mockResolvedValue(null) } }));
+jest.mock("../../utils/redis", () => ({
+    redisClient: { mget: jest.fn((keys: string[]) => Promise.resolve(keys.map(() => null))) },
+}));
 jest.mock("../../utils/logger", () => ({
     logger: { warn: jest.fn(), debug: jest.fn(), error: jest.fn(), info: jest.fn() },
 }));

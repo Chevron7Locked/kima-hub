@@ -38,6 +38,29 @@ import { nameKey, nameWords } from "./nameFold";
 
 const SOULSEEK_LOCK_KEY = "soulseek:connection";
 
+/** Where a user's recent download failures are counted. */
+const failedUserKey = (username: string) => `soulseek:failed-user:${username}`;
+
+/**
+ * Adds one failure to a user's record and renews its expiry in one step. A record that is not JSON, or has no numeric
+ * `failures`, counts again from 1. Returns the count and whether the record was unreadable.
+ */
+const COUNT_FAILURE = `
+local failures, restarted = 0, 0
+local raw = redis.call('GET', KEYS[1])
+if raw then
+    local ok, record = pcall(cjson.decode, raw)
+    if ok and type(record) == 'table' and type(record.failures) == 'number' then
+        failures = record.failures
+    else
+        restarted = 1
+    end
+end
+failures = failures + 1
+redis.call('SETEX', KEYS[1], ARGV[1], cjson.encode({ failures = failures, lastFailure = ARGV[2] }))
+return { failures, restarted }
+`;
+
 /** Who is asking for a connection: a search or download, the startup connect, or a reset that connects now. */
 type ConnectMode = "request" | "background" | "force";
 
@@ -1237,15 +1260,8 @@ class SoulseekService {
 
         // Prefer active users (have upload slots) but don't require it
         // Strict filtering can cause 0 results → reconnect spam → rate limits
-        const blockChecks = await Promise.all(
-            results.map(async (file) => ({
-                file,
-                blocked: await this.isUserBlocked(file.user)
-            }))
-        );
-        const availableResults = blockChecks
-            .filter(({ blocked }) => !blocked)
-            .map(({ file }) => file);
+        const blocked = await this.blockedUsersAmong(results.map((file) => file.user));
+        const availableResults = results.filter((file) => !blocked.has(file.user));
 
         availableResults.sort((a, b) => {
             if (a.slots !== b.slots) return b.slots ? 1 : -1; // slots true first
@@ -1935,15 +1951,9 @@ class SoulseekService {
         // Group results by user and parent directory
         const flatResults = this.flattenSearchResults(responses);
 
-        const blockChecks = await Promise.all(
-            flatResults.map(async (r) => ({
-                result: r,
-                blocked: await this.isUserBlocked(r.user),
-            }))
-        );
-        const audioResults = blockChecks
-            .filter(({ blocked }) => !blocked)
-            .map(({ result }) => result)
+        const blocked = await this.blockedUsersAmong(flatResults.map((r) => r.user));
+        const audioResults = flatResults
+            .filter((r) => !blocked.has(r.user))
             .filter(r => audioExtensions.some(ext => r.file.toLowerCase().endsWith(ext)));
 
         const groups = new Map<string, SearchResult[]>();
@@ -2209,7 +2219,6 @@ class SoulseekService {
             // If most downloads from this group failed, user is likely offline -- try next group
             if (groupFailures > 0 && groupFailures >= tracksToDownload.size * 0.5) {
                 sessionLog("SOULSEEK", `[Album Search] Group ${gi + 1} had ${groupFailures}/${tracksToDownload.size} failures, trying next group`);
-                continue;
             }
         }
 
@@ -2516,41 +2525,47 @@ class SoulseekService {
         }
     }
 
+    /** Counts one more failure for a user, atomically so failures landing together all count. */
     async markUserFailed(username: string): Promise<void> {
         try {
-            const key = `soulseek:failed-user:${username}`;
-            const existing = await redisClient.get(key);
-            const record = existing ? JSON.parse(existing) : { failures: 0, lastFailure: new Date().toISOString() };
+            const [failures, restarted] = (await redisClient.eval(
+                COUNT_FAILURE,
+                1,
+                failedUserKey(username),
+                this.FAILED_USER_TTL,
+                new Date().toISOString()
+            )) as [number, number];
 
-            record.failures++;
-            record.lastFailure = new Date().toISOString();
-
-            await redisClient.setex(key, this.FAILED_USER_TTL, JSON.stringify(record));
-
-            if (record.failures >= this.FAILURE_THRESHOLD) {
-                sessionLog(
-                    "SOULSEEK",
-                    `User ${username} blocked: ${record.failures} failures (24h TTL)`,
-                    "WARN"
-                );
+            if (restarted) {
+                sessionLog("SOULSEEK", `Unreadable failure record for ${username}: counting again from 1`, "WARN");
+            }
+            if (failures >= this.FAILURE_THRESHOLD) {
+                sessionLog("SOULSEEK", `User ${username} blocked: ${failures} failures (24h TTL)`, "WARN");
             }
         } catch (err: any) {
             sessionLog("SOULSEEK", `Failed to mark user as failed: ${err.message}`, "ERROR");
         }
     }
 
-    async isUserBlocked(username: string): Promise<boolean> {
+    /** The users among `usernames` at the failure limit, read from Redis once for all. A failed read blocks nobody. */
+    async blockedUsersAmong(usernames: string[]): Promise<Set<string>> {
+        const distinct = [...new Set(usernames)];
+        const blocked = new Set<string>();
+        if (distinct.length === 0) return blocked;
         try {
-            const key = `soulseek:failed-user:${username}`;
-            const data = await redisClient.get(key);
-            if (!data) return false;
-
-            const record = JSON.parse(data);
-            return record.failures >= this.FAILURE_THRESHOLD;
+            const records = await redisClient.mget(distinct.map(failedUserKey));
+            records.forEach((data, i) => {
+                if (!data) return;
+                try {
+                    if (JSON.parse(data).failures >= this.FAILURE_THRESHOLD) blocked.add(distinct[i]);
+                } catch (err: any) {
+                    sessionLog("SOULSEEK", `Unreadable failure record for ${distinct[i]}: ${err.message}`, "WARN");
+                }
+            });
         } catch (err: any) {
-            sessionLog("SOULSEEK", `Failed to check if user is blocked: ${err.message}`, "ERROR");
-            return false;
+            sessionLog("SOULSEEK", `Failed to check if users are blocked: ${err.message}`, "ERROR");
         }
+        return blocked;
     }
 }
 

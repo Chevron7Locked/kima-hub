@@ -84,10 +84,6 @@ function jobsWantingAlbum(albumId: number, mbids: (string | null)[]): Prisma.Dow
     return { OR: [{ lidarrAlbumId: albumId }, ...(byMbid.length > 0 ? [{ targetMbid: { in: byMbid } }] : [])] };
 }
 
-function generateCorrelationId(): string {
-    return crypto.randomUUID();
-}
-
 /** Why a start lets go of the album it set Lidarr watching when Lidarr gave up on its job meanwhile. */
 const CARRIED_ON = "Lidarr gave up on the download while it was starting; Soulseek carries it on";
 
@@ -124,7 +120,7 @@ export type StartOutcome = "started" | "held" | "alreadyOwned" | "carriedOn";
  * Soulseek's side of the fallback for an album Lidarr gave up on, registered at start by `connectJobOwners`. This
  * module imports no acquisition code: Soulseek is reached only through what was registered.
  */
-export interface LidarrFallback {
+interface LidarrFallback {
     /** Whether Soulseek follows Lidarr in the source order today. */
     soulseekFollows(): Promise<boolean>;
     /** Soulseek carries on a job `downloadJobs.fallBack` claimed, settling it itself. */
@@ -219,7 +215,7 @@ class SimpleDownloadManager {
     }> {
         logger.debug(`\nStarting download: ${artistName} - ${albumTitle}${isDiscovery ? " (discovery)" : ""}`);
 
-        const correlationId = generateCorrelationId();
+        const correlationId = crypto.randomUUID();
 
         try {
             const joined = await this.joinActiveDownload(jobId, correlationId, albumMbid, artistName, albumTitle);
