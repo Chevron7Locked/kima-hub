@@ -270,6 +270,11 @@ const SAME_ORIGIN = [
         origin: "https://music.example.com",
         headers: { Host: "kima:3030", "X-Forwarded-Host": "music.example.com", "X-Forwarded-Proto": "https" },
     },
+    {
+        what: "a domain behind a reverse proxy and the web app's own proxy",
+        origin: "https://music.example.com",
+        headers: { Host: "127.0.0.1:3006", "X-Forwarded-Host": "127.0.0.1:3030", "X-Kima-Host": "music.example.com" },
+    },
 ];
 
 describe("a page served from Kima's own address", () => {
@@ -280,6 +285,15 @@ describe("a page served from Kima's own address", () => {
         expect(res.status).not.toBe(500);
         expect(res.headers["access-control-allow-origin"]).toBe(row.origin);
         expect(res.headers["access-control-allow-credentials"]).toBe("true");
+    });
+
+    it("takes the host the web app carried, not the one it rewrote X-Forwarded-Host to", async () => {
+        const res = await request(app)
+            .post("/api/auth/login")
+            .send({})
+            .set({ Host: "127.0.0.1:3006", "X-Forwarded-Host": "music.example.com", "X-Kima-Host": "192.168.1.20:3030" })
+            .set("Origin", "https://music.example.com");
+        expect(res.status).toBe(403);
     });
 
     it("is not trusted for a page whose host only matches in name", async () => {

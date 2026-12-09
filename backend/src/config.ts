@@ -101,6 +101,24 @@ function readPublicVibe(): { token: string; username: string } | null {
     return { token, username };
 }
 
+/** `ALLOWED_ORIGINS` as browsers send origins: blanks dropped, case and trailing slash folded; unset gives none. */
+export function readAllowedOrigins(raw: string | undefined): string[] {
+    return (raw ?? "")
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean)
+        .map((o) => {
+            try {
+                const url = new URL(o);
+                return url.protocol === "http:" || url.protocol === "https:" ? url.origin : o;
+            } catch {
+                return o;
+            }
+        });
+}
+
+const allowedOrigins = readAllowedOrigins(process.env.ALLOWED_ORIGINS);
+
 export const APP_VERSION = packageJson.version;
 export const USER_AGENT = `Kima/${APP_VERSION} (https://github.com/Chevron7Locked/kima-hub)`;
 // Podcast audio is asked for without the address: NYT's Simplecast chain refuses or stalls an identity carrying one.
@@ -142,9 +160,7 @@ export const config = {
 
     publicVibe: readPublicVibe(),
 
-    allowedOrigins:
-        process.env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()) ||
-        (process.env.NODE_ENV === "development" ? true : []),
+    allowedOrigins: allowedOrigins.length ? allowedOrigins : process.env.NODE_ENV === "development" ? true : [],
 
     // TCP keepalive idle delay. The OS reaps dead peers through failed probes
     // without cutting a paused audio stream, which an inactivity timeout would.

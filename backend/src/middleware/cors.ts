@@ -3,12 +3,12 @@ import type { Request, RequestHandler } from "express";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 
-/** The host the browser asked for: `X-Forwarded-Host` when `trust proxy` trusts the sender (as Express reads it). */
+/** The host the browser asked for: `X-Kima-Host` (the web app) or `X-Forwarded-Host`, from a trusted sender. */
 function requestHost(req: Request): string | undefined {
     // Express keeps its compiled `trust proxy` test under this (undocumented) key; `req.hostname` drops the port.
     const trusts = req.app.get("trust proxy fn") as (address: string, hop: number) => boolean;
-    const forwarded = req.get("x-forwarded-host");
-    if (forwarded && trusts(req.socket.remoteAddress ?? "", 0)) return forwarded.split(",")[0].trim();
+    const carried = req.get("x-kima-host") || req.get("x-forwarded-host");
+    if (carried && trusts(req.socket.remoteAddress ?? "", 0)) return carried.split(",")[0].trim();
     return req.get("host");
 }
 
