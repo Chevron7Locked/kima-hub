@@ -25,9 +25,9 @@ function app() {
 const reply = (path: string, query: Record<string, string>) =>
     request(app()).get(path).query({ u: "tester", f: "json", ...query }).expect(200).then((r) => r.body["subsonic-response"]);
 
-const song = (n: number, title: string, mime: string, bitrate: number | null) => ({
+const song = (n: number, title: string, mime: string, bitrate: number | null, ext = "") => ({
     id: `${P}-t-${n}`, title, albumId: `${P}-al`, trackNo: n, duration: 100, mime, bitrate,
-    filePath: `/${P}/${n}`, fileModified: new Date(), fileSize: 1000,
+    filePath: `/${P}/${n}${ext}`, fileModified: new Date(), fileSize: 1000,
 });
 
 async function clean() {
@@ -45,6 +45,7 @@ beforeAll(async () => {
             song(1, "Brightwater stored", "MPEG 1 Layer 3", 320),
             song(2, "Brightwater lossless stored", "FLAC", 1011),
             song(3, "Brightwater unread", "FLAC", null),
+            song(4, "Brightwater pcm", "PCM", null, ".wav"),
         ],
     });
 });
@@ -64,6 +65,12 @@ describe("a song's bitRate in an answer", () => {
     it("search3 gives the same", async () => {
         const res = await reply("/search3.view", { query: "brightwater", songCount: "10" });
         const bitRates = Object.fromEntries(res.searchResult3.song.map((s: any) => [s.id, s.bitRate]));
-        expect(bitRates).toEqual({ [`${P}-t-1`]: 320, [`${P}-t-2`]: 1011, [`${P}-t-3`]: 900 });
+        expect(bitRates).toEqual({ [`${P}-t-1`]: 320, [`${P}-t-2`]: 1011, [`${P}-t-3`]: 900, [`${P}-t-4`]: 1400 });
+    });
+
+    it("getSong and search3 read a PCM song's container from its file, not as mp3", async () => {
+        const got = (await reply("/getSong.view", { id: `${P}-t-4` })).song;
+        const found = (await reply("/search3.view", { query: "brightwater pcm", songCount: "10" })).searchResult3.song[0];
+        for (const row of [got, found]) expect([row.contentType, row.suffix, row.bitRate]).toEqual(["audio/wav", "wav", 1400]);
     });
 });

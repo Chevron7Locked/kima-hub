@@ -75,7 +75,7 @@ beforeAll(async () => {
         const file = path.join(config.music.musicPath, rel);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         execFileSync(ffmpegPath.path, ["-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=3:c=white:a=0.5", "-ac", "2", ...codec, "-y", file]);
-        const mime = { flac: "audio/flac", m4a: "audio/mp4", mp3: "audio/mpeg", mystery: "audio/flac" }[k as Key];
+        const mime = { flac: "FLAC", m4a: "MPEG-4/AAC", mp3: "MPEG 1 Layer 3", mystery: "FLAC" }[k as Key];
         await prisma.track.create({ data: { id: track(k as Key), albumId: `${P}-al`, title: k, trackNo: 1, duration: 3, filePath: rel, mime, fileModified: new Date(), fileSize: fs.statSync(file).size } });
     }
     await prisma.podcast.create({ data: { id: `${P}-pod`, feedUrl: `https://example.invalid/${P}`, title: P } });
@@ -100,6 +100,15 @@ it("direct play gets a transcodeParams value, and the stream serves the file as 
         const res = await transcodeStream("flac", d.transcodeParams);
         expect([query, res.status, res.headers["content-type"]]).toEqual([query, 200, "audio/flac"]);
     }
+});
+
+it("an AAC m4a, stored as the scan reads it, is asked for as m4a and played as it is", async () => {
+    for (const query of ["format=m4a", "format=M4A"]) {
+        const d = await decide("m4a", query);
+        expect([query, d.canDirectPlay, d.transcodeParams, d.errorReason]).toEqual([query, true, "q-original", ""]);
+    }
+    const res = await transcodeStream("m4a", "q-original");
+    expect([res.status, res.headers["content-type"]]).toEqual([200, "audio/mp4"]);
 });
 
 it("a bitrate cap is never exceeded: a file over it gets the highest MP3 tier within it", async () => {

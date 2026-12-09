@@ -17,7 +17,7 @@ export const searchRouter = Router();
 
 /** What every song list here reads: the song, its album and its artist. */
 const SONG_COLUMNS = Prisma.sql`
-    t.id, t.title, t."displayTitle", t."trackNo", t."discNumber", t.duration, t.mime, t.bitrate, t."fileSize",
+    t.id, t.title, t."displayTitle", t."trackNo", t."discNumber", t.duration, t."filePath", t.mime, t.bitrate, t."fileSize",
     al.id AS "albumId", al.title AS "albumTitle", al."displayTitle" AS "albumDisplayTitle", al.year AS "albumYear",
     al."originalYear" AS "albumOriginalYear", al."displayYear" AS "albumDisplayYear",
     al."coverUrl" AS "albumCoverUrl", al."userCoverUrl" AS "albumUserCoverUrl",
@@ -35,6 +35,7 @@ type SongRow = {
     trackNo: number | null;
     discNumber: number | null;
     duration: number | null;
+    filePath: string | null;
     mime: string | null;
     bitrate: number | null;
     fileSize: number | null;
@@ -65,7 +66,7 @@ function trackOf(row: SongRow): SongWithAlbum {
         trackNo: row.trackNo,
         discNumber: row.discNumber,
         duration: row.duration,
-        filePath: null,
+        filePath: row.filePath,
         mime: row.mime,
         bitrate: row.bitrate,
         fileSize: row.fileSize,

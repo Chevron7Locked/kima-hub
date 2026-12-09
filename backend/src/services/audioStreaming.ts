@@ -11,6 +11,7 @@ import ffmpegPath from "@ffmpeg-installer/ffmpeg";
 import PQueue from "p-queue";
 import { AppError, ErrorCode, ErrorCategory, isFileGone } from "../utils/errors";
 import { parseRangeHeader } from "../utils/rangeParser";
+import { audioMime } from "../utils/audioCodec";
 import { parseFile } from "music-metadata";
 import { getSystemSettings } from "../utils/systemSettings";
 
@@ -499,20 +500,7 @@ export class AudioStreamingService {
      * Get MIME type from file extension
      */
     getMimeType(filePath: string): string {
-        const ext = path.extname(filePath).toLowerCase();
-        const mimeTypes: Record<string, string> = {
-            ".mp3": "audio/mpeg",
-            ".flac": "audio/flac",
-            ".m4a": "audio/mp4",
-            ".aac": "audio/aac",
-            ".ogg": "audio/ogg",
-            ".opus": "audio/opus",
-            ".wav": "audio/wav",
-            ".wma": "audio/x-ms-wma",
-            ".ape": "audio/x-ape",
-            ".wv": "audio/x-wavpack",
-        };
-        return mimeTypes[ext] || "audio/mpeg";
+        return audioMime(null, filePath) ?? "audio/mpeg";
     }
 
     /**

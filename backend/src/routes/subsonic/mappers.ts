@@ -3,7 +3,7 @@
 import { Request, Response } from "express";
 import { subsonicError, SubsonicError } from "../../utils/subsonicResponse";
 import { parseStoredCover } from "../../services/imageStorage";
-import { isLosslessCodec } from "../../utils/audioCodec";
+import { audioMime, fileExtension, isLosslessCodec } from "../../utils/audioCodec";
 import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import type { Prisma } from "@prisma/client";
@@ -227,13 +227,13 @@ export function mapSong(track: TrackRow, album: SongAlbum, artistName: string, a
         "@_isDir": false,
         "@_coverArt": albumCoverArtId(album),
         "@_duration": track.duration ? Math.round(track.duration) : 0,
-        "@_bitRate": track.bitrate ?? estimateBitrateFromMime(track.mime),
+        "@_bitRate": track.bitrate ?? estimateBitrate(track.mime, track.filePath),
         "@_track": track.trackNo || undefined,
         "@_discNumber": track.discNumber ?? undefined,
         "@_year": shownAlbumYear(album),
         "@_size": track.fileSize ?? undefined,
-        "@_contentType": normalizeMime(track.mime) || "audio/mpeg",
-        "@_suffix": mimeToSuffix(track.mime),
+        "@_contentType": audioMime(track.mime, track.filePath) ?? "audio/mpeg",
+        "@_suffix": knownSuffix(track.mime, track.filePath) ?? "mp3",
         "@_albumId": album.id,
         "@_artistId": artistId,
         "@_type": "music",
@@ -250,32 +250,16 @@ export async function mapSongs(tracks: readonly SongWithAlbum[]): Promise<Return
     return tracks.map((t) => mapSong(t, t.album, t.album.artist.displayName || t.album.artist.name, t.album.artist.id, genres.get(t.id)));
 }
 
-// Normalize codec names stored by the library scanner (e.g. "FLAC", "MPEG 1 Layer 3")
-// to proper MIME types expected by Subsonic clients.
-function normalizeMime(mime: string | null): string | null {
-    if (!mime) return null;
-    const upper = mime.toUpperCase();
-    if (upper === "FLAC") return "audio/flac";
-    if (upper.startsWith("MPEG")) return "audio/mpeg";
-    if (upper === "AAC") return "audio/aac";
-    if (upper === "OGG" || upper === "VORBIS") return "audio/ogg";
-    if (upper === "OPUS") return "audio/opus";
-    if (upper === "WAV") return "audio/wav";
-    if (upper === "ALAC" || upper === "M4A") return "audio/mp4";
-    return mime; // already a proper MIME type or unknown
-}
-
-function estimateBitrateFromMime(mime: string | null): number {
-    const m = normalizeMime(mime);
-    if (!m) return 192;
+function estimateBitrate(codec: string | null, filePath: string | null): number {
+    const m = audioMime(codec, filePath) ?? "";
     // Uncompressed wav is the one lossless codec estimated higher (1400); wavpack is compressed and stays with the
-    // rest.
-    if (/wav(?!pack)/i.test(m)) return 1400;
-    // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored string, not the
-    // normalized type (ALAC normalizes to audio/mp4, which would read as lossy).
-    if (isLosslessCodec(mime)) return 900;
+    // rest. The raw codec is read too: the type alone cannot tell a lossy codec in a WAV, or Opus in Ogg.
+    if (/wav(?!pack)/i.test(m) && /^(WAV|PCM|IEEE_FLOAT|audio\/.*)$/i.test(codec ?? "")) return 1400;
+    // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored string, not the type
+    // (ALAC is audio/mp4, which would read as lossy).
+    if (isLosslessCodec(codec)) return 900;
     if (m.includes("aac") || m.includes("mp4")) return 256;
-    if (m.includes("opus")) return 128;
+    if (m.includes("opus") || /^opus$/i.test(codec ?? "")) return 128;
     return 192;
 }
 
@@ -291,16 +275,19 @@ const SUFFIXES: Record<string, string> = {
     "audio/wav": "wav",
     "audio/x-wav": "wav",
     "audio/opus": "opus",
+    "audio/aiff": "aiff",
+    "audio/x-wavpack": "wv",
+    "audio/x-dsf": "dsf",
+    "audio/x-dff": "dff",
+    "audio/x-ms-wma": "wma",
+    "audio/x-ape": "ape",
 };
 
-/** The suffix for a mime type Kima knows, or null for none or one it does not. */
-export function knownSuffix(mime: string | null): string | null {
-    const m = normalizeMime(mime);
+/** The suffix for a codec string or mime type Kima knows (with the file's extension where the codec does not fix the
+ * container), or null for none. */
+export function knownSuffix(codec: string | null, filePath?: string | null): string | null {
+    const m = audioMime(codec, filePath);
     return m && Object.prototype.hasOwnProperty.call(SUFFIXES, m) ? SUFFIXES[m] : null;
-}
-
-function mimeToSuffix(mime: string | null): string {
-    return knownSuffix(mime) ?? "mp3";
 }
 
 type StreamQuality = "original" | "high" | "medium" | "low";
@@ -355,13 +342,10 @@ export function serveFromTranscodeParams(value: string): "direct" | SubsonicServ
     return valid ? { quality, mp3Only, capKbps: cap } : null;
 }
 
-/** A song's format as Kima lists it to clients (getSong's suffix) when its mime is a known one, else its file
+/** A song's format as Kima lists it to clients (getSong's suffix): its codec's suffix when known, else its file
  * extension. */
 export function songFormat(track: { mime: string | null; filePath: string | null }): string {
-    const known = knownSuffix(track.mime);
-    if (known) return known;
-    const dot = (track.filePath ?? "").lastIndexOf(".");
-    return dot >= 0 ? (track.filePath ?? "").slice(dot + 1).toLowerCase() : "";
+    return knownSuffix(track.mime, track.filePath) ?? fileExtension(track.filePath);
 }
 
 export function wrap(fn: (req: Request, res: Response) => Promise<void | Response>) {
