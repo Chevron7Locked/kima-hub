@@ -113,6 +113,30 @@ describe("a song already flagged corrupt that fails again", () => {
         expect(await prisma.trackStage.findFirstOrThrow({ where: { trackId: track.id } })).toMatchObject({ failures: 2, lastErrorMessage: "kept" });
     });
 
+    it("is read and filed when a good file returns with its old modified time and size", async () => {
+        const original = fs.statSync(file);
+        const content = fs.readFileSync(file);
+        await flaggedCorrupt();
+        expect((await song()).fileModified.getTime()).toBe(original.mtime.getTime());
+
+        fs.writeFileSync(file, content);
+        fs.utimesSync(file, original.atime, original.mtime);
+        (parseFile as jest.Mock).mockImplementation(async (f: string) => tags(path.basename(f)));
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(await prisma.track.findFirst({ where: { filePath: REL, ...PLAYABLE_SONG } })).not.toBeNull();
+    });
+
+    it("is read again on every scan, and not marked again, while the same file still fails", async () => {
+        await flaggedCorrupt();
+        (parseFile as jest.Mock).mockClear();
+
+        const again = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(parseFile).toHaveBeenCalled();
+        expect(again.tracksCorrupt).toBe(0);
+    });
+
     it("is marked again when the error differs", async () => {
         await flaggedCorrupt("unreadable");
         (parseFile as jest.Mock).mockRejectedValue(new Error("a different failure"));

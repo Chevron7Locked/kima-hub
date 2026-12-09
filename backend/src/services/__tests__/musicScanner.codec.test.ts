@@ -172,6 +172,18 @@ describe("a file whose headers found no audio", () => {
         expect(second.errors.map((e) => path.basename(e.file))).toEqual(["a.wav"]);
     });
 
+    it("leaves a song marked corrupt for no audio alone while its file keeps finding none", async () => {
+        put("a.wav", { container: "WAVE" });
+        await new MusicScannerService().scanLibrary(musicDir);
+        named.set(path.join(musicDir, "album", "a.wav"), { hasAudio: false });
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        const third = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(third.tracksCorrupt).toBe(0);
+        expect((await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "a.wav") } })).corrupt).toBe(true);
+    });
+
     it("files a song whose headers report no audio but name a codec (an ASF without its codec list)", async () => {
         put("a.wma", { codec: "Windows Media Audio 9", container: "ASF", hasAudio: false });
 
@@ -179,17 +191,6 @@ describe("a file whose headers found no audio", () => {
 
         expect(first.errors).toEqual([]);
         expect(await mimeOf("a.wma")).toBe("Windows Media Audio 9");
-    });
-
-    it("does not read a corrupt song's headers again to fill a bitrate", async () => {
-        put("a.wav", { container: "WAVE" });
-        await new MusicScannerService().scanLibrary(musicDir);
-        await prisma.track.updateMany({ where: { filePath: path.join("album", "a.wav") }, data: { corrupt: true } });
-
-        (parseFile as jest.Mock).mockClear();
-        await new MusicScannerService().scanLibrary(musicDir);
-
-        expect(parseFile).not.toHaveBeenCalled();
     });
 
     it.each(["RF64", "RIFX", "BW64"])("files a %s WAV the parser could not read", async (id) => {

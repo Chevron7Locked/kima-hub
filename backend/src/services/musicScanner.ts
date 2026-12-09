@@ -287,7 +287,7 @@ export class MusicScannerService {
         // Unchanged songs with no stored bitrate (read before the column existed) or a WavPack stored before the scan
         // said whether it was hybrid: filled in from the headers below, without filing them again, so their stage
         // records and analysis stay as they are.
-        const unfilled = new Map<string, { id: string; mime: string | null }>();
+        const unfilled = new Map<string, { id: string; mime: string | null; stats: FileStat }>();
         // Each changed file as it was before its tags were read: that is what is stored, so a file replaced while it is
         // read is found changed by the next scan.
         const statted = new Map<string, FileStat>();
@@ -310,10 +310,12 @@ export class MusicScannerService {
                     }
                     // A stored size of 0 means unknown (an empty file is never filed), so it never forces a re-read.
                     const sameSize = !existingTrack?.fileSize || existingTrack.fileSize === stats.size;
-                    if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime && sameSize) {
+                    // A corrupt song is never unchanged: its file is read each scan, so a good file returning with its
+                    // old time and size is filed.
+                    if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime && sameSize && !existingTrack.corrupt) {
                         const needsHeaders = existingTrack.bitrate === null || isUncheckedWavPack({ mime: existingTrack.mime, filePath: audioFile });
-                        if (needsHeaders && !existingTrack.missingSince && !existingTrack.corrupt && !headersRead.has(existingTrack.id)) {
-                            unfilled.set(audioFile, { id: existingTrack.id, mime: existingTrack.mime });
+                        if (needsHeaders && !existingTrack.missingSince && !headersRead.has(existingTrack.id)) {
+                            unfilled.set(audioFile, { id: existingTrack.id, mime: existingTrack.mime, stats });
                         }
                         return finished();
                     }
@@ -348,7 +350,7 @@ export class MusicScannerService {
             if (!owed) return;
             unfilled.delete(audioFile);
             if (await holdsNoAudio(audioFile, format)) {
-                await markFailed(audioFile, new Error(NO_AUDIO_FOUND));
+                await markFailed(audioFile, new Error(NO_AUDIO_FOUND), owed.stats);
                 headersRead.add(owed.id);
                 return;
             }
