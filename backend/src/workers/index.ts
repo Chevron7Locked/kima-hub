@@ -8,7 +8,7 @@ import {
     importQueue,
     discoverArtistsQueue,
 } from "./queues";
-import { processScan } from "./processors/scanProcessor";
+import { processScan, reportScanFailure } from "./processors/scanProcessor";
 import { requestScan } from "./scanRequest";
 import { redisClient } from "../utils/redis";
 import { SCAN_AGAIN_KEY } from "../services/stages/stageRecords";
@@ -119,6 +119,9 @@ scanWorker.on("completed", (job, result) => {
 
 scanWorker.on("failed", (job, err) => {
     logger.error(`Scan job ${job?.id} failed:`, err.message);
+    if (job && job.name !== "refile") {
+        reportScanFailure(job, err).catch((e) => logger.error(`Failed to report scan job ${job.id}'s failure:`, e));
+    }
 });
 
 scanWorker.on("active", (job) => {

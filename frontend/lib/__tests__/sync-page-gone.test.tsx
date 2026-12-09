@@ -39,16 +39,23 @@ it("a scan job that is gone reads as done and is asked about once", async () => 
     expect(getScanStatus).toHaveBeenCalledTimes(1);
 });
 
-it("a scan whose status cannot be read shows the not-finished state and stops asking", async () => {
+it("a scan whose status cannot be read says the outcome is unknown, keeps asking, and finishes when the server answers", async () => {
     vi.useFakeTimers();
     try {
         getScanStatus.mockRejectedValue(Object.assign(new Error("server error"), { status: 500 }));
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
         await act(async () => root.render(<QueryClientProvider client={client}><SyncPage /></QueryClientProvider>));
-        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
 
-        expect(container.querySelector("h2")?.textContent).toBe("Sync Didn't Finish");
-        expect(getScanStatus).toHaveBeenCalledTimes(6);
+        expect(container.querySelector("h2")?.textContent).toBe("Lost Touch With The Server");
+        expect(container.textContent).not.toMatch(/didn't finish|scan failed/i);
+        expect(getScanStatus.mock.calls.length).toBeGreaterThan(6);
+
+        getScanStatus.mockReset();
+        getScanStatus.mockResolvedValue({ status: "completed", progress: 100 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+        expect(container.textContent).toContain("All set!");
+        expect(push).toHaveBeenCalledTimes(1);
     } finally {
         vi.useRealTimers();
     }

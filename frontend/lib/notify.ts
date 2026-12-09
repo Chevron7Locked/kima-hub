@@ -15,7 +15,7 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000];
 const unrecorded = new Map<string, Pending>();
 
 // A refusal the server will give again (a 4xx other than timeout or too-many-requests) is not worth a retry.
-function worthRetrying(err: unknown) {
+export function worthRetrying(err: unknown) {
     const status = (err as { status?: number } | null)?.status;
     return status === undefined || status >= 500 || status === 408 || status === 429;
 }

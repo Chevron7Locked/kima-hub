@@ -39,6 +39,34 @@ function scanSummary(r: ScanCounts): string {
     return parts.length > 0 ? parts.join(", ") : "No changes";
 }
 
+/**
+ * Tells the person who asked for a scan that it failed, from the worker's `failed` event, which also fires for a job
+ * BullMQ fails without running it (stalled too often). Said once, after the last try: BullMQ runs a failed scan again
+ * while attempts remain. `job.attemptsMade` already counts the failed try.
+ */
+export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Promise<void> {
+    const { userId, source } = job.data;
+    const willRetry = job.attemptsMade < (job.opts?.attempts ?? 1) && error.name !== "UnrecoverableError";
+    if (!userId || willRetry) return;
+    eventBus.emit({
+        type: "scan:complete",
+        userId,
+        payload: { jobId: String(job.id), error: error.message || "Scan failed" },
+    });
+    if (source === "manual-scan") {
+        await notificationService
+            .create({
+                userId,
+                type: "error",
+                title: "Library scan failed",
+                message: error.message || undefined,
+                groupKey: SCAN_RESULT_KEY,
+                renotify: true,
+            })
+            .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
+    }
+}
+
 export async function processScan(
     job: Job<ScanJobData>
 ): Promise<ScanResult> {
@@ -250,25 +278,6 @@ export async function processScan(
         // Discover's.
         if (scanner.libraryChanged) {
             await recordLibraryChange();
-        }
-        if (userId) {
-            eventBus.emit({
-                type: "scan:complete",
-                userId,
-                payload: { jobId: String(job.id), error: (error as Error).message || "Scan failed" },
-            });
-            if (manual) {
-                await notificationService
-                    .create({
-                        userId,
-                        type: "error",
-                        title: "Library scan failed",
-                        message: (error as Error).message || undefined,
-                        groupKey: SCAN_RESULT_KEY,
-                        renotify: true,
-                    })
-                    .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
-            }
         }
         throw error;
     }

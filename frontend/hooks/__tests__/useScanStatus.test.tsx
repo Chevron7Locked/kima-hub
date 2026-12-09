@@ -1,4 +1,5 @@
-// A scan whose job the server no longer knows (404) has ended: the status reads completed and polling stops.
+// A scan whose job the server no longer knows (404) has ended: the status reads completed and polling stops. A server
+// that stops answering leaves the scan unreachable, not failed: the hook keeps asking and reports what the server says.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -40,22 +41,50 @@ describe("the scan status of a job", () => {
         expect(getScanStatus).toHaveBeenCalledTimes(1);
     });
 
-    it("reads failed and stops polling when reading the status keeps failing", async () => {
+    it("reads unreachable, not failed, when reading the status keeps failing, and keeps asking slowly", async () => {
         getScanStatus.mockRejectedValue(Object.assign(new Error("server error"), { status: 500 }));
         await mount("scan-1");
-        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-        expect(dom.host.textContent).toBe("failed");
+        await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+        expect(dom.host.textContent).toBe("unreachable");
         expect(getScanStatus).toHaveBeenCalledTimes(6);
+        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+        expect(getScanStatus).toHaveBeenCalledTimes(12);
     });
 
-    it("reads failed when the read breaks after the scan was seen running", async () => {
+    it("keeps reading unreachable while a later read hangs, instead of blanking back to scanning", async () => {
+        getScanStatus.mockRejectedValue(Object.assign(new Error("server error"), { status: 500 }));
+        await mount("scan-1");
+        await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+        getScanStatus.mockReturnValue(new Promise(() => {}));
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+        expect(dom.host.textContent).toBe("unreachable");
+    });
+
+    it("reads the job as the server says once it answers again, however the scan ended meanwhile", async () => {
+        const down = Object.assign(new Error("server error"), { status: 500 });
+        getScanStatus.mockRejectedValue(down);
+        await mount("scan-1");
+        await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+        expect(dom.host.textContent).toBe("unreachable");
+
+        getScanStatus.mockResolvedValue({ status: "completed", progress: 100 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+        expect(dom.host.textContent).toBe("completed");
+        const calls = getScanStatus.mock.calls.length;
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(getScanStatus).toHaveBeenCalledTimes(calls);
+    });
+
+    it("reads unreachable when the read breaks after the scan was seen running, then running again once it answers", async () => {
         getScanStatus
             .mockResolvedValueOnce({ status: "active", progress: 10 })
             .mockRejectedValue(Object.assign(new Error("server error"), { status: 500 }));
         await mount("scan-1");
-        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-        expect(dom.host.textContent).toBe("failed");
-        expect(getScanStatus).toHaveBeenCalledTimes(7);
+        await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+        expect(dom.host.textContent).toBe("unreachable");
+        getScanStatus.mockResolvedValue({ status: "waiting", progress: 0 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+        expect(dom.host.textContent).toBe("waiting");
     });
 
     it("keeps reading through a few failed reads and reads the scan as it is once one succeeds", async () => {

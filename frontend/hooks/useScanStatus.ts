@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
@@ -12,32 +13,47 @@ type ScanStatus = {
 };
 
 export const scanEnded = (status?: string) => status === "completed" || status === "failed";
+export const scanUnreachable = (status?: string) => status === "unreachable";
+
+const UNREACHABLE_POLL_MS = 10_000;
+const FAILED_READS_BEFORE_UNREACHABLE = 6;
 
 /**
  * The status of one library scan job: SSE events fill the `["scan-status", jobId]` cache, and a 2 s read backs them
- * up until the scan ends. A job the server no longer knows (404) has ended, so it reads completed; six failed reads
- * in a row end it as failed and stop the polling, so nothing waits on a server that is not answering.
+ * up until the scan ends. A job the server no longer knows (404) has ended, so it reads completed. Six failed reads in
+ * a row read "unreachable", which is not an outcome: the scan may be running or done, so it is asked again every 10 s
+ * and reads as the server says once it answers.
  */
 export function useScanStatus(jobId: string | null) {
-    const query = useQuery<ScanStatus>({
+    const failedReads = useRef(0);
+    useEffect(() => {
+        failedReads.current = 0;
+    }, [jobId]);
+
+    const { data } = useQuery<ScanStatus>({
         queryKey: ["scan-status", jobId],
         queryFn: async () => {
             try {
-                return { ...(await api.getScanStatus(jobId!)), jobId: jobId! };
+                const status = { ...(await api.getScanStatus(jobId!)), jobId: jobId! };
+                failedReads.current = 0;
+                return status;
             } catch (error) {
-                if ((error as { status?: number }).status === 404) return { status: "completed", progress: 100, jobId: jobId! };
-                throw error;
+                if ((error as { status?: number }).status === 404) {
+                    failedReads.current = 0;
+                    return { status: "completed", progress: 100, jobId: jobId! };
+                }
+                // Once unreachable the answer is data, so a read in flight never blanks it back to "scanning".
+                if (++failedReads.current < FAILED_READS_BEFORE_UNREACHABLE) throw error;
+                return { status: "unreachable", progress: 0, jobId: jobId! };
             }
         },
-        retry: 5,
-        retryDelay: 2000,
+        retry: false,
         enabled: !!jobId,
-        refetchInterval: (q) => (scanEnded(q.state.data?.status) || q.state.status === "error" ? false : 2000),
+        refetchInterval: (q) => {
+            if (scanEnded(q.state.data?.status)) return false;
+            return scanUnreachable(q.state.data?.status) ? UNREACHABLE_POLL_MS : 2000;
+        },
     });
 
-    const unreadable = query.isError && !scanEnded(query.data?.status);
-    const data: ScanStatus | undefined = unreadable
-        ? { status: "failed", progress: 0, jobId: jobId! }
-        : query.data;
     return { data };
 }

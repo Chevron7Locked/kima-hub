@@ -1,5 +1,6 @@
-// A scan that failed or cannot be read stops the sync button and tells the tray. A refused scan says "only an admin"
-// from the reply's status (403), never from words in the message.
+// A scan this request queued leaves its failure to the server's tray row; one it joined, which the server may file no
+// row for, is reported under the server's key. A scan whose status cannot be read stops the button and waits.
+// A refused scan says "only an admin" from the reply's status (403), never from words in the message.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -71,11 +72,13 @@ describe("a library scan that was refused", () => {
 });
 
 describe("a library scan whose progress cannot be read", () => {
-    it("stops reporting syncing instead of spinning on a server that is not answering", async () => {
+    const down = refusal("server error", 500);
+    let state!: ReturnType<typeof useLibrarySync>;
+
+    async function syncThroughOutage() {
         scanLibrary.mockResolvedValue({ jobId: "scan-1" });
         vi.useFakeTimers();
-        getScanStatus.mockRejectedValue(refusal("server error", 500));
-        let state!: ReturnType<typeof useLibrarySync>;
+        getScanStatus.mockRejectedValue(down);
         function Probe() {
             state = useLibrarySync();
             return null;
@@ -92,22 +95,65 @@ describe("a library scan whose progress cannot be read", () => {
             await state.sync();
         });
         await act(async () => {
-            await vi.advanceTimersByTimeAsync(60_000);
+            await vi.advanceTimersByTimeAsync(20_000);
         });
-        expect(getScanStatus).toHaveBeenCalledTimes(6);
         expect(state.syncing).toBe(false);
-        expect(notifyError).toHaveBeenCalledTimes(1);
-        expect(notifyError).toHaveBeenCalledWith("the library scan didn't finish", expect.objectContaining({ groupKey: "library-scan-failed" }));
+    }
+
+    const serverAnswers = async (reply: object) => {
+        getScanStatus.mockReset();
+        getScanStatus.mockResolvedValue(reply);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(15_000);
+        });
+    };
+
+    it("stops reporting syncing instead of spinning, and says nothing while the outcome is unknown", async () => {
+        await syncThroughOutage();
+        expect(notifyError).not.toHaveBeenCalled();
     });
 
-    it("tells the tray once when the server reports the scan failed", async () => {
-        scanLibrary.mockResolvedValue({ jobId: "scan-1" });
+    it("says nothing when the server comes back and the scan had finished", async () => {
+        await syncThroughOutage();
+        await serverAnswers({ status: "completed", progress: 100 });
+        expect(state.syncing).toBe(false);
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
+    it("keeps watching a scan the server resumed, and says nothing when it finishes", async () => {
+        await syncThroughOutage();
+        await serverAnswers({ status: "waiting", progress: 0 });
+        expect(state.syncing).toBe(true);
+        await serverAnswers({ status: "completed", progress: 100 });
+        expect(state.syncing).toBe(false);
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
+    it("leaves a queued scan's failure to the server, when it comes back and reports the scan failed", async () => {
+        await syncThroughOutage();
+        await serverAnswers({ status: "failed", progress: 0 });
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
+    it("leaves a queued scan's failure to the server's tray row", async () => {
+        scanLibrary.mockResolvedValue({ jobId: "scan-1", queued: true });
+        getScanStatus.mockResolvedValue({ status: "failed", progress: 0 });
+        await syncOnce();
+        await act(async () => {
+            await new Promise((r) => setTimeout(r, 50));
+        });
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
+    it("files the failure of a scan it joined under the server's key, once", async () => {
+        scanLibrary.mockResolvedValue({ jobId: "scan-1", queued: false });
         getScanStatus.mockResolvedValue({ status: "failed", progress: 0 });
         await syncOnce();
         await act(async () => {
             await new Promise((r) => setTimeout(r, 50));
         });
         expect(notifyError).toHaveBeenCalledTimes(1);
+        expect(notifyError).toHaveBeenCalledWith("library scan failed", { groupKey: "library-scan" });
     });
 
     it("says nothing when the scan completes", async () => {

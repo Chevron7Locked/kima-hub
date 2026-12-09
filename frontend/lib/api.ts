@@ -814,6 +814,8 @@ class ApiClient {
         return this.request<{
             message: string;
             jobId: string;
+            /** False when a scan already live was joined, not queued by this request. */
+            queued?: boolean;
             musicPath: string;
         }>("/library/scan", {
             method: "POST",

@@ -56,6 +56,7 @@ router.post("/scan", async (req, res) => {
         ? "Library scan started"
         : `Library scan already queued or running (${result.reason})`,
       jobId: result.jobId,
+      queued: result.queued,
       musicPath: config.music.musicPath,
     });
   } catch (error) {
@@ -72,7 +73,11 @@ router.get("/scan/status/:jobId", async (req, res) => {
       return res.status(404).json({ error: "Job not found" });
     }
 
+    // A job BullMQ holds in no state was removed as it was read: it is gone, as when no job is held.
     const state = await job.getState();
+    if (state === "unknown") {
+      return res.status(404).json({ error: "Job not found" });
+    }
     const progress = job.progress;
     const result = job.returnvalue;
 

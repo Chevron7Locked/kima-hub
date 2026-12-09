@@ -4,9 +4,12 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { worthRetrying } from "@/lib/notify";
 import { AuthShell, AuthBrandHeading } from "@/components/layout/AuthShell";
 import { FractionBar } from "@/components/ui/FractionBar";
-import { useScanStatus } from "@/hooks/useScanStatus";
+import { scanUnreachable, useScanStatus } from "@/hooks/useScanStatus";
+
+const START_RETRY_MS = 10_000;
 
 function deriveProgress(p: number): number {
     return Math.min(p, 90);
@@ -35,6 +38,7 @@ export default function SyncPage() {
     const [initError, setInitError] = useState("");
     const [initFailed, setInitFailed] = useState(false);
     const [scanJobId, setScanJobId] = useState<string | null>(null);
+    const [startWaiting, setStartWaiting] = useState(false);
     const handledRef = useRef(false);
     const redirectRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -48,6 +52,24 @@ export default function SyncPage() {
                 message: "",
                 completedSteps: [] as string[],
                 error: initError,
+            };
+        }
+
+        if (startWaiting) {
+            return {
+                progress: 0,
+                message: "",
+                completedSteps: [] as string[],
+                error: "The server is not answering, so the scan has not started. This page keeps trying.",
+            };
+        }
+
+        if (scanUnreachable(scanStatus?.status)) {
+            return {
+                progress: 0,
+                message: "",
+                completedSteps: [] as string[],
+                error: "The server stopped answering, so the scan's outcome is not known. This page keeps checking.",
             };
         }
 
@@ -85,29 +107,43 @@ export default function SyncPage() {
             completedSteps: [] as string[],
             error: "",
         };
-    }, [scanStatus, initFailed, initError]);
+    }, [scanStatus, initFailed, initError, startWaiting]);
+
+    const heading = initFailed || scanStatus?.status === "failed"
+        ? "Sync Didn't Finish"
+        : startWaiting || scanUnreachable(scanStatus?.status) ? "Lost Touch With The Server" : "Setting Things Up";
 
     useEffect(() => {
         let mounted = true;
+        let retry: ReturnType<typeof setTimeout> | undefined;
 
         const startSync = async () => {
             try {
                 const scanResult = await api.scanLibrary();
                 if (!mounted) return;
+                setStartWaiting(false);
                 // Every manual scan has the same job id; the last scan's status
                 // must not stand in for this one.
                 queryClient.removeQueries({ queryKey: ["scan-status", scanResult.jobId] });
                 setScanJobId(scanResult.jobId);
             } catch (err: unknown) {
-                console.error("Sync error:", err);
                 if (!mounted) return;
+                if (worthRetrying(err)) {
+                    setStartWaiting(true);
+                    retry = setTimeout(startSync, START_RETRY_MS);
+                    return;
+                }
+                console.error("Sync error:", err);
                 setInitError("Failed to start sync. You can skip and start manually later.");
                 setInitFailed(true);
             }
         };
 
         startSync();
-        return () => { mounted = false; };
+        return () => {
+            mounted = false;
+            clearTimeout(retry);
+        };
     }, [queryClient]);
 
     // Once the scan is done, go home. Audiobooks need nothing here: finishing onboarding already started their
@@ -148,7 +184,7 @@ export default function SyncPage() {
                     <div className="p-6 md:p-8 space-y-6">
                         <div>
                             <h2 className="text-2xl font-bold text-white mb-1">
-                                {error ? "Sync Didn't Finish" : "Setting Things Up"}
+                                {heading}
                             </h2>
                             {!error && (
                                 <p className="text-[var(--text-secondary)]">
