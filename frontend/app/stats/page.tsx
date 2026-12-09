@@ -6,9 +6,9 @@
  */
 
 import { pathFor } from "@/lib/paths";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { api } from "@/lib/api";
+import { useStatsFigures } from "@/features/stats/useStatsFigures";
 import { ShapePlot } from "@/features/stats/components/ShapePlot";
 import { ListeningClock } from "@/features/stats/components/ListeningClock";
 import { Coverage } from "@/features/stats/components/Coverage";
@@ -34,39 +34,9 @@ export default function StatsPage() {
     const { isAuthenticated, isLoading: authLoading } = useAuth();
     const stacked = useMediaQuery("(max-width: 1023px)");
     const compact = useMediaQuery("(max-width: 639px), (max-height: 560px)");
-    const [data, setData] = useState<StatsResponse | null>(null);
-    const [failed, setFailed] = useState(false);
     // One period for the whole page, so every figure is comparable to the others.
     const [period, setPeriod] = useState<Period>("all");
-    const [reloading, setReloading] = useState(false);
-    const [attempt, setAttempt] = useState(0);
-
-    useEffect(() => {
-        if (!isAuthenticated) return;
-        let cancelled = false;
-        (async () => {
-            // The old figures stay on screen while the new period loads, so two
-            // periods can be compared.
-            if (data) setReloading(true);
-            try {
-                // The hour-of-day grid is bucketed on the listener's wall clock.
-                const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                const res = await api.get<StatsResponse>(
-                    `/stats?tz=${encodeURIComponent(tz)}&period=${period}`,
-                );
-                if (!cancelled) { setData(res); setFailed(false); }
-            } catch {
-                // Writing `period` here would refire this effect; the control is
-                // reconciled at render against the loaded period instead.
-                if (!cancelled) setFailed(true);
-            } finally {
-                if (!cancelled) setReloading(false);
-            }
-        })();
-        return () => { cancelled = true; };
-        // `data` only decides whether this is a first load or a period change.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isAuthenticated, period, attempt]);
+    const { data, failed, reloading, retry } = useStatsFigures(period, isAuthenticated);
 
     if (authLoading || (!data && !failed)) return <Waiting />;
 
@@ -75,7 +45,7 @@ export default function StatsPage() {
         return (
             <PageMessage
                 title="couldn't load stats"
-                action={{ label: "try again", onClick: () => { setFailed(false); setAttempt((n) => n + 1); } }}
+                action={{ label: "try again", onClick: retry }}
             />
         );
     }

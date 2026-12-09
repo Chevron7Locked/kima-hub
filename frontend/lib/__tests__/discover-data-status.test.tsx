@@ -46,9 +46,10 @@ afterEach(() => {
     seen = null;
 });
 
+// The requests resolve and the cache tells its readers on a timer of its own.
 const flush = () =>
     act(async () => {
-        for (let i = 0; i < 5; i++) await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
 it("a generation that fails before it makes its week stops showing as generating", async () => {
@@ -95,9 +96,7 @@ it("a fetched status read before its week ended leaves the week ended", async ()
             </QueryClientProvider>,
         );
     });
-    await act(async () => {
-        for (let i = 0; i < 5; i++) await Promise.resolve();
-    });
+    await flush();
 
     expect(getDiscoverBatchStatus).toHaveBeenCalled();
     expect(seen?.batchStatus).toEqual(endedWeek);

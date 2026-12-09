@@ -46,10 +46,12 @@ export default function DiscoverWeeklyPage() {
         setRetryingUnavailable(true);
         try {
             const result = await api.retryUnavailableAlbums();
+            // The retry queues a week of its own; useEventSource reloads the playlist at its end.
+            // This read shows what the retry cleared.
+            reloadData();
             if (result.success && result.queued > 0) {
                 openActivityPanel("downloads");
                 refreshBatchStatus();
-                setTimeout(() => reloadData(), 15000);
             } else {
                 notify.info("no albums to retry", { message: result.message });
             }

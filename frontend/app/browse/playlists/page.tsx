@@ -1,7 +1,7 @@
 "use client";
 
 import { pathFor } from "@/lib/paths";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
     Search,
     Music2,
@@ -21,95 +21,74 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DeezerIcon } from "@/features/home/components/DeezerIcon";
-import type { PlaylistPreview } from "@/features/home/types";
+import type { BrowseGenre, PlaylistPreview } from "@/features/home/types";
+import { useBrowseAllQuery, useBrowseGenreQuery, useBrowseSearchQuery } from "@/hooks/useQueries";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { TileCard } from "@/components/cards/TileCard";
 import { plural } from "@/lib/format";
 
-interface Genre {
-    id: number;
-    name: string;
-    imageUrl: string | null;
-}
-
 type BrowseTab = "playlists" | "genres";
+
+function LoadFailed({ description, onRetry }: { description: string; onRetry: () => void }) {
+    return (
+        <EmptyState
+            icon={<Music2 className="w-12 h-12" />}
+            title="Couldn't load content"
+            description={description}
+            action={{ label: "Try again", onClick: onRetry }}
+        />
+    );
+}
 
 export default function BrowsePlaylistsPage() {
     const [activeTab, setActiveTab] = useState<BrowseTab>("playlists");
     const [searchQuery, setSearchQuery] = useState("");
-    const [isLoading, setIsLoading] = useState(true);
-    const [isSearching, setIsSearching] = useState(false);
-    const [hasSearched, setHasSearched] = useState(false);
+    // The search last submitted; null while no search is showing.
+    const [searched, setSearched] = useState<string | null>(null);
     const [showUrlModal, setShowUrlModal] = useState(false);
     const [urlInput, setUrlInput] = useState("");
     const [isParsing, setIsParsing] = useState(false);
     // Why the server refused to start the pasted import, shown in the box (its own tray row says it too).
     const [urlRefusal, setUrlRefusal] = useState<string | null>(null);
-    const [loadError, setLoadError] = useState<string | null>(null);
+    const [selectedGenre, setSelectedGenre] = useState<BrowseGenre | null>(null);
 
-    const [playlists, setPlaylists] = useState<PlaylistPreview[]>([]);
-    const [genres, setGenres] = useState<Genre[]>([]);
-    const [selectedGenre, setSelectedGenre] = useState<Genre | null>(null);
-    const [genrePlaylists, setGenrePlaylists] = useState<PlaylistPreview[]>([]);
-
-    const fetchAllContent = useCallback(() => {
-        return api
-            .get<{
-                playlists: PlaylistPreview[];
-                genres: Genre[];
-            }>("/browse/all")
-            .then((response) => {
-                setPlaylists(response.playlists);
-                setGenres(response.genres);
-            })
-            .catch((error) => {
-                console.error("Failed to fetch browse content:", error);
-                setLoadError(
-                    "Couldn't load playlists. Check your connection and try again.",
-                );
-            })
-            .finally(() => setIsLoading(false));
-    }, []);
-
-    const reloadContent = () => {
-        setIsLoading(true);
-        setLoadError(null);
-        fetchAllContent();
-    };
+    const all = useBrowseAllQuery();
+    const search = useBrowseSearchQuery(searched);
+    const genre = useBrowseGenreQuery(selectedGenre?.id ?? null);
+    const playlists = all.data?.playlists ?? [];
+    const genres = all.data?.genres ?? [];
+    const searchResults = search.data ?? [];
+    const genrePlaylists = genre.data ?? [];
+    const hasSearched = searched !== null;
+    const isSearching = hasSearched && search.isFetching;
+    const isLoading = selectedGenre ? genre.isFetching : all.isLoading;
+    const loadError =
+        all.isError && !all.data && !hasSearched && !selectedGenre
+            ? "Couldn't load playlists. Check your connection and try again."
+            : null;
 
     useEffect(() => {
-        fetchAllContent();
-    }, [fetchAllContent]);
+        if (search.isError) notify.error("failed to search playlists");
+    }, [search.isError, search.errorUpdatedAt]);
+    useEffect(() => {
+        if (genre.isError) notify.error("failed to load genre playlists");
+    }, [genre.isError, genre.errorUpdatedAt]);
 
-    const handleSearch = async (e?: React.FormEvent) => {
+    const handleSearch = (e?: React.FormEvent) => {
         e?.preventDefault();
         if (!searchQuery.trim() || searchQuery.length < 2) {
-            if (!searchQuery.trim()) setHasSearched(false);
+            if (!searchQuery.trim()) setSearched(null);
             return;
         }
 
-        setIsSearching(true);
-        setHasSearched(true);
+        setSearched(searchQuery);
         setSelectedGenre(null);
         setActiveTab("playlists");
-
-        try {
-            const response = await api.get<{ playlists: PlaylistPreview[] }>(
-                `/browse/playlists/search?q=${encodeURIComponent(searchQuery)}&limit=100`,
-            );
-            setPlaylists(response.playlists);
-        } catch (error) {
-            console.error("Search failed:", error);
-            notify.error("failed to search playlists");
-        } finally {
-            setIsSearching(false);
-        }
     };
 
     const clearSearch = () => {
         setSearchQuery("");
-        setHasSearched(false);
-        reloadContent();
+        setSearched(null);
     };
 
     const closeUrlModal = () => {
@@ -145,27 +124,7 @@ export default function BrowsePlaylistsPage() {
         }
     };
 
-    const handleGenreClick = async (genre: Genre) => {
-        setSelectedGenre(genre);
-        setIsLoading(true);
-
-        try {
-            const response = await api.get<{ playlists: PlaylistPreview[] }>(
-                `${pathFor("/browse/genres", genre.id, "playlists")}?limit=50`,
-            );
-            setGenrePlaylists(response.playlists);
-        } catch (error) {
-            console.error("Failed to fetch genre playlists:", error);
-            notify.error("failed to load genre playlists");
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleBackFromGenre = () => {
-        setSelectedGenre(null);
-        setGenrePlaylists([]);
-    };
+    const handleBackFromGenre = () => setSelectedGenre(null);
 
     const renderCard = (
         item: PlaylistPreview,
@@ -184,7 +143,7 @@ export default function BrowsePlaylistsPage() {
         />
     );
 
-    const renderGenreCard = (genre: Genre, index: number) => (
+    const renderGenreCard = (genre: BrowseGenre, index: number) => (
         <TileCard
             key={genre.id}
             title={genre.name}
@@ -192,7 +151,7 @@ export default function BrowsePlaylistsPage() {
             tint="from-type-track/30 to-type-track/10"
             hoverBorder="hover:border-type-track/40"
             accent="from-type-track to-type-track"
-            onClick={() => handleGenreClick(genre)}
+            onClick={() => setSelectedGenre(genre)}
             index={index}
             className="aspect-square"
         />
@@ -307,21 +266,21 @@ export default function BrowsePlaylistsPage() {
                     )}
 
                     {loadError && !isLoading && (
-                        <EmptyState
-                            icon={<Music2 className="w-12 h-12" />}
-                            title="Couldn't load content"
-                            description={loadError}
-                            action={{ label: "Try again", onClick: reloadContent }}
-                        />
+                        <LoadFailed description={loadError} onRetry={() => void all.refetch()} />
                     )}
 
                     {!isLoading && !isSearching && hasSearched && (
                         <div>
                             <SectionHeader type="track"
-                                title={`Results for "${searchQuery}"`}
-                                count={playlists.length}
+                                title={`Results for "${searched}"`}
+                                count={searchResults.length}
                             />
-                            {playlists.length === 0 ?
+                            {search.isError ?
+                                <LoadFailed
+                                    description="Couldn't search playlists. Check your connection and try again."
+                                    onRetry={() => void search.refetch()}
+                                />
+                            : searchResults.length === 0 ?
                                 <EmptyState
                                     icon={<Search className="w-12 h-12" />}
                                     title="No playlists found"
@@ -329,7 +288,7 @@ export default function BrowsePlaylistsPage() {
                                     action={{ label: "Import by URL", onClick: () => setShowUrlModal(true) }}
                                 />
                             :   <div className="grid-media">
-                                    {playlists.map((item, idx) =>
+                                    {searchResults.map((item, idx) =>
                                         renderCard(item, idx, "search"),
                                     )}
                                 </div>

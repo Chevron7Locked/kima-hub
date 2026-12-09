@@ -3,7 +3,11 @@
 import { useMemo } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { PlaylistPreview } from "@/features/home/types";
+import { pathFor } from "@/lib/paths";
+import type { BrowseGenre, BrowsePlaylistFull, PlaylistPreview } from "@/features/home/types";
+import type { Period, StatsResponse } from "@/features/stats/types";
+import type { DiscoverConfig, DiscoverPlaylist } from "@/features/discover/types";
+import type { Audiobook } from "@/features/audiobook/types";
 import { buildRadioRow } from "@/features/home/radioData";
 
 export const queryKeys = {
@@ -50,6 +54,7 @@ export const queryKeys = {
 
     audiobooks: () => ["audiobooks"] as const,
     audiobook: (id: string) => ["audiobook", id] as const,
+    audiobookSeries: (name: string) => ["audiobook-series", name] as const,
 
     podcasts: () => ["podcasts"] as const,
     podcast: (id: string) => ["podcast", id] as const,
@@ -64,6 +69,15 @@ export const queryKeys = {
 
     // Browse (Deezer playlists)
     browseAll: () => ["browse", "all"] as const,
+    browseSearch: (query: string) => ["browse", "search", query] as const,
+    browseGenre: (id: number) => ["browse", "genre", id] as const,
+    browsePlaylist: (id: string) => ["browse", "playlist", id] as const,
+
+    stats: (period: Period, tz: string) => ["stats", period, tz] as const,
+
+    // Discover's playlist and settings; the batch status has its own key in lib/discover-status
+    discoverWeek: () => ["discover", "week"] as const,
+    discoverConfig: () => ["discover", "config"] as const,
 
     // Library radio data
     radioRow: (scope: string, day: string) => ["library", "radio", "row", scope, day] as const,
@@ -696,15 +710,9 @@ export function useMoveTrackInPlaylistMutation() {
     });
 }
 
-interface Genre {
-    id: number;
-    name: string;
-    picture?: string;
-}
-
 interface BrowseAllResponse {
     playlists: PlaylistPreview[];
-    genres: Genre[];
+    genres: BrowseGenre[];
 }
 
 export function useBrowseAllQuery() {
@@ -713,7 +721,95 @@ export function useBrowseAllQuery() {
         queryFn: async (): Promise<BrowseAllResponse> => {
             return api.get<BrowseAllResponse>("/browse/all");
         },
+        retry: false,
         staleTime: 10 * 60 * 1000, // playlists rarely change
+    });
+}
+
+/** Playlists matching a search the person submitted; asked only once there is one. */
+export function useBrowseSearchQuery(query: string | null) {
+    return useQuery({
+        queryKey: queryKeys.browseSearch(query ?? ""),
+        queryFn: async () =>
+            (await api.get<{ playlists: PlaylistPreview[] }>(
+                `/browse/playlists/search?q=${encodeURIComponent(query ?? "")}&limit=100`,
+            )).playlists,
+        enabled: query !== null,
+        retry: false,
+        staleTime: 10 * 60 * 1000,
+    });
+}
+
+/** The playlists of one genre; asked only once a genre is picked. */
+export function useBrowseGenreQuery(genreId: number | null) {
+    return useQuery({
+        queryKey: queryKeys.browseGenre(genreId ?? -1),
+        queryFn: async () =>
+            (await api.get<{ playlists: PlaylistPreview[] }>(
+                `${pathFor("/browse/genres", genreId ?? -1, "playlists")}?limit=50`,
+            )).playlists,
+        enabled: genreId !== null,
+        retry: false,
+        staleTime: 10 * 60 * 1000,
+    });
+}
+
+/** One Deezer playlist with its songs; a failure shows at once, and a 404 means it is private or gone. */
+export function useBrowsePlaylistQuery(id: string) {
+    return useQuery({
+        queryKey: queryKeys.browsePlaylist(id),
+        queryFn: () => api.get<BrowsePlaylistFull>(pathFor("/browse/playlists", id)),
+        retry: false,
+        staleTime: 10 * 60 * 1000,
+    });
+}
+
+/** A series' books, for a signed-in person, read on every visit: their progress moves as they listen. */
+export function useAudiobookSeriesQuery(name: string, enabled: boolean) {
+    return useQuery({
+        queryKey: queryKeys.audiobookSeries(name),
+        queryFn: async (): Promise<Audiobook[]> => {
+            const books = await api.getAudiobookSeries(name);
+            return Array.isArray(books) ? books : [];
+        },
+        enabled,
+        retry: false,
+        staleTime: 0,
+    });
+}
+
+/**
+ * The stats page's figures for one period, bucketed on the listener's wall clock, read on every visit. Not asked
+ * again on failure: the page offers "try again" at once.
+ */
+export function useStatsQuery(period: Period, enabled: boolean) {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return useQuery({
+        queryKey: queryKeys.stats(period, tz),
+        queryFn: () => api.get<StatsResponse>(`/stats?tz=${encodeURIComponent(tz)}&period=${period}`),
+        enabled,
+        staleTime: 0,
+        retry: false,
+    });
+}
+
+/** This week's Discover playlist: read on every visit, and again when a week ends, a like lands or a retry queues. */
+export function useDiscoverWeekQuery() {
+    return useQuery({
+        queryKey: queryKeys.discoverWeek(),
+        queryFn: async (): Promise<DiscoverPlaylist> => api.getCurrentDiscoverWeekly(),
+        staleTime: 0,
+        retry: false,
+    });
+}
+
+/** Discover's settings; a failed read is not an error for the page, which shows the playlist without them. */
+export function useDiscoverConfigQuery() {
+    return useQuery({
+        queryKey: queryKeys.discoverConfig(),
+        queryFn: async (): Promise<DiscoverConfig | null> => api.getDiscoverConfig().catch(() => null),
+        staleTime: 0,
+        retry: false,
     });
 }
 

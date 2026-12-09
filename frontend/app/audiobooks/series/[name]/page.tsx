@@ -1,10 +1,10 @@
 "use client";
 
 import { pathFor } from "@/lib/paths";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { useAudiobookSeriesQuery } from "@/hooks/useQueries";
 import { formatDuration, plural } from "@/lib/format";
 import { useAuth } from "@/lib/auth-context";
 import { useCurrentMedia, useAudioPlayback, useAudioControls } from "@/lib/audio-context";
@@ -19,7 +19,6 @@ import {
     CheckCircle,
 } from "lucide-react";
 import { CachedImage } from "@/components/ui/CachedImage";
-import type { Audiobook } from "@/features/audiobook/types";
 import { coverArtUrl } from "@/lib/cover-art";
 
 export default function SeriesDetailPage() {
@@ -30,32 +29,11 @@ export default function SeriesDetailPage() {
     const { playAudiobook, pause, resumeWithGesture } = useAudioControls();
 
     const seriesName = decodeURIComponent(params.name as string);
-    const [books, setBooks] = useState<Audiobook[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const { data: books = [], isPending: isLoading, isError, errorUpdatedAt } = useAudiobookSeriesQuery(seriesName, isAuthenticated);
 
     useEffect(() => {
-        if (!isAuthenticated) return;
-
-        let cancelled = false;
-
-        const loadSeries = async () => {
-            setIsLoading(true);
-            try {
-                const data = await api.getAudiobookSeries(seriesName);
-                if (!cancelled) setBooks(Array.isArray(data) ? data : []);
-            } catch (error: unknown) {
-                if (!cancelled) {
-                    console.error("Failed to load series:", error);
-                    notify.error("failed to load series");
-                }
-            } finally {
-                if (!cancelled) setIsLoading(false);
-            }
-        };
-
-        loadSeries();
-        return () => { cancelled = true; };
-    }, [seriesName, isAuthenticated]);
+        if (isError) notify.error("failed to load series");
+    }, [isError, errorUpdatedAt]);
 
     if (isLoading) {
         return <LoadingScreen />;

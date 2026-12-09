@@ -1,8 +1,7 @@
 "use client";
 
-import { pathFor } from "@/lib/paths";
 import { cn } from "@/lib/cn";
-import { useState, useEffect, useRef } from "react";
+import { useRef } from "react";
 import { formatHoursMinutes, plural } from "@/lib/format";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -29,65 +28,21 @@ import { CachedImage } from "@/components/ui/CachedImage";
 import { heroTitle, MetaLine } from "@/components/ui/MediaHero";
 import { TrackListHeader, TrackRow } from "@/components/ui/TrackRow";
 import { DeezerIcon } from "@/features/home/components/DeezerIcon";
-
-interface DeezerTrack {
-    deezerId: string;
-    title: string;
-    artist: string;
-    artistId: string;
-    album: string;
-    albumId: string;
-    durationMs: number;
-    previewUrl: string | null;
-    coverUrl: string | null;
-}
-
-interface DeezerPlaylistFull {
-    id: string;
-    title: string;
-    description: string | null;
-    creator: string;
-    imageUrl: string | null;
-    trackCount: number;
-    tracks: DeezerTrack[];
-    isPublic: boolean;
-    source: string;
-    url: string;
-}
+import type { BrowseTrack } from "@/features/home/types";
+import { useBrowsePlaylistQuery } from "@/hooks/useQueries";
 
 export default function DeezerPlaylistDetailPage() {
     const params = useParams();
     const router = useRouter();
     const playlistId = params.id as string;
 
-    const [playlist, setPlaylist] = useState<DeezerPlaylistFull | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+    const { data: playlist, isLoading, error, refetch } = useBrowsePlaylistQuery(playlistId);
     const { isMuted } = useVolumeState();
     const { toggleMute } = useAudioControls();
     const preview = usePreview();
     const previewingId = preview.previewId;
 
-    useEffect(() => {
-        async function fetchPlaylist() {
-            setIsLoading(true);
-            setError(null);
-            try {
-                const data = await api.get<DeezerPlaylistFull>(
-                    pathFor("/browse/playlists", playlistId)
-                );
-                setPlaylist(data);
-            } catch (err) {
-                const message = err instanceof Error ? err.message : "Failed to load playlist";
-                setError(message);
-            } finally {
-                setIsLoading(false);
-            }
-        }
-        fetchPlaylist();
-    }, [playlistId]);
-
-    const handlePlayPreview = (track: DeezerTrack) => {
+    const handlePlayPreview = (track: BrowseTrack) => {
         if (!track.previewUrl) {
             notify.error("no preview available for this track");
             return;
@@ -98,7 +53,7 @@ export default function DeezerPlaylistDetailPage() {
     // A click on the row toggles its preview; the second click of a double click or tap only ever starts it.
     // The click count can read 1 on a touch screen, so a click soon after the last one counts as the second.
     const lastRowClick = useRef({ id: "", at: 0 });
-    const clickRow = (e: React.MouseEvent, track: DeezerTrack) => {
+    const clickRow = (e: React.MouseEvent, track: BrowseTrack) => {
         const now = e.timeStamp;
         const last = lastRowClick.current;
         const second = e.detail > 1 || (last.id === track.deezerId && now - last.at < DOUBLE_CLICK_MS);
@@ -118,7 +73,18 @@ export default function DeezerPlaylistDetailPage() {
         return <LoadingScreen />;
     }
 
-    if (error || !playlist) {
+    if (!playlist && error && (error as { status?: number }).status !== 404) {
+        return (
+            <PageMessage
+                icon={<Music2 />}
+                title="Couldn't load playlist"
+                description="Check your connection and try again."
+                action={{ label: "Try again", onClick: () => void refetch() }}
+            />
+        );
+    }
+
+    if (!playlist) {
         return (
             <PageMessage
                 icon={<Music2 />}

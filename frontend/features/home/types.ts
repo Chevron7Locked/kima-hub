@@ -68,3 +68,36 @@ export interface PlaylistPreview {
     trackCount: number;
     url: string;
 }
+
+/** A Deezer genre on the browse page. */
+export interface BrowseGenre {
+    id: number;
+    name: string;
+    imageUrl: string | null;
+}
+
+export interface BrowseTrack {
+    deezerId: string;
+    title: string;
+    artist: string;
+    artistId: string;
+    album: string;
+    albumId: string;
+    durationMs: number;
+    previewUrl: string | null;
+    coverUrl: string | null;
+}
+
+/** One Deezer playlist with its songs, as the browse detail page reads it. */
+export interface BrowsePlaylistFull {
+    id: string;
+    title: string;
+    description: string | null;
+    creator: string;
+    imageUrl: string | null;
+    trackCount: number;
+    tracks: BrowseTrack[];
+    isPublic: boolean;
+    source: string;
+    url: string;
+}

@@ -49,9 +49,9 @@ it("stops loading once the playlist and settings are in, with no wait after them
             </QueryClientProvider>,
         );
     });
-    // Let the requests resolve, but no timer run.
+    // Let the requests resolve and the cache tell its readers, but wait out no refresh interval.
     await act(async () => {
-        for (let i = 0; i < 5; i++) await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(seen?.playlist).not.toBeNull();
     expect(seen?.config).toEqual({ playlistSize: 10 });

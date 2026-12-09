@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "./helpers/dom";
 
 const audio = {
@@ -230,7 +231,13 @@ describe("the Discover list of unavailable albums", () => {
 });
 
 describe("a Deezer playlist's songs", () => {
-    const mount = () => act(async () => dom.root.render(<DeezerPlaylistDetailPage />));
+    const mount = async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        await act(async () =>
+            dom.root.render(<QueryClientProvider client={client}><DeezerPlaylistDetailPage /></QueryClientProvider>),
+        );
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    };
 
     it("shows each song's title, artist, album and length", async () => {
         await mount();

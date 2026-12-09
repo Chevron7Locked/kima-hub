@@ -24,6 +24,7 @@ const STREAM_FED_QUERIES: QueryKey[] = [
     ["user-imports"],
     ["playlists"],
     ["playlist"],
+    ["discover", "week"],
 ];
 
 export function useEventSource() {
@@ -130,6 +131,7 @@ export function useEventSource() {
                             break;
                         case "discover:complete":
                             showDiscoverStatus(queryClient, { active: false, status: null, batchId: data.batchId });
+                            queryClient.invalidateQueries({ queryKey: ["discover", "week"] });
                             break;
                         case "preview:progress":
                             queryClient.setQueryData(

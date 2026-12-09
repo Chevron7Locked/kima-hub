@@ -2,6 +2,7 @@
 // click of a double click only ever starts it. The real page; the server and the hook are stand-ins.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "@/lib/__tests__/helpers/dom";
 
 vi.mock("next/link", () => ({
@@ -38,8 +39,9 @@ const dom = mountHost();
 const row = () => dom.host.querySelector<HTMLElement>('[data-track-index="0"]')!;
 const numberButton = () => row().querySelector<HTMLButtonElement>("button")!;
 
+let client: QueryClient;
 async function renderPage() {
-    await act(async () => dom.root.render(<PlaylistPage />));
+    await act(async () => dom.root.render(<QueryClientProvider client={client}><PlaylistPage /></QueryClientProvider>));
     await vi.waitFor(() => expect(row()).not.toBeNull());
 }
 // A double click or tap is two clicks, the second with detail 2.
@@ -47,6 +49,7 @@ const click = (detail: number) =>
     act(async () => { row().dispatchEvent(new MouseEvent("click", { bubbles: true, detail })); });
 
 beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     toggle.mockClear();
     previewId = null;
 });

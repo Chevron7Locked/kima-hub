@@ -153,4 +153,13 @@ describe("live Discover week events", () => {
         expect(client.getQueryData(["discover-batch-status"])).toMatchObject({ active: true, batchId: "week-a" });
         expect(client.getQueryState(["discover-batch-status"])?.isInvalidated).toBe(true);
     });
+
+    it("a week's end marks the Discover playlist to be read again", async () => {
+        client.setQueryData(["discover", "week"], { tracks: [] });
+        await render();
+
+        await deliver({ type: "discover:complete", batchId: "week-a" });
+
+        expect(client.getQueryState(["discover", "week"])?.isInvalidated).toBe(true);
+    });
 });

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
 import { DISCOVER_STATUS_KEY, readDiscoverStatus, type DiscoverBatchStatus as BatchStatus } from '@/lib/discover-status';
+import { queryKeys, useDiscoverConfigQuery, useDiscoverWeekQuery } from '@/hooks/useQueries';
 import type { DiscoverPlaylist, DiscoverConfig } from '../types';
 
 const RUNNING_WEEK_READ_MS = 30_000;
@@ -9,15 +9,18 @@ const GENERATION_READ_MS = 10_000;
 
 export function useDiscoverData() {
   const queryClient = useQueryClient();
-  const [playlist, setPlaylist] = useState<DiscoverPlaylist | null>(null);
-  const [config, setConfig] = useState<DiscoverConfig | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
   const [pendingGeneration, setPendingGeneration] = useState(false);
   const [wasActive, setWasActive] = useState(false);
-  const [reloadRequest, setReloadRequest] = useState(0);
+  const [weekEnds, setWeekEnds] = useState(0);
   const [syncedBatchStatus, setSyncedBatchStatus] = useState<BatchStatus | null>(null);
   const [syncedPending, setSyncedPending] = useState(false);
+
+  const week = useDiscoverWeekQuery();
+  const configQuery = useDiscoverConfigQuery();
+  const playlist = week.data ?? null;
+  const config = configQuery.data ?? null;
+  const loading = week.isPending || configQuery.isPending;
+  const loadError = week.isError;
 
   // The server's batch status. SSE events update it as they arrive; while a week runs it is read again every 30 s,
   // so a missed event cannot leave the page showing "generating" after the week has ended. A generation not yet
@@ -29,33 +32,23 @@ export function useDiscoverData() {
       query.state.data?.active ? RUNNING_WEEK_READ_MS : query.state.data?.generating ? GENERATION_READ_MS : false,
   });
 
-  const loadData = useCallback(() => {
-    return Promise.all([
-      api.getCurrentDiscoverWeekly(),
-      api.getDiscoverConfig().catch(() => null),
-    ])
-      .then(([playlistData, configData]) => {
-        setPlaylist(playlistData);
-        setConfig(configData);
-      })
-      .catch(() => setLoadError(true));
-  }, []);
+  const reloadData = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.discoverWeek() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.discoverConfig() }),
+    ]);
+  }, [queryClient]);
 
-  const reloadData = useCallback(() => {
-    setLoadError(false);
-    return loadData();
-  }, [loadData]);
+  const setConfig = useCallback(
+    (next: DiscoverConfig | null) => queryClient.setQueryData(queryKeys.discoverConfig(), next),
+    [queryClient],
+  );
 
   const refreshBatchStatus = useCallback(async () => {
     const { data, error } = await refetchBatchStatus();
     if (error) setPendingGeneration(false);
     return data ?? null;
   }, [refetchBatchStatus]);
-
-  useEffect(() => {
-    loadData().then(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
-  }, []);
 
   // React to SSE-driven batch status changes (adjusted during render when the status or pending flag changes)
   if (batchStatus !== syncedBatchStatus || pendingGeneration !== syncedPending) {
@@ -72,8 +65,7 @@ export function useDiscoverData() {
       if (wasActive && !batchStatus.active) {
         setWasActive(false);
         setPendingGeneration(false);
-        setLoadError(false);
-        setReloadRequest((n) => n + 1);
+        setWeekEnds((n) => n + 1);
       }
 
       if (batchStatus.active) {
@@ -82,12 +74,13 @@ export function useDiscoverData() {
     }
   }
 
+  // A week that has ended reloads the playlist, which now holds its songs.
   useEffect(() => {
-    if (reloadRequest > 0) loadData();
-  }, [reloadRequest, loadData]);
+    if (weekEnds > 0) queryClient.invalidateQueries({ queryKey: queryKeys.discoverWeek() });
+  }, [weekEnds, queryClient]);
 
   const updateTrackLiked = useCallback((albumId: string, isLiked: boolean) => {
-    setPlaylist(prev => {
+    queryClient.setQueryData<DiscoverPlaylist>(queryKeys.discoverWeek(), prev => {
       if (!prev) return prev;
       return {
         ...prev,
@@ -98,7 +91,7 @@ export function useDiscoverData() {
         ),
       };
     });
-  }, []);
+  }, [queryClient]);
 
   return {
     playlist,

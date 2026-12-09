@@ -2,6 +2,7 @@
 // the tray to the server.
 import { beforeEach, expect, it, vi } from "vitest";
 import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "@/lib/__tests__/helpers/dom";
 
 vi.mock("next/link", () => ({
@@ -41,7 +42,8 @@ beforeEach(() => {
 });
 
 it("shows why in the paste box when the server fails the import at once, and keeps the box open", async () => {
-    await act(async () => dom.root.render(<BrowsePlaylistsPage />));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => dom.root.render(<QueryClientProvider client={client}><BrowsePlaylistsPage /></QueryClientProvider>));
     await vi.waitFor(() => expect(button("Import URL")).toBeDefined());
     await act(async () => button("Import URL")!.click());
 
