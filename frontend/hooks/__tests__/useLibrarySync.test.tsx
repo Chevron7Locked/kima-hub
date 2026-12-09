@@ -1,11 +1,13 @@
-// A refused library scan says "only an admin" from the reply's status (403), never from words in the message.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+// A scan that failed or cannot be read stops the sync button and tells the tray. A refused scan says "only an admin"
+// from the reply's status (403), never from words in the message.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mountHost } from "@/lib/__tests__/helpers/dom";
 
 const { scanLibrary, notifyError } = vi.hoisted(() => ({ scanLibrary: vi.fn(), notifyError: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { scanLibrary, getScanStatus: vi.fn() } }));
+const { getScanStatus } = vi.hoisted(() => ({ getScanStatus: vi.fn() }));
+vi.mock("@/lib/api", () => ({ api: { scanLibrary, getScanStatus } }));
 vi.mock("@/lib/notify", () => ({ notify: { error: notifyError } }));
 
 import { useLibrarySync } from "../useLibrarySync";
@@ -34,9 +36,12 @@ async function syncOnce() {
     });
 }
 
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
     scanLibrary.mockReset();
     notifyError.mockReset();
+    getScanStatus.mockReset();
 });
 
 describe("a library scan that was refused", () => {
@@ -62,5 +67,56 @@ describe("a library scan that was refused", () => {
         scanLibrary.mockRejectedValue(null);
         await syncOnce();
         expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan");
+    });
+});
+
+describe("a library scan whose progress cannot be read", () => {
+    it("stops reporting syncing instead of spinning on a server that is not answering", async () => {
+        scanLibrary.mockResolvedValue({ jobId: "scan-1" });
+        vi.useFakeTimers();
+        getScanStatus.mockRejectedValue(refusal("server error", 500));
+        let state!: ReturnType<typeof useLibrarySync>;
+        function Probe() {
+            state = useLibrarySync();
+            return null;
+        }
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        await act(async () =>
+            dom.root.render(
+                <QueryClientProvider client={client}>
+                    <Probe />
+                </QueryClientProvider>,
+            ),
+        );
+        await act(async () => {
+            await state.sync();
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(60_000);
+        });
+        expect(getScanStatus).toHaveBeenCalledTimes(6);
+        expect(state.syncing).toBe(false);
+        expect(notifyError).toHaveBeenCalledTimes(1);
+        expect(notifyError).toHaveBeenCalledWith("the library scan didn't finish", expect.objectContaining({ groupKey: "library-scan-failed" }));
+    });
+
+    it("tells the tray once when the server reports the scan failed", async () => {
+        scanLibrary.mockResolvedValue({ jobId: "scan-1" });
+        getScanStatus.mockResolvedValue({ status: "failed", progress: 0 });
+        await syncOnce();
+        await act(async () => {
+            await new Promise((r) => setTimeout(r, 50));
+        });
+        expect(notifyError).toHaveBeenCalledTimes(1);
+    });
+
+    it("says nothing when the scan completes", async () => {
+        scanLibrary.mockResolvedValue({ jobId: "scan-1" });
+        getScanStatus.mockResolvedValue({ status: "completed", progress: 100 });
+        await syncOnce();
+        await act(async () => {
+            await new Promise((r) => setTimeout(r, 50));
+        });
+        expect(notifyError).not.toHaveBeenCalled();
     });
 });

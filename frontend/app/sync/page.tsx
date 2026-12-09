@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { AuthShell, AuthBrandHeading } from "@/components/layout/AuthShell";
 import { FractionBar } from "@/components/ui/FractionBar";
+import { useScanStatus } from "@/hooks/useScanStatus";
 
 function deriveProgress(p: number): number {
     return Math.min(p, 90);
@@ -35,44 +36,9 @@ export default function SyncPage() {
     const [initFailed, setInitFailed] = useState(false);
     const [scanJobId, setScanJobId] = useState<string | null>(null);
     const handledRef = useRef(false);
+    const redirectRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-    // Scan status: SSE updates populate cache, with API polling as fallback.
-    // The scan can complete before SSE delivers the event (race condition),
-    // so we poll the status endpoint every 500ms until completed/failed.
-    const { data: scanStatus } = useQuery<{
-        status: string;
-        progress: number;
-        jobId: string;
-        result?: { tracksAdded: number; tracksUpdated: number; tracksMissing: number };
-        error?: string;
-    } | null>({
-        queryKey: ["scan-status", scanJobId],
-        queryFn: async () => {
-            // Check if SSE already populated the cache
-            const cached = queryClient.getQueryData<{
-                status: string;
-                progress: number;
-                jobId: string;
-            }>(["scan-status", scanJobId]);
-            if (cached?.status === "completed" || cached?.status === "failed") {
-                return cached;
-            }
-            // Poll the API as fallback
-            try {
-                const result = await api.getScanStatus(scanJobId!);
-                return { ...result, jobId: scanJobId! };
-            } catch {
-                return cached ?? null;
-            }
-        },
-        enabled: !!scanJobId,
-        refetchInterval: (query) => {
-            const status = query.state.data?.status;
-            if (status === "completed" || status === "failed") return false;
-            return 500;
-        },
-        refetchOnWindowFocus: false,
-    });
+    const { data: scanStatus } = useScanStatus(scanJobId);
 
     // Derive display state from scanStatus (no setState in effects)
     const { progress, message, completedSteps, error } = useMemo(() => {
@@ -151,13 +117,16 @@ export default function SyncPage() {
         if (scanStatus.status !== "completed") return;
 
         handledRef.current = true;
-        setTimeout(() => {
+        redirectRef.current = setTimeout(() => {
             void queryClient.invalidateQueries();
             router.push("/");
         }, 1500);
     }, [scanStatus, queryClient, router]);
 
+    useEffect(() => () => clearTimeout(redirectRef.current), []);
+
     const handleSkip = () => {
+        clearTimeout(redirectRef.current);
         router.push("/");
     };
 

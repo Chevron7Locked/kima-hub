@@ -830,7 +830,7 @@ class ApiClient {
             status: string;
             progress: number;
             result?: { tracksAdded: number; tracksUpdated: number; tracksMissing: number };
-        }>(`/library/scan/status/${encodeURIComponent(jobId)}`);
+        }>(`/library/scan/status/${encodeURIComponent(jobId)}`, { expectedStatuses: [404] });
     }
 
     // The artist and album pages fall back from the library to MusicBrainz on a 404, and show "not found" when both

@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, type ApiError } from "@/lib/api";
 import { notify } from "@/lib/notify";
-
-const scanEnded = (status?: string) => status === "completed" || status === "failed";
+import { scanEnded, useScanStatus } from "./useScanStatus";
 
 /**
  * The "sync library" action every navigation surface offers: starts a library scan and reports `syncing` until it
@@ -14,26 +13,21 @@ const scanEnded = (status?: string) => status === "completed" || status === "fai
 export function useLibrarySync() {
     const queryClient = useQueryClient();
     const [scanJobId, setScanJobId] = useState<string | null>(null);
+    const [failedScans, setFailedScans] = useState(0);
 
-    const { data: scanStatus } = useQuery<{ status: string; progress: number; jobId: string; error?: string } | null>({
-        queryKey: ["scan-status", scanJobId],
-        queryFn: async () => {
-            try {
-                return { ...(await api.getScanStatus(scanJobId!)), jobId: scanJobId! };
-            } catch (error) {
-                if ((error as { status?: number }).status === 404) return { status: "completed", progress: 100, jobId: scanJobId! };
-                throw error;
-            }
-        },
-        enabled: !!scanJobId,
-        refetchInterval: (query) => (scanEnded(query.state.data?.status) ? false : 2000),
-    });
+    const { data: scanStatus } = useScanStatus(scanJobId);
 
     const syncing = !!scanJobId && !scanEnded(scanStatus?.status);
 
     if (scanStatus && scanJobId && scanEnded(scanStatus.status)) {
         setScanJobId(null);
+        if (scanStatus.status === "failed") setFailedScans((n) => n + 1);
     }
+
+    // A scan that failed, or whose progress could not be read, would otherwise just stop the spinner.
+    useEffect(() => {
+        if (failedScans > 0) notify.error("the library scan didn't finish", { groupKey: "library-scan-failed" });
+    }, [failedScans]);
 
     const sync = async (): Promise<boolean> => {
         if (syncing) return false;
