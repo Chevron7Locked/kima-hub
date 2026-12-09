@@ -121,29 +121,47 @@ export const RELEASES: Release[] = [
         version: "1.13.1",
         title: "Kima 1.13",
         summary:
-            "Listening history that survives a song leaving, playlists that mark songs that can't play, stats for your library only, two-factor recovery, and a large round of fixes.",
+            "Listening history that survives a song leaving, playlists that mark songs that can't play, stats for your library only, two-factor recovery, then in 1.13.1 security updates, Subsonic token login and steadier downloads.",
         date: "2026-11-20",
         items: [
             {
                 kind: "note",
                 key: "hotfix.1131",
-                title: "1.13.1: security updates, token login and a calmer look",
-                summary: "Security updates on Debian 13, token login for Subsonic apps, a start that survives a full disk, a tidier interface and many fixes.",
+                title: "1.13.1: security, token login and steadier downloads",
+                summary: "Security updates on Debian 13, token login for Subsonic apps, Soulseek as Lidarr's fallback, Discover that cancels cleanly and a calmer interface.",
                 body:
-                    "1.13.1 moves Kima onto Debian 13 and updates Next.js and two server libraries, which fixes 7 of the image's 9 " +
-                    "critical security findings and nearly half of its high ones. Redis moves to 8.0.\n\n" +
+                    "1.13.1 moves Kima onto Debian 13 and updates Next.js and Redis, which fixes 7 of the image's 9 critical " +
+                    "security findings and nearly half of its high ones.\n\n" +
                     "Once 1.13.1 has started, Kima can't go back to 1.13.0 unless /data/redis is restored from a backup made " +
-                    "before upgrading, or removed (everyone signs in again).\n\n" +
+                    "before upgrading, or removed (everyone signs in again). Give the container 30 seconds to stop: Kima now " +
+                    "shuts down cleanly.\n\n" +
                     "Subsonic apps that use token login (Tempo, Navic, AmpSonic and others) now sign in with an app key. Keys made " +
                     "before 1.13.1 need replacing for those apps; the apps list in settings marks them.\n\n" +
-                    "If a full disk damages Redis's saved file, Kima repairs it at the next start instead of refusing to start.\n\n" +
-                    "The interface is calmer: matching controls, a reorganised player bar, cleaner page titles and one spinner " +
-                    "everywhere. Audiobook and podcast progress saves retry when they fail, and Soulseek downloads keep their " +
-                    "connections better.",
+                    "An album Lidarr can't get goes on to Soulseek in the same download, Soulseek downloads queue behind your " +
+                    "concurrent downloads setting, and stopping a download stops it in Lidarr and slskd too.\n\n" +
+                    "Discover cancels, fails and retries cleanly: a cancelled week stays cancelled and a failed one says why.\n\n" +
+                    "If a full disk damages Redis's saved file, Kima repairs it at the next start instead of refusing to start. " +
+                    "The interface is calmer: one spinner, matching controls, a reorganised player bar and cleaner page titles.",
                 links: [
                     { label: "Open your apps", href: "/settings#subsonic" },
                     { label: "Full changelog", href: "/changelog" },
                 ],
+            },
+            {
+                kind: "note",
+                key: "optimizations.1131",
+                title: "1.13.1: faster and lighter",
+                summary: "Pages redraw less, the database is smaller, and big library scans no longer stall.",
+                body:
+                    "- Only what shows the playing time redraws as a song plays, not every row and page\n" +
+                    "- Stats, browse playlists, audiobook series and Discover read through the shared cache\n" +
+                    "- The Discover artist page asks its sources together, and podcast similar shows load in one round trip\n" +
+                    "- The database drops 31 duplicate or unused indexes\n" +
+                    "- The release radar and Discover ask Lidarr and the library less on every load\n" +
+                    "- Subsonic playlists total their songs in one query, and Soulseek search checks blocked users once per search\n" +
+                    "- A scan after removing a lot of music at once no longer stalls or rolls back\n" +
+                    "- The separate backend and frontend images are smaller and start faster",
+                links: [{ label: "Full changelog", href: "/changelog" }],
             },
             {
                 kind: "note",

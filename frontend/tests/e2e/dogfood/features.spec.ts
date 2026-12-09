@@ -27,7 +27,7 @@ const GPU_INSTALL_MS = 25 * 60_000;
 const NEWEST = {
     version: "1.13.1",
     heading: "Kima 1.13",
-    items: ["hotfix.1131", "ios.app", "upgrade.13", "plays.kept", "playlists.unavailable", "stats.library", "twofactor.recovery", "subsonic.13", "fixes.13"],
+    items: ["hotfix.1131", "optimizations.1131", "ios.app", "upgrade.13", "plays.kept", "playlists.unavailable", "stats.library", "twofactor.recovery", "subsonic.13", "fixes.13"],
     changelogText: /token login/i,
 };
 
