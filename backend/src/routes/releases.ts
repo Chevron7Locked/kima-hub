@@ -88,7 +88,7 @@ router.get("/radar", async (req, res) => {
         // 1. Get releases from Lidarr calendar (monitored artists)
         const lidarrReleases = await lidarrService.getCalendar(startDate, endDate);
         
-        const monitoredArtists = await lidarrService.getMonitoredArtists();
+        const monitoredArtistCount = await lidarrService.monitoredArtistCount();
         logger.debug(`[Releases] Found ${lidarrReleases.length} Lidarr releases`);
 
         // 4. Check which of these releases the library owns, looking up only their MBIDs.
@@ -129,7 +129,7 @@ router.get("/radar", async (req, res) => {
         const response: ReleaseRadarResponse = {
             upcoming,
             recent,
-            monitoredArtistCount: monitoredArtists.length,
+            monitoredArtistCount,
         };
 
         res.json(response);

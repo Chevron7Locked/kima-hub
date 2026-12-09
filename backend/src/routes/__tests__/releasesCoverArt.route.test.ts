@@ -13,10 +13,10 @@ jest.mock('../../middleware/auth', () => ({
 }));
 
 const mockGetCalendar = jest.fn();
-const mockGetMonitoredArtists = jest.fn();
+const mockMonitoredArtistCount = jest.fn();
 jest.mock('../../services/lidarr', () => require('./helpers/discoverMocks').lidarrMock({
     getCalendar: (...a: any[]) => mockGetCalendar(...a),
-    getMonitoredArtists: (...a: any[]) => mockGetMonitoredArtists(...a),
+    monitoredArtistCount: (...a: any[]) => mockMonitoredArtistCount(...a),
 }));
 
 // The artwork sources, mocked at the source so the real artwork.ts runs.
@@ -100,7 +100,7 @@ describe('the Release Radar and the artwork it promises', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        mockGetMonitoredArtists.mockResolvedValue([]);
+        mockMonitoredArtistCount.mockResolvedValue(0);
         mockGetAlbumCover.mockResolvedValue(null);
         // The archive does not have the address Lidarr guessed.
         fetchSpy = jest
@@ -145,10 +145,11 @@ describe('the Release Radar and the artwork it promises', () => {
 
         it('counts the monitored artists and nothing it does not show', async () => {
             mockGetCalendar.mockResolvedValue([calendarEntry()]);
+            mockMonitoredArtistCount.mockResolvedValue(7);
 
             const res = await request(makeApp()).get('/releases/radar');
 
-            expect(res.body.monitoredArtistCount).toEqual(expect.any(Number));
+            expect(res.body.monitoredArtistCount).toBe(7);
             expect(res.body).not.toHaveProperty('similarArtistCount');
         });
 

@@ -720,6 +720,7 @@ class LidarrService {
                     ...artist,
                     monitored: true,
                 });
+                this.invalidateArtistCache();
                 logger.debug(`   Artist monitoring enabled`);
             } else {
                 logger.debug(`   Artist already monitored`);
@@ -1729,32 +1730,9 @@ class LidarrService {
         }
     }
 
-    async getMonitoredArtists(): Promise<
-        { id: number; name: string; mbid: string }[]
-    > {
-        await this.ensureInitialized();
-
-        if (!this.client) {
-            return [];
-        }
-
-        try {
-            const response = await this.client.get(`/api/v1/artist`);
-            const artists = response.data as LidarrArtist[];
-            return artists
-                .filter((artist) => artist.monitored)
-                .map((artist) => ({
-                    id: artist.id,
-                    name: artist.artistName,
-                    mbid: artist.foreignArtistId,
-                }));
-        } catch (error: any) {
-            logger.error(
-                `[LIDARR] Failed to fetch monitored artists:`,
-                error.message
-            );
-            return [];
-        }
+    /** How many artists Lidarr monitors, from the cached artist list; 0 when Lidarr is off or does not answer. */
+    async monitoredArtistCount(): Promise<number> {
+        return (await this.getArtists()).filter((artist) => artist.monitored).length;
     }
 
     /**

@@ -341,3 +341,26 @@ describe("a search that grabs nothing", () => {
         await expect(addForLibrary()).rejects.toThrow("Bad request");
     });
 });
+
+it("counts an artist it has just started monitoring, not the cached list from before", async () => {
+    const unmonitored = { ...artist([TAG]), monitored: false };
+    service.artistCache = null;
+    client.get.mockImplementation(async (url: string) => {
+        if (url === "/api/v1/artist") return { data: [{ ...unmonitored }] };
+        if (url.startsWith("/api/v1/album?artistId=")) return { data: catalog };
+        if (url === "/api/v1/album/7") return { data: catalog[0] };
+        if (url.startsWith("/api/v1/command/")) return { data: { status: "completed", message: searchMessage } };
+        if (url === "/api/v1/tag") return { data: [{ label: "lidify-discovery", id: TAG }] };
+        return { data: [] };
+    });
+    client.put.mockImplementation(async (url: string, body: any) => {
+        if (url === "/api/v1/artist/5") unmonitored.monitored = body.monitored;
+        return { data: body };
+    });
+    catalog = [album("rg-asked", "Antics")];
+    expect(await lidarrService.monitoredArtistCount()).toBe(0);
+
+    await addForDiscover("rg-asked", "Antics");
+
+    expect(await lidarrService.monitoredArtistCount()).toBe(1);
+});
