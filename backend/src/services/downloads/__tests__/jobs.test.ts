@@ -255,7 +255,7 @@ describe("fail", () => {
         const asked = jest.spyOn(notificationPolicyService, "evaluateNotification");
         const j = await job("dl_fail_policy", { metadata: { downloadType: "discovery" } });
         await downloadJobs.fail([j], "gone");
-        expect(asked).toHaveBeenCalledWith(j.id, "failed");
+        expect(asked).toHaveBeenCalledWith(expect.objectContaining({ id: j.id, status: "failed" }), "failed");
         expect(await notices("download_failed")).toBe(0);
     });
 
@@ -344,7 +344,7 @@ describe("park", () => {
         const parked = await downloadJobs.park([j], "Tracks missing");
 
         expect(parked.map((p) => p.id)).toEqual([j.id]);
-        expect(asked).toHaveBeenCalledWith(j.id, "parked");
+        expect(asked).toHaveBeenCalledWith(expect.objectContaining({ id: j.id, status: "processing" }), "parked");
         const r = await row(j.id);
         expect(r.status).toBe("processing");
         expect(await meta(j.id)).toMatchObject({ keep: "me", parked: "Tracks missing", statusText: "Waiting in Lidarr: Tracks missing" });
@@ -1443,8 +1443,8 @@ describe("telling the user", () => {
         let release!: () => void;
         const gate = new Promise<void>((resolve) => (release = resolve));
         let calls = 0;
-        jest.spyOn(notificationPolicyService, "evaluateNotification").mockImplementation(async (id, event) => {
-            const decision = await real(id, event);
+        jest.spyOn(notificationPolicyService, "evaluateNotification").mockImplementation(async (settled, event) => {
+            const decision = await real(settled, event);
             if (++calls === 1) await gate;
             return decision;
         });

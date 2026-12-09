@@ -34,11 +34,13 @@ function seedJob(overrides: Record<string, unknown> = {}) {
         } as never,
     });
 }
-const evaluate = (eventType: "complete" | "failed" | "cancel" = "complete") =>
-    notificationPolicyService.evaluateNotification(JOB, eventType);
+/** The judged job's row, as its move would hand it over. */
+const evaluate = async (eventType: "complete" | "failed" | "cancel" | "parked" = "complete") =>
+    notificationPolicyService.evaluateNotification(await prisma.downloadJob.findUniqueOrThrow({ where: { id: JOB } }), eventType);
 
 beforeAll(wipe);
 afterAll(wipe);
+afterEach(() => jest.restoreAllMocks());
 beforeEach(async () => {
     await wipe();
     await prisma.user.createMany({
@@ -164,8 +166,36 @@ describe("failed downloads", () => {
 
         expect((await evaluate("cancel")).shouldNotify).toBe(false);
     });
+});
 
-    it("says nothing for a job that is not there", async () => {
-        expect(await evaluate("failed")).toEqual({ shouldNotify: false, reason: "Job not found" });
+describe("jobs judged from the job given", () => {
+    it.each([
+        ["a Discover job", { downloadType: "discovery" }],
+        ["a playlist import's job", { spotifyImportJobId: "imp-1" }],
+        ["a pending song's retry", { downloadType: "pending-track-retry" }],
+    ])("is decided from the job it is given, with no database read, for %s", async (_name, extra) => {
+        const job = await seedJob({ status: "failed", error: "x", metadata: { ...BOC, ...extra } });
+        const reads = [jest.spyOn(prisma.downloadJob, "findUnique"), jest.spyOn(prisma.downloadJob, "findMany")];
+
+        const decision = await notificationPolicyService.evaluateNotification(job, "failed");
+
+        expect(decision.shouldNotify).toBe(false);
+        reads.forEach((read) => expect(read).not.toHaveBeenCalled());
+    });
+
+    it("judges the job it is given, not the stored row", async () => {
+        const stored = await seedJob({ status: "processing" });
+
+        const decision = await notificationPolicyService.evaluateNotification({ ...stored, status: "failed" }, "failed");
+
+        expect(decision).toMatchObject({ shouldNotify: true, notificationType: "download_failed" });
+    });
+
+    it("tells of a parked job only while it is processing", async () => {
+        await seedJob({ status: "processing" });
+        expect(await evaluate("parked")).toMatchObject({ shouldNotify: true, notificationType: "download_waiting" });
+
+        await prisma.downloadJob.update({ where: { id: JOB }, data: { status: "failed" } });
+        expect((await evaluate("parked")).shouldNotify).toBe(false);
     });
 });

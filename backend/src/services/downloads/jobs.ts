@@ -80,6 +80,7 @@ import { notificationService } from "../notificationService";
 import { notificationPolicyService } from "../notificationPolicyService";
 import { ACTIVE_STATUSES, FAILED_STATUSES, SETTLED_STATUSES, isActive } from "./jobStatuses";
 import type { SourceLabel } from "./failureReason";
+import { metadataOf, textOf } from "./jobMetadata";
 
 /** Where a job's download comes from. */
 export type DownloadSource = "soulseek" | "lidarr";
@@ -146,18 +147,6 @@ export function manualFileOf(job: { type: string; metadata: Prisma.JsonValue }):
 
 /** Why a manual download made before its file was kept cannot be retried, and what to do instead. */
 const SEARCH_AGAIN = "search Soulseek for the file again";
-
-/** A job's metadata as a record; empty when it holds none. */
-function metadataOf(job: { metadata?: Prisma.JsonValue }): Prisma.JsonObject {
-    const metadata = job.metadata;
-    return metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
-}
-
-/** A metadata field's text; absent when the field is missing, blank or not text. */
-function textOf(metadata: Prisma.JsonObject, key: string): string | undefined {
-    const value = metadata[key];
-    return typeof value === "string" && value ? value : undefined;
-}
 
 /** Whether a settled job ended because the user stopped it, not because the download failed. */
 export function isCancelled(job: { metadata: Prisma.JsonValue }): boolean {
@@ -1448,8 +1437,8 @@ async function tell(settled: SettledJob[], outcome: Outcome, error?: string): Pr
         );
         await tellUser(job, outcome, error);
         if (job.discoveryBatchId) batches.add(job.discoveryBatchId);
-        const importId = (job.metadata as any)?.spotifyImportJobId;
-        if (importId) imports.add(importId);
+        const importId = metadataOf(job).spotifyImportJobId;
+        if (typeof importId === "string" && importId) imports.add(importId);
         if (outcome === "complete") await yieldToEventLoop();
     }
 
@@ -1562,7 +1551,7 @@ function inLane(key: string, task: () => Promise<void>): Promise<void> {
 async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Promise<void> {
     let claimed = false;
     try {
-        const decision = await notificationPolicyService.evaluateNotification(job.id, outcome);
+        const decision = await notificationPolicyService.evaluateNotification(job, outcome);
         if (!decision.shouldNotify) {
             logger.debug(`   Suppressing ${outcome} notification: ${decision.reason}`);
             return;
@@ -1581,7 +1570,7 @@ async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Prom
                 job.userId,
                 job.subject,
                 undefined,
-                (job.metadata as any)?.artistId
+                textOf(metadataOf(job), "artistId")
             );
         } else {
             await notificationService.notifyDownloadFailed(job.userId, job.subject, error);

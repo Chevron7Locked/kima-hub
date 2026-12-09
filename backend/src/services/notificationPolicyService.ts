@@ -7,6 +7,11 @@ import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { nameKey } from "./nameFold";
 import { SETTLED_STATUSES } from "./downloads/jobStatuses";
+import { metadataOf, textOf } from "./downloads/jobMetadata";
+import type { SettledJob } from "./downloads/jobs";
+
+/** The job a notification is judged for, as its move left it. */
+export type PolicyJob = Pick<SettledJob, "id" | "userId" | "status" | "metadata">;
 
 /**
  * A download's artist or album name as compared for duplicates: nameKey, or its plain text when that has no letters.
@@ -27,15 +32,15 @@ const DUPLICATE_CHECK_WINDOW = 100;
 
 class NotificationPolicyService {
     /**
-     * Decides whether a notification is sent for a download job (`jobId`) and an event type (complete, failed, cancel,
-     * parked).
+     * Decides whether a notification is sent for a settled or parked download job and an event type (complete, failed,
+     * cancel, parked). Only a complete or failed job that passes every other rule reads the database.
      */
     async evaluateNotification(
-        jobId: string,
+        job: PolicyJob,
         eventType: "complete" | "failed" | "cancel" | "parked"
     ): Promise<NotificationDecision> {
         logger.debug(
-            `[NOTIFICATION-POLICY] Evaluating: ${jobId} (${eventType})`
+            `[NOTIFICATION-POLICY] Evaluating: ${job.id} (${eventType})`
         );
 
         // The person who cancelled a download knows it ended.
@@ -43,20 +48,8 @@ class NotificationPolicyService {
             return { shouldNotify: false, reason: "Cancelled by the user" };
         }
 
-        // Fetch job with current state
-        const job = await prisma.downloadJob.findUnique({
-            where: { id: jobId },
-        });
-
-        if (!job) {
-            return {
-                shouldNotify: false,
-                reason: "Job not found",
-            };
-        }
-
-        const metadata = (job.metadata as any) || {};
-        const downloadType = metadata.downloadType || "library";
+        const metadata = metadataOf(job);
+        const downloadType = textOf(metadata, "downloadType") ?? "library";
 
         // Discovery and Spotify Import jobs never send individual notifications
         // (they send batch notifications instead)
@@ -127,7 +120,7 @@ class NotificationPolicyService {
      * for the same album already did.
      */
     private async evaluateTerminalJob(
-        job: any,
+        job: PolicyJob,
         eventType: string,
         wantedEvent: "complete" | "failed",
         notification: {
@@ -161,10 +154,10 @@ class NotificationPolicyService {
      * Check if another job for the same artist+album has already sent a notification
      * Prevents duplicate notifications when multiple jobs exist for same album
      */
-    private async hasAlreadyNotified(job: any): Promise<boolean> {
-        const metadata = (job.metadata as any) || {};
-        const artistName = duplicateKey(metadata?.artistName);
-        const albumTitle = duplicateKey(metadata?.albumTitle);
+    private async hasAlreadyNotified(job: PolicyJob): Promise<boolean> {
+        const metadata = metadataOf(job);
+        const artistName = duplicateKey(metadata.artistName);
+        const albumTitle = duplicateKey(metadata.albumTitle);
 
         if (!artistName || !albumTitle) {
             return false;
@@ -185,14 +178,14 @@ class NotificationPolicyService {
         });
 
         for (const otherJob of otherJobs) {
-            const otherMeta = (otherJob.metadata as any) || {};
-            const otherArtist = duplicateKey(otherMeta?.artistName);
-            const otherAlbum = duplicateKey(otherMeta?.albumTitle);
+            const otherMeta = metadataOf(otherJob);
+            const otherArtist = duplicateKey(otherMeta.artistName);
+            const otherAlbum = duplicateKey(otherMeta.albumTitle);
 
             if (
                 otherArtist === artistName &&
                 otherAlbum === albumTitle &&
-                otherMeta?.notificationSent === true
+                otherMeta.notificationSent === true
             ) {
                 logger.debug(
                     `[NOTIFICATION-POLICY]   Found duplicate notification in job ${otherJob.id}`
