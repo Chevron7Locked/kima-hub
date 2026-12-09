@@ -36,6 +36,20 @@ describe("the host the backend is told the browser asked for", () => {
         expect(sent["x-kima-host"]).toBe("192.168.1.20:3030");
     });
 
+    it("carries the scheme the outer proxy served, first of several", () => {
+        const sent = carried({ host: "kima:3030", "x-forwarded-proto": "https, http" });
+        expect(sent["x-kima-proto"]).toBe("https");
+    });
+
+    it("carries the request's own scheme when no proxy sits in front", () => {
+        expect(carried({ host: "192.168.1.20:3030" })["x-kima-proto"]).toBe("http");
+    });
+
+    it("carries a scheme the client cannot set", () => {
+        const sent = carried({ host: "192.168.1.20:3030", "x-kima-proto": "https" });
+        expect(sent["x-kima-proto"]).toBe("http");
+    });
+
     it("runs for every path next.config.ts rewrites to the backend", async () => {
         const rewrites = await (await nextConfig()).rewrites!();
         const sources = (Array.isArray(rewrites) ? rewrites : (rewrites.afterFiles ?? [])).map(

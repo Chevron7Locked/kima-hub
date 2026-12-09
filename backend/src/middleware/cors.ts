@@ -2,15 +2,7 @@ import cors from "cors";
 import type { Request, RequestHandler } from "express";
 import { config } from "../config";
 import { logger } from "../utils/logger";
-
-/** The host the browser asked for: `X-Kima-Host` (the web app) or `X-Forwarded-Host`, from a trusted sender. */
-function requestHost(req: Request): string | undefined {
-    // Express keeps its compiled `trust proxy` test under this (undocumented) key; `req.hostname` drops the port.
-    const trusts = req.app.get("trust proxy fn") as (address: string, hop: number) => boolean;
-    const carried = req.get("x-kima-host") || req.get("x-forwarded-host");
-    if (carried && trusts(req.socket.remoteAddress ?? "", 0)) return carried.split(",")[0].trim();
-    return req.get("host");
-}
+import { requestHost } from "../utils/requestAddress";
 
 function allows(req: Request, origin: string): boolean {
     const listed = config.allowedOrigins;

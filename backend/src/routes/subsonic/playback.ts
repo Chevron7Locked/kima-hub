@@ -26,6 +26,7 @@ import { sendStoredFile } from "../../utils/sendStoredFile";
 import { recordPlay } from "../../services/playRecording";
 import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
 import { getLiveState, publicUserId, reportLive } from "../../services/liveListening";
+import { requestBase } from "../../utils/requestAddress";
 import { one, many } from "../../utils/subsonicParams";
 
 export const playbackRouter = Router();
@@ -141,7 +142,7 @@ playbackRouter.all("/getNowPlaying.view", wrap(async (req, res) => {
 
 // ===================== STREAMING =====================
 
-playbackRouter.all(["/hls.view", "/hls.m3u8"], wrap(async (req, res) => {
+playbackRouter.all(["/hls.view", "/hls.m3u8.view"], wrap(async (req, res) => {
     const id = one(req, "id");
     if (!id) return missingParam(req, res, "id");
 
@@ -161,7 +162,7 @@ playbackRouter.all(["/hls.view", "/hls.m3u8"], wrap(async (req, res) => {
         }
     }
 
-    const streamUrl = `${req.protocol}://${req.get("host")}/rest/stream.view?${streamParams.toString()}`;
+    const streamUrl = `${requestBase(req)}/rest/stream.view?${streamParams.toString()}`;
     const playlist = `#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:-1,${id}\n${streamUrl}\n`;
 
     res.set("Content-Type", "application/vnd.apple.mpegurl");

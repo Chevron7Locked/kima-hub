@@ -14,6 +14,7 @@ import {
     updateShareLink,
 } from "../../services/shareService";
 import { logger } from "../../utils/logger";
+import { requestBase } from "../../utils/requestAddress";
 import { one, many } from "../../utils/subsonicParams";
 import { findUserByUsername, normalizeUsername } from "../../services/users/accounts";
 
@@ -117,7 +118,7 @@ compatRouter.all("/getAvatar.view", wrap(async (req: Request, res: Response) => 
 // than a permanent empty list.
 compatRouter.all("/getShares.view", wrap(async (req: Request, res: Response) => {
     const links = await listShareLinks(req.user!.id);
-    const base = `${req.protocol}://${req.get("host")}`;
+    const base = requestBase(req);
     const shares = await Promise.all(
         links.map(async (l) => {
             const entries = await shareEntries(l.entityType as ShareEntityType, l.entityId);
@@ -167,7 +168,7 @@ compatRouter.all("/createShare.view", wrap(async (req: Request, res: Response) =
 
     try {
         const share = await createShareLink(req.user!.id, entityType, id, { expiresAt: expires.expiresAt });
-        const base = `${req.protocol}://${req.get("host")}`;
+        const base = requestBase(req);
         const entries = await shareEntries(entityType, id);
         // The reply is the link as stored (a reused link shows its own dates and visits). No description: Kima stores
         // none.
