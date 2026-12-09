@@ -33,12 +33,12 @@ describe("while the server is not answering", () => {
             rows.push(body.groupKey);
             return { id: "n1" };
         });
-        notify.error("the library scan didn't finish", { groupKey: "library-scan-failed" });
+        notify.error("library scan failed", { groupKey: "library-scan" });
         await vi.advanceTimersByTimeAsync(10_000);
         expect(rows).toEqual([]);
         up = true;
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(rows).toEqual(["library-scan-failed"]);
+        expect(rows).toEqual(["library-scan"]);
     });
 
     it("sends only the newest row under one key at each retry", async () => {

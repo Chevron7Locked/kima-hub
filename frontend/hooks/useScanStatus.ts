@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 type ScanStatus = {
@@ -22,13 +22,17 @@ const FAILED_READS_BEFORE_UNREACHABLE = 6;
  * The status of one library scan job: SSE events fill the `["scan-status", jobId]` cache, and a 2 s read backs them
  * up until the scan ends. A job the server no longer knows (404) has ended, so it reads completed. Six failed reads in
  * a row read "unreachable", which is not an outcome: the scan may be running or done, so it is asked again every 10 s
- * and reads as the server says once it answers.
+ * and reads as the server says once it answers. A new sync clears the job's cache entry, which restarts that count.
  */
 export function useScanStatus(jobId: string | null) {
+    const queryClient = useQueryClient();
     const failedReads = useRef(0);
     useEffect(() => {
         failedReads.current = 0;
-    }, [jobId]);
+        return queryClient.getQueryCache().subscribe((event) => {
+            if (event.type === "removed" && event.query.queryKey[1] === jobId) failedReads.current = 0;
+        });
+    }, [jobId, queryClient]);
 
     const { data } = useQuery<ScanStatus>({
         queryKey: ["scan-status", jobId],

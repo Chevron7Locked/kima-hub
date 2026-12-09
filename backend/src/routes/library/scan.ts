@@ -47,7 +47,7 @@ router.post("/scan", async (req, res) => {
       logger.warn(`[Scan] Moving the old Soulseek folder failed, scanning anyway: ${err.message}`);
     }
 
-    const userId = req.user?.id || "system";
+    const userId = req.user!.id;
 
     const result = await requestScan({ userId, source: "manual-scan" });
 

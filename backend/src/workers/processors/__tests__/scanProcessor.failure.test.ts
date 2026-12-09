@@ -14,7 +14,7 @@ jest.mock("../../../services/musicScanner", () => ({
     })),
 }));
 
-import type { Job } from "bullmq";
+import { UnrecoverableError, type Job } from "bullmq";
 import { prisma } from "../../../utils/db";
 import { eventBus } from "../../../services/eventBus";
 import { notificationService } from "../../../services/notificationService";
@@ -31,6 +31,7 @@ beforeEach(() => {
     jest.restoreAllMocks();
     jest.spyOn(eventBus, "emit").mockReturnValue(undefined as never);
     jest.spyOn(notificationService, "create").mockResolvedValue(undefined as never);
+    jest.spyOn(notificationService, "notifyAdmins").mockResolvedValue(undefined as never);
     jest.spyOn(logger, "error").mockImplementation(() => {});
     mockScannerChangedLibrary = false;
     mockScanLibrary.mockRejectedValue(new Error("disk gone"));
@@ -62,7 +63,7 @@ it("reports the failure once, when the attempt BullMQ will not retry has failed"
 });
 
 it("reports a job BullMQ failed as stalled, which never ran, even with attempts left", async () => {
-    const stalled = Object.assign(new Error("job stalled more than allowable limit"), { name: "UnrecoverableError" });
+    const stalled = new UnrecoverableError("job stalled more than allowable limit");
     await reportScanFailure(job(manual, 0, 3), stalled);
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
     expect(notificationService.create).toHaveBeenCalledTimes(1);
@@ -74,12 +75,36 @@ it("reports a job with a single attempt, or none set, on its only try", async ()
     expect(eventBus.emit).toHaveBeenCalledTimes(2);
 });
 
-it("files a row only for a scan a person started, and an event only when there is a person", async () => {
+it("files a person's row only for a scan a person started, and an event only when there is a person", async () => {
     await reportScanFailure(job({ source: "cron", userId: "u1" }, 1, 1), failure());
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
     expect(notificationService.create).not.toHaveBeenCalled();
     await reportScanFailure(job({ source: "cron" }, 1, 1), failure());
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
+});
+
+it("tells every admin when a scan nobody asked for fails for good, and not before its last try", async () => {
+    await reportScanFailure(job({ source: "lidarr-webhook" }, 2, 3), failure());
+    expect(notificationService.notifyAdmins).not.toHaveBeenCalled();
+    await reportScanFailure(job({ source: "lidarr-webhook" }, 3, 3), failure());
+    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+    expect(notificationService.notifyAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Library scan failed", groupKey: "library-scan", message: "disk gone" }),
+    );
+    expect(eventBus.emit).not.toHaveBeenCalled();
+});
+
+it("tells the admins about an automatic scan with no source too, but not about a scan someone asked for", async () => {
+    await reportScanFailure(job({}, 1, 1), failure());
+    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+    await reportScanFailure(job(manual, 1, 1), failure());
+    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+});
+
+it("logs an admin notice it could not file instead of rejecting", async () => {
+    jest.spyOn(notificationService, "notifyAdmins").mockRejectedValue(new Error("db down"));
+    await expect(reportScanFailure(job({}, 1, 1), failure())).resolves.toBeUndefined();
+    expect(logger.error).toHaveBeenCalled();
 });
 
 it("fails a scan without reporting it: the worker does that once, after the last try", async () => {

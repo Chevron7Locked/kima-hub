@@ -44,7 +44,8 @@ export function useLibrarySync() {
             notify.error(
                 (error as ApiError | null)?.status === 403
                     ? "only an admin can scan the library"
-                    : "couldn't start the library scan"
+                    : "couldn't start the library scan",
+                { groupKey: "library-scan-start" },
             );
             return false;
         }

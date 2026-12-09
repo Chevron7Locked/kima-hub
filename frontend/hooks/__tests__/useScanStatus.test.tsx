@@ -17,13 +17,16 @@ function Probe({ jobId }: { jobId: string | null }) {
 
 async function mount(jobId: string | null) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () =>
-        dom.root.render(
-            <QueryClientProvider client={client}>
-                <Probe jobId={jobId} />
-            </QueryClientProvider>,
-        ),
-    );
+    const render = () =>
+        act(async () =>
+            dom.root.render(
+                <QueryClientProvider client={client}>
+                    <Probe jobId={jobId} />
+                </QueryClientProvider>,
+            ),
+        );
+    await render();
+    return { client, render };
 }
 
 beforeEach(() => {
@@ -98,6 +101,18 @@ describe("the scan status of a job", () => {
         expect(dom.host.textContent).toBe("active");
         await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
         expect(dom.host.textContent).toBe("completed");
+    });
+
+    it("counts failed reads afresh once a new sync clears the job, so its first failed read is not unreachable", async () => {
+        getScanStatus.mockRejectedValue(Object.assign(new Error("server error"), { status: 500 }));
+        const { client, render } = await mount("scan-full");
+        await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+        expect(dom.host.textContent).toBe("unreachable");
+
+        await act(async () => { client.removeQueries({ queryKey: ["scan-status", "scan-full"] }); });
+        await render();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+        expect(dom.host.textContent).toBe("none");
     });
 
     it("keeps polling while the scan is active, then stops once it completes", async () => {

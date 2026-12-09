@@ -17,6 +17,7 @@ import { randomUUID } from "crypto";
 import { UnrecoverableError, type Job } from "bullmq";
 import { Prisma, type DiscoveryBatch } from "@prisma/client";
 import { discoverQueue } from "../../workers/queues";
+import { failedForGood } from "../../workers/failedForGood";
 import { resolveGenerationWeekStart, weekStartKey } from "../../lib/discoveryWeek";
 import { redisClient } from "../../utils/redis";
 import { distributedLock, type LockWait } from "../../utils/distributedLock";
@@ -265,8 +266,7 @@ function reasonFor(error: Error): string {
 export async function weeklyJobFailed(job: Job<WeeklyJobData> | undefined, error: Error): Promise<void> {
     if (!job) return;
     try {
-        const triesLeft = job.attemptsMade < (job.opts.attempts ?? 1);
-        if (triesLeft && !(error instanceof UnrecoverableError)) return;
+        if (!failedForGood(job, error)) return;
         // Read without the generate lock: the job has ended. A cancel after this read came after the failure, which
         // it did not cause, so the notice is still true.
         if (await weeklyJobCancelled(job.data.userId)) return;

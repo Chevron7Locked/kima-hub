@@ -32,6 +32,22 @@ function deriveMessage(p: number): string {
     return "Scanning your music library...";
 }
 
+const stopped = (title: string, reason: string) => ({
+    title,
+    progress: 0,
+    message: "",
+    completedSteps: [] as string[],
+    error: reason,
+});
+
+const running = (percent: number, text: string, steps: string[]) => ({
+    title: "Setting Things Up",
+    progress: percent,
+    message: text,
+    completedSteps: steps,
+    error: "",
+});
+
 export default function SyncPage() {
     const queryClient = useQueryClient();
     const router = useRouter();
@@ -45,73 +61,32 @@ export default function SyncPage() {
     const { data: scanStatus } = useScanStatus(scanJobId);
 
     // Derive display state from scanStatus (no setState in effects)
-    const { progress, message, completedSteps, error } = useMemo(() => {
-        if (initFailed) {
-            return {
-                progress: 0,
-                message: "",
-                completedSteps: [] as string[],
-                error: initError,
-            };
-        }
-
+    const { title, progress, message, completedSteps, error } = useMemo(() => {
+        if (initFailed) return stopped("Sync Didn't Finish", initError);
         if (startWaiting) {
-            return {
-                progress: 0,
-                message: "",
-                completedSteps: [] as string[],
-                error: "The server is not answering, so the scan has not started. This page keeps trying.",
-            };
+            return stopped(
+                "Lost Touch With The Server",
+                "The server is not answering, so the scan has not started. This page keeps trying.",
+            );
         }
-
         if (scanUnreachable(scanStatus?.status)) {
-            return {
-                progress: 0,
-                message: "",
-                completedSteps: [] as string[],
-                error: "The server stopped answering, so the scan's outcome is not known. This page keeps checking.",
-            };
+            return stopped(
+                "Lost Touch With The Server",
+                "The server stopped answering, so the scan's outcome is not known. This page keeps checking.",
+            );
         }
-
         if (scanStatus?.status === "failed") {
-            return {
-                progress: 0,
-                message: "",
-                completedSteps: [] as string[],
-                error: "Scan failed. You can skip and try again later.",
-            };
+            return stopped("Sync Didn't Finish", "Scan failed. You can skip and try again later.");
         }
-
         if (scanStatus?.status === "completed") {
-            return {
-                progress: 100,
-                message: "All set! Redirecting...",
-                completedSteps: ["tracks", "library", "albums", "indexes"],
-                error: "",
-            };
+            return running(100, "All set! Redirecting...", ["tracks", "library", "albums", "indexes"]);
         }
-
         if (scanStatus?.status === "active") {
             const p = scanStatus.progress || 0;
-            return {
-                progress: deriveProgress(p),
-                message: deriveMessage(p),
-                completedSteps: deriveSteps(p),
-                error: "",
-            };
+            return running(deriveProgress(p), deriveMessage(p), deriveSteps(p));
         }
-
-        return {
-            progress: 0,
-            message: "Scanning your music library...",
-            completedSteps: [] as string[],
-            error: "",
-        };
+        return running(0, "Scanning your music library...", []);
     }, [scanStatus, initFailed, initError, startWaiting]);
-
-    const heading = initFailed || scanStatus?.status === "failed"
-        ? "Sync Didn't Finish"
-        : startWaiting || scanUnreachable(scanStatus?.status) ? "Lost Touch With The Server" : "Setting Things Up";
 
     useEffect(() => {
         let mounted = true;
@@ -184,7 +159,7 @@ export default function SyncPage() {
                     <div className="p-6 md:p-8 space-y-6">
                         <div>
                             <h2 className="text-2xl font-bold text-white mb-1">
-                                {heading}
+                                {title}
                             </h2>
                             {!error && (
                                 <p className="text-[var(--text-secondary)]">

@@ -49,25 +49,25 @@ describe("a library scan that was refused", () => {
     it("says only an admin can scan when the reply was 403", async () => {
         scanLibrary.mockRejectedValue(refusal("Request failed", 403));
         await syncOnce();
-        expect(notifyError).toHaveBeenCalledWith("only an admin can scan the library");
+        expect(notifyError).toHaveBeenCalledWith("only an admin can scan the library", { groupKey: "library-scan-start" });
     });
 
     it("does not blame permissions for a 500 whose message mentions admin or 403", async () => {
         scanLibrary.mockRejectedValue(refusal("admin job 403 crashed", 500));
         await syncOnce();
-        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan");
+        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan", { groupKey: "library-scan-start" });
     });
 
     it("says it could not start when there is no reply at all", async () => {
         scanLibrary.mockRejectedValue(new TypeError("Failed to fetch"));
         await syncOnce();
-        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan");
+        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan", { groupKey: "library-scan-start" });
     });
 
     it("still says it could not start when something other than an error was thrown", async () => {
         scanLibrary.mockRejectedValue(null);
         await syncOnce();
-        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan");
+        expect(notifyError).toHaveBeenCalledWith("couldn't start the library scan", { groupKey: "library-scan-start" });
     });
 });
 
