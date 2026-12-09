@@ -4,7 +4,7 @@ import { pathFor } from "@/lib/paths";
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { queryKeys, usePodcastQuery } from "@/hooks/useQueries";
+import { queryKeys, usePodcastQuery, usePodcastPreviewQuery, useSimilarPodcastsQuery } from "@/hooks/useQueries";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import type { Podcast, PodcastPreview, DiscoveryPodcast, Episode } from "../types";
@@ -21,7 +21,7 @@ export function usePodcastData() {
       const saved = localStorage.getItem(
         `kima_podcast_sort_order_${podcastId}`
       );
-      return (saved as "newest" | "oldest") || "newest";
+      return saved === "oldest" ? "oldest" : "newest";
     }
     return "newest";
   });
@@ -67,22 +67,18 @@ export function usePodcastData() {
     return unsubscribe;
   }, [refetch, queryClient, podcastId, sortOrder]);
 
-  // A show not followed yet is read as a preview; similar shows load for both.
-  const [previewData, setPreviewData] = useState<PodcastPreview | null>(null);
-  const [previewLoadState, setPreviewLoadState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [similarPodcasts, setSimilarPodcasts] = useState<DiscoveryPodcast[]>([]);
+  // A show not followed yet is read as a preview; each podcast has its own queries, so nothing carries over.
+  const preview = usePodcastPreviewQuery(podcastId, isAuthenticated && !isPodcastLoading && !podcast);
+  const previewData = (preview.data as PodcastPreview | undefined) ?? null;
+  const previewError = preview.isError && !preview.data ? preview.error?.message || "Could not load podcast" : null;
 
-  // Reset preview/error state when navigating between podcasts so a previous
-  // page's error UI does not sticky-state into the next podcast's view.
-  const [prevPodcastId, setPrevPodcastId] = useState(podcastId);
-  if (prevPodcastId !== podcastId) {
-    setPrevPodcastId(podcastId);
-    setPreviewLoadState('idle');
-    setPreviewError(null);
-    setPreviewData(null);
-    setSimilarPodcasts([]);
-  }
+  // A preview of a show that has since been followed goes to the followed show. A cached preview waits for the fresh
+  // read: the show may have been removed since.
+  const subscribedId = previewData?.isSubscribed ? previewData.subscribedPodcastId : undefined;
+  const previewFresh = !preview.isFetching && !preview.isError;
+  useEffect(() => {
+    if (!podcast && subscribedId && previewFresh) router.replace(pathFor("/podcasts", subscribedId));
+  }, [podcast, subscribedId, previewFresh, router]);
 
   const rawCoverUrl = podcast?.coverUrl || previewData?.coverUrl;
   const heroImage = rawCoverUrl ? api.getCoverArtUrl(rawCoverUrl, 1200) : null;
@@ -92,54 +88,8 @@ export function usePodcastData() {
   // A show's neighbours come from its categories' charts, worked out by the server for a followed show and a
   // previewed one alike.
   const previewItunesId = previewData?.itunesId ?? null;
-  useEffect(() => {
-    if (!isAuthenticated || (!podcast?.id && !previewItunesId)) return;
-
-    let cancelled = false;
-
-    async function loadSimilarPodcasts() {
-      try {
-        const similar = podcast?.id
-          ? await api.getSimilarPodcasts(podcastId)
-          : await api.getPreviewSimilarPodcasts(previewItunesId!);
-        if (!cancelled) setSimilarPodcasts(similar);
-      } catch {
-        // The shelf is extra: without it the page just shows no "more like this".
-      }
-    }
-
-    loadSimilarPodcasts();
-    return () => { cancelled = true; };
-  }, [podcast?.id, isAuthenticated, podcastId, previewItunesId]);
-
-  // An unsubscribed podcast is shown from its directory preview instead.
-  useEffect(() => {
-    if (isPodcastLoading || podcast || !isAuthenticated) return;
-
-    let cancelled = false;
-
-    async function loadPreviewData() {
-      setPreviewLoadState('loading');
-      try {
-        const preview = await api.previewPodcast(podcastId);
-        if (cancelled) return;
-        setPreviewData(preview);
-        setPreviewLoadState('done');
-
-        if (preview.isSubscribed && preview.subscribedPodcastId) {
-          router.replace(pathFor("/podcasts", preview.subscribedPodcastId));
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setPreviewLoadState('error');
-          setPreviewError(err instanceof Error ? err.message : "Could not load podcast");
-        }
-      }
-    }
-
-    loadPreviewData();
-    return () => { cancelled = true; };
-  }, [isPodcastLoading, podcast, isAuthenticated, podcastId, router]);
+  const similarSource = podcast?.id ? { followedId: podcastId } : previewItunesId ? { itunesId: previewItunesId } : null;
+  const similarPodcasts: DiscoveryPodcast[] = useSimilarPodcastsQuery(similarSource, isAuthenticated).data ?? [];
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -171,15 +121,12 @@ export function usePodcastData() {
   // The server pages from the end that was asked for, so the episodes are already in the chosen order.
   const episodes: Episode[] = podcast?.episodes ?? [];
 
-  const needsPreviewLoad = !podcast && previewLoadState === 'idle';
-  const isLoadingPreview = previewLoadState === 'loading';
-  const isLoading = isPodcastLoading || needsPreviewLoad || isLoadingPreview;
+  const isLoading = isPodcastLoading || (!podcast && preview.isPending);
 
   return {
     podcastId,
     podcast: podcast as Podcast | undefined,
     previewData,
-    previewLoadState,
     previewError,
     displayData,
     isLoading,

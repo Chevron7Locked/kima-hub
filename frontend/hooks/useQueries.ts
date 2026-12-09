@@ -54,6 +54,8 @@ export const queryKeys = {
     podcasts: () => ["podcasts"] as const,
     podcast: (id: string) => ["podcast", id] as const,
     podcastEpisodes: (id: string, order: string) => ["podcast", id, order] as const,
+    podcastPreview: (id: string) => ["podcast-preview", id] as const,
+    podcastSimilar: (source: string, id: string) => ["podcast-similar", source, id] as const,
     podcastsListening: () => ["podcasts", "listening"] as const,
     podcastsForYou: () => ["podcasts", "for-you"] as const,
     podcastCategories: () => ["podcasts", "categories"] as const,
@@ -325,15 +327,8 @@ export function usePodcastQuery(
             try {
                 return await api.getPodcast(id, { order, limit: EPISODE_PAGE, offset: pageParam });
             } catch (error) {
-                // If podcast not found (404), return null to allow preview mode
-                const err = error as { status?: number; message?: string };
-                if (
-                    err.status === 404 ||
-                    err.message?.includes("not found") ||
-                    err.message?.includes("not subscribed")
-                ) {
-                    return null;
-                }
+                // The route answers 404 for a show that does not exist or is not followed: preview mode.
+                if ((error as { status?: number }).status === 404) return null;
                 // For other errors, throw to trigger error state
                 throw error;
             }
@@ -373,6 +368,33 @@ export function usePodcastQuery(
         loadMore: query.fetchNextPage,
         loadingMore: query.isFetchingNextPage,
     };
+}
+
+/** A show not followed yet, read from its directory entry and feed. A show already followed says so. */
+export function usePodcastPreviewQuery(id: string, enabled: boolean) {
+    return useQuery({
+        queryKey: queryKeys.podcastPreview(id),
+        queryFn: () => api.previewPodcast(id),
+        enabled,
+        // Whether the show is followed can change between visits, so every visit asks again.
+        staleTime: 0,
+        retry: false,
+    });
+}
+
+/** Shows like one, worked out by the server from its categories' charts, for a followed show or a previewed one. */
+export function useSimilarPodcastsQuery(source: { followedId: string } | { itunesId: string } | null, enabled: boolean) {
+    const followedId = source && "followedId" in source ? source.followedId : null;
+    const itunesId = source && "itunesId" in source ? source.itunesId : null;
+    return useQuery({
+        queryKey: followedId
+            ? queryKeys.podcastSimilar("followed", followedId)
+            : queryKeys.podcastSimilar("preview", itunesId ?? ""),
+        queryFn: () => (followedId ? api.getSimilarPodcasts(followedId) : api.getPreviewSimilarPodcasts(itunesId!)),
+        enabled: enabled && source !== null,
+        // The shelf is extra: a failure leaves the page without "more like this".
+        retry: false,
+    });
 }
 
 /**

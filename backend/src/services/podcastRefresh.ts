@@ -41,7 +41,7 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
         })).map(e => [e.guid, e])
     );
 
-    let newEpisodesCount = 0;
+    const fresh: Prisma.PodcastEpisodeUncheckedCreateInput[] = [];
     const seen = new Set<string>();
     for (const ep of result.episodes) {
         // A guid listed twice is one episode.
@@ -49,13 +49,7 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
         seen.add(ep.guid);
         const have = stored.get(ep.guid);
         if (!have) {
-            // upsert, not create: manual and automatic refreshes can race on the (podcastId, guid) unique key.
-            await prisma.podcastEpisode.upsert({
-                where: { podcastId_guid: { podcastId, guid: ep.guid } },
-                create: episodeRow(podcastId, ep),
-                update: {},
-            });
-            newEpisodesCount++;
+            fresh.push(episodeRow(podcastId, ep));
             continue;
         }
         // A new address is new audio: the cached copy and its measured figures belong to the old one.
@@ -76,6 +70,11 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
         // filed its copy since then is found here, and one that starts to file now sees the new address and discards.
         if (audioChanged) await dropCachedEpisode(have.id);
     }
+    // One insert for all the new episodes; skipDuplicates because manual and automatic refreshes can race on the
+    // (podcastId, guid) unique key, and the count is of the rows this refresh stored.
+    const { count: newEpisodesCount } = fresh.length
+        ? await prisma.podcastEpisode.createMany({ data: fresh, skipDuplicates: true })
+        : { count: 0 };
 
     await prisma.podcast.update({
         where: { id: podcastId },
@@ -86,7 +85,7 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
             imageUrl: result.podcast.imageUrl,
             language: result.podcast.language,
             explicit: result.podcast.explicit || false,
-            episodeCount: result.episodes.length,
+            episodeCount: distinctEpisodes(result.episodes),
             lastRefreshed: new Date(),
             feedEtag: result.etag || null,
             feedLastModified: result.lastModified || null,
@@ -97,8 +96,11 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
         await assignCategories(podcastId, podcast.itunesId, result.podcast.categoryNames, "background");
     }
 
-    return { newEpisodesCount, totalEpisodes: result.episodes.length };
+    return { newEpisodesCount, totalEpisodes: distinctEpisodes(result.episodes) };
 }
+
+/** How many episodes a feed holds: a guid it lists twice is one. */
+export const distinctEpisodes = (episodes: { guid: string }[]): number => new Set(episodes.map((e) => e.guid)).size;
 
 /** A feed episode as the row that stores it. */
 export function episodeRow(podcastId: string, ep: FeedEpisode): Prisma.PodcastEpisodeUncheckedCreateInput {

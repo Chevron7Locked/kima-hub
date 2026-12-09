@@ -91,8 +91,8 @@ it("saves the feed's validators once its episodes are stored", async () => {
 
 it("keeps the old validators when storing an episode fails, so the next refresh reads the feed again", async () => {
     parseFeed.mockResolvedValue(feed([feedEpisode("g2"), feedEpisode("g3")]));
-    const upsert = jest.spyOn(prisma.podcastEpisode, "upsert");
-    upsert.mockRejectedValueOnce(new Error("database went away"));
+    const create = jest.spyOn(prisma.podcastEpisode, "createMany");
+    create.mockRejectedValueOnce(new Error("database went away"));
 
     await expect(refreshPodcastFeed(P)).rejects.toThrow("database went away");
 
@@ -164,9 +164,29 @@ it("keeps the stored date, length and size when the feed gives none of its own",
     expect(ep.fileSize).toBe(5);
 });
 
-it("counts an episode once when the feed lists its guid twice", async () => {
-    parseFeed.mockResolvedValue(feed([feedEpisode("g2"), feedEpisode("g2")]));
-    expect(await refreshPodcastFeed(P)).toEqual({ newEpisodesCount: 1, totalEpisodes: 2 });
+it("stores every new episode in one insert, and counts only the rows it stored when a refresh raced it", async () => {
+    parseFeed.mockResolvedValue(feed([feedEpisode("g1"), feedEpisode("g2"), feedEpisode("g3"), feedEpisode("g4")]));
+    const upsert = jest.spyOn(prisma.podcastEpisode, "upsert");
+    const insert = prisma.podcastEpisode.createMany.bind(prisma.podcastEpisode);
+    const create = jest.spyOn(prisma.podcastEpisode, "createMany");
+    // Another refresh stores g3 between this one's read of what is stored and its insert.
+    create.mockImplementationOnce((async (args: Parameters<typeof insert>[0]) => {
+        await prisma.podcastEpisode.create({
+            data: { podcastId: P, guid: "g3", title: "raced", audioUrl: "https://x.invalid/3", publishedAt: new Date() },
+        });
+        return insert(args);
+    }) as never);
+
+    expect(await refreshPodcastFeed(P)).toEqual({ newEpisodesCount: 2, totalEpisodes: 4 });
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await prisma.podcastEpisode.count({ where: { podcastId: P } })).toBe(4);
+});
+
+it("counts an episode once when the feed lists its guid twice, in the reply and on the show", async () => {
+    parseFeed.mockResolvedValue(feed([feedEpisode("g1"), feedEpisode("g2"), feedEpisode("g2"), feedEpisode("g3")]));
+    expect(await refreshPodcastFeed(P)).toEqual({ newEpisodesCount: 2, totalEpisodes: 3 });
+    expect((await show()).episodeCount).toBe(3);
+    expect(await prisma.podcastEpisode.count({ where: { podcastId: P } })).toBe(3);
 });
 
 it("a 304 changes nothing but the refresh time", async () => {

@@ -4,7 +4,7 @@
  */
 import { loadRecording, startReplayServer, type ReplayServer } from "../../__tests__/helpers/replayServer";
 import { prisma } from "../../utils/db";
-import { waitForRedisReady } from "../../utils/redis";
+import { redisClient, waitForRedisReady } from "../../utils/redis";
 import { clearCatalogCache } from "./helpers/catalogCache";
 import * as catalog from "../podcastCatalog";
 import { setEnv } from "../../__tests__/helpers/env";
@@ -62,6 +62,47 @@ it("names a show's categories most specific first, without Apple's root", async 
     expect(shows.get("1276705357")!.categoryIds).toEqual([1485, 1483, 1486]);
     expect(shows.get("367330921")!.categoryIds).toEqual([1303]);
     expect(shows.has("not-an-id")).toBe(false);
+});
+
+it("reads the cached shows in one round trip and writes the new ones in one", async () => {
+    await clearCatalogCache();
+    const ids = [DND, "1276705357", "367330921"];
+    const mget = jest.spyOn(redisClient, "mget");
+    const get = jest.spyOn(redisClient, "get");
+    const setex = jest.spyOn(redisClient, "setex");
+    const pipeline = jest.spyOn(redisClient, "pipeline");
+    try {
+        const first = await catalog.lookupShows(ids);
+        expect(first.size).toBe(3);
+        expect(mget).toHaveBeenCalledTimes(1);
+        expect(mget.mock.calls[0][0]).toHaveLength(3);
+        expect(pipeline).toHaveBeenCalledTimes(1);
+        expect(get).not.toHaveBeenCalled();
+        expect(setex).not.toHaveBeenCalled();
+        expect(await redisClient.ttl(`podcasts:lookup:v3:${DND}`)).toBeGreaterThan(6 * 24 * 3600);
+
+        const again = await catalog.lookupShows(ids);
+        expect(again.get(DND)).toEqual(first.get(DND));
+        expect(mget).toHaveBeenCalledTimes(2);
+        expect(pipeline).toHaveBeenCalledTimes(1);
+    } finally {
+        jest.restoreAllMocks();
+    }
+});
+
+it("reads a damaged cache entry, or a failed cache read, as a miss and asks Apple", async () => {
+    await clearCatalogCache();
+    await redisClient.set(`podcasts:lookup:v3:${DND}`, "{not json");
+    expect((await catalog.lookupShows([DND])).get(DND)?.itunesId).toBe(DND);
+
+    await clearCatalogCache();
+    const mget = jest.spyOn(redisClient, "mget").mockRejectedValueOnce(new Error("redis went away"));
+    try {
+        expect((await catalog.lookupShows([DND])).get(DND)?.itunesId).toBe(DND);
+        expect(mget).toHaveBeenCalledTimes(1);
+    } finally {
+        jest.restoreAllMocks();
+    }
 });
 
 it("maps a feed's own category names onto Apple's ids and drops names Apple does not use", async () => {

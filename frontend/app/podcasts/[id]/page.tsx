@@ -26,7 +26,6 @@ export default function PodcastDetailPage() {
         podcastId,
         podcast,
         previewData,
-        previewLoadState,
         previewError,
         displayData,
         isLoading,
@@ -62,11 +61,11 @@ export default function PodcastDetailPage() {
         pause,
     } = usePodcastActions(podcastId);
 
-    if (previewLoadState === "error") {
+    if (previewError) {
         return (
             <PageMessage
                 title="couldn't load this podcast"
-                description={previewError || undefined}
+                description={previewError}
                 action={{ label: "podcasts", href: "/podcasts" }}
             />
         );

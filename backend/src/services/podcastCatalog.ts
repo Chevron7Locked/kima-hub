@@ -210,19 +210,26 @@ export async function lookupShows(itunesIds: string[], priority: ApplePriority =
     const out = new Map<string, LookupShow>();
     const ids = [...new Set(itunesIds.filter((id) => /^\d+$/.test(id)))];
     const missing: string[] = [];
-    for (const id of ids) {
-        try {
-            const hit = await redisClient.get(lookupKey(id));
-            if (hit) {
-                const show = JSON.parse(hit) as LookupShow | null;
-                if (show) out.set(id, show);
-                continue;
-            }
-        } catch (err) {
-            logger.warn(`[PodcastCatalog] Redis read failed for ${lookupKey(id)}: ${(err as Error).message}`);
-        }
-        missing.push(id);
+    let cached: (string | null)[] = [];
+    try {
+        if (ids.length > 0) cached = await redisClient.mget(ids.map(lookupKey));
+    } catch (err) {
+        logger.warn(`[PodcastCatalog] Redis read of ${ids.length} shows failed: ${(err as Error).message}`);
     }
+    ids.forEach((id, i) => {
+        const hit = cached[i];
+        if (!hit) {
+            missing.push(id);
+            return;
+        }
+        try {
+            const show = JSON.parse(hit) as LookupShow | null;
+            if (show) out.set(id, show);
+        } catch (err) {
+            logger.warn(`[PodcastCatalog] Unreadable cached show ${lookupKey(id)}: ${(err as Error).message}`);
+            missing.push(id);
+        }
+    });
     // Apple answers up to 200 ids in one lookup; ids it does not know are remembered as unknown.
     for (let i = 0; i < missing.length; i += LOOKUP_BATCH) {
         const batch = missing.slice(i, i + LOOKUP_BATCH);
@@ -244,14 +251,18 @@ export async function lookupShows(itunesIds: string[], priority: ApplePriority =
                 episodeCount: r.trackCount || 0,
             });
         }
+        const write = redisClient.pipeline();
         for (const id of batch) {
             const show = found.get(id) ?? null;
             if (show) out.set(id, show);
-            try {
-                await redisClient.setex(lookupKey(id), 7 * DAY, JSON.stringify(show));
-            } catch (err) {
-                logger.warn(`[PodcastCatalog] Redis write failed for ${lookupKey(id)}: ${(err as Error).message}`);
-            }
+            write.setex(lookupKey(id), 7 * DAY, JSON.stringify(show));
+        }
+        try {
+            const replies = await write.exec();
+            const failed = replies?.find(([err]) => err);
+            if (failed) throw failed[0];
+        } catch (err) {
+            logger.warn(`[PodcastCatalog] Redis write of ${batch.length} shows failed: ${(err as Error).message}`);
         }
     }
     return out;

@@ -5,7 +5,7 @@ import { forgetSearchesOf } from "../services/search";
 import { upstreamFailure, upstreamUnreachable } from "../utils/upstream";
 import { prisma, Prisma } from "../utils/db";
 import { FeedReadError, rssParserService } from "../services/rss-parser";
-import { episodeRow, refreshPodcastFeed } from "../services/podcastRefresh";
+import { distinctEpisodes, episodeRow, refreshPodcastFeed } from "../services/podcastRefresh";
 import { parseRangeHeader } from "../utils/rangeParser";
 import { invalidRequest, safeError } from "../utils/errors";
 import { guardedAxios, validateUrlForFetch } from "../utils/ssrf";
@@ -822,7 +822,7 @@ router.post("/subscribe", async (req, res) => {
                     itunesId: finalItunesId,
                     language: podcastData.language,
                     explicit: podcastData.explicit || false,
-                    episodeCount: episodes.length,
+                    episodeCount: distinctEpisodes(episodes),
                     feedEtag: subscribeResult.etag || null,
                     feedLastModified: subscribeResult.lastModified || null,
                 },

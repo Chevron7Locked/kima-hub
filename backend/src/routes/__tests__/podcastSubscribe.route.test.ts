@@ -29,6 +29,11 @@ const FEED = `<?xml version="1.0"?><rss version="2.0"><channel><title>Race Show<
 <item><title>Ep 1</title><guid>race-1</guid><pubDate>Mon, 13 Oct 2026 10:00:00 GMT</pubDate>
 <enclosure url="https://cdn.example.invalid/1.mp3" length="1000" type="audio/mpeg"/></item></channel></rss>`;
 
+const ITEM = (guid: string) => `<item><title>${guid}</title><guid>${guid}</guid><pubDate>Mon, 13 Oct 2026 10:00:00 GMT</pubDate>
+<enclosure url="https://cdn.example.invalid/${guid}.mp3" length="1000" type="audio/mpeg"/></item>`;
+const DUPLICATE_FEED = `<?xml version="1.0"?><rss version="2.0"><channel><title>Dup Show</title><description>d</description>
+${ITEM("d-1")}${ITEM("d-1")}${ITEM("d-2")}</channel></rss>`;
+
 const cleanup = async () => {
     await prisma.podcast.deleteMany({ where: { OR: [{ id: STORED }, { feedUrl: { startsWith: feedBase || "http://public.test" } }] } });
 };
@@ -49,6 +54,10 @@ beforeAll(async () => {
         if (req.url === "/gone.xml") {
             res.writeHead(404);
             return res.end("not here");
+        }
+        if (req.url === "/dup.xml") {
+            res.writeHead(200, { "Content-Type": "application/rss+xml" });
+            return res.end(DUPLICATE_FEED);
         }
         if (req.url === "/page.xml") {
             res.writeHead(200, { "Content-Type": "text/html" });
@@ -107,6 +116,14 @@ it("survives two follows of a new show at once: one show stored, both answered",
     expect(a.body.podcast.id).toBe(b.body.podcast.id);
     expect(await prisma.podcast.count({ where: { feedUrl } })).toBe(1);
     expect(await prisma.podcastSubscription.count({ where: { userId: USER, podcastId: a.body.podcast.id } })).toBe(1);
+});
+
+it("counts an episode once when the feed lists its guid twice", async () => {
+    const res = await request(app).post("/podcasts/subscribe").send({ feedUrl: `${feedBase}/dup.xml` });
+    expect(res.status).toBe(200);
+    const stored = await prisma.podcast.findUniqueOrThrow({ where: { id: res.body.podcast.id } });
+    expect(stored.episodeCount).toBe(2);
+    expect(await prisma.podcastEpisode.count({ where: { podcastId: stored.id } })).toBe(2);
 });
 
 it("stores an Apple id only when Apple says it names the feed, so no one can claim a real show's id", async () => {
