@@ -146,8 +146,15 @@ playbackRouter.all(["/hls.view", "/hls.m3u8.view"], wrap(async (req, res) => {
     const id = one(req, "id");
     if (!id) return missingParam(req, res, "id");
 
+    const track = await prisma.track.findFirst({
+        where: { id, ...PLAYABLE_SONG },
+        include: { album: { include: { artist: ARTIST_SELECT } } },
+    });
+    if (!track) return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
+    const [song] = await mapSongs([track]);
+
     const streamParams = new URLSearchParams();
-    streamParams.set("id", id);
+    streamParams.set("id", track.id);
 
     const firstBitRate = one(req, "bitRate");
     if (firstBitRate?.trim()) {
@@ -162,10 +169,23 @@ playbackRouter.all(["/hls.view", "/hls.m3u8.view"], wrap(async (req, res) => {
         }
     }
 
+    // A song whose length was never read counts as one second, the shortest a valid playlist can say.
+    const seconds = Math.max(1, song["@_duration"]);
+    const oneLine = (text: string) => text.replace(/[\r\n]+/g, " ");
     const streamUrl = `${requestBase(req)}/rest/stream.view?${streamParams.toString()}`;
-    const playlist = `#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:-1,${id}\n${streamUrl}\n`;
+    const playlist = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        `#EXT-X-TARGETDURATION:${seconds}`,
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        `#EXTINF:${seconds},${oneLine(`${song["@_artist"]} - ${song["@_title"]}`)}`,
+        streamUrl,
+        "#EXT-X-ENDLIST",
+        "",
+    ].join("\n");
 
     res.set("Content-Type", "application/vnd.apple.mpegurl");
+    res.set("Cache-Control", "no-store");
     return res.send(playlist);
 }));
 
