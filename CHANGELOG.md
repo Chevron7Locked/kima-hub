@@ -59,6 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the radio page, the "by mood" note sits closer to its heading. On a podcast you don't follow, there is less space under the "latest episodes" note.
 - The sleep timer's options work like the app's other popovers: opening them puts the keyboard focus on the first option, Tab stays inside them, and closing them returns the focus to the timer button.
 - The all-in-one image updates its database at start with the same steps as the separate backend image, and logs the same `[MIGRATE]` lines; like it, it now stops at start when it cannot mark an older database's first migration applied, instead of carrying on. The separate backend image no longer waits 3 seconds before that update.
+- The release radar no longer asks Lidarr for its whole artist list on every load to count monitored artists; a change made directly in Lidarr shows up within 30 seconds.
+- The database drops 31 duplicate or unused indexes, so writes to those tables are a little lighter and the database is smaller.
+- The Discover artist page now hides demos, interviews, audio dramas, audiobooks and spoken-word releases from an artist's albums, the same as the library artist page. An artist with more than 100 albums or EPs on MusicBrainz now lists all of them on both artist pages (a Discover page already viewed in the last day shows the full list once its cache expires).
+- Opening a podcast's similar shows, and refreshing a show with many episodes, makes fewer round trips to Redis and the database, so both are faster.
+- Discover checks each candidate album against your library once instead of twice, so weekly runs on large libraries are lighter.
+- Stats, browse playlists, audiobook series and Discover pages refresh through the shared cache. Discover reloads right after retrying unavailable albums instead of after 15 seconds. Browse playlists are cached for 10 minutes and shared with Home, clearing a search no longer re-requests, and a failed search or playlist read shows an error state without hiding what was already there.
+
+### Removed
+- The unused image backfill status and start endpoints (`/api/library/image-backfill/*`); the image backfill still runs at startup.
 
 ### Fixed
 - Stopping the all-in-one container now shuts Kima down cleanly. The analyzers stop first, then the backend gets up to 8 seconds to finish the download checks and webhook events in hand, then Redis and the database close. Before, the stop signal never reached the backend, and the database was cut off. This takes longer than Docker's default 10 seconds, so give the container 30: `--stop-timeout 30` with `docker run`, `stop_grace_period: 30s` in Compose. The install docs and the all-in-one Compose files now do.
@@ -223,6 +232,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Lidarr address that reaches something other than Lidarr (a proxy with no route to it) is now reported as such, and no longer makes downloads or Discover albums look removed. A refused API key is now named as such in the connection test.
 - A misrouted reverse proxy, or a Lidarr reply that does not list the album, no longer makes a stop or release look settled while Lidarr still watches the album: Kima counts an album let go only when Lidarr lists it unmonitored, or answers an error and then says it no longer has it.
 - A download that finishes because another download already brought the album in now stops Lidarr watching that album, unless Lidarr already has every track of it. If Kima is stopped before it can tell Lidarr, it tells Lidarr later, and one download whose check goes wrong no longer stops the others being checked.
+- The first-scan page and the sync button no longer wait forever on a scan the server forgot or cannot report on: the page finishes or shows the not-finished state, the button stops spinning and tells the notification tray, and skipping no longer sends you home twice.
+- A past Discover pick stays out of new weeks for the months set under album exclusion in your Discover settings; 0 means none. Before, a pick from a recent week also stayed out for about a month whatever the setting.
+- Saving a mix as a playlist twice at once (a double click, or two tabs) now answers the already-saved reply instead of an error.
+- The radio's decade station for the 0s now plays songs from years 1-9 only, no longer 2000s songs, and no decade station or era mix includes albums whose year is 0.
+- The lock screen shows the same position and length as the progress bar: it updates on pause, seek, play and a new song, multi-file audiobooks no longer jump between the file's time and the book's, and a saved audiobook or podcast position reaches it at once. Its fallback words are lowercase like the rest of the app. A skip pressed just before "next" no longer seeks the new song, and a song with no artist name now reads "unknown artist" on the TV bar, as on the other players.
+- A show whose feed lists an episode twice now shows the right episode count.
+- A page opened at a LAN, Tailscale or proxied address now works when `ALLOWED_ORIGINS` names other origins, instead of failing with a server error.
+- Soulseek retries for songs a playlist import couldn't find now show in Activity and download history, the import asks for one library scan when its last song settles, and pressing "retry all" twice no longer starts the same search twice.
+- The Discover artist page no longer keeps an empty tags or similar-artists list for a day when MusicBrainz, ListenBrainz or Deezer failed to answer; it looks them up again on the next visit. It also loads faster, waiting for its slowest source rather than all of them in turn.
+- Playing an artist from the library page now plays every owned album, newest first, instead of only the first album. The artist page and the library page play the same queue, ordered by album year (a year you edited counts), then title, with a fixed order for ties. Songs whose file is missing or unreadable are no longer queued, an edited song title and track number now show in the queue, an artist page with no owned album shows no play or shuffle, and a failed play or shuffle (artist, album or library) now shows in the notification tray.
+- A Subsonic app that changes a playlist with a song that was just removed from the library now gets a song-not-found reply instead of an error, and the bookmarks list is always oldest first.
+- Soulseek search results no longer jump back to the first page as new results stream in; the pages you have scrolled to stay open.
+- Counts of a thousand or more now show thousands separators in the stats, audiobook, playlist, queue and Soulseek views (10,000 tracks), and a count of 1 reads singular everywhere it was wrong.
+- The share popover and the vibe map's track menu now close on Escape and on a keyboard click elsewhere.
 
 ## [1.13.0] - 2026-11-20
 
