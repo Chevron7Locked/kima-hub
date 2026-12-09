@@ -50,6 +50,7 @@ describe("a codec string that fixes no container is settled by the file's extens
         ["PCM", "a.aiff", "audio/aiff", "aiff", 900],
         ["PCM", "a.aif", "audio/aiff", "aiff", 900],
         ["not compressed\tPCM\tApple Computer", "a.aifc", "audio/aiff", "aiff", 900],
+        ["32-bit floating point IEEE 32-bit float", "a.aifc", "audio/aiff", "aiff", 900],
         ["PCM", "a.wv", "audio/x-wavpack", "wv", 900],
         ["DSD", "a.wv", "audio/x-wavpack", "wv", 900],
         ["PCM (hybrid)", "a.wv", "audio/x-wavpack", "wv", 192],

@@ -500,7 +500,7 @@ export class AudioStreamingService {
      * Get MIME type from file extension
      */
     getMimeType(filePath: string): string {
-        return audioMime(null, filePath) ?? "audio/mpeg";
+        return audioMime({ filePath }) ?? "audio/mpeg";
     }
 
     /**

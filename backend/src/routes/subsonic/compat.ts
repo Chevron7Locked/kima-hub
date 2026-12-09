@@ -281,7 +281,7 @@ compatRouter.all("/getTranscodeDecision.view", wrap(async (req: Request, res: Re
         if (!episode) {
             return subsonicError(req, res, SubsonicError.NOT_FOUND, "Media not found");
         }
-        const source = knownSuffix(episode.mimeType);
+        const source = knownSuffix({ mime: episode.mimeType });
         const asIs = !wanted || wanted === "raw" || wanted === source;
         return subsonicOk(req, res, {
             transcodeDecision: {

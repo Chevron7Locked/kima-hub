@@ -18,13 +18,13 @@ describe("a file's mime type", () => {
         ["a.wv", "audio/x-wavpack"],
         ["a.wma", "audio/x-ms-wma"],
     ])("%s is %s, listed and served alike", (file, mime) => {
-        expect(audioMime("PCM", file)).toBe(mime);
+        expect(audioMime({ mime: "PCM", filePath: file })).toBe(mime);
         expect(serving.getMimeType(file)).toBe(mime);
     });
 
     it("is audio/mpeg when served with an extension nothing knows, and none when listed", () => {
         expect(serving.getMimeType("a.xyz")).toBe("audio/mpeg");
-        expect(audioMime("PCM", "a.xyz")).toBeNull();
+        expect(audioMime({ mime: "PCM", filePath: "a.xyz" })).toBeNull();
     });
 });
 
@@ -40,8 +40,8 @@ describe("a container string the scan stored for a file with no codec", () => {
         ["Ogg", "audio/ogg"],
         ["M4A/mp42/isom", "audio/mp4"],
     ])("%s is %s, with or without the file", (container, mime) => {
-        expect(audioMime(container)).toBe(mime);
-        expect(audioMime(container, "a.bin")).toBe(mime);
+        expect(audioMime({ mime: container })).toBe(mime);
+        expect(audioMime({ mime: container, filePath: "a.bin" })).toBe(mime);
     });
 });
 
@@ -53,15 +53,15 @@ describe("the audio/mpeg an older scan stored for a file with no codec", () => {
         ["a.wav", "audio/wav"],
         ["a.aiff", "audio/aiff"],
         ["a.dsf", "audio/x-dsf"],
-    ])("gives way to the extension: %s is %s", (file, mime) => expect(audioMime("audio/mpeg", file)).toBe(mime));
+    ])("gives way to the extension: %s is %s", (file, mime) => expect(audioMime({ mime: "audio/mpeg", filePath: file })).toBe(mime));
 
     it.each(["a.mp3", "a.xyz", "noext", ""])("stays audio/mpeg for %p, which an mp3 may carry", (file) => {
-        expect(audioMime("audio/mpeg", file)).toBe("audio/mpeg");
+        expect(audioMime({ mime: "audio/mpeg", filePath: file })).toBe("audio/mpeg");
     });
 
     it("is left alone with no file, and any other stored mime type is never overruled by the extension", () => {
-        expect(audioMime("audio/mpeg")).toBe("audio/mpeg");
-        expect(audioMime("audio/flac", "a.ape")).toBe("audio/flac");
-        expect(audioMime("audio/mp4", "a.wma")).toBe("audio/mp4");
+        expect(audioMime({ mime: "audio/mpeg" })).toBe("audio/mpeg");
+        expect(audioMime({ mime: "audio/flac", filePath: "a.ape" })).toBe("audio/flac");
+        expect(audioMime({ mime: "audio/mp4", filePath: "a.wma" })).toBe("audio/mp4");
     });
 });

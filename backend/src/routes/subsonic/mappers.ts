@@ -3,7 +3,7 @@
 import { Request, Response } from "express";
 import { subsonicError, SubsonicError } from "../../utils/subsonicResponse";
 import { parseStoredCover } from "../../services/imageStorage";
-import { audioMime, fileExtension, isLosslessCodec, isUncompressedWavCodec } from "../../utils/audioCodec";
+import { audioMime, fileExtension, isLosslessCodec, isUncompressedWav, type SongFile } from "../../utils/audioCodec";
 import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import type { Prisma } from "@prisma/client";
@@ -227,13 +227,13 @@ export function mapSong(track: TrackRow, album: SongAlbum, artistName: string, a
         "@_isDir": false,
         "@_coverArt": albumCoverArtId(album),
         "@_duration": track.duration ? Math.round(track.duration) : 0,
-        "@_bitRate": track.bitrate ?? estimateBitrate(track.mime, track.filePath),
+        "@_bitRate": track.bitrate ?? estimateBitrate(track),
         "@_track": track.trackNo || undefined,
         "@_discNumber": track.discNumber ?? undefined,
         "@_year": shownAlbumYear(album),
         "@_size": track.fileSize ?? undefined,
-        "@_contentType": audioMime(track.mime, track.filePath) ?? "audio/mpeg",
-        "@_suffix": knownSuffix(track.mime, track.filePath) ?? "mp3",
+        "@_contentType": audioMime(track) ?? "audio/mpeg",
+        "@_suffix": knownSuffix(track) ?? "mp3",
         "@_albumId": album.id,
         "@_artistId": artistId,
         "@_type": "music",
@@ -250,16 +250,17 @@ export async function mapSongs(tracks: readonly SongWithAlbum[]): Promise<Return
     return tracks.map((t) => mapSong(t, t.album, t.album.artist.displayName || t.album.artist.name, t.album.artist.id, genres.get(t.id)));
 }
 
-function estimateBitrate(codec: string | null, filePath: string | null): number {
-    const m = audioMime(codec, filePath) ?? "";
+function estimateBitrate(song: SongFile): number {
+    const m = audioMime(song) ?? "";
     // Uncompressed wav is the one lossless codec estimated higher (1400); wavpack is compressed and stays with the
-    // rest. The raw codec is read too: the type alone cannot tell a lossy codec in a WAV, or Opus in Ogg.
-    if (/wav(?!pack)/i.test(m) && isUncompressedWavCodec(codec)) return 1400;
+    // rest.
+    if (isUncompressedWav(song)) return 1400;
     // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored codec and the path, not
     // the type (ALAC is audio/mp4, which would read as lossy; an old "audio/mpeg" row is read by its extension).
-    if (isLosslessCodec(codec, filePath)) return 900;
+    if (isLosslessCodec(song)) return 900;
     if (m.includes("aac") || m.includes("mp4")) return 256;
-    if (m.includes("opus") || /^opus$/i.test(codec ?? "")) return 128;
+    // Opus in Ogg is typed audio/ogg, so the raw codec says it.
+    if (m.includes("opus") || /^opus$/i.test(song.mime ?? "")) return 128;
     return 192;
 }
 
@@ -285,8 +286,8 @@ const SUFFIXES: Record<string, string> = {
 
 /** The suffix for a codec string or mime type Kima knows (with the file's extension where the codec does not fix the
  * container), or null for none. */
-export function knownSuffix(codec: string | null, filePath?: string | null): string | null {
-    const m = audioMime(codec, filePath);
+export function knownSuffix(song: SongFile): string | null {
+    const m = audioMime(song);
     return m && Object.prototype.hasOwnProperty.call(SUFFIXES, m) ? SUFFIXES[m] : null;
 }
 
@@ -344,8 +345,8 @@ export function serveFromTranscodeParams(value: string): "direct" | SubsonicServ
 
 /** A song's format as Kima lists it to clients (getSong's suffix): its codec's suffix when known, else its file
  * extension. */
-export function songFormat(track: { mime: string | null; filePath: string | null }): string {
-    return knownSuffix(track.mime, track.filePath) ?? fileExtension(track.filePath);
+export function songFormat(song: SongFile): string {
+    return knownSuffix(song) ?? fileExtension(song.filePath);
 }
 
 export function wrap(fn: (req: Request, res: Response) => Promise<void | Response>) {

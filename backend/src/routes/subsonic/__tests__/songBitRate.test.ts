@@ -49,11 +49,11 @@ describe("a song's estimated bitRate", () => {
 
     it("calls lossless exactly what the library sweep calls lossless: nothing lossless is estimated as a lossy codec's rate", () => {
         for (const codec of ["FLAC", "ALAC", "PCM", "WavPack", "TTA", "DSD", "WAV", "AIFF"]) {
-            expect(isLosslessCodec(codec, null)).toBe(true);
+            expect(isLosslessCodec({ mime: codec, filePath: null })).toBe(true);
             expect(bitRate(codec)).toBeGreaterThanOrEqual(900);
         }
         for (const codec of ["MPEG 1 Layer 3", "AAC", "Opus", "Vorbis"]) {
-            expect(isLosslessCodec(codec, null)).toBe(false);
+            expect(isLosslessCodec({ mime: codec, filePath: null })).toBe(false);
             expect(bitRate(codec)).toBeLessThan(900);
         }
     });

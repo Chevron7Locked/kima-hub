@@ -13,6 +13,8 @@ const LOSSLESS = [
     "audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/aiff", "audio/x-aiff",
     "MPEG 4 Audio (ALAC)", "FLAC (Free Lossless Audio Codec)",
     "DSF", "DSDIFF/DSD", "AIFF-C", "WAVE", "IEEE_FLOAT",
+    "32-bit floating point IEEE 32-bit float", "64-bit floating point IEEE 64-bit float\tApple Computer", "Float 32\tIEEE 32-bit float ",
+    "float",
     "non-PCM (65534)", "NON-PCM (65534)", "hybridized PCM", "WavPack PCM", "WavPack DSD",
 ];
 const LOSSY = [
@@ -20,14 +22,15 @@ const LOSSY = [
     "audio/mp4", "audio/aac", "audio/ogg", "audio/opus", "Musepack", "AC-3", "", "unknown", "capella", "leapfrog", "grape",
     "non-PCM (353)", "non-PCM (065534)", "non-PCM (22358)", "PCM (hybrid)", "DSD (hybrid)",
     "WavPack PCM (hybrid)", "WavPack DSD (hybrid)",
+    "floating", "afloat", "floated point",
 ];
 
 describe("isLosslessCodec", () => {
-    it.each(LOSSLESS)("%s is lossless", (codec) => expect(isLosslessCodec(codec, null)).toBe(true));
-    it.each(LOSSY)("%s is not", (codec) => expect(isLosslessCodec(codec, null)).toBe(false));
+    it.each(LOSSLESS)("%s is lossless", (codec) => expect(isLosslessCodec({ mime: codec, filePath: null })).toBe(true));
+    it.each(LOSSY)("%s is not", (codec) => expect(isLosslessCodec({ mime: codec, filePath: null })).toBe(false));
     it("a song with no codec stored and no file is not", () => {
-        expect(isLosslessCodec(null, null)).toBe(false);
-        expect(isLosslessCodec(undefined, undefined)).toBe(false);
+        expect(isLosslessCodec({ mime: null, filePath: null })).toBe(false);
+        expect(isLosslessCodec({ mime: undefined, filePath: undefined })).toBe(false);
     });
 });
 
@@ -65,8 +68,8 @@ const WITH_FILE: Array<[string | null, string | null, boolean]> = [
 ];
 
 describe("isLosslessCodec with the song's file", () => {
-    it.each(WITH_FILE)("%p in %s is %s", (codec, file, lossless) => expect(isLosslessCodec(codec, file)).toBe(lossless));
-    it("is not lossless for no codec and no file", () => expect(isLosslessCodec("audio/mpeg", null)).toBe(false));
+    it.each(WITH_FILE)("%p in %s is %s", (codec, file, lossless) => expect(isLosslessCodec({ mime: codec, filePath: file })).toBe(lossless));
+    it("is not lossless for no codec and no file", () => expect(isLosslessCodec({ mime: "audio/mpeg", filePath: null })).toBe(false));
 });
 
 describe("losslessCodecSql", () => {
@@ -75,15 +78,15 @@ describe("losslessCodecSql", () => {
     it("agrees with isLosslessCodec on every codec string, as the database judges them", async () => {
         const codecs = [...LOSSLESS, ...LOSSY];
         const rows = await prisma.$queryRaw<Array<{ codec: string; lossless: boolean }>>`
-            SELECT c.codec, (${losslessCodecSql(Prisma.sql`c.codec`, Prisma.sql`${null}::text`)}) AS lossless
+            SELECT c.codec, (${losslessCodecSql({ mime: Prisma.sql`c.codec`, filePath: Prisma.sql`${null}::text` })}) AS lossless
               FROM unnest(${codecs}::text[]) AS c(codec)`;
-        expect(rows.map((r) => [r.codec, r.lossless])).toEqual(expect.arrayContaining(codecs.map((c) => [c, isLosslessCodec(c, null)])));
+        expect(rows.map((r) => [r.codec, r.lossless])).toEqual(expect.arrayContaining(codecs.map((c) => [c, isLosslessCodec({ mime: c, filePath: null })])));
         expect(rows).toHaveLength(codecs.length);
     });
 
     it("agrees with isLosslessCodec on the song's file too", async () => {
         const rows = await prisma.$queryRaw<Array<{ i: number; lossless: boolean }>>`
-            SELECT c.i::int AS i, (${losslessCodecSql(Prisma.sql`c.codec`, Prisma.sql`c.path`)}) AS lossless
+            SELECT c.i::int AS i, (${losslessCodecSql({ mime: Prisma.sql`c.codec`, filePath: Prisma.sql`c.path` })}) AS lossless
               FROM unnest(${WITH_FILE.map((w) => w[0])}::text[], ${WITH_FILE.map((w) => w[1])}::text[])
                    WITH ORDINALITY AS c(codec, path, i) ORDER BY c.i`;
         expect(rows.map((r) => [r.i - 1, r.lossless])).toEqual(WITH_FILE.map((w, i) => [i, w[2]]));
@@ -91,7 +94,7 @@ describe("losslessCodecSql", () => {
 
     it("answers false, not null, for a song with no codec stored", async () => {
         const [row] = await prisma.$queryRaw<Array<{ lossless: boolean | null }>>`
-            SELECT (${losslessCodecSql(Prisma.sql`${null}::text`, Prisma.sql`${null}::text`)}) AS lossless`;
+            SELECT (${losslessCodecSql({ mime: Prisma.sql`${null}::text`, filePath: Prisma.sql`${null}::text` })}) AS lossless`;
         expect(row.lossless).toBe(false);
     });
 });

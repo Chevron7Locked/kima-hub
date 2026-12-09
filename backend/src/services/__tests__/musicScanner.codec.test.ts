@@ -28,7 +28,7 @@ const ALBUM = `${P} Album`;
 
 let musicDir: string;
 /** What each file's headers name, by absolute path. */
-const named = new Map<string, { codec?: string; container?: string; lossless?: boolean; bitrate?: number }>();
+const named = new Map<string, { codec?: string; container?: string; lossless?: boolean; bitrate?: number; hasAudio?: boolean }>();
 
 async function wipe(): Promise<void> {
     await prisma.$executeRawUnsafe(`DELETE FROM "Track" WHERE "albumId" IN (SELECT a.id FROM "Album" a JOIN "Artist" ar ON ar.id = a."artistId" WHERE ar.name LIKE $1)`, `${P}%`);
@@ -36,7 +36,7 @@ async function wipe(): Promise<void> {
     await prisma.$executeRawUnsafe(`DELETE FROM "Artist" WHERE name LIKE $1`, `${P}%`);
 }
 
-function put(name: string, format: { codec?: string; container?: string; lossless?: boolean; bitrate?: number }): void {
+function put(name: string, format: { codec?: string; container?: string; lossless?: boolean; bitrate?: number; hasAudio?: boolean }): void {
     const file = path.join(musicDir, "album", name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `dummy audio ${name} ${Math.random()}`);
@@ -120,5 +120,70 @@ describe("a scan's stored codec", () => {
         await new MusicScannerService().scanLibrary(musicDir);
 
         expect(await mimeOf("f.ape")).toBeNull();
+    });
+
+    it("reads an unchanged song whose headers give no bitrate once, not on every scan", async () => {
+        put("a.mp3", { codec: "MPEG 1 Layer 3", container: "MPEG" });
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        (parseFile as jest.Mock).mockClear();
+        await new MusicScannerService().scanLibrary(musicDir);
+        expect(parseFile).toHaveBeenCalledTimes(1);
+
+        (parseFile as jest.Mock).mockClear();
+        await new MusicScannerService().scanLibrary(musicDir);
+        expect(parseFile).not.toHaveBeenCalled();
+    });
+});
+
+describe("a file whose headers found no audio", () => {
+    it("is not filed as a song, and a song that becomes one is marked corrupt", async () => {
+        put("a.wav", { container: "WAVE" });
+        put("b.wav", { hasAudio: false });
+        const first = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(first.errors.map((e) => path.basename(e.file))).toEqual(["b.wav"]);
+        expect(await prisma.track.findUnique({ where: { filePath: path.join("album", "b.wav") } })).toBeNull();
+
+        const file = path.join(musicDir, "album", "a.wav");
+        fs.writeFileSync(file, "no longer a wave file");
+        fs.utimesSync(file, new Date(Date.now() + 10_000), new Date(Date.now() + 10_000));
+        named.set(file, { hasAudio: false });
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        const song = await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "a.wav") } });
+        expect(song.corrupt).toBe(true);
+    });
+
+    it("marks an unchanged song corrupt when its headers, read to fill a bitrate, find no audio", async () => {
+        put("a.wav", { container: "WAVE" });
+        await new MusicScannerService().scanLibrary(musicDir);
+        named.set(path.join(musicDir, "album", "a.wav"), { hasAudio: false });
+
+        const second = await new MusicScannerService().scanLibrary(musicDir);
+
+        const song = await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "a.wav") } });
+        expect(song.corrupt).toBe(true);
+        expect(second.errors.map((e) => path.basename(e.file))).toEqual(["a.wav"]);
+    });
+
+    it("files a song whose headers report no audio but name a codec (an ASF without its codec list)", async () => {
+        put("a.wma", { codec: "Windows Media Audio 9", container: "ASF", hasAudio: false });
+
+        const first = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(first.errors).toEqual([]);
+        expect(await mimeOf("a.wma")).toBe("Windows Media Audio 9");
+    });
+
+    it("does not read a corrupt song's headers again to fill a bitrate", async () => {
+        put("a.wav", { container: "WAVE" });
+        await new MusicScannerService().scanLibrary(musicDir);
+        await prisma.track.updateMany({ where: { filePath: path.join("album", "a.wav") }, data: { corrupt: true } });
+
+        (parseFile as jest.Mock).mockClear();
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(parseFile).not.toHaveBeenCalled();
     });
 });

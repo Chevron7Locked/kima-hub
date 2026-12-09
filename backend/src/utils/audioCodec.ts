@@ -16,37 +16,49 @@
 import path from "path";
 import { Prisma } from "@prisma/client";
 
+/** A pattern in the one dialect JavaScript and Postgres share: the text for SQL, and its case-blind RegExp. */
+function shared(pattern: string): { pattern: string; re: RegExp } {
+    return { pattern, re: new RegExp(pattern, "i") };
+}
+
 /** The names a lossless codec goes by, in lower case: each is a whole word in the stored string. */
 const LOSSLESS_CODECS = [
-    "flac", "alac", "pcm", "ieee_float", "wavpack", "ape", "monkey", "tta", "dsd", "dsf", "lossless", "wav", "wave", "aiff",
+    "flac", "alac", "pcm", "float", "wavpack", "ape", "monkey", "tta", "dsd", "dsf", "lossless", "wav", "wave", "aiff",
 ] as const;
 
-/** The pattern both readers use: a name between two non-letters (or an end), whatever the case. */
-const LOSSLESS_PATTERN = `(^|[^a-z])(${LOSSLESS_CODECS.join("|")})([^a-z]|$)`;
-const LOSSLESS_RE = new RegExp(LOSSLESS_PATTERN, "i");
+/** A name between two non-letters (or an end), whatever the case: both readers match it. */
+const LOSSLESS = shared(`(^|[^a-z])(${LOSSLESS_CODECS.join("|")})([^a-z]|$)`);
 
-/** The exceptions, in the one dialect JavaScript and Postgres share: a hybrid file, an unnamed WAV tag, and the
- * unnamed tag that is lossless. */
-const HYBRID_PATTERN = `(^|[^a-z])hybrid([^a-z]|$)`;
-const UNNAMED_WAV_PATTERN = `^non-pcm \\(\\d+\\)$`;
-const EXTENSIBLE_WAV_PATTERN = `^non-pcm \\(65534\\)$`;
-const HYBRID_RE = new RegExp(HYBRID_PATTERN, "i");
-const UNNAMED_WAV_RE = new RegExp(UNNAMED_WAV_PATTERN, "i");
-const EXTENSIBLE_WAV_RE = new RegExp(EXTENSIBLE_WAV_PATTERN, "i");
+/** The exceptions: a hybrid file, an unnamed WAV tag, and the unnamed tag that is lossless. */
+const HYBRID = shared(`(^|[^a-z])hybrid([^a-z]|$)`);
+const UNNAMED_WAV = shared(`^non-pcm \\(\\d+\\)$`);
+const EXTENSIBLE_WAV = shared(`^non-pcm \\(65534\\)$`);
 
 /** The extensions of files that are always lossless, which decide for a song with no codec stored. */
 const LOSSLESS_EXTENSIONS = ["flac", "wav", "aif", "aiff", "aifc", "wv", "ape", "dsf", "dff"] as const;
 
 /** A stored value that says nothing about the file: none, blank, or the "audio/mpeg" an older scan stored for a file
  * with no codec. */
-const NO_CODEC_PATTERN = `^[ \\t\\n\\r\\f\\v]*(audio/mpeg)?[ \\t\\n\\r\\f\\v]*$`;
-const NO_CODEC_RE = new RegExp(NO_CODEC_PATTERN, "i");
+const NO_CODEC = shared(`^[ \\t\\n\\r\\f\\v]*(audio/mpeg)?[ \\t\\n\\r\\f\\v]*$`);
 
-/** What music-metadata read of a file's format that decides the codec a scan stores. */
+/** What a format reader asks of a song: the codec string the scan stored (`Track.mime`) and the file's path. */
+export interface SongFile {
+    mime?: string | null;
+    filePath?: string | null;
+}
+
+/** `SongFile` as SQL expressions, for a query: a column or `NULL::text` for each. */
+export interface SongFileSql {
+    mime: Prisma.Sql;
+    filePath: Prisma.Sql;
+}
+
+/** What music-metadata read of a file's format that decides the codec a scan stores, and whether it found audio. */
 export interface ScannedFormat {
     codec?: string;
     container?: string;
     lossless?: boolean;
+    hasAudio?: boolean;
 }
 
 /**
@@ -59,36 +71,46 @@ export function storedCodec(format: ScannedFormat): string | null {
     return format.lossless === false ? `WavPack ${named} (hybrid)` : `WavPack ${named}`;
 }
 
+/** Whether the headers found no audio and name no codec or container: a .wav that is not RIFF. An ASF file may report
+ * no audio yet name its codec, and is not meant. */
+export function foundNoAudio(format: ScannedFormat): boolean {
+    return format.hasAudio === false && storedCodec(format) === null;
+}
+
 /** A WavPack song stored before the scan said whether it was hybrid: its codec is a bare "PCM" or "DSD". */
-export function isUncheckedWavPack(codec: string | null | undefined, filePath: string | null | undefined): boolean {
-    return fileExtension(filePath) === "wv" && /^(PCM|DSD)$/i.test(codec ?? "");
+export function isUncheckedWavPack(song: SongFile): boolean {
+    return fileExtension(song.filePath) === "wv" && /^(PCM|DSD)$/i.test(song.mime ?? "");
 }
 
-/** Whether a stored codec is uncompressed WAV audio (or a mime type, which says nothing more). */
-export function isUncompressedWavCodec(codec: string | null | undefined): boolean {
-    return /^(WAVE?|PCM|IEEE_FLOAT|audio\/.*)$/i.test(codec ?? "") || EXTENSIBLE_WAV_RE.test(codec ?? "");
-}
-
-/**
- * Whether a stored codec string names a lossless codec. With no codec stored (or the old "audio/mpeg" default), the
- * file's extension decides (`filePath` is null for a song with no file, which is then not lossless).
- */
-export function isLosslessCodec(codec: string | null | undefined, filePath: string | null | undefined): boolean {
-    if (!codec || NO_CODEC_RE.test(codec)) return (LOSSLESS_EXTENSIONS as readonly string[]).includes(fileExtension(filePath));
-    if (HYBRID_RE.test(codec)) return false;
-    if (UNNAMED_WAV_RE.test(codec)) return EXTENSIBLE_WAV_RE.test(codec);
-    return LOSSLESS_RE.test(codec);
+/** Whether a song is uncompressed WAV audio: a WAV type whose stored codec is PCM, float or extensible (or a mime
+ * type, which says nothing more). The type alone cannot tell a lossy codec in a WAV. */
+export function isUncompressedWav(song: SongFile): boolean {
+    const codec = song.mime ?? "";
+    const plain = /^(WAVE?|PCM|IEEE_FLOAT|audio\/.*)$/i.test(codec);
+    return /wav(?!pack)/i.test(audioMime(song) ?? "") && (plain || EXTENSIBLE_WAV.re.test(codec));
 }
 
 /**
- * `isLosslessCodec` for raw SQL, on a column or other text expression and the file path's (`NULL::text` for none);
- * false, never null, when there is no codec.
+ * Whether a song's stored codec string names a lossless codec. With no codec stored (or the old "audio/mpeg" default),
+ * the file's extension decides (a song with no file is then not lossless).
  */
-export function losslessCodecSql(codec: Prisma.Sql, filePath: Prisma.Sql): Prisma.Sql {
-    const byExtension = Prisma.sql`((${codec}) IS NULL OR (${codec}) ~* ${NO_CODEC_PATTERN})
+export function isLosslessCodec(song: SongFile): boolean {
+    const codec = song.mime;
+    if (!codec || NO_CODEC.re.test(codec)) return (LOSSLESS_EXTENSIONS as readonly string[]).includes(fileExtension(song.filePath));
+    if (HYBRID.re.test(codec)) return false;
+    if (UNNAMED_WAV.re.test(codec)) return EXTENSIBLE_WAV.re.test(codec);
+    return LOSSLESS.re.test(codec);
+}
+
+/**
+ * `isLosslessCodec` for raw SQL, on a column or other text expression for the codec and the file path (`NULL::text`
+ * for none); false, never null, when there is no codec.
+ */
+export function losslessCodecSql({ mime, filePath }: SongFileSql): Prisma.Sql {
+    const byExtension = Prisma.sql`((${mime}) IS NULL OR (${mime}) ~* ${NO_CODEC.pattern})
         AND (${filePath}) ~* ${`[^/]\\.(${LOSSLESS_EXTENSIONS.join("|")})$`}`;
-    const named = Prisma.sql`(${codec}) ~* ${LOSSLESS_PATTERN} AND (${codec}) !~* ${HYBRID_PATTERN}
-        AND ((${codec}) !~* ${UNNAMED_WAV_PATTERN} OR (${codec}) ~* ${EXTENSIBLE_WAV_PATTERN})`;
+    const named = Prisma.sql`(${mime}) ~* ${LOSSLESS.pattern} AND (${mime}) !~* ${HYBRID.pattern}
+        AND ((${mime}) !~* ${UNNAMED_WAV.pattern} OR (${mime}) ~* ${EXTENSIBLE_WAV.pattern})`;
     return Prisma.sql`COALESCE((${named}) OR (${byExtension}), false)`;
 }
 
@@ -131,11 +153,11 @@ export function fileExtension(filePath: string | null | undefined): string {
  * gives way to a known extension), else what the codec fixes, else what the file's extension says, else null. A codec
  * string is never handed on as a mime type.
  */
-export function audioMime(codec: string | null, filePath?: string | null): string | null {
-    const c = codec?.trim() ?? "";
-    const ext = fileExtension(filePath);
+export function audioMime(song: SongFile): string | null {
+    const c = song.mime?.trim() ?? "";
+    const ext = fileExtension(song.filePath);
     const byExtension = Object.prototype.hasOwnProperty.call(EXTENSION_MIMES, ext) ? EXTENSION_MIMES[ext] : null;
-    if (/^audio\//i.test(c)) return NO_CODEC_RE.test(c) && byExtension ? byExtension : c;
+    if (/^audio\//i.test(c)) return NO_CODEC.re.test(c) && byExtension ? byExtension : c;
     const fixed = CODEC_MIMES.find(([pattern]) => pattern.test(c));
     // Opus or FLAC in an .ogg file is the Ogg file the stream sends, so it lists as one.
     const inOgg = ext === "ogg" || ext === "oga";

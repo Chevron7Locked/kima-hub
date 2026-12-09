@@ -21,7 +21,7 @@ import { runReconcile } from "./libraryReconcile";
 import { adoptKeptPlays } from "./library/songHistory";
 import { pruneEmptyAlbumsAndArtists } from "./libraryPrune";
 import { PLAYABLE_SONG } from "../utils/playableSong";
-import { isUncheckedWavPack, storedCodec } from "../utils/audioCodec";
+import { foundNoAudio, isUncheckedWavPack, storedCodec, type ScannedFormat } from "../utils/audioCodec";
 import { discoverEvidence, isDiscoverEvidence, loadDiscoverRecords } from "./discovery/discoverEvidence";
 
 /**
@@ -87,7 +87,7 @@ export interface ScanResult {
  */
 export interface SlimMetadata {
     common: IAudioMetadata["common"];
-    format: { duration?: number; codec?: string; container?: string; bitrate?: number; lossless?: boolean };
+    format: { duration?: number; bitrate?: number } & ScannedFormat;
     /** Only the lyrics tags. */
     native: Record<string, ITag[]>;
 }
@@ -98,7 +98,7 @@ export function slimMetadata(metadata: IAudioMetadata): SlimMetadata {
         const lyrics = tags.filter((tag) => tag.id === "LYRICS");
         if (lyrics.length > 0) native[format] = lyrics;
     }
-    return { common: metadata.common, format: { duration: metadata.format.duration, codec: metadata.format.codec, container: metadata.format.container, bitrate: metadata.format.bitrate, lossless: metadata.format.lossless }, native };
+    return { common: metadata.common, format: { duration: metadata.format.duration, codec: metadata.format.codec, container: metadata.format.container, bitrate: metadata.format.bitrate, lossless: metadata.format.lossless, hasAudio: metadata.format.hasAudio }, native };
 }
 
 /**
@@ -111,9 +111,12 @@ function storedBitrate(reported: number | undefined): number | null {
 
 // How many songs a scan reads only to fill in a missing bitrate (rows from before the column) or an unchecked WavPack.
 // A scan fills this many and the next scan the rest, so one scan does not read a big library in full. A file whose
-// headers report no bitrate stays empty and is read again, so a library of such files would keep the first of them
-// busy; real audio formats all report one.
+// headers report no bitrate stays empty, so a song is read once per process (`headersRead`) and then left alone.
 const HEADER_BACKFILL_PER_SCAN = 5000;
+const NO_AUDIO_FOUND = "No audio found in the file";
+// The songs whose headers this process has read for that: a read that gives nothing leaves a song owed, so without
+// this it would be read every scan and fill the cap ahead of songs not yet tried. A restart reads each once more.
+const headersRead = new Set<string>();
 
 export class MusicScannerService {
     private scanQueue = new PQueue({ concurrency: 10 });
@@ -186,6 +189,7 @@ export class MusicScannerService {
                 filePath: true,
                 fileModified: true,
                 missingSince: true,
+                corrupt: true,
                 bitrate: true,
                 mime: true,
             },
@@ -262,8 +266,8 @@ export class MusicScannerService {
                     if (stats.size === 0) return finished();
                     const existingTrack = tracksByPath.get(relativePath);
                     if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime) {
-                        const needsHeaders = existingTrack.bitrate === null || isUncheckedWavPack(existingTrack.mime, audioFile);
-                        if (needsHeaders && !existingTrack.missingSince) {
+                        const needsHeaders = existingTrack.bitrate === null || isUncheckedWavPack({ mime: existingTrack.mime, filePath: audioFile });
+                        if (needsHeaders && !existingTrack.missingSince && !existingTrack.corrupt && !headersRead.has(existingTrack.id)) {
                             unfilled.set(audioFile, { id: existingTrack.id, mime: existingTrack.mime });
                         }
                         return finished();
@@ -292,17 +296,23 @@ export class MusicScannerService {
         const changedSet = new Set(changed);
         const parsed = new Map<string, SlimMetadata>();
         // The voters' headers are read here anyway, so an unchanged one's missing bitrate and unchecked WavPack codec
-        // are filled from that read.
+        // are filled from that read, and one that holds no audio is marked corrupt. A write that throws leaves it owed.
         const fillFromHeaders = async (audioFile: string, format: SlimMetadata["format"]) => {
             const owed = unfilled.get(audioFile);
             if (!owed) return;
             unfilled.delete(audioFile);
+            if (foundNoAudio(format)) {
+                await markFailed(audioFile, new Error(NO_AUDIO_FOUND));
+                headersRead.add(owed.id);
+                return;
+            }
             const bitrate = storedBitrate(format.bitrate);
             if (bitrate !== null) await prisma.track.updateMany({ where: { id: owed.id, bitrate: null }, data: { bitrate } });
             const mime = storedCodec(format);
-            if (mime !== null && mime !== owed.mime && isUncheckedWavPack(owed.mime, audioFile)) {
+            if (mime !== null && mime !== owed.mime && isUncheckedWavPack({ mime: owed.mime, filePath: audioFile })) {
                 await prisma.track.updateMany({ where: { id: owed.id, mime: owed.mime }, data: { mime } });
             }
+            headersRead.add(owed.id);
         };
         for (const audioFile of voters) {
             this.scanQueue.add(async () => {
@@ -375,7 +385,9 @@ export class MusicScannerService {
                 try {
                     await fillFromHeaders(audioFile, (await parseFile(audioFile, { skipCovers: true })).format);
                 } catch (err: any) {
-                    // Unreadable now: left as it is (marking it corrupt is for the scan that finds it changed).
+                    // Unreadable now: left as it is (it is marked corrupt when a scan finds it changed).
+                    const owed = unfilled.get(audioFile);
+                    if (owed) headersRead.add(owed.id);
                     logger.debug(`Could not read the headers of ${audioFile}: ${err?.message ?? err}`);
                 }
             });
@@ -715,6 +727,8 @@ export class MusicScannerService {
         // The tags the vote step already read; a file it could not read is read again, to report why. Nothing here
         // uses the embedded pictures (the cover is extracted from the file itself), so they are never read.
         const metadata = read ?? slimMetadata(await parseFile(absolutePath, { skipCovers: true }));
+        // A file the headers found no audio in (a .wav that is not RIFF) has nothing to play, so it is never a song.
+        if (foundNoAudio(metadata.format)) throw new Error(NO_AUDIO_FOUND);
         const stats = await fs.promises.stat(absolutePath);
 
         // Parse basic info
