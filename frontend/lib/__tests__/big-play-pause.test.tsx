@@ -194,7 +194,7 @@ describe("an artist's big play button", () => {
                 dom.root.render(
                     <ArtistActionBar
                         artistId="ar"
-                        albums={[]}
+                        albums={[{ id: "al", title: "al", owned: true } as never]}
                         source="library"
                         onPlayAll={onPlayAll}
                         onShuffle={() => {}}

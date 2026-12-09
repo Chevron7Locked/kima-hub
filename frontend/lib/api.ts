@@ -854,6 +854,15 @@ class ApiClient {
         }>(`/library/albums?${toSearchParams(params as Record<string, string | number | boolean | undefined>).toString()}`);
     }
 
+    // One artist's whole play queue (every owned album, newest first), ready for the player. A 404 is an artist
+    // with no library row, such as a MusicBrainz-only page.
+    async getArtistPlayTracks(artistId: string) {
+        return this.request<{
+            artist: { id: string; name: string };
+            tracks: ApiData[];
+        }>(`/library/artists/${encodeURIComponent(artistId)}/play-tracks`, { expectedStatuses: [404] });
+    }
+
     async getAlbum(id: string) {
         return this.request<ApiData>(`/library/albums/${encodeURIComponent(id)}`, { expectedStatuses: [404] });
     }

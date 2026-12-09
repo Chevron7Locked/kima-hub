@@ -355,7 +355,7 @@ const artistRef = (idParam: string) => ({
 });
 
 // One artist's play queue, in the order clients play it as given: owned albums by year desc, then title; disc
-// then track within an album (no disc tag is disc one). Only tracks it can stream.
+// then track within an album (no disc tag is disc one); equal ones by id. Only tracks it can stream.
 router.get("/artists/:id/play-tracks", async (req, res) => {
   try {
     const idParam = req.params.id;
@@ -379,6 +379,7 @@ router.get("/artists/:id/play-tracks", async (req, res) => {
                 id: true,
                 title: true,
                 displayTitle: true,
+                displayTrackNo: true,
                 trackNo: true,
                 discNumber: true,
                 duration: true,
@@ -398,9 +399,8 @@ router.get("/artists/:id/play-tracks", async (req, res) => {
       .sort((a, b) => {
         const aYear = a.displayYear ?? a.year ?? 0;
         const bYear = b.displayYear ?? b.year ?? 0;
-        return aYear !== bYear
-          ? bYear - aYear
-          : a.title.localeCompare(b.title);
+        if (aYear !== bYear) return bYear - aYear;
+        return a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
       });
 
     const tracks = albums.flatMap((album) =>
@@ -410,11 +410,15 @@ router.get("/artists/:id/play-tracks", async (req, res) => {
           const aDisc = a.discNumber ?? 1;
           const bDisc = b.discNumber ?? 1;
           if (aDisc !== bDisc) return aDisc - bDisc;
-          return (a.trackNo ?? Number.MAX_SAFE_INTEGER) - (b.trackNo ?? Number.MAX_SAFE_INTEGER);
+          const byNumber =
+            (a.trackNo ?? Number.MAX_SAFE_INTEGER) - (b.trackNo ?? Number.MAX_SAFE_INTEGER);
+          return byNumber || a.id.localeCompare(b.id);
         })
         .map((track) => ({
           id: track.id,
           title: track.title,
+          displayTitle: track.displayTitle,
+          displayTrackNo: track.displayTrackNo,
           trackNo: track.trackNo,
           discNumber: track.discNumber,
           duration: track.duration,

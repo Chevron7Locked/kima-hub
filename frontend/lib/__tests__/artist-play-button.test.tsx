@@ -15,6 +15,7 @@ const audio = {
     resumeWithGesture: vi.fn(async () => undefined),
 };
 const playAll = vi.fn();
+const page = { albums: [{ id: "al-1", title: "Owned", owned: true }] as { id: string; title: string; owned?: boolean }[] };
 
 vi.mock("@/lib/audio-state-context", () => ({
     useCurrentMedia: () => ({ currentTrack: audio.currentTrack }),
@@ -38,7 +39,7 @@ vi.mock("@/lib/api", () => ({ api: { getCoverArtUrl: (id: string) => `/cover/${i
 vi.mock("@/features/artist/hooks/useArtistData", () => ({
     useArtistData: () => ({
         artist: { id: "ar-1", name: "Same Name", topTracks: [] },
-        albums: [],
+        albums: page.albums,
         loading: false,
         error: false,
         source: "library",
@@ -79,6 +80,7 @@ beforeEach(() => {
     audio.pause.mockClear();
     audio.resumeWithGesture.mockClear();
     playAll.mockClear();
+    page.albums = [{ id: "al-1", title: "Owned", owned: true }];
 });
 
 async function mountPage() {
@@ -123,5 +125,13 @@ describe("the artist page's big play button", () => {
 
         expect(audio.pause).toHaveBeenCalledTimes(1);
         expect(playAll).not.toHaveBeenCalled();
+    });
+
+    it("offers no play or shuffle when the artist has no owned album", async () => {
+        page.albums = [{ id: "al-2", title: "Only on musicbrainz", owned: false }];
+        await mountPage();
+
+        expect(dom.host.querySelector("button[aria-label='play all']")).toBeNull();
+        expect(dom.host.querySelector("button[aria-label='shuffle play']")).toBeNull();
     });
 });

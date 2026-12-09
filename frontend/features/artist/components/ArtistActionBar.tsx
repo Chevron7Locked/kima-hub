@@ -36,9 +36,12 @@ export function ArtistActionBar({
     );
     const hasAlbumsToDownload = source === "discovery" || availableAlbums.length > 0;
     const showRadio = source === "library";
+    // A MusicBrainz-only page, or one with no owned album, has nothing to play, so no play or shuffle.
+    const hasOwnedAlbums = albums.some((album) => album.owned);
 
     return (
         <MediaActionBar
+            showPlay={hasOwnedAlbums}
             showPause={play.showPause}
             playLabel={play.label}
             onPlayPause={play.onPress}

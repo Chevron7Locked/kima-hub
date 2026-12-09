@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { api } from "@/lib/api";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { queueSource } from "@/lib/queue-source";
+import { notify } from "@/lib/notify";
 import { Track } from "../types";
 
 const formatTrackForAudio = (track: Track) => ({
@@ -23,38 +24,17 @@ const formatTrackForAudio = (track: Track) => ({
 export function useLibraryActions() {
     const { playTracks, addToQueue } = useAudioControls();
 
+    // Every owned album, newest first: the same queue the artist page plays.
     const playArtist = useCallback(async (artistId: string) => {
         try {
-            const albumsData = await api.getAlbums({ artistId });
-            if (!albumsData.albums || albumsData.albums.length === 0) {
+            const { tracks } = await api.getArtistPlayTracks(artistId);
+            if (tracks.length === 0) {
                 return;
             }
 
-            const firstAlbum = await api.getAlbum(albumsData.albums[0].id);
-            if (
-                !firstAlbum ||
-                !firstAlbum.tracks ||
-                firstAlbum.tracks.length === 0
-            ) {
-                return;
-            }
-
-            const tracksWithAlbum = firstAlbum.tracks.map((track: Record<string, unknown>) => ({
-                ...track,
-                album: {
-                    id: firstAlbum.id,
-                    title: firstAlbum.title,
-                    coverArt: firstAlbum.coverArt || firstAlbum.coverUrl,
-                },
-                artist: {
-                    id: firstAlbum.artist?.id,
-                    name: firstAlbum.artist?.name,
-                },
-            }));
-
-            playTracks(tracksWithAlbum, 0);
-        } catch (error) {
-            console.error("Error playing artist:", error);
+            playTracks(tracks, 0, { source: queueSource.artist(artistId) });
+        } catch {
+            notify.error("couldn't play this artist", { groupKey: "artist-play-failed" });
         }
     }, [playTracks]);
 
@@ -79,8 +59,8 @@ export function useLibraryActions() {
             }));
 
             playTracks(tracksWithAlbum, 0, { source: queueSource.album(album.id) });
-        } catch (error) {
-            console.error("Error playing album:", error);
+        } catch {
+            notify.error("couldn't play this album", { groupKey: "album-play-failed" });
         }
     }, [playTracks]);
 
@@ -98,8 +78,8 @@ export function useLibraryActions() {
             const { tracks } = await api.getShuffledTracks(500);
             if (tracks.length === 0) return;
             playTracks(tracks.map(formatTrackForAudio), 0);
-        } catch (error) {
-            console.error("Failed to shuffle library:", error);
+        } catch {
+            notify.error("couldn't shuffle the library", { groupKey: "library-shuffle-failed" });
         }
     }, [playTracks]);
 

@@ -128,7 +128,7 @@ describe("GET /library/artists/:id/play-tracks", () => {
         const res = await request(app).get(`/artists/${P}art/play-tracks`);
         const track = res.body.tracks[0];
         expect(Object.keys(track).sort()).toEqual([
-            "album", "artist", "discNumber", "duration", "id", "title", "trackNo",
+            "album", "artist", "discNumber", "displayTitle", "displayTrackNo", "duration", "id", "title", "trackNo",
         ]);
         expect(Object.keys(track.album).sort()).toEqual(["coverArt", "id", "title"]);
         expect(Object.keys(track.artist).sort()).toEqual(["id", "name"]);
@@ -137,6 +137,49 @@ describe("GET /library/artists/:id/play-tracks", () => {
         expect(track.audioFeatures).toBeUndefined();
         expect(track.bpm).toBeUndefined();
         expect(track.embedding).toBeUndefined();
+    });
+
+    it("carries the listener's edited title and track number, null when there is none", async () => {
+        await prisma.track.update({
+            where: { id: `${P}alb-newest-t2` },
+            data: { displayTitle: "Edited two", displayTrackNo: 7 },
+        });
+        try {
+            const res = await request(app).get(`/artists/${P}art/play-tracks`);
+            const byId = new Map(res.body.tracks.map((t: any) => [t.id, t as any]));
+            expect(byId.get(`${P}alb-newest-t2`)).toMatchObject({ displayTitle: "Edited two", displayTrackNo: 7 });
+            expect(byId.get(`${P}alb-newest-t1`)).toMatchObject({ displayTitle: null, displayTrackNo: null });
+        } finally {
+            await prisma.track.update({
+                where: { id: `${P}alb-newest-t2` },
+                data: { displayTitle: null, displayTrackNo: null },
+            });
+        }
+    });
+
+    it("orders albums of one year and title, and songs of one disc and number, by id", async () => {
+        // Created in reverse id order, so only the tie-break can put them right.
+        for (const key of ["b", "a"]) {
+            await makeAlbum(`${P}alb-twin-${key}`, "Twin", { year: 2001 });
+            for (const sid of ["y", "x"]) {
+                await prisma.track.create({
+                    data: {
+                        id: `${P}alb-twin-${key}-${sid}`, albumId: `${P}alb-twin-${key}`, title: "Same", trackNo: 1,
+                        duration: 1, filePath: `/tmp/${P}-twin-${key}-${sid}.flac`, fileModified: new Date(), fileSize: 1,
+                    },
+                });
+            }
+        }
+        try {
+            const res = await request(app).get(`/artists/${P}art/play-tracks`);
+            const ids = res.body.tracks.filter((t: any) => t.album.id.startsWith(`${P}alb-twin-`)).map((t: any) => t.id);
+            expect(ids).toEqual([
+                `${P}alb-twin-a-x`, `${P}alb-twin-a-y`, `${P}alb-twin-b-x`, `${P}alb-twin-b-y`,
+            ]);
+        } finally {
+            await prisma.track.deleteMany({ where: { albumId: { startsWith: `${P}alb-twin-` } } });
+            await prisma.album.deleteMany({ where: { id: { startsWith: `${P}alb-twin-` } } });
+        }
     });
 
     it("sorts an untagged disc with disc one", async () => {

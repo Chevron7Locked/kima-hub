@@ -180,8 +180,8 @@ export default function ArtistPage() {
                     artistId={artist.id}
                     albums={albums}
                     source={source}
-                    onPlayAll={() => playAll(artist, albums)}
-                    onShuffle={() => shufflePlay(artist, albums)}
+                    onPlayAll={() => playAll(artist)}
+                    onShuffle={() => shufflePlay(artist)}
                     onDownloadAll={canAcquire ? () => downloadArtist(artist) : undefined}
                     onStartRadio={handleStartRadio}
                     onDelete={user?.role === "admin" && source === "library" && ownedAlbums.length > 0 ? () => setConfirmingDelete(true) : undefined}

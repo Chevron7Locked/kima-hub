@@ -6,11 +6,21 @@ import type { Track } from "@/features/library/types";
 
 const playTracks = vi.fn();
 const getShuffledTracks = vi.fn();
+const getArtistPlayTracks = vi.fn();
+const notifyError = vi.fn();
+const getAlbum = vi.fn();
 
 vi.mock("@/lib/audio-controls-context", () => ({
     useAudioControls: () => ({ playTracks, addToQueue: vi.fn() }),
 }));
-vi.mock("@/lib/api", () => ({ api: { getShuffledTracks: (n: number) => getShuffledTracks(n) } }));
+vi.mock("@/lib/notify", () => ({ notify: { error: (...args: unknown[]) => notifyError(...args) } }));
+vi.mock("@/lib/api", () => ({
+    api: {
+        getShuffledTracks: (n: number) => getShuffledTracks(n),
+        getArtistPlayTracks: (id: string) => getArtistPlayTracks(id),
+        getAlbum: (id: string) => getAlbum(id),
+    },
+}));
 
 import { useLibraryActions } from "@/features/library/hooks/useLibraryActions";
 
@@ -43,6 +53,9 @@ const asPlayed = {
 beforeEach(async () => {
     playTracks.mockClear();
     getShuffledTracks.mockReset();
+    getArtistPlayTracks.mockReset();
+    getAlbum.mockReset();
+    notifyError.mockClear();
     await act(async () => dom.root.render(<Probe />));
 });
 
@@ -70,9 +83,39 @@ describe("useLibraryActions", () => {
     it("plays nothing when the shuffle comes back empty or fails", async () => {
         getShuffledTracks.mockResolvedValueOnce({ tracks: [] });
         await actions.shuffleLibrary();
+        expect(notifyError).not.toHaveBeenCalled();
         getShuffledTracks.mockRejectedValueOnce(new Error("down"));
-        vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
         await actions.shuffleLibrary();
         expect(playTracks).not.toHaveBeenCalled();
+        expect(notifyError).toHaveBeenCalledWith("couldn't shuffle the library", { groupKey: "library-shuffle-failed" });
+    });
+
+    it("plays an artist from the server's queue of every owned album, as the artist's own queue", async () => {
+        const queue = [{ id: "n1" }, { id: "n2" }, { id: "o1" }];
+        getArtistPlayTracks.mockResolvedValue({ artist: { id: "ar1", name: "Artist" }, tracks: queue });
+        await actions.playArtist("ar1");
+        expect(getArtistPlayTracks).toHaveBeenCalledWith("ar1");
+        expect(playTracks).toHaveBeenCalledWith(queue, 0, { source: "artist:ar1" });
+    });
+
+    it("plays nothing for an artist with no songs, and says nothing", async () => {
+        getArtistPlayTracks.mockResolvedValueOnce({ artist: { id: "ar1", name: "Artist" }, tracks: [] });
+        await actions.playArtist("ar1");
+        expect(playTracks).not.toHaveBeenCalled();
+        expect(notifyError).not.toHaveBeenCalled();
+    });
+
+    it("tells the tray when an artist's queue cannot be read", async () => {
+        getArtistPlayTracks.mockRejectedValueOnce(new Error("down"));
+        await actions.playArtist("ar1");
+        expect(playTracks).not.toHaveBeenCalled();
+        expect(notifyError).toHaveBeenCalledWith("couldn't play this artist", { groupKey: "artist-play-failed" });
+    });
+
+    it("tells the tray when an album cannot be played", async () => {
+        getAlbum.mockRejectedValueOnce(new Error("down"));
+        await actions.playAlbum("a1");
+        expect(playTracks).not.toHaveBeenCalled();
+        expect(notifyError).toHaveBeenCalledWith("couldn't play this album", { groupKey: "album-play-failed" });
     });
 });
