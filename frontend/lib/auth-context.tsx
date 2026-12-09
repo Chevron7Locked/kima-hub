@@ -11,6 +11,7 @@ import {
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { api } from "./api";
+import { forgetUnrecordedNotifications } from "./notify";
 import { secondFactorRequired } from "./second-factor";
 
 interface User {
@@ -136,6 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const logout = useCallback(async () => {
         await api.logout();
+        forgetUnrecordedNotifications();
         setIsAuthenticated(false);
         setUser(null);
         router.push("/login");
@@ -143,6 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const deleteAccount = useCallback(async () => {
         await api.deleteAccount();
+        forgetUnrecordedNotifications();
         setIsAuthenticated(false);
         setUser(null);
         router.push("/login");
