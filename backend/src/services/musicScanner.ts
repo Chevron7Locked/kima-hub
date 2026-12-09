@@ -118,6 +118,12 @@ const EMPTY_FILE = "The file is empty";
 // The songs whose headers this process has read for that: a read that gives nothing leaves a song owed, so without
 // this it would be read every scan and fill the cap ahead of songs not yet tried. A restart reads each once more.
 const headersRead = new Set<string>();
+// What a song's file was and said the last time reading it failed (`fileKey`|error): while the file and the error stay
+// the same, a song already flagged corrupt is left as it is. A restart marks each once more.
+const failedReads = new Map<string, string>();
+/** What a scan knows of a file from one stat. */
+type FileStat = { mtime: Date; size: number };
+const fileKey = (stats: FileStat) => `${stats.mtime.getTime()}:${stats.size}`;
 
 // Reads a file's first four bytes only when its headers found no audio, to tell text or an MP3 named .wav from a
 // WAV-family file the parser cannot read.
@@ -252,16 +258,25 @@ export class MusicScannerService {
             if (songIds.length > 0) await touchArtistsWhere({ id: { in: songIds } }, listed);
         };
 
-        const markFailed = async (audioFile: string, err: any) => {
-            const error = { file: audioFile, error: err.message || String(err) };
+        // A song already flagged corrupt that fails again on the same file (`stats`) with the same error is left alone:
+        // no write, count, listed error or recount.
+        const markFailed = async (audioFile: string, err: any, stats?: FileStat) => {
+            const message = err.message || String(err);
+            const existingTrack = tracksByPath.get(path.relative(musicPath, audioFile));
+            const failure = `${stats ? fileKey(stats) : "no stat"}|${message}`;
+            if (existingTrack?.corrupt && failedReads.get(existingTrack.id) === failure) {
+                logger.debug(`Still unreadable, already marked corrupt: ${audioFile}`);
+                return;
+            }
+            const error = { file: audioFile, error: message };
             result.errors.push(error);
             progress.errors.push(error);
             logger.error(`Error processing ${audioFile}:`, err);
 
-            const existingTrack = tracksByPath.get(path.relative(musicPath, audioFile));
             if (existingTrack) {
                 await touchArtistsOf([existingTrack.id]);
                 await prisma.track.update({ where: { id: existingTrack.id }, data: { corrupt: true } });
+                failedReads.set(existingTrack.id, failure);
                 result.tracksCorrupt++;
                 logger.debug(`Marked track as corrupt: ${path.relative(musicPath, audioFile)}`);
             }
@@ -273,6 +288,9 @@ export class MusicScannerService {
         // said whether it was hybrid: filled in from the headers below, without filing them again, so their stage
         // records and analysis stay as they are.
         const unfilled = new Map<string, { id: string; mime: string | null }>();
+        // Each changed file as it was before its tags were read: that is what is stored, so a file replaced while it is
+        // read is found changed by the next scan.
+        const statted = new Map<string, FileStat>();
         for (const audioFile of audioFiles) {
             this.scanQueue.add(async () => {
                 try {
@@ -284,7 +302,7 @@ export class MusicScannerService {
                     if (stats.size === 0) {
                         if (existingTrack && !existingTrack.corrupt) {
                             // Its stored time is reset so the file restored with the same time and bytes is read again.
-                            await markFailed(audioFile, new Error(EMPTY_FILE))
+                            await markFailed(audioFile, new Error(EMPTY_FILE), stats)
                                 .then(() => prisma.track.update({ where: { id: existingTrack.id }, data: { fileModified: new Date(0) } }))
                                 .catch((markErr) => logger.error(`Could not record the failure for ${audioFile}:`, markErr));
                         }
@@ -300,6 +318,7 @@ export class MusicScannerService {
                         return finished();
                     }
                     changed.push(audioFile);
+                    statted.set(audioFile, { mtime: stats.mtime, size: stats.size });
                 } catch (err: any) {
                     await markFailed(audioFile, err).catch((markErr) =>
                         logger.error(`Could not record the failure for ${audioFile}:`, markErr),
@@ -383,20 +402,29 @@ export class MusicScannerService {
                     this.progressCallback?.(progress);
 
                     const existingTrack = tracksByPath.get(relativePath);
+                    const stats = statted.get(audioFile)!;
+                    // A corrupt song whose file failed the same way last scan is read again, but nothing it holds is
+                    // touched unless it reads now: no artist counts it, and its questions were asked again then.
+                    const retry = Boolean(existingTrack?.corrupt && failedReads.get(existingTrack.id)?.startsWith(`${fileKey(stats)}|`));
                     // Every recorded answer came from the old content, so every stage is asked again.
-                    if (existingTrack) {
+                    if (existingTrack && !retry) {
                         // The artist the song leaves, if the new tags credit another.
                         await touchArtistsOf([existingTrack.id]);
                         await reopenStagesForChangedFile(existingTrack.id);
                     }
 
-                    const filed = await this.processAudioFile(audioFile, relativePath, musicPath, elected, parsed.get(audioFile));
+                    const filed = await this.processAudioFile(audioFile, relativePath, musicPath, stats, elected, parsed.get(audioFile));
+                    if (existingTrack) {
+                        failedReads.delete(existingTrack.id);
+                        // Filed now: a failure here must not flag the readable song corrupt.
+                        if (retry) await reopenStagesForChangedFile(existingTrack.id).catch((e) => logger.error(`Could not reopen the questions of ${relativePath}:`, e));
+                    }
                     touchedArtists.add(filed.artistId);
                     if (filed.location === "LIBRARY") this.libraryMoved = true;
                     if (existingTrack) result.tracksUpdated++;
                     else result.tracksAdded++;
                 } catch (err: any) {
-                    await markFailed(audioFile, err);
+                    await markFailed(audioFile, err, statted.get(audioFile));
                 } finally {
                     parsed.delete(audioFile);
                     finished();
@@ -742,12 +770,13 @@ export class MusicScannerService {
 
     /**
      * Files one song. Answers the id of the artist whose album it is filed under, for the scan's recount, and where
-     * that album is.
+     * that album is. `stats` is the file's stat from before its tags were read.
      */
     private async processAudioFile(
         absolutePath: string,
         relativePath: string,
         musicPath: string,
+        stats: FileStat,
         elected: ReadonlyMap<string, ArtistCandidate> = new Map(),
         read?: SlimMetadata
     ): Promise<{ artistId: string; location: "LIBRARY" | "DISCOVER" }> {
@@ -756,7 +785,6 @@ export class MusicScannerService {
         const metadata = read ?? slimMetadata(await parseFile(absolutePath, { skipCovers: true }));
         // A .wav that holds no WAV data at all has nothing to play, so it is never a song.
         if (await holdsNoAudio(absolutePath, metadata.format)) throw new Error(NO_AUDIO_FOUND);
-        const stats = await fs.promises.stat(absolutePath);
 
         // Parse basic info
         const title =

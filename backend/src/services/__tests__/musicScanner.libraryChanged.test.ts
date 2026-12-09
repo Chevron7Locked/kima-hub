@@ -181,8 +181,8 @@ describe("a scan's libraryChanged", () => {
 
         fs.utimesSync(lib, later, later);
         const library = await new MusicScannerService().scanLibrary(musicDir);
-        // The corrupt Discover file is read again too: a corrupt file is retried on every scan.
-        expect(library.tracksCorrupt).toBe(2);
+        // The corrupt Discover file is read again too, but failing the same way it is not marked again.
+        expect(library.tracksCorrupt).toBe(1);
         expect(library.libraryChanged).toBe(true);
     });
 
@@ -195,7 +195,7 @@ describe("a scan's libraryChanged", () => {
         expect((await new MusicScannerService().scanLibrary(musicDir)).libraryChanged).toBe(true);
 
         const again = await new MusicScannerService().scanLibrary(musicDir);
-        expect(again.tracksCorrupt).toBe(1);
+        expect(again.tracksCorrupt).toBe(0);
         expect(again.libraryChanged).toBe(false);
     });
 });
