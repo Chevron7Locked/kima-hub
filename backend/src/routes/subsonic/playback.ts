@@ -31,6 +31,13 @@ import { one, many } from "../../utils/subsonicParams";
 
 export const playbackRouter = Router();
 
+/** A cover is answered `*`, so a third-party Subsonic web player loads it whichever page it is on. Credentials are not
+ * sent with `*` (a browser rejects the pair); Subsonic authenticates in the query. */
+function coverToAnyPage(res: Response): void {
+    res.removeHeader("Access-Control-Allow-Credentials");
+    res.set("Access-Control-Allow-Origin", "*");
+}
+
 type SongTrack = { mime: string | null; filePath: string | null; bitrate: number | null };
 
 /**
@@ -282,11 +289,8 @@ playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
     if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
         const picture = await externalCoverPicture(coverUrl, coverWidthOf(one(req, "size")));
         if (!picture) return subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art not found");
-        res.set({
-            "Content-Type": picture.contentType,
-            "Cache-Control": "public, max-age=86400",
-            "Access-Control-Allow-Origin": "*",
-        });
+        coverToAnyPage(res);
+        res.set({ "Content-Type": picture.contentType, "Cache-Control": "public, max-age=86400" });
         return res.send(picture.bytes);
     }
 
@@ -316,7 +320,8 @@ playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
         // Immutable for the id that names the cover as it is now; a day for an id without a version or with an older
         // one.
         const cacheControl = idVersion && idVersion === stored.version ? coverCacheControl(idVersion) : "public, max-age=86400";
-        const headers = { "Content-Type": contentType, "Cache-Control": cacheControl, "Access-Control-Allow-Origin": "*" };
+        const headers = { "Content-Type": contentType, "Cache-Control": cacheControl };
+        coverToAnyPage(res);
         return sendStoredFile(res, file, { headers }, () => void subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art file not found"));
     }
 

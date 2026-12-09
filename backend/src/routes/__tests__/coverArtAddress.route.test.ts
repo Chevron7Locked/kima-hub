@@ -104,11 +104,9 @@ describe("a picture's address", () => {
     });
 
     it("comes back with the picture's type and the cover headers", async () => {
-        const res = await request(app).get(`/library/cover-art?url=${encodeURIComponent("https://covers.example.org/a.png")}`).set("Origin", "https://app.example");
+        const res = await request(app).get(`/library/cover-art?url=${encodeURIComponent("https://covers.example.org/a.png")}`);
         expect(res.headers).toMatchObject({
             "content-type": "image/png",
-            "access-control-allow-origin": "https://app.example",
-            "access-control-allow-credentials": "true",
             "cross-origin-resource-policy": "cross-origin",
             "cache-control": "public, max-age=31536000, immutable",
             etag: expect.any(String),
@@ -178,7 +176,6 @@ describe("a stored cover", () => {
         expect(Buffer.from(res.body)).toEqual(JPEG);
         expect(res.headers).toMatchObject({
             "content-type": "image/jpeg",
-            "access-control-allow-origin": "*",
             "cross-origin-resource-policy": "cross-origin",
             "cache-control": "public, no-cache",
             etag: expect.any(String),

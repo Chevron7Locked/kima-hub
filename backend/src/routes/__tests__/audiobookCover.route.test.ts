@@ -202,12 +202,6 @@ describe("GET /audiobooks/:id/cover", () => {
         fs.rmSync(inside);
     });
 
-    it("answers the preflight for an address with a version too", async () => {
-        const res = await request(app).options(`/${BOOK}/cover/lq3k9x`);
-        expect(res.status).toBe(204);
-        expect(res.headers["access-control-allow-methods"]).toBe("GET, OPTIONS");
-    });
-
     it("refuses a version that is no plain token", async () => {
         const res = await request(app).get(`/${BOOK}/cover/${encodeURIComponent("../x")}`);
         expect(res.status).toBe(404);

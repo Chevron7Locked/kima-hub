@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Response } from "express";
 import * as fs from "fs";
 import { logger } from "../utils/logger";
 import { invalidRequest, safeError, UserFacingError } from "../utils/errors";
@@ -26,7 +26,6 @@ import { audiobookCacheService } from "../services/audiobookCache";
 import { audiobookshelfService } from "../services/audiobookshelf";
 import { prisma } from "../utils/db";
 import { getSystemSettings } from "../utils/systemSettings";
-import { config } from "../config";
 import { resolveWithinMusicRoot } from "./library/trackPath";
 import { artistSortName } from "../services/artistIdentity";
 import { upstreamHeader } from "../utils/upstreamHeaders";
@@ -34,27 +33,6 @@ import { audiobookCoverAddress, coverCacheControl, readPicture, versionOfFile } 
 import { sendStoredFile } from "../utils/sendStoredFile";
 import { runAsRequestWork } from "../utils/stopCheck";
 import type { Audiobook, AudiobookProgress } from "@prisma/client";
-
-/** Access-Control-Allow-Origin for a cover or stream response, from the same allowlist as the global CORS middleware.
- * Returns `fallback` with no Origin header, null for a disallowed origin (omit the CORS headers then). Shared with
- * routes/podcasts.ts. */
-export function resolveCorsOrigin(
-    reqOrigin: string | undefined,
-    fallback: string = "*"
-): string | null {
-    if (!reqOrigin) return fallback;
-    if (config.allowedOrigins === true || config.nodeEnv === "development") {
-        return reqOrigin;
-    }
-    if (Array.isArray(config.allowedOrigins)) {
-        if (config.allowedOrigins.length === 0) {
-            // No restriction configured - self-hosted default (matches global CORS)
-            return reqOrigin;
-        }
-        return config.allowedOrigins.includes(reqOrigin) ? reqOrigin : null;
-    }
-    return null;
-}
 
 const router = Router();
 
@@ -360,26 +338,10 @@ router.get(
     }
 );
 
-/**
- * OPTIONS /audiobooks/:id/cover
- * Handle CORS preflight request for cover images. The address may end in the cover's version.
- */
-router.options("/:id/cover/:version([A-Za-z0-9_-]+)?", (req, res) => {
-    const origin = resolveCorsOrigin(req.headers.origin, "http://localhost:3030");
-    if (origin) {
-        res.setHeader("Access-Control-Allow-Origin", origin);
-        res.setHeader("Access-Control-Allow-Credentials", "true");
-    }
-    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.setHeader("Access-Control-Max-Age", "86400"); // 24 hours
-    res.status(204).end();
-});
-
 /** Answers with the cover Audiobookshelf holds, read capped and only as an image, or with the route's 404. It reads
  * through `readPicture` itself rather than `fetchPicture`: the host is the admin's own Audiobookshelf, called with its
  * API key and not through the address guard (which refuses a LAN host). */
-async function proxyAudiobookshelfCover(req: Request, res: Response, id: string, coverUrl: string | null | undefined): Promise<void> {
+async function proxyAudiobookshelfCover(res: Response, id: string, coverUrl: string | null | undefined): Promise<void> {
     const notFound = () => void res.status(404).json({ error: "Cover not found" });
     const settings = coverUrl ? await getSystemSettings() : null;
     if (!coverUrl || !settings?.audiobookshelfUrl || !settings?.audiobookshelfApiKey) return notFound();
@@ -400,14 +362,9 @@ async function proxyAudiobookshelfCover(req: Request, res: Response, id: string,
             logger.warn(`[Audiobook Cover] Audiobookshelf's cover for ${id} is no image or is over the size cap`);
             return notFound();
         }
-        const origin = resolveCorsOrigin(req.headers.origin, "http://localhost:3030");
         res.setHeader("Content-Type", picture.contentType);
         // Kept only briefly: Audiobookshelf may hand back a picture other than the one the address names.
         res.setHeader("Cache-Control", "public, max-age=300");
-        if (origin) {
-            res.setHeader("Access-Control-Allow-Origin", origin);
-            res.setHeader("Access-Control-Allow-Credentials", "true");
-        }
         res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
         res.send(picture.bytes);
     } catch (proxyError: any) {
@@ -460,7 +417,6 @@ router.get("/:id/cover/:version([A-Za-z0-9_-]+)?", async (req, res) => {
             ? resolveWithinMusicRoot(coverPath)
             : null;
         if (resolvedCover) {
-            const origin = resolveCorsOrigin(req.headers.origin, "http://localhost:3030");
             // Headers go through the send, so a file that is gone is answered by the fallback without them.
             const headers: Record<string, string> = {
                 // Kept for good only for the picture the version names: a version the book has moved on from is not
@@ -468,17 +424,13 @@ router.get("/:id/cover/:version([A-Za-z0-9_-]+)?", async (req, res) => {
                 "Cache-Control": coverCacheControl(version && version === audiobook?.coverVersion ? version : null),
                 "Cross-Origin-Resource-Policy": "cross-origin",
             };
-            if (origin) {
-                headers["Access-Control-Allow-Origin"] = origin;
-                headers["Access-Control-Allow-Credentials"] = "true";
-            }
             return sendStoredFile(res, resolvedCover, { headers }, () => {
-                proxyAudiobookshelfCover(req, res, id, audiobook?.coverUrl).catch((error) => safeError(res, "Failed to serve cover", error));
+                proxyAudiobookshelfCover(res, id, audiobook?.coverUrl).catch((error) => safeError(res, "Failed to serve cover", error));
             });
         }
 
         // Audiobookshelf's copy, if it holds one; otherwise there is no cover.
-        return await proxyAudiobookshelfCover(req, res, id, audiobook?.coverUrl);
+        return await proxyAudiobookshelfCover(res, id, audiobook?.coverUrl);
     } catch (error) {
         safeError(res, "Failed to serve cover", error);
     }

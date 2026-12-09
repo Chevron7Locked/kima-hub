@@ -618,12 +618,6 @@ export class AudioStreamingService {
                 "Last-Modified": lastModified,
             };
 
-            // Add CORS headers from request origin
-            if (req.headers.origin) {
-                headers["Access-Control-Allow-Origin"] = req.headers.origin;
-                headers["Access-Control-Allow-Credentials"] = "true";
-            }
-
             // Opened before any header is set, so a file gone by now is still a plain not-found.
             handle = await fsPromises.open(filePath, "r");
             // A listener who left during the open is past the close event the stream would be destroyed on.

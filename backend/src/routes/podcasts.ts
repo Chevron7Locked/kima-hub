@@ -14,7 +14,6 @@ import { z } from "zod";
 import fs from "fs";
 import type { OutgoingHttpHeaders } from "http";
 import type { Readable } from "stream";
-import { resolveCorsOrigin } from "./audiobooks";
 import { upstreamHeader } from "../utils/upstreamHeaders";
 import { PODCAST_AUDIO_USER_AGENT } from "../config";
 import {
@@ -70,15 +69,6 @@ const episodeListing = (
     coverUrl: ep.imageUrl,
     progress: progressOf(progress, ep.duration),
 });
-
-function corsHeaders(corsOrigin: string | null) {
-    return corsOrigin
-        ? {
-              "Access-Control-Allow-Origin": corsOrigin,
-              "Access-Control-Allow-Credentials": "true",
-          }
-        : {};
-}
 
 function pipeCachedFile(
     res: Response,
@@ -954,9 +944,6 @@ router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
     try {
         const { podcastId, episodeId } = req.params;
         const userId = req.user?.id;
-        // Resolved against the allowed origins, never just reflected (see resolveCorsOrigin in ./audiobooks).
-        const corsOrigin = resolveCorsOrigin(req.headers.origin);
-
         logger.debug(`[PODCAST STREAM] ${podcastId}/${episodeId}, range ${req.headers.range || "none"}`);
 
         const episode = await prisma.podcastEpisode.findFirst({
@@ -978,7 +965,6 @@ router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
             "Content-Type": episode.mimeType || "audio/mpeg",
             "Accept-Ranges": "bytes",
             "Cache-Control": "public, max-age=3600",
-            ...corsHeaders(corsOrigin),
         };
 
         if (cachedPath) {
@@ -1098,7 +1084,8 @@ router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
         const contentRange = upstreamHeader(response.headers["content-range"]);
         if (response.status === 416) {
             response.data.destroy();
-            res.status(416).set({ ...corsHeaders(corsOrigin), ...(contentRange && { "Content-Range": contentRange }) });
+            res.status(416);
+            if (contentRange) res.set("Content-Range", String(contentRange));
             res.end();
             return;
         }

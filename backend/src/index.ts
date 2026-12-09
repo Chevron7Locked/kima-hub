@@ -1,7 +1,6 @@
 import express from "express";
 import session from "express-session";
 import RedisStore from "connect-redis";
-import cors from "cors";
 import helmet from "helmet";
 import { config } from "./config";
 import { redisClient } from "./utils/redis";
@@ -15,6 +14,7 @@ import {
 } from "./services/embeddingsHealth";
 import { lidarrHealthMonitor } from "./services/lidarrHealth";
 import { combineAnalyzerStatus, heartbeatFresh } from "./utils/analyzerStatus";
+import { corsPolicy } from "./middleware/cors";
 import { errorHandler } from "./middleware/errorHandler";
 import { trustOneProxyHop } from "./middleware/rateLimiter";
 import { jsonBodyParser } from "./middleware/jsonBody";
@@ -32,41 +32,7 @@ app.use(
         crossOriginResourcePolicy: { policy: "cross-origin" },
     })
 );
-app.use(
-    cors({
-        origin: (origin, callback) => {
-            // For self-hosted apps: allow all origins by default
-            // Users deploy on their own domains/IPs - we can't predict them
-            // Security is handled by authentication, not CORS
-            if (!origin) {
-                // Allow requests with no origin (same-origin, curl, etc.)
-                callback(null, true);
-            } else if (
-                config.allowedOrigins === true ||
-                config.nodeEnv === "development"
-            ) {
-                // Explicitly allow all origins
-                callback(null, true);
-            } else if (
-                Array.isArray(config.allowedOrigins) &&
-                config.allowedOrigins.length > 0
-            ) {
-                if (config.allowedOrigins.includes(origin)) {
-                    callback(null, true);
-                } else {
-                    logger.debug(
-                        `[CORS] Origin ${origin} not in allowlist, rejecting`
-                    );
-                    callback(new Error("Not allowed by CORS"));
-                }
-            } else {
-                // No restrictions - allow all (self-hosted default)
-                callback(null, true);
-            }
-        },
-        credentials: true,
-    })
-);
+app.use(corsPolicy);
 app.use(jsonBodyParser);
 
 // Session

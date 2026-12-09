@@ -37,14 +37,12 @@ const FIXED_PICTURE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const FALLBACK_CACHE_CONTROL = "public, max-age=300";
 
 /**
- * Every cover answer's headers: readable from any page (with credentials for a named origin). A picture from another
- * address is cached for good; a stored cover is too when its address carries a version, and is asked about again each
- * time when it does not (see `coverCacheControl`).
+ * Every cover answer's headers: an image another page may embed (`Access-Control-*` is the global CORS policy's). A
+ * picture from another address is cached for good; a stored cover is too when its address carries a version, and is
+ * asked about again each time when it does not (see `coverCacheControl`).
  */
-function coverHeaders(origin: string | undefined, cacheControl = FIXED_PICTURE_CACHE_CONTROL): Record<string, string> {
+function coverHeaders(cacheControl = FIXED_PICTURE_CACHE_CONTROL): Record<string, string> {
   return {
-    "Access-Control-Allow-Origin": origin || "*",
-    ...(origin ? { "Access-Control-Allow-Credentials": "true" } : {}),
     "Cross-Origin-Resource-Policy": "cross-origin",
     "Cache-Control": cacheControl,
   };
@@ -55,10 +53,9 @@ async function serveNativeImage(
   nativePath: string,
   version: string | null,
   size: string | undefined,
-  req: Request,
   res: Response,
 ) {
-  const headers = { "Content-Type": "image/jpeg", ...coverHeaders(req.headers.origin, coverCacheControl(version)) };
+  const headers = { "Content-Type": "image/jpeg", ...coverHeaders(coverCacheControl(version)) };
 
   // A stored file that cannot be sent (deleted since the caller looked) is a 404, not Express's default error page.
   const send = (file: string) =>
@@ -119,7 +116,7 @@ async function serveAudiobookCover(
   }
 
   res.setHeader("Content-Type", picture.contentType);
-  res.set(coverHeaders(req.headers.origin));
+  res.set(coverHeaders());
 
   return res.send(picture.bytes);
 }
@@ -135,7 +132,7 @@ async function serveStoredCover(address: string, size: string | undefined, req: 
     return null;
   }
   if (fs.existsSync(file)) {
-    await serveNativeImage(file, nativePath, version, size, req, res);
+    await serveNativeImage(file, nativePath, version, size, res);
     return null;
   }
 
@@ -283,7 +280,7 @@ router.get("/cover-art/:id?", imageLimiter, async (req, res) => {
         if (cachedData.contentType) {
           res.setHeader("Content-Type", cachedData.contentType);
         }
-        res.set({ ...coverHeaders(req.headers.origin, cacheControl), ETag: cachedData.etag });
+        res.set({ ...coverHeaders(cacheControl), ETag: cachedData.etag });
         return res.send(imageBuffer);
       } else {
         logger.debug(
@@ -363,7 +360,7 @@ router.get("/cover-art/:id?", imageLimiter, async (req, res) => {
     if (contentType) {
       res.setHeader("Content-Type", contentType);
     }
-    res.set({ ...coverHeaders(req.headers.origin, cacheControl), ETag: etag });
+    res.set({ ...coverHeaders(cacheControl), ETag: etag });
 
     res.send(imageBuffer);
   } catch (error) {

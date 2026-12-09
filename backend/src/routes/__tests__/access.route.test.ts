@@ -164,7 +164,6 @@ describe("the route listing", () => {
         expect(inFamily(rows, "public")).toEqual(
             [
                 "GET /api/audiobooks/:id/cover/:version([A-Za-z0-9_-]+)?",
-                "OPTIONS /api/audiobooks/:id/cover/:version([A-Za-z0-9_-]+)?",
                 "GET /api/events",
                 "GET /health",
                 "GET /api/health",
