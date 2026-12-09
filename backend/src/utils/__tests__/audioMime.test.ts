@@ -27,3 +27,41 @@ describe("a file's mime type", () => {
         expect(audioMime("PCM", "a.xyz")).toBeNull();
     });
 });
+
+describe("a container string the scan stored for a file with no codec", () => {
+    it.each([
+        ["Monkey's Audio", "audio/x-ape"],
+        ["AIFF", "audio/aiff"],
+        ["AIFF-C", "audio/aiff"],
+        ["DSF", "audio/x-dsf"],
+        ["DSDIFF/DSD", "audio/x-dff"],
+        ["ASF/audio", "audio/x-ms-wma"],
+        ["WAVE", "audio/wav"],
+        ["Ogg", "audio/ogg"],
+        ["M4A/mp42/isom", "audio/mp4"],
+    ])("%s is %s, with or without the file", (container, mime) => {
+        expect(audioMime(container)).toBe(mime);
+        expect(audioMime(container, "a.bin")).toBe(mime);
+    });
+});
+
+describe("the audio/mpeg an older scan stored for a file with no codec", () => {
+    it.each([
+        ["a.ape", "audio/x-ape"],
+        ["a.WMA", "audio/x-ms-wma"],
+        ["a.wv", "audio/x-wavpack"],
+        ["a.wav", "audio/wav"],
+        ["a.aiff", "audio/aiff"],
+        ["a.dsf", "audio/x-dsf"],
+    ])("gives way to the extension: %s is %s", (file, mime) => expect(audioMime("audio/mpeg", file)).toBe(mime));
+
+    it.each(["a.mp3", "a.xyz", "noext", ""])("stays audio/mpeg for %p, which an mp3 may carry", (file) => {
+        expect(audioMime("audio/mpeg", file)).toBe("audio/mpeg");
+    });
+
+    it("is left alone with no file, and any other stored mime type is never overruled by the extension", () => {
+        expect(audioMime("audio/mpeg")).toBe("audio/mpeg");
+        expect(audioMime("audio/flac", "a.ape")).toBe("audio/flac");
+        expect(audioMime("audio/mp4", "a.wma")).toBe("audio/mp4");
+    });
+});

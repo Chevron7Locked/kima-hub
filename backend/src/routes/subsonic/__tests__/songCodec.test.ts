@@ -30,6 +30,8 @@ describe("a codec string that fixes the container", () => {
         ["Speex 1.2.1", "a.spx", "audio/ogg", "ogg", 192],
         ["Opus", "a.opus", "audio/opus", "opus", 128],
         ["Opus", "a.ogg", "audio/ogg", "ogg", 128],
+        ["FLAC", "a.ogg", "audio/ogg", "ogg", 900],
+        ["WAVE", "a.wav", "audio/wav", "wav", 1400],
         ["WAV", "a.wav", "audio/wav", "wav", 1400],
     ])("%s (%s) is %s, suffix %s", (codec, file, contentType, suffix, bitRate) => {
         expect(song(codec, file)).toEqual({ contentType, suffix, bitRate, format: suffix });
@@ -50,6 +52,9 @@ describe("a codec string that fixes no container is settled by the file's extens
         ["not compressed\tPCM\tApple Computer", "a.aifc", "audio/aiff", "aiff", 900],
         ["PCM", "a.wv", "audio/x-wavpack", "wv", 900],
         ["DSD", "a.wv", "audio/x-wavpack", "wv", 900],
+        ["PCM (hybrid)", "a.wv", "audio/x-wavpack", "wv", 192],
+        ["non-PCM (65534)", "a.wav", "audio/wav", "wav", 1400],
+        ["non-PCM (353)", "a.wav", "audio/wav", "wav", 192],
         ["DSD (DSD uncompressed)", "a.dff", "audio/x-dff", "dff", 900],
         ["MPEG", "a.wav", "audio/wav", "wav", 192],
         ["MPEGLAYER3", "a.wav", "audio/wav", "wav", 192],
@@ -73,6 +78,20 @@ describe("a mime type an older scan stored", () => {
         ["audio/ogg", "audio/ogg", "ogg"],
     ])("%s stays %s", (mime, contentType, suffix) => {
         expect(song(mime, "a.bin")).toMatchObject({ contentType, suffix });
+    });
+});
+
+describe("a song the scan stored by its container, or as audio/mpeg when it named none", () => {
+    it.each([
+        ["Monkey's Audio", "a.ape", "audio/x-ape", "ape", 900],
+        ["audio/mpeg", "a.ape", "audio/x-ape", "ape", 900],
+        ["audio/mpeg", "a.wma", "audio/x-ms-wma", "wma", 192],
+        ["audio/mpeg", "a.wv", "audio/x-wavpack", "wv", 900],
+        ["AIFF", "a.aiff", "audio/aiff", "aiff", 900],
+        ["DSF", "a.dsf", "audio/x-dsf", "dsf", 900],
+        ["audio/mpeg", "a.mp3", "audio/mpeg", "mp3", 192],
+    ])("%s in %s is %s, suffix %s", (mime, file, contentType, suffix, bitRate) => {
+        expect(song(mime, file)).toEqual({ contentType, suffix, bitRate, format: suffix });
     });
 });
 

@@ -1122,7 +1122,7 @@ describe("reconcileDeletedTracks", () => {
 // Among copies the better file wins: the playable one, then lossless, then the higher bitrate, then the lower id.
 // A Discover copy gets nothing.
 describe("which copy takes over", () => {
-    interface CopyOpts { corrupt?: boolean; missing?: boolean; album?: string; mime?: string; fileSize?: number; duration?: number; bitrate?: number }
+    interface CopyOpts { corrupt?: boolean; missing?: boolean; album?: string; mime?: string; file?: string; fileSize?: number; duration?: number; bitrate?: number }
     const SLOT = { trackNo: 1, title: "Schema" };
 
     async function seedGone(id = "g") {
@@ -1134,7 +1134,7 @@ describe("which copy takes over", () => {
     async function seedCopy(id: string, opts: CopyOpts = {}) {
         await prisma.track.create({
             data: { id: `${P}${id}`, albumId: opts.album ?? `${P}alb`, ...SLOT, title: "SCHEMA", duration: opts.duration ?? 200,
-                filePath: `/tmp/${P}${id}.bin`, fileModified: new Date(), fileSize: opts.fileSize ?? 1, mime: opts.mime ?? "MPEG 1 Layer 3",
+                filePath: `/tmp/${P}${id}${opts.file ?? ".bin"}`, fileModified: new Date(), fileSize: opts.fileSize ?? 1, mime: opts.mime ?? "MPEG 1 Layer 3",
                 corrupt: opts.corrupt ?? false, bitrate: opts.bitrate ?? null, ...(opts.missing ? { missingSince: new Date(Date.now() - 5 * MIN) } : {}) },
         });
     }
@@ -1238,6 +1238,17 @@ describe("which copy takes over", () => {
         await sweep();
 
         expect(await where()).toMatchObject({ play: `${P}z-flac`, queue: [`${P}z-flac`] });
+    });
+
+    it("a Monkey's Audio copy an older scan stored as audio/mpeg counts as lossless, by its file; an mp3 so stored does not", async () => {
+        await seedGone();
+        await seedCopy("a-mp3", { mime: "audio/mpeg", file: ".mp3", fileSize: 8_000_000 });
+        await seedCopy("z-ape", { mime: "audio/mpeg", file: ".ape", fileSize: 1_000_000 });
+        await seedHistoryAndQueue();
+
+        await sweep();
+
+        expect(await where()).toMatchObject({ play: `${P}z-ape`, queue: [`${P}z-ape`] });
     });
 
     it("of two lossy copies the higher bitrate wins, and equal quality goes to the lower id", async () => {

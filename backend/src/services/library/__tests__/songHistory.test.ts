@@ -28,6 +28,7 @@ async function artist(n: string, name = `${P}${n}`): Promise<string> {
 interface SongOpts {
     recording?: string | null;
     mime?: string;
+    ext?: string;
     bitrate?: number;
     corrupt?: boolean;
     missing?: boolean;
@@ -44,7 +45,7 @@ async function album(n: string, artistId: string, location: "LIBRARY" | "DISCOVE
         await prisma.track.create({
             data: {
                 id: id(s), albumId: id(n), title: o.title ?? `Song ${s}`, trackNo: no++, duration: o.duration ?? 200,
-                filePath: `/${P}outside/${n}/${s}.flac`, fileModified: new Date(), fileSize: 1,
+                filePath: `/${P}outside/${n}/${s}.${o.ext ?? "flac"}`, fileModified: new Date(), fileSize: 1,
                 recordingMbid: o.recording === undefined ? REC : o.recording,
                 mime: o.mime ?? "audio/mpeg", bitrate: o.bitrate ?? 128, corrupt: o.corrupt ?? false,
                 ...(o.missing ? { missingSince: new Date() } : {}),
@@ -114,7 +115,7 @@ describe("a song that leaves the library, its recording still on another library
         const a = await artist("a");
         await album("old", a, "LIBRARY", { gone: {} });
         await album("c1", a, "LIBRARY", { corruptflac: { mime: "audio/flac", corrupt: true } });
-        await album("c2", a, "LIBRARY", { lossy: { bitrate: 320 } });
+        await album("c2", a, "LIBRARY", { lossy: { bitrate: 1000, ext: "mp3" } });
         await album("c3", a, "LIBRARY", { zlossless: { mime: "audio/flac", bitrate: 900 }, alossless: { mime: "audio/flac", bitrate: 900 } });
         await album("c4", a, "LIBRARY", { moved: { missing: true, mime: "audio/flac" } });
         await play("gone");

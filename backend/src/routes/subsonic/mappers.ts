@@ -3,7 +3,7 @@
 import { Request, Response } from "express";
 import { subsonicError, SubsonicError } from "../../utils/subsonicResponse";
 import { parseStoredCover } from "../../services/imageStorage";
-import { audioMime, fileExtension, isLosslessCodec } from "../../utils/audioCodec";
+import { audioMime, fileExtension, isLosslessCodec, isUncompressedWavCodec } from "../../utils/audioCodec";
 import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import type { Prisma } from "@prisma/client";
@@ -254,10 +254,10 @@ function estimateBitrate(codec: string | null, filePath: string | null): number 
     const m = audioMime(codec, filePath) ?? "";
     // Uncompressed wav is the one lossless codec estimated higher (1400); wavpack is compressed and stays with the
     // rest. The raw codec is read too: the type alone cannot tell a lossy codec in a WAV, or Opus in Ogg.
-    if (/wav(?!pack)/i.test(m) && /^(WAV|PCM|IEEE_FLOAT|audio\/.*)$/i.test(codec ?? "")) return 1400;
-    // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored string, not the type
-    // (ALAC is audio/mp4, which would read as lossy).
-    if (isLosslessCodec(codec)) return 900;
+    if (/wav(?!pack)/i.test(m) && isUncompressedWavCodec(codec)) return 1400;
+    // Lossless by the one vocabulary the library sweep prefers a copy by. It reads the stored codec and the path, not
+    // the type (ALAC is audio/mp4, which would read as lossy; an old "audio/mpeg" row is read by its extension).
+    if (isLosslessCodec(codec, filePath)) return 900;
     if (m.includes("aac") || m.includes("mp4")) return 256;
     if (m.includes("opus") || /^opus$/i.test(codec ?? "")) return 128;
     return 192;

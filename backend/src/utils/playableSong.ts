@@ -125,7 +125,7 @@ export function ownedSongSql(song: string): Prisma.Sql {
  */
 export function bestCopyFirst(): Prisma.Sql {
     return Prisma.sql`(${playableSongSql("k", "ka")}) DESC,
-                  (${losslessCodecSql(Prisma.sql`k.mime`)}) DESC,
+                  (${losslessCodecSql(Prisma.sql`k.mime`, Prisma.sql`k."filePath"`)}) DESC,
                   COALESCE(k.bitrate::float8, k."fileSize"::float8 * 8 / 1000 / NULLIF(k.duration, 0)) DESC NULLS LAST,
                   k.id`;
 }
