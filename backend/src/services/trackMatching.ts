@@ -13,6 +13,7 @@ import {
 } from "../utils/normalization";
 import { normalizeArtistName } from "./artistIdentity";
 import { parseCredit } from "./artistIdentity";
+import { NO_ALBUM } from "./noAlbum";
 
 /** The record being searched for (a Spotify track, or its stored pending row). */
 export interface SourceTrack {
@@ -94,7 +95,7 @@ export function matchTrackToLibrary(
     normalizeApostrophes(c.title).toLowerCase() === rawTitleLower ||
     (cleanedTitle !== "" && normalizeTrackTitle(c.title) === cleanedTitle);
 
-  const albumUnknown = !source.album || source.album === "Unknown Album";
+  const albumUnknown = !source.album || source.album === NO_ALBUM;
   const sourceAlbum = normalizeAlbumForMatching(source.album ?? "").toLowerCase();
   const albumAgrees = (c: MatchCandidate): boolean => {
     if (albumUnknown) return true;

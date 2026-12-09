@@ -6,6 +6,7 @@
 import pLimit from "p-limit";
 import { SpotifyTrack, spotifyService } from "../spotify";
 import { deezerService } from "../deezer";
+import { NO_ALBUM } from "../noAlbum";
 import { trackIdentityService } from "../trackIdentity";
 import { extractPlaylist as ytdlpExtractPlaylist } from "../ytdlp";
 import { withRetry } from "../../utils/async";
@@ -83,7 +84,7 @@ async function readDeezer(url: string, hooks: ReadHooks): Promise<Tracklist> {
     title: track.title,
     artist: track.artist,
     artistId: track.artistId || "",
-    album: track.album || "Unknown Album",
+    album: track.album || NO_ALBUM,
     albumId: track.albumId || "",
     isrc: null,
     durationMs: track.durationMs,
@@ -121,7 +122,7 @@ async function readExternal(link: MusicLink): Promise<Tracklist> {
       title: resolved.title,
       artist: resolved.artist,
       artistId: "",
-      album: resolved.album || "Unknown Album",
+      album: resolved.album || NO_ALBUM,
       albumId: "",
       isrc: resolved.isrc,
       durationMs: 0,
@@ -197,7 +198,7 @@ async function readYtDlpPlaylist(url: string): Promise<Tracklist> {
                 title: resolved.title,
                 artist: resolved.artist,
                 artistId: "",
-                album: resolved.album || track.album || "Unknown Album",
+                album: resolved.album || track.album || NO_ALBUM,
                 albumId: "",
                 isrc: resolved.isrc || null,
                 durationMs: track.duration || 0,
@@ -219,7 +220,7 @@ async function readYtDlpPlaylist(url: string): Promise<Tracklist> {
           title: track.title,
           artist: track.artist,
           artistId: "",
-          album: track.album || "Unknown Album",
+          album: track.album || NO_ALBUM,
           albumId: "",
           isrc: null,
           durationMs: track.duration || 0,

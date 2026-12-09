@@ -2,6 +2,7 @@ import axios from "axios";
 import { logger } from "../utils/logger";
 import { deezerService } from "./deezer";
 import { rateLimiter } from "./rateLimiter";
+import { NO_ALBUM } from "./noAlbum";
 
 /**
  * Fetches public Spotify playlist data with anonymous web-player tokens, so no
@@ -187,7 +188,7 @@ class SpotifyService {
                                     albumId = albumRef.uri?.split(":")[2] || albumRef.id;
                                 }
 
-                                if (trackId && albumName && albumName !== "Unknown Album") {
+                                if (trackId && albumName && albumName !== NO_ALBUM) {
                                     tracks.push({ trackId, albumName, albumId: albumId || "" });
                                 }
                             }
@@ -297,7 +298,7 @@ class SpotifyService {
                             || track.albumOfTrack?.uri?.split(":")[2]
                             || item.itemV2?.data?.albumOfTrack?.uri?.split(":")[2];
 
-                        if (trackId && albumName && albumName !== "Unknown Album") {
+                        if (trackId && albumName && albumName !== NO_ALBUM) {
                             albumMap.set(trackId, { album: albumName, albumId: albumId || "" });
                         }
                     }
@@ -345,7 +346,7 @@ class SpotifyService {
                     const albumId = albumLinkMatch[1];
                     const albumName = albumLinkMatch[2].trim();
 
-                    if (albumName && albumName !== "Unknown Album") {
+                    if (albumName && albumName !== NO_ALBUM) {
                         albumMap.set(trackId, { album: albumName, albumId });
                     }
                 }
@@ -435,7 +436,7 @@ class SpotifyService {
                                 const albumId = trackData?.album?.uri?.split(":")[2]
                                     || trackData?.albumOfTrack?.uri?.split(":")[2]
                                     || trackData?.album?.id;
-                                if (albumName !== "Unknown Album") {
+                                if (albumName !== NO_ALBUM) {
                                     albumMap.set(track.spotifyId, { album: albumName, albumId: albumId || "" });
                                     logger.debug(`[Spotify Track Scraper] Found album via __NEXT_DATA__ for "${track.title}": "${albumName}"`);
                                 }
@@ -447,7 +448,7 @@ class SpotifyService {
                 }
 
                 // Store if we found album via og:description (Method 1)
-                if (albumName && albumName !== "Unknown Album" && !albumMap.has(track.spotifyId)) {
+                if (albumName && albumName !== NO_ALBUM && !albumMap.has(track.spotifyId)) {
                     albumMap.set(track.spotifyId, { album: albumName, albumId: "" });
                 }
 
@@ -639,7 +640,7 @@ class SpotifyService {
                     continue;
                 }
 
-                const albumName = track.album?.name?.trim() || "Unknown Album";
+                const albumName = track.album?.name?.trim() || NO_ALBUM;
 
                 tracks.push({
                     spotifyId: track.id,
@@ -692,7 +693,7 @@ class SpotifyService {
         ];
 
         for (const [label, resolve] of tiers) {
-            const pending = tracks.filter(t => t.album === "Unknown Album");
+            const pending = tracks.filter(t => t.album === NO_ALBUM);
             if (pending.length === 0) return;
 
             logger.debug(`Spotify: ${pending.length} tracks have Unknown Album, trying ${label}...`);
@@ -760,10 +761,10 @@ class SpotifyService {
                 }
                 primaryArtist = primaryArtist || "Unknown Artist";
 
-                const embedAlbumName = trackData.album?.name || trackData.albumName || "Unknown Album";
+                const embedAlbumName = trackData.album?.name || trackData.albumName || NO_ALBUM;
 
                 // Debug log for tracks with Unknown Album
-                if (embedAlbumName === "Unknown Album") {
+                if (embedAlbumName === NO_ALBUM) {
                     logger.debug(`Spotify Embed: Track "${trackData.title || trackData.name}" has no album data:`, JSON.stringify({
                         album: trackData.album,
                         albumName: trackData.albumName,

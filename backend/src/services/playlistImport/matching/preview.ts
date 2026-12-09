@@ -1,6 +1,7 @@
 import { ShownArtists, MIN_WORD_LENGTH, songsOfArtistsHoldingWord, SONGS_OF_ARTISTS } from "./pools";
 import pLimit from "p-limit";
 import { SpotifyTrack } from "../../spotify";
+import { NO_ALBUM } from "../../noAlbum";
 import { logger } from "../../../utils/logger";
 import { musicBrainzService } from "../../musicbrainz";
 import { getSystemSettings } from "../../../utils/systemSettings";
@@ -177,7 +178,7 @@ async function enrichUnknownAlbumsViaMusicBrainz(
   >;
 }> {
   const unknownAlbumTracks = tracks.filter(
-    (t) => t.album === "Unknown Album",
+    (t) => t.album === NO_ALBUM,
   );
 
   if (unknownAlbumTracks.length === 0) {
@@ -285,7 +286,7 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
   // This MUST happen BEFORE grouping so tracks get grouped by actual albums
   // Only needed when Lidarr is configured (Soulseek searches by text, not MBID)
   const unknownCount = tracks.filter(
-    (t) => t.album === "Unknown Album",
+    (t) => t.album === NO_ALBUM,
   ).length;
 
   if (unknownCount > 0 && lidarrEnabled) {
@@ -303,7 +304,7 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
     }
 
     const stillUnknown = tracks.filter(
-      (t) => t.album === "Unknown Album",
+      (t) => t.album === NO_ALBUM,
     ).length;
     if (stillUnknown > 0) {
       logger.info(
@@ -364,7 +365,7 @@ export async function previewOfTracklist({ tracks, playlist: playlistMeta, sourc
               `${logPrefix} Release group lookup failed: ${failureCause(group)}`,
             );
           }
-        } else if (albumName && albumName !== "Unknown Album") {
+        } else if (albumName && albumName !== NO_ALBUM) {
           const normalizedAlbumName = stripTrackSuffix(albumName);
           const wasNormalized = normalizedAlbumName !== albumName;
 
@@ -537,7 +538,7 @@ export function pendingTracksOf(
       !albumToDownload &&
       spotifyArtist &&
       spotifyAlbum &&
-      spotifyAlbum !== "Unknown Album"
+      spotifyAlbum !== NO_ALBUM
     ) {
       // Folded like every other name in the import: case, accents and punctuation do not tell two albums apart.
       const normalizedAlbum = normalizeTrackTitle(spotifyAlbum);
@@ -551,7 +552,7 @@ export function pendingTracksOf(
     }
 
     const albumForDisplay =
-      spotifyAlbum && spotifyAlbum !== "Unknown Album"
+      spotifyAlbum && spotifyAlbum !== NO_ALBUM
         ? spotifyAlbum
         : albumToDownload?.albumName || spotifyAlbum;
 

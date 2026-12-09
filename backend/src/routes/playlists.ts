@@ -14,7 +14,7 @@ import { createPlaylist, KeyParamsMismatch, MAX_KEY_LENGTH } from "../services/p
 import { namedFields, playlistFields, playlistItemFields } from "../services/playlistFields";
 import { announceImportCounts } from "../services/playlistImport";
 import { proxyPreviewStream } from "../utils/previewProxy";
-import { downloadSources, findSources, openRetryJob, soulseekTarget, startPendingRetry } from "../services/pendingTrackRetry";
+import { claimSongs, openRetryJob, retryPendingSongs, soulseekTarget, startPendingRetry } from "../services/pendingTrackRetry";
 import { notificationService } from "../services/notificationService";
 import { limitField } from "./library/paging";
 
@@ -570,8 +570,8 @@ async function tellRetryAllMisses(userId: string, playlistId: string, nothingFou
 }
 
 /** POST /playlists/:id/pending/retry-all
- * Retries every pending song through Soulseek. Answers once the jobs exist; the songs are then fetched one at a time,
- * so Soulseek is not flooded. */
+ * Retries every pending song through Soulseek. Answers with how many songs it will take; they are then fetched one
+ * at a time, each job opened on its turn, so Soulseek is not flooded and no job waits processing. */
 router.post("/:id/pending/retry-all", requireAcquirePermission, requirePlaylistOwner, async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -588,39 +588,26 @@ router.post("/:id/pending/retry-all", requireAcquirePermission, requirePlaylistO
         }
 
         // A song already being retried keeps its running job: it is neither started again nor counted as queued.
-        const retries = [];
-        for (const pendingTrack of pendingTracks) {
-            const opened = await openRetryJob(userId, pendingTrack);
-            if ("created" in opened) retries.push({ job: opened.created, pendingTrack });
-        }
+        const toRetry = await claimSongs(userId, pendingTracks);
 
         res.json({
             success: true,
-            queued: retries.length,
-            message:
-                retries.length > 0 ? `Retrying ${retries.length} tracks` : "These tracks are already being retried",
+            queued: toRetry.length,
+            message: toRetry.length > 0 ? `Retrying ${toRetry.length} tracks` : "These tracks are already being retried",
         });
+        if (toRetry.length === 0) return;
 
         void (async () => {
-            const nothingFound: string[] = [];
-            const searchFailed: string[] = [];
-            for (const { job, pendingTrack } of retries) {
-                try {
-                    const matches = await findSources(job, pendingTrack);
-                    if (matches.length > 0) {
-                        await downloadSources(job, pendingTrack, matches, target.musicPath, "retry-pending-track-batch");
-                    } else {
-                        nothingFound.push(job.subject);
-                    }
-                } catch (error) {
-                    logger.error(`[Pending retry] Search for job ${job.id} failed:`, error);
-                    searchFailed.push(job.subject);
-                }
-            }
+            const { nothingFound, searchFailed } = await retryPendingSongs(
+                userId,
+                toRetry,
+                target.musicPath,
+                "retry-pending-track-batch"
+            );
             await tellRetryAllMisses(userId, req.params.id, nothingFound, searchFailed).catch((error) =>
                 logger.error(`[Pending retry] Could not tell user ${userId} about playlist ${req.params.id}:`, error)
             );
-        })();
+        })().catch((error) => logger.error(`[Pending retry] Retry-all for playlist ${req.params.id} failed:`, error));
     } catch (error) {
         logger.error("Retry all pending tracks error:", error);
         res.status(500).json({ error: "Failed to retry pending tracks" });

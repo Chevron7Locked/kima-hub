@@ -5,9 +5,6 @@
  * still made. Real database and Redis; the playlist fetch, the matching part, Soulseek and Deezer's preview lookup
  * are stubbed.
  */
-jest.mock("../soulseek", () => ({
-    soulseekService: { isConnected: jest.fn(), searchTrack: jest.fn(), downloadBestMatch: jest.fn() },
-}));
 jest.mock("../playlistImport/matching", () => ({
     ...jest.requireActual("../playlistImport/matching"),
     previewOfTracklist: jest.fn(),
@@ -22,6 +19,7 @@ import { soulseekService } from "../soulseek";
 import { eventBus, type SSEEvent } from "../eventBus";
 import { playlistImportService } from "../playlistImport";
 import * as matching from "../playlistImport/matching";
+import * as scanRequest from "../../workers/scanRequest";
 
 const MEMBER = "zz-import-member";
 const ADMIN = "zz-import-admin";
@@ -40,7 +38,12 @@ const UNMATCHED = {
     preMatchedTrackId: null,
     isrc: null,
 };
-const soulseek = soulseekService as unknown as Record<"isConnected" | "searchTrack" | "downloadBestMatch", jest.Mock>;
+/** The real service's calls the retry makes, stubbed afresh for each test (`afterEach` restores them). */
+let soulseek: {
+    isAvailable: jest.SpyInstance;
+    searchTrack: jest.SpyInstance;
+    downloadBestMatch: jest.SpyInstance;
+};
 const service = playlistImportService as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 
 /** A quick import's job, and the albums it hands to the import that follows it. */
@@ -78,7 +81,7 @@ async function queuedImportFor(userId: string): Promise<{ albums: string[]; albu
 /**
  * Runs an import with no albums chosen through the real playlist build, and waits for its retry of the unmatched song.
  */
-async function importWithoutAlbums(userId: string): Promise<void> {
+async function importWithoutAlbums(userId: string, unmatched: typeof UNMATCHED[] = [UNMATCHED]): Promise<void> {
     jest.spyOn(deezerService, "getTrackPreview").mockResolvedValue(null);
     const retry = jest.spyOn(playlistImportService as never, "autoRetryPendingTracks");
     const now = new Date();
@@ -87,13 +90,13 @@ async function importWithoutAlbums(userId: string): Promise<void> {
     const id = `zz-import-${userId}`;
     await prisma.spotifyImportJob.deleteMany({ where: { id } });
     await prisma.spotifyImportJob.create({
-        data: { id, userId, spotifyPlaylistId: "90210", playlistName: `zz road trip ${userId}`, status: "pending", albumsTotal: 0, tracksTotal: 1, pendingTracks: [UNMATCHED] as never },
+        data: { id, userId, spotifyPlaylistId: "90210", playlistName: `zz road trip ${userId}`, status: "pending", albumsTotal: 0, tracksTotal: unmatched.length, pendingTracks: unmatched as never },
     });
     await service.processImport(
         {
             id: `zz-import-${userId}`, userId, spotifyPlaylistId: "90210", playlistName: `zz road trip ${userId}`, status: "pending",
-            progress: 0, albumsTotal: 0, albumsCompleted: 0, tracksMatched: 0, tracksTotal: 1, tracksDownloadable: 0,
-            createdPlaylistId: null, error: null, sourceUrl: null, createdAt: now, updatedAt: now, pendingTracks: [UNMATCHED],
+            progress: 0, albumsTotal: 0, albumsCompleted: 0, tracksMatched: 0, tracksTotal: unmatched.length, tracksDownloadable: 0,
+            createdPlaylistId: null, error: null, sourceUrl: null, createdAt: now, updatedAt: now, pendingTracks: unmatched,
         },
         [],
         preview,
@@ -105,6 +108,9 @@ async function importWithoutAlbums(userId: string): Promise<void> {
 
 /** The test users and, by cascade, their imports and playlists. */
 const removeUsers = () => prisma.user.deleteMany({ where: { id: { in: [MEMBER, ADMIN] } } });
+/** The download jobs an import's retry opened for a user, as Activity lists them. */
+const retryJobsOf = (userId: string) =>
+    prisma.downloadJob.findMany({ where: { userId }, select: { subject: true, status: true, error: true, metadata: true } });
 
 beforeAll(async () => {
     await waitForRedisReady();
@@ -123,12 +129,17 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-    soulseek.isConnected.mockReset().mockReturnValue(true);
-    soulseek.searchTrack.mockReset().mockResolvedValue({ found: true, allMatches: [{ file: "a.flac" }] });
-    soulseek.downloadBestMatch.mockReset().mockResolvedValue({ success: false, error: "stubbed" });
+    soulseek = {
+        isAvailable: jest.spyOn(soulseekService, "isAvailable").mockResolvedValue(true),
+        searchTrack: jest.spyOn(soulseekService, "searchTrack").mockResolvedValue({ found: true, allMatches: [{ file: "a.flac" }] } as never),
+        downloadBestMatch: jest.spyOn(soulseekService, "downloadBestMatch").mockResolvedValue({ success: false, error: "stubbed" } as never),
+    };
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(async () => {
+    jest.restoreAllMocks();
+    await prisma.downloadJob.deleteMany({ where: { userId: { in: [MEMBER, ADMIN] } } });
+});
 
 // Redis is closed by the test setup before this runs; the previews expire within the minute.
 afterAll(removeUsers);
@@ -177,6 +188,7 @@ describe("an import's unmatched songs", () => {
 
         expect(soulseek.searchTrack).not.toHaveBeenCalled();
         expect(soulseek.downloadBestMatch).not.toHaveBeenCalled();
+        expect(await retryJobsOf(MEMBER)).toEqual([]);
         const playlist = await prisma.playlist.findFirst({ where: { userId: MEMBER }, select: { id: true, pendingTracks: { select: { spotifyTitle: true } } } });
         expect(playlist?.pendingTracks.map((t) => t.spotifyTitle)).toEqual([UNMATCHED.title]);
         // The new playlist reaches the importer's open devices.
@@ -188,5 +200,47 @@ describe("an import's unmatched songs", () => {
 
         expect(soulseek.searchTrack).toHaveBeenCalledWith(UNMATCHED.artist, UNMATCHED.title, undefined);
         expect(soulseek.downloadBestMatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("are downloaded through a download job that Activity lists, with the outcome", async () => {
+        await importWithoutAlbums(ADMIN);
+
+        const [job, ...others] = await retryJobsOf(ADMIN);
+        expect(others).toEqual([]);
+        expect(job).toMatchObject({ subject: `${UNMATCHED.artist} - ${UNMATCHED.title}`, status: "failed", error: "stubbed" });
+        expect(job.metadata).toMatchObject({ downloadType: "pending-track-retry", source: "soulseek" });
+    });
+
+    it("are fetched once when the playlist lists a song twice", async () => {
+        await importWithoutAlbums(ADMIN, [UNMATCHED, { ...UNMATCHED, artist: UNMATCHED.artist.toUpperCase() }]);
+
+        expect(soulseek.searchTrack).toHaveBeenCalledTimes(1);
+        expect(await retryJobsOf(ADMIN)).toHaveLength(1);
+    });
+
+    it("ask for one library scan once the last of them has settled, however many songs", async () => {
+        const songs = [1, 2, 3].map((n) => ({ ...UNMATCHED, title: `${UNMATCHED.title} ${n}` }));
+        soulseek.downloadBestMatch.mockResolvedValue({ success: true, filePath: "/music/x.flac" });
+        const scans = jest.spyOn(scanRequest, "requestScan").mockResolvedValue({ queued: true, jobId: "scan-full" });
+        let statusesAtScan: string[] = [];
+        scans.mockImplementationOnce(async () => {
+            statusesAtScan = (await retryJobsOf(ADMIN)).map((j) => j.status);
+            return { queued: true, jobId: "scan-full" };
+        });
+
+        await importWithoutAlbums(ADMIN, songs);
+
+        expect(scans).toHaveBeenCalledTimes(1);
+        expect(scans).toHaveBeenCalledWith(expect.objectContaining({ userId: ADMIN, source: "retry-pending-track-import" }));
+        expect(statusesAtScan).toEqual(["completed", "completed", "completed"]);
+    });
+
+    it("open no job and search nothing while Soulseek is off or not set up", async () => {
+        soulseek.isAvailable.mockResolvedValue(false);
+
+        await importWithoutAlbums(ADMIN);
+
+        expect(soulseek.searchTrack).not.toHaveBeenCalled();
+        expect(await retryJobsOf(ADMIN)).toEqual([]);
     });
 });

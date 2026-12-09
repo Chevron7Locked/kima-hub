@@ -19,7 +19,10 @@ import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { soulseekService } from "../soulseek";
 import { requestScan } from "../../workers/scanRequest";
 import * as downloadJobs from "../downloads/jobs";
-import { createRetryJob, downloadSources, findSources, NO_SOURCES, startPendingRetry } from "../pendingTrackRetry";
+import {
+    createRetryJob, downloadSources, findSources, NO_SOURCES, openRetryJob, retryPendingSongs, claimSongs, startPendingRetry,
+} from "../pendingTrackRetry";
+import { NO_ALBUM } from "../noAlbum";
 
 jest.setTimeout(30_000);
 
@@ -173,4 +176,147 @@ it("leaves a job cancelled while the download ran as cancelled", async () => {
     expect(row).toMatchObject({ status: "failed", error: "Cancelled by user" });
     expect(row.metadata).toMatchObject({ cancelled: true });
     expect(row.metadata).not.toHaveProperty("filePath");
+});
+
+describe("a batch of pending songs", () => {
+    let playlistId: string;
+        // The rows are real: a batch reads each song's row when its turn comes.
+    async function song(n: number, album = "Some Album") {
+        const row = await prisma.playlistPendingTrack.create({
+            data: {
+                playlistId, spotifyArtist: PENDING.spotifyArtist, spotifyTitle: `Batch Song ${n}`, spotifyAlbum: album,
+                sort: n, rank: `batch${n}`,
+            },
+        });
+        return row;
+    }
+    const jobsOf = () => prisma.downloadJob.findMany({ where: { userId: USER, metadata: { path: ["playlistId"], equals: playlistId } }, orderBy: { subject: "asc" } });
+
+    beforeAll(async () => {
+        playlistId = (await prisma.playlist.create({ data: { userId: USER, name: "batch list" } })).id;
+    });
+    afterEach(async () => {
+        await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+        await prisma.playlistPendingTrack.deleteMany({ where: { playlistId } });
+    });
+
+    it("claims the songs with no retry running, and a song another batch holds is left out", async () => {
+        const [first, second, third] = [await song(1), await song(2), await song(3)];
+        await openRetryJob(USER, first);
+
+        const claimed = await claimSongs(USER, [first, second, third]);
+        const again = await claimSongs(USER, [first, second, third]);
+
+        expect(claimed.map((p) => p.id)).toEqual([second.id, third.id]);
+        expect(again).toEqual([]);
+        expect(await jobsOf()).toHaveLength(1);
+        soulseek.searchTrack.mockResolvedValue({ found: false, allMatches: [] });
+        await retryPendingSongs(USER, claimed, "/music", "import-retry");
+        // Its turn over, the song is free to be taken again.
+        expect((await claimSongs(USER, [second])).map((p) => p.id)).toEqual([second.id]);
+    });
+
+    it("fetches the songs one after another, each settling its own job, and names the songs that failed", async () => {
+        const songs = [await song(1), await song(2, NO_ALBUM), await song(3), await song(4)];
+        soulseek.searchTrack.mockImplementation(async (_artist: string, title: string, album?: string) => {
+            if (title === "Batch Song 3") return { found: false, allMatches: [] };
+            if (title === "Batch Song 4") throw new Error("search broke");
+            expect(album).toBe(title === "Batch Song 2" ? undefined : "Some Album");
+            return { found: true, allMatches: [{ file: `${title}.flac` }] };
+        });
+        soulseek.downloadBestMatch.mockResolvedValue({ success: true, filePath: "/music/x.flac" });
+        expectLog("error");
+
+        const outcome = await retryPendingSongs(USER, await claimSongs(USER, songs), "/music", "import-retry");
+
+        expect(outcome).toEqual({
+            tried: 4,
+            nothingFound: [`${PENDING.spotifyArtist} - Batch Song 3`],
+            searchFailed: [`${PENDING.spotifyArtist} - Batch Song 4`],
+        });
+        expect((await jobsOf()).map((j) => j.status)).toEqual(["completed", "completed", "failed", "failed"]);
+        expect(requestScan).toHaveBeenCalledTimes(2);
+        expect(requestScan).toHaveBeenCalledWith(expect.objectContaining({ source: "import-retry", userId: USER }));
+        // An album-less song is filed under its artist.
+        expect(soulseek.downloadBestMatch).toHaveBeenCalledWith(PENDING.spotifyArtist, "Batch Song 2", PENDING.spotifyArtist, expect.anything(), "/music");
+    });
+
+    it("asks for one scan after the last song settles when the batch is told to, and none when nothing downloaded", async () => {
+        const songs = [await song(1), await song(2), await song(3), await song(4)];
+        soulseek.searchTrack.mockImplementation(async (_artist: string, title: string) =>
+            title === "Batch Song 3" ? { found: false, allMatches: [] } : { found: true, allMatches: [{ file: `${title}.flac` }] });
+        soulseek.downloadBestMatch.mockResolvedValue({ success: true, filePath: "/music/x.flac" });
+        let statusesAtScan: string[] = [];
+        (requestScan as jest.Mock).mockImplementationOnce(async () => {
+            statusesAtScan = (await jobsOf()).map((j) => j.status);
+            return { queued: true, jobId: "scan-full" };
+        });
+
+        await retryPendingSongs(USER, await claimSongs(USER, songs), "/music", "import-retry", { scanOnce: true });
+
+        expect(requestScan).toHaveBeenCalledTimes(1);
+        expect(requestScan).toHaveBeenCalledWith({ userId: USER, source: "import-retry", priority: 1, removeOnComplete: true });
+        expect(statusesAtScan).toEqual(["completed", "completed", "failed", "completed"]);
+
+        (requestScan as jest.Mock).mockClear();
+        await prisma.downloadJob.deleteMany({ where: { userId: USER } });
+        soulseek.downloadBestMatch.mockResolvedValue({ success: false, error: "gone" });
+        await retryPendingSongs(USER, await claimSongs(USER, songs), "/music", "import-retry", { scanOnce: true });
+        expect(requestScan).not.toHaveBeenCalled();
+    });
+
+    it("still asks for the batch's scan when a database error stops it after some songs downloaded", async () => {
+        const songs = [await song(1), await song(2)];
+        soulseek.searchTrack.mockResolvedValue({ found: true, allMatches: [{ file: "a.flac" }] });
+        soulseek.downloadBestMatch.mockResolvedValue({ success: true, filePath: "/music/x.flac" });
+        const read = prisma.playlistPendingTrack.findUnique;
+        const reads = jest.spyOn(prisma.playlistPendingTrack, "findUnique");
+        reads.mockImplementationOnce(read as never).mockRejectedValueOnce(new Error("database went away"));
+
+        await expect(
+            retryPendingSongs(USER, await claimSongs(USER, songs), "/music", "import-retry", { scanOnce: true })
+        ).rejects.toThrow("database went away");
+        reads.mockRestore();
+
+        expect(requestScan).toHaveBeenCalledTimes(1);
+    });
+
+    it("opens each song's job just before its own search, so a long list does not age its later jobs", async () => {
+        const songs = [await song(1), await song(2), await song(3)];
+        const seen: number[] = [];
+        soulseek.searchTrack.mockImplementation(async () => {
+            seen.push((await jobsOf()).length);
+            return { found: false, allMatches: [] };
+        });
+
+        const outcome = await retryPendingSongs(USER, await claimSongs(USER, songs), "/music", "import-retry");
+
+        expect(seen).toEqual([1, 2, 3]);
+        expect(outcome.nothingFound).toHaveLength(3);
+        expect(outcome.tried).toBe(3);
+    });
+
+    it("leaves out a song whose retry started after it was claimed", async () => {
+        const [first, second] = [await song(1), await song(2)];
+        const claimed = await claimSongs(USER, [first, second]);
+        await openRetryJob(USER, first);
+        soulseek.searchTrack.mockResolvedValue({ found: false, allMatches: [] });
+
+        const outcome = await retryPendingSongs(USER, claimed, "/music", "import-retry");
+
+        expect(outcome).toEqual({ tried: 1, nothingFound: [`${PENDING.spotifyArtist} - Batch Song 2`], searchFailed: [] });
+        expect(soulseek.searchTrack).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips a song whose row is gone by its turn, and lets a later batch take it again if it returns", async () => {
+        const [first, second] = [await song(1), await song(2)];
+        const claimed = await claimSongs(USER, [first, second]);
+        await prisma.playlistPendingTrack.delete({ where: { id: first.id } });
+        soulseek.searchTrack.mockResolvedValue({ found: false, allMatches: [] });
+
+        const outcome = await retryPendingSongs(USER, claimed, "/music", "import-retry");
+
+        expect(outcome.tried).toBe(1);
+        expect((await claimSongs(USER, [second])).map((p) => p.id)).toEqual([second.id]);
+    });
 });

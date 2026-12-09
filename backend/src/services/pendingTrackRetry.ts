@@ -1,20 +1,24 @@
 /**
  * Retrying a playlist's pending song through Soulseek. Each retry is a download job, so it shows in Activity: it ends
  * completed with the file (and a scan is asked for, which puts the song on the playlist), or failed with the reason.
- * Used by the playlist's retry and retry-all and by a retry of a failed download in Activity.
+ * Used by the playlist's retry and retry-all, by a retry of a failed download in Activity and by a playlist import's
+ * retry of its unmatched songs. A batch goes through `claimSongs` then `retryPendingSongs`: one song at a time,
+ * its job opened only when its turn comes (a long list must not leave later jobs processing for hours), answering which
+ * songs had no files and which searches failed. A song claimed by a batch is left out of any other until its turn ends.
  */
 
 import type { DownloadJob, PlaylistPendingTrack } from "@prisma/client";
 import { logger } from "../utils/logger";
+import { prisma } from "../utils/db";
 import { config } from "../config";
 import { soulseekService } from "./soulseek";
 import * as downloadJobs from "./downloads/jobs";
 import { requestScan } from "../workers/scanRequest";
 import { failureReason } from "./downloads/failureReason";
+import { NO_ALBUM } from "./noAlbum";
 
 type Matches = Awaited<ReturnType<typeof soulseekService.searchTrack>>["allMatches"];
 
-const NO_ALBUM = "Unknown Album";
 const SOULSEEK_UNAVAILABLE = "Soulseek is turned off or not set up";
 
 /**
@@ -86,6 +90,27 @@ export function openRetryJob(userId: string, pendingTrack: PlaylistPendingTrack)
     return downloadJobs.createOnce(retryJobInput(userId, pendingTrack, null));
 }
 
+// Songs a batch has taken and not yet reached have no job row, so this process remembers them. One process runs the API
+// and every worker in all three run modes, and across processes `createOnce` still stops a second search.
+const queued = new Set<string>();
+
+/**
+ * Takes the songs of the list that have no retry running and are in no other batch, for `retryPendingSongs` to run.
+ * The count is taken before the run, so a song whose retry starts first is still counted.
+ */
+export async function claimSongs(userId: string, pendingTracks: PlaylistPendingTrack[]): Promise<PlaylistPendingTrack[]> {
+    const taken: PlaylistPendingTrack[] = [];
+    for (const pendingTrack of pendingTracks) {
+        if (queued.has(pendingTrack.id)) continue;
+        const { type, targetMbid } = retryJobInput(userId, pendingTrack, null);
+        if (await downloadJobs.findActive({ userId, type, targetMbid })) continue;
+        if (queued.has(pendingTrack.id)) continue;
+        queued.add(pendingTrack.id);
+        taken.push(pendingTrack);
+    }
+    return taken;
+}
+
 async function failRetryJob(jobId: string, error: string): Promise<void> {
     await downloadJobs.fail([{ id: jobId }], error);
 }
@@ -116,15 +141,16 @@ export async function findSources(job: DownloadJob, pendingTrack: PlaylistPendin
 
 /**
  * Downloads the best of the files and records the outcome on the job; a finished download asks for a scan of its
- * album, then completes the job. Never throws: a failure is the job's failed state.
+ * album (unless `scanSource` is null, the caller then scans), then completes the job. Answers whether the file came.
+ * Never throws: a failure is the job's failed state.
  */
 export async function downloadSources(
     job: DownloadJob,
     pendingTrack: PlaylistPendingTrack,
     matches: Matches,
     musicPath: string,
-    scanSource: string
-): Promise<void> {
+    scanSource: string | null
+): Promise<boolean> {
     try {
         const result = await soulseekService.downloadBestMatch(
             pendingTrack.spotifyArtist,
@@ -136,25 +162,28 @@ export async function downloadSources(
         );
         if (!result.success) {
             await failRetryJob(job.id, result.error || "Download failed");
-            return;
+            return false;
         }
-        // The scan is asked for before the job reads completed, so nobody who sees it completed finds the scan still to
-        // come.
-        await requestScan({
-            userId: job.userId,
-            source: scanSource,
-            albumMbid: pendingTrack.albumMbid || undefined,
-            artistMbid: pendingTrack.artistMbid || undefined,
-            priority: 1,
-            removeOnComplete: true,
-        }).catch((error) => logger.error(`[Pending retry] Could not queue a scan for job ${job.id}:`, error));
-        // A job cancelled while the file downloaded stays cancelled; the file is on disk, so the scan above was asked
-        // for anyway.
+        // With a scanSource the scan is asked for before the job reads completed, so nobody who sees it completed finds
+        // the scan still to come; null leaves the scan to the caller.
+        if (scanSource !== null) {
+            await requestScan({
+                userId: job.userId,
+                source: scanSource,
+                albumMbid: pendingTrack.albumMbid || undefined,
+                artistMbid: pendingTrack.artistMbid || undefined,
+                priority: 1,
+                removeOnComplete: true,
+            }).catch((error) => logger.error(`[Pending retry] Could not queue a scan for job ${job.id}:`, error));
+        }
+        // A job cancelled while the file downloaded stays cancelled; the file is on disk, so it is scanned anyway.
         const settled = await downloadJobs.complete([job], { filePath: result.filePath });
         if (settled.length === 0) logger.debug(`[Pending retry] Job ${job.id} was settled before its download finished`);
+        return true;
     } catch (error: any) {
         logger.error(`[Pending retry] Download of job ${job.id} failed:`, error);
         await failRetryJob(job.id, failureReason(error, "Soulseek")).catch(() => undefined);
+        return false;
     }
 }
 
@@ -189,4 +218,52 @@ export async function startPendingRetry(
 
     void downloadSources(job, pendingTrack, matches, target.musicPath, scanSource);
     return { started: { sourceCount: matches.length } };
+}
+
+/**
+ * Retries the songs `claimSongs` gave, in turn: reads each pending row on its turn (a dismissed one is skipped), opens
+ * its job (a song already being retried is left to that job), searches, downloads and settles it. Answers how many it
+ * tried and the subjects with no files or a failed search (not thrown). A download asks for a scan of its album; with
+ * `scanOnce` the batch asks for one library scan after its last song, if any file came.
+ */
+export async function retryPendingSongs(
+    userId: string,
+    claimed: PlaylistPendingTrack[],
+    musicPath: string,
+    scanSource: string,
+    { scanOnce = false }: { scanOnce?: boolean } = {}
+): Promise<{ tried: number; nothingFound: string[]; searchFailed: string[] }> {
+    const outcome = { tried: 0, nothingFound: [] as string[], searchFailed: [] as string[] };
+    let downloaded = 0;
+    try {
+        for (const taken of claimed) {
+            try {
+                const pendingTrack = await prisma.playlistPendingTrack.findUnique({ where: { id: taken.id } });
+                if (!pendingTrack) continue;
+                const opened = await openRetryJob(userId, pendingTrack);
+                if ("running" in opened) continue;
+                const job = opened.created;
+                outcome.tried++;
+                try {
+                    const matches = await findSources(job, pendingTrack);
+                    if (matches.length === 0) outcome.nothingFound.push(job.subject);
+                    else if (await downloadSources(job, pendingTrack, matches, musicPath, scanOnce ? null : scanSource)) downloaded++;
+                } catch (error) {
+                    logger.error(`[Pending retry] Search for job ${job.id} failed:`, error);
+                    outcome.searchFailed.push(job.subject);
+                }
+            } finally {
+                queued.delete(taken.id);
+            }
+        }
+    } finally {
+        for (const taken of claimed) queued.delete(taken.id);
+        // In the finally so files already downloaded are scanned even when a database error stops the batch.
+        if (scanOnce && downloaded > 0) {
+            await requestScan({ userId, source: scanSource, priority: 1, removeOnComplete: true }).catch((error) =>
+                logger.error("[Pending retry] Could not queue a scan for the batch:", error)
+            );
+        }
+    }
+    return outcome;
 }

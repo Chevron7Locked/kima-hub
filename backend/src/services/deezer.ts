@@ -4,6 +4,7 @@ import { logger } from "../utils/logger";
 import { CacheWrapper } from "../utils/cacheWrapper";
 import { rateLimitedGet } from "./httpClient";
 import { nameWords } from "./nameFold";
+import { NO_ALBUM } from "./noAlbum";
 import { UpstreamReplyError } from "../utils/upstream";
 import type { SimilarArtist } from "./listenBrainz";
 
@@ -97,7 +98,7 @@ function mapDeezerTrack(track: any): DeezerTrack {
         title: track.title || "Unknown",
         artist: track.artist?.name || "Unknown Artist",
         artistId: String(track.artist?.id || ""),
-        album: track.album?.title || "Unknown Album",
+        album: track.album?.title || NO_ALBUM,
         albumId: String(track.album?.id || ""),
         durationMs: (track.duration || 0) * 1000,
         previewUrl: track.preview || null,

@@ -1,5 +1,4 @@
 import { randomUUID } from "crypto";
-import { config } from "../../config";
 import { logger } from "../../utils/logger";
 import { deezerService } from "../deezer";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
@@ -15,6 +14,7 @@ import PQueue from "p-queue";
 import { acquisitionService } from "../acquisitionService";
 import * as jobMoves from "../downloads/jobs";
 import { normalizeArtistName } from "../artistIdentity";
+import { NO_ALBUM } from "../noAlbum";
 import { rankForPosition } from "../../utils/lexoRank";
 import { placeFoundSongs, type FoundSong } from "../playlistService";
 import { requireMusicLink, MusicPlatform } from "../musicLink";
@@ -240,7 +240,7 @@ class PlaylistImportService {
 
               try {
                 const isUnknownAlbum =
-                  album.albumName === "Unknown Album";
+                  album.albumName === NO_ALBUM;
 
                 jobLogger?.info(
                   `Album start: ${album.artistName} - ${album.albumName}${
@@ -906,7 +906,7 @@ class PlaylistImportService {
     if (waitingEntries.length > 0) {
       // Auto-retry: attempt per-track Soulseek download for unmatched tracks
       // This runs in the background - tracks will be reconciled on next scan
-      this.autoRetryPendingTracks(job, pendingTracksToSave).catch((err) => {
+      this.autoRetryPendingTracks(job, playlist.id).catch((err) => {
         jobLogger?.debug(`Auto-retry error: ${err.message}`);
       });
     }
@@ -944,102 +944,47 @@ class PlaylistImportService {
   }
 
   /**
-   * Auto-retry unmatched tracks via per-track Soulseek search, in the background after playlist creation. Downloaded
-   * tracks join the playlist via reconcilePendingTracks on the next scan.
+   * Retries the playlist's waiting songs through Soulseek in the background, each as a download job so Activity lists
+   * it. Downloaded songs join the playlist when the scan that follows finds them.
    */
-  private async autoRetryPendingTracks(
-    job: ImportJob,
-    pendingTracks: Array<{
-      artist: string;
-      title: string;
-      album: string;
-      albumMbid: string | null;
-      artistMbid: string | null;
-    }>,
-  ): Promise<void> {
+  private async autoRetryPendingTracks(job: ImportJob, playlistId: string): Promise<void> {
     const jobLogger = jobLoggers.get(job.id);
 
     // Searching and downloading is acquisition (#238); for anyone else the songs stay pending for an operator to retry.
     if (!(await this.importerMayAcquire(job.userId))) {
-      jobLogger?.debug(`Auto-retry: this user may not start downloads; ${pendingTracks.length} song(s) stay pending`);
+      jobLogger?.debug(`Auto-retry: this user may not start downloads; the songs stay pending`);
       return;
     }
 
-    const { soulseekService } = await import("../soulseek");
-    if (!soulseekService.isConnected()) {
-      jobLogger?.debug(`Auto-retry: Soulseek not connected, skipping`);
+    const { soulseekTarget, claimSongs, retryPendingSongs } = await import("../pendingTrackRetry");
+    const target = await soulseekTarget();
+    if ("problem" in target) {
+      jobLogger?.debug(`Auto-retry: ${target.problem}, skipping`);
       return;
     }
 
-
-    jobLogger?.info(
-      `Auto-retrying ${pendingTracks.length} unmatched track(s) via per-track search...`,
-    );
-
-    let downloadedCount = 0;
-
-    // A song listed twice is fetched once; each waiting entry still joins the playlist when the scan finds it.
+    // Read from the database: an entry a person dismissed since the playlist was made is not retried. A song listed
+    // twice is fetched once; each waiting entry still joins the playlist when the scan finds it.
+    const waiting = await prisma.playlistPendingTrack.findMany({ where: { playlistId }, orderBy: { sort: "asc" } });
     const fetched = new Set<string>();
-    for (const track of pendingTracks) {
-      const key = `${normalizeArtistName(track.artist)}|${track.title.toLowerCase()}`;
-      if (fetched.has(key)) continue;
+    const songs = waiting.filter((entry) => {
+      const key = `${normalizeArtistName(entry.spotifyArtist)}|${entry.spotifyTitle.toLowerCase()}`;
+      if (fetched.has(key)) return false;
       fetched.add(key);
-      try {
-        const searchResult = await soulseekService.searchTrack(
-          track.artist,
-          track.title,
-          track.album !== "Unknown Album" ? track.album : undefined,
-        );
+      return true;
+    });
 
-        if (!searchResult.found || searchResult.allMatches.length === 0) {
-          jobLogger?.debug(
-            `Auto-retry: No results for "${track.title}" by ${track.artist}`,
-          );
-          continue;
-        }
-
-        const albumName =
-          track.album !== "Unknown Album" ? track.album : track.artist;
-        const result = await soulseekService.downloadBestMatch(
-          track.artist,
-          track.title,
-          albumName,
-          searchResult.allMatches,
-          config.music.musicPath,
-        );
-
-        if (result.success) {
-          downloadedCount++;
-          jobLogger?.info(
-            `Auto-retry: Downloaded "${track.title}" by ${track.artist}`,
-          );
-        } else {
-          jobLogger?.debug(
-            `Auto-retry: Download failed for "${track.title}": ${result.error}`,
-          );
-        }
-      } catch (err: any) {
-        jobLogger?.debug(
-          `Auto-retry: Error for "${track.title}": ${err.message}`,
-        );
-      }
-    }
-
-    if (downloadedCount > 0) {
-      // Trigger library scan - reconcilePendingTracks will add them to the playlist
-      const { requestScan } = await import("../../workers/scanRequest");
-      await requestScan({
-        userId: job.userId,
-        source: "retry-pending-track",
-        priority: 1,
-        removeOnComplete: true,
-      });
-      jobLogger?.info(
-        `Auto-retry: ${downloadedCount}/${pendingTracks.length} track(s) downloaded, scan queued`,
-      );
-    } else {
-      jobLogger?.debug(`Auto-retry: No tracks downloaded`);
-    }
+    jobLogger?.info(`Auto-retrying ${songs.length} unmatched track(s) via per-track search...`);
+    const { tried, nothingFound, searchFailed } = await retryPendingSongs(
+      job.userId,
+      await claimSongs(job.userId, songs),
+      target.musicPath,
+      "retry-pending-track-import",
+      { scanOnce: true },
+    );
+    jobLogger?.info(
+      `Auto-retry: ${tried} song(s) tried, ${nothingFound.length} with no files, ${searchFailed.length} searches failed`,
+    );
   }
 
   /**

@@ -80,6 +80,16 @@ async function settled(jobId: string) {
 const jobsFor = (pendingTrackId: string) =>
     prisma.downloadJob.findMany({ where: { userId: OWNER, metadata: { path: ["pendingTrackId"], equals: pendingTrackId } }, orderBy: { createdAt: "asc" } });
 
+/** The job a retry-all opens for the song once its turn comes. */
+async function jobOpenedFor(pendingTrackId: string) {
+    for (let i = 0; i < 100; i++) {
+        const [job] = await jobsFor(pendingTrackId);
+        if (job) return job;
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`no job opened for ${pendingTrackId}`);
+}
+
 async function cleanup() {
     await prisma.notification.deleteMany({ where: { userId: { in: [OWNER, OTHER] } } });
     await prisma.downloadJob.deleteMany({ where: { userId: { in: [OWNER, OTHER] } } });
@@ -206,8 +216,8 @@ describe("POST /playlists/:id/pending/retry-all", () => {
         const res = await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
 
         expect(res.body).toMatchObject({ success: true, queued: 2 });
-        const [a] = await jobsFor(found.id);
-        const [b] = await jobsFor(missing.id);
+        const a = await jobOpenedFor(found.id);
+        const b = await jobOpenedFor(missing.id);
         expect(await settled(a.id)).toMatchObject({ status: "completed" });
         expect(await settled(b.id)).toMatchObject({ status: "failed", error: "No matching files found" });
         expect(mockScan).toHaveBeenCalledWith(expect.objectContaining({ source: "retry-pending-track-batch", albumMbid: found.albumMbid }));
@@ -222,11 +232,61 @@ describe("POST /playlists/:id/pending/retry-all", () => {
         const res = await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
 
         expect(res.body).toMatchObject({ success: true, queued: 2 });
-        const [a] = await jobsFor(one.id);
-        const [b] = await jobsFor(two.id);
+        const a = await jobOpenedFor(one.id);
+        const b = await jobOpenedFor(two.id);
         expect(a.id).not.toBe(b.id);
         await settled(a.id);
         await settled(b.id);
+    });
+
+    it("opens each song's job only when its own turn comes, so a long batch's later jobs are not left to age", async () => {
+        await pending("Canada");
+        await pending("Pissing");
+        await pending("Sunflower");
+        const processingWhenSearched: number[] = [];
+        mockSearch.mockImplementation(async () => {
+            processingWhenSearched.push(await prisma.downloadJob.count({ where: { userId: OWNER, status: "processing" } }));
+            return { found: false, allMatches: [] };
+        });
+
+        const res = await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
+
+        expect(res.body).toMatchObject({ success: true, queued: 3 });
+        for (let i = 0; i < 100 && processingWhenSearched.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
+        expect(processingWhenSearched).toEqual([1, 1, 1]);
+    });
+
+    it("answers a second retry-all while the first is still working with nothing queued, and searches each song once", async () => {
+        await pending("Canada");
+        await pending("Pissing");
+        mockSearch.mockImplementation(
+            () => new Promise((resolve) => setTimeout(() => resolve({ found: false, allMatches: [] }), 100))
+        );
+
+        const first = await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
+        const second = await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
+
+        expect(first.body).toMatchObject({ queued: 2 });
+        expect(second.body).toMatchObject({ queued: 0, message: "These tracks are already being retried" });
+        for (let i = 0; i < 100 && mockSearch.mock.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+        await new Promise((r) => setTimeout(r, 300));
+        expect(mockSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it("skips a queued song whose pending row is gone by its turn", async () => {
+        const kept = await pending("Canada");
+        const dismissed = await pending("Pissing");
+        mockSearch.mockImplementation(async () => {
+            await prisma.playlistPendingTrack.deleteMany({ where: { id: dismissed.id } });
+            return { found: false, allMatches: [] };
+        });
+
+        await request(app).post(`/playlists/${playlistId}/pending/retry-all`).set(as(OWNER)).expect(200);
+
+        await settled((await jobOpenedFor(kept.id)).id);
+        await new Promise((r) => setTimeout(r, 200));
+        expect(mockSearch).toHaveBeenCalledTimes(1);
+        expect(await jobsFor(dismissed.id)).toEqual([]);
     });
 
     it("leaves a song that is already being retried to its running job and queues the rest", async () => {
@@ -240,7 +300,7 @@ describe("POST /playlists/:id/pending/retry-all", () => {
 
         expect(res.body).toMatchObject({ success: true, queued: 1 });
         expect((await jobsFor(running.id)).map((j) => j.id)).toEqual([job.id]);
-        const [made] = await jobsFor(fresh.id);
+        const made = await jobOpenedFor(fresh.id);
         expect(await settled(made.id)).toMatchObject({ status: "completed" });
     });
 
@@ -287,12 +347,11 @@ describe("POST /playlists/:id/pending/retry-all", () => {
     });
 
     it("says nothing when every song was found", async () => {
-        await pending("Canada");
+        const found = await pending("Canada");
 
         await retryAll();
 
-        const [job] = await prisma.downloadJob.findMany({ where: { userId: OWNER } });
-        await settled(job.id);
+        await settled((await jobOpenedFor(found.id)).id);
         expect(await trayRow(false)).toBeNull();
     });
 
