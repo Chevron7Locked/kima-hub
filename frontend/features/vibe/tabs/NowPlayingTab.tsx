@@ -14,21 +14,21 @@ import { queryKeys } from "@/hooks/useQueries";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { PlayDisc } from "@/components/ui/MediaActionBar";
-import { shownTitle } from "@/lib/track-title";
+import { nowPlaying } from "@/lib/now-playing";
 
 export function NowPlayingTab() {
-    const { currentTrack } = useCurrentMedia();
+    const media = useCurrentMedia();
+    const { currentTrack } = media;
     const { queue, currentIndex } = useQueueState();
     const { isPlaying } = useAudioPlayback();
     const artistId = currentTrack?.artist?.id;
 
     const bio = useArtistBio(artistId);
 
-    const coverUrl = currentTrack?.album?.coverArt
-        ? api.getCoverArtUrl(currentTrack.album.coverArt, 200)
-        : null;
+    const shown = nowPlaying(media, 200);
+    const coverUrl = shown?.coverUrl ?? null;
 
-    if (!currentTrack) {
+    if (!currentTrack || !shown) {
         return (
             <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
                 <Music className="w-10 h-10 text-[var(--text-muted)] mb-4" />
@@ -67,10 +67,10 @@ export function NowPlayingTab() {
 
                 <div className="min-w-0 flex-1">
                     <p className="text-base font-semibold text-white truncate">
-                        {shownTitle(currentTrack)}
+                        {shown.title}
                     </p>
                     <p className="text-sm text-[var(--text-secondary)] truncate">
-                        {currentTrack.artist?.name || "Unknown Artist"}
+                        {shown.artist}
                     </p>
                     <p className="text-xs text-[var(--text-secondary)] truncate">
                         {currentTrack.album?.title}

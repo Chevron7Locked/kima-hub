@@ -7,6 +7,7 @@ import { FullPlayer } from "./FullPlayer";
 import { OverlayPlayer } from "./OverlayPlayer";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { currentMediaId } from "@/lib/now-playing";
 
 export function UniversalPlayer() {
     const { overlayOpen, openOverlay, currentTrack, currentAudiobook, currentPodcast, isPlaying } =
@@ -21,18 +22,14 @@ export function UniversalPlayer() {
     const lastMediaIdRef = useRef<string | null>(null);
     const hasAutoSwitchedRef = useRef(false);
 
+    const mediaId = currentMediaId({ currentTrack, currentAudiobook, currentPodcast });
+
     // Auto-switch to overlay mode on mobile/tablet when user starts playing media.
     // Only fires once per mount -- auto-advances don't re-open the overlay.
     useEffect(() => {
         if (!isMobileOrTablet) return;
 
-        const currentMediaId =
-            currentTrack?.id ||
-            currentAudiobook?.id ||
-            currentPodcast?.id ||
-            null;
-
-        const mediaChanged = currentMediaId && currentMediaId !== lastMediaIdRef.current;
+        const mediaChanged = mediaId && mediaId !== lastMediaIdRef.current;
 
         if (mediaChanged && isPlaying && !hasAutoSwitchedRef.current) {
             // Where the sheet carries the player, the track is already visible
@@ -42,8 +39,8 @@ export function UniversalPlayer() {
             hasAutoSwitchedRef.current = true;
         }
 
-        lastMediaIdRef.current = currentMediaId;
-    }, [currentTrack?.id, currentAudiobook?.id, currentPodcast?.id, isPlaying, isMobileOrTablet, sheetOwnsPlayback, openOverlay]);
+        lastMediaIdRef.current = mediaId;
+    }, [mediaId, isPlaying, isMobileOrTablet, sheetOwnsPlayback, openOverlay]);
 
     const hasMedia = !!(currentTrack || currentAudiobook || currentPodcast);
 

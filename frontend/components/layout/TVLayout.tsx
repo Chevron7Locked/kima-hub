@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { cn } from "@/lib/cn";
 import { useAudio, useCurrentTime } from "@/lib/audio-context";
-import { api } from "@/lib/api";
 import { DPAD_KEYS } from "@/lib/tv-utils";
 import { useTVNavigation } from "@/hooks/useTVNavigation";
 import { formatTime, clampTime, formatMediaDuration } from "@/lib/format";
@@ -13,7 +12,8 @@ import { RefreshCw, SkipBack, SkipForward, Shuffle, Repeat } from "lucide-react"
 import { CachedImage } from "@/components/ui/CachedImage";
 import { KimaMark } from "@/components/ui/KimaMark";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
-import { shownTitle } from "@/lib/track-title";
+import { nowPlaying } from "@/lib/now-playing";
+import { useLatest } from "@/hooks/useLatest";
 import { isTyping } from "@/lib/typing-target";
 import { useLibrarySync } from "@/hooks/useLibrarySync";
 import { NAV, isCurrentNav } from "./navItems";
@@ -71,42 +71,14 @@ export function TVLayout({ children }: { children: React.ReactNode }) {
         };
     }, []);
 
-    const currentTimeRef = useRef(currentTime);
-    const durationRef = useRef(duration);
-
-    useEffect(() => {
-        currentTimeRef.current = currentTime;
-    }, [currentTime]);
-
-    useEffect(() => {
-        durationRef.current = duration;
-    }, [duration]);
+    const currentTimeRef = useLatest(currentTime);
+    const durationRef = useLatest(duration);
 
     const hasMedia = !!(currentTrack || currentAudiobook || currentPodcast);
-
-    let title = "";
-    let artist = "";
-    let coverUrl: string | null = null;
-
-    if (playbackType === "track" && currentTrack) {
-        title = shownTitle(currentTrack);
-        artist = currentTrack.artist?.name || "";
-        coverUrl = currentTrack.album?.coverArt
-            ? api.getCoverArtUrl(currentTrack.album.coverArt, 96)
-            : null;
-    } else if (playbackType === "audiobook" && currentAudiobook) {
-        title = currentAudiobook.title;
-        artist = currentAudiobook.author || "";
-        coverUrl = currentAudiobook.coverUrl
-            ? api.getCoverArtUrl(currentAudiobook.coverUrl, 96)
-            : null;
-    } else if (playbackType === "podcast" && currentPodcast) {
-        title = currentPodcast.title;
-        artist = currentPodcast.podcastTitle || "";
-        coverUrl = currentPodcast.coverUrl
-            ? api.getCoverArtUrl(currentPodcast.coverUrl, 96)
-            : null;
-    }
+    const shown = nowPlaying({ currentTrack, currentAudiobook, currentPodcast, playbackType }, 96);
+    const title = shown?.title ?? "";
+    const artist = shown?.artist ?? "";
+    const coverUrl = shown?.coverUrl ?? null;
 
     const clampedCurrentTime = clampTime(currentTime, duration);
 
@@ -156,7 +128,7 @@ export function TVLayout({ children }: { children: React.ReactNode }) {
         } else {
             handleContentKeyDown(e);
         }
-    }, [isNavFocused, focusedTabIndex, router, hasMedia, isPlaying, pause, resumeWithGesture, next, previous, seek, focusFirstCard, handleContentKeyDown]);
+    }, [isNavFocused, focusedTabIndex, router, hasMedia, isPlaying, pause, resumeWithGesture, next, previous, seek, focusFirstCard, handleContentKeyDown, currentTimeRef, durationRef]);
 
     useEffect(() => {
         window.addEventListener("keydown", handleKeyDown);

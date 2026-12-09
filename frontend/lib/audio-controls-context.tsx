@@ -36,6 +36,7 @@ import { freshQueueKeys, indexOfEntry, withQueueKeys } from "@/lib/queue-key";
 import { refillAndResume, startStationSession, type StationSession } from "@/lib/station-refill";
 import { shuffleArray } from "@/lib/shuffle";
 import { playbackLength } from "@/lib/format";
+import { currentMediaId } from "@/lib/now-playing";
 import { vibeTrackToTrack } from "@/lib/vibe-track";
 
 /** The track ids the active vibe operation holds, under whichever field its kind uses. */
@@ -1083,7 +1084,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     });
 
     // Whatever changes the song, book or episode drops a skip pressed on the old one.
-    const mediaId = media.currentTrack?.id ?? media.currentAudiobook?.id ?? media.currentPodcast?.id ?? null;
+    const mediaId = currentMediaId(media);
     useEffect(() => cancelPendingSkip(), [mediaId, cancelPendingSkip]);
 
     // -- Progress saving callbacks --

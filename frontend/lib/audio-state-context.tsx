@@ -102,7 +102,7 @@ type PlaybackType = "track" | "audiobook" | "podcast" | null;
 type RepeatMode = "off" | "one" | "all";
 
 /** What is loaded in the player. */
-interface CurrentMedia {
+export interface CurrentMedia {
     currentTrack: Track | null;
     currentAudiobook: Audiobook | null;
     currentPodcast: Podcast | null;

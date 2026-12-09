@@ -11,6 +11,7 @@ import { PlayPauseButton } from "./PlayPauseButton";
 import { useState, useRef, useEffect } from "react";
 import { VibeToggleButton } from "./VibeToggleButton";
 import { CachedImage } from "@/components/ui/CachedImage";
+import { currentMediaId as currentMediaIdOf } from "@/lib/now-playing";
 
 export function MiniPlayer() {
     const {
@@ -32,8 +33,7 @@ export function MiniPlayer() {
     const touchStartX = useRef<number | null>(null);
     const [lastMediaId, setLastMediaId] = useState<string | null>(null);
 
-    const currentMediaId =
-        currentTrack?.id || currentAudiobook?.id || currentPodcast?.id;
+    const currentMediaId = currentMediaIdOf({ currentTrack, currentAudiobook, currentPodcast });
 
     // Reset dismissed/minimized on media change or resume (render-time derived state)
     if (currentMediaId && currentMediaId !== lastMediaId) {

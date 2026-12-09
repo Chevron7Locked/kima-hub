@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useAudio, useAudioPlayback } from "@/lib/audio-context";
 import { useIsTV } from '@/lib/tv-utils';
 import { isTyping } from "@/lib/typing-target";
+import { useLatest } from "@/hooks/useLatest";
 
 /** Global playback shortcuts; each key is listed at its case below. */
 export function useKeyboardShortcuts() {
@@ -24,44 +25,19 @@ export function useKeyboardShortcuts() {
   } = useAudio();
   const { getCurrentTime } = useAudioPlayback();
 
-  const isPlayingRef = useRef(isPlaying);
-  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
-
-  const pauseRef = useRef(pause);
-  useEffect(() => { pauseRef.current = pause; }, [pause]);
-
-  const resumeWithGestureRef = useRef(resumeWithGesture);
-  useEffect(() => { resumeWithGestureRef.current = resumeWithGesture; }, [resumeWithGesture]);
-
-  const nextRef = useRef(next);
-  useEffect(() => { nextRef.current = next; }, [next]);
-
-  const previousRef = useRef(previous);
-  useEffect(() => { previousRef.current = previous; }, [previous]);
-
-  const seekRef = useRef(seek);
-  useEffect(() => { seekRef.current = seek; }, [seek]);
-
-  const setVolumeRef = useRef(setVolume);
-  useEffect(() => { setVolumeRef.current = setVolume; }, [setVolume]);
-
-  const volumeRef = useRef(volume);
-  useEffect(() => { volumeRef.current = volume; }, [volume]);
-
-  const toggleMuteRef = useRef(toggleMute);
-  useEffect(() => { toggleMuteRef.current = toggleMute; }, [toggleMute]);
-
-  const toggleShuffleRef = useRef(toggleShuffle);
-  useEffect(() => { toggleShuffleRef.current = toggleShuffle; }, [toggleShuffle]);
-
-  const currentTrackRef = useRef(currentTrack);
-  useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
-
-  const currentAudiobookRef = useRef(currentAudiobook);
-  useEffect(() => { currentAudiobookRef.current = currentAudiobook; }, [currentAudiobook]);
-
-  const currentPodcastRef = useRef(currentPodcast);
-  useEffect(() => { currentPodcastRef.current = currentPodcast; }, [currentPodcast]);
+  const isPlayingRef = useLatest(isPlaying);
+  const pauseRef = useLatest(pause);
+  const resumeWithGestureRef = useLatest(resumeWithGesture);
+  const nextRef = useLatest(next);
+  const previousRef = useLatest(previous);
+  const seekRef = useLatest(seek);
+  const setVolumeRef = useLatest(setVolume);
+  const volumeRef = useLatest(volume);
+  const toggleMuteRef = useLatest(toggleMute);
+  const toggleShuffleRef = useLatest(toggleShuffle);
+  const currentTrackRef = useLatest(currentTrack);
+  const currentAudiobookRef = useLatest(currentAudiobook);
+  const currentPodcastRef = useLatest(currentPodcast);
 
   useEffect(() => {
     // Disable keyboard shortcuts on TV - use remote's media keys instead
@@ -136,5 +112,5 @@ export function useKeyboardShortcuts() {
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [isTV, playbackType, getCurrentTime]);
+  }, [isTV, playbackType, getCurrentTime, currentAudiobookRef, currentPodcastRef, currentTrackRef, isPlayingRef, nextRef, pauseRef, previousRef, resumeWithGestureRef, seekRef, setVolumeRef, toggleMuteRef, toggleShuffleRef, volumeRef]);
 }

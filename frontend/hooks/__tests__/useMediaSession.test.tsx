@@ -12,7 +12,10 @@ type Handler = (data?: unknown) => void;
 const seek = vi.fn();
 const live = {
     time: 0,
-    track: { id: "a", title: "a", duration: 200 } as { id: string; title: string; duration: number },
+    track: { id: "a", title: "a", duration: 200 } as { id: string; title: string; duration: number } | null,
+    book: null as unknown,
+    podcast: null as unknown,
+    type: "track" as string | null,
 };
 const engine = { position: 0, duration: 200 };
 const subscribers = new Set<(snap: Snap) => void>();
@@ -36,16 +39,16 @@ vi.mock("@/lib/audio-controller-context", () => ({ useAudioController: () => con
 vi.mock("@/lib/audio-state-context", () => ({
     useCurrentMedia: () => ({
         currentTrack: live.track,
-        currentAudiobook: null,
-        currentPodcast: null,
-        playbackType: "track",
+        currentAudiobook: live.book,
+        currentPodcast: live.podcast,
+        playbackType: live.type,
     }),
 }));
 vi.mock("@/lib/audio-playback-context", () => ({ useCurrentTime: () => live.time }));
 vi.mock("@/lib/audio-controls-context", () => ({
     useAudioControls: () => ({ next: vi.fn(), previous: vi.fn(), seek, pause: vi.fn() }),
 }));
-vi.mock("@/lib/api", () => ({ api: { getCoverArtUrl: (url: string) => url } }));
+vi.mock("@/lib/api", () => ({ api: { getCoverArtUrl: (url: string, size?: number) => `${url}?s=${size}` } }));
 
 import { useMediaSession } from "@/hooks/useMediaSession";
 
@@ -74,6 +77,9 @@ beforeEach(async () => {
     actions.clear();
     live.time = 0;
     live.track = { id: "a", title: "a", duration: 200 };
+    live.book = null;
+    live.podcast = null;
+    live.type = "track";
     engine.position = 0;
     engine.duration = 200;
     vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -157,6 +163,7 @@ describe("the lock-screen position", () => {
         advance(500);
         live.track = { id: "b", title: "b", duration: 90 };
         live.time = 0;
+        engine.duration = 0;
         await render();
 
         expect(setPositionState).toHaveBeenLastCalledWith({ duration: 90, playbackRate: 1, position: 0 });
@@ -171,5 +178,108 @@ describe("the lock-screen position", () => {
         actions.get("seekbackward")?.({ seekOffset: 15 });
 
         expect(seek.mock.calls).toEqual([[60], [65]]);
+    });
+});
+
+describe("one position for every push", () => {
+    it("a multi-file audiobook reads as book time and book length after a seek and on a tick", async () => {
+        live.track = null;
+        live.type = "audiobook";
+        live.book = {
+            id: "b", title: "b", author: "x", coverUrl: null, duration: 3000, trackOffset: 1000,
+            tracks: [{ index: 0, startOffset: 0, duration: 1000 }, { index: 1, startOffset: 1000, duration: 2000 }],
+        };
+        engine.duration = 2000;
+        advance(10_000);
+        await render();
+        setPositionState.mockClear();
+
+        engine.position = 50;
+        await act(async () => engineHandlers.get("seeked")?.forEach((handler) => handler()));
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 3000, playbackRate: 1, position: 1050 });
+
+        advance(6000);
+        live.time = 1056;
+        await render();
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 3000, playbackRate: 1, position: 1056 });
+
+        engine.position = 57;
+        await act(async () => subscribers.forEach((fn) => fn({ status: "paused" })));
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 3000, playbackRate: 1, position: 1057 });
+    });
+
+    it("a podcast reads the engine's length on a pause and on a tick, as the progress bar does", async () => {
+        live.track = null;
+        live.type = "podcast";
+        live.podcast = { id: "p:e", title: "e", podcastTitle: "s", coverUrl: null, duration: 2000 };
+        engine.duration = 1800;
+        advance(10_000);
+        live.time = 100;
+        await render();
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 1800, playbackRate: 1, position: 100 });
+
+        engine.position = 101;
+        await act(async () => subscribers.forEach((fn) => fn({ status: "paused" })));
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 1800, playbackRate: 1, position: 101 });
+    });
+});
+
+describe("a restored time", () => {
+    it("is pushed at once when a saved audiobook position lands, even just after a push", async () => {
+        live.track = null;
+        live.type = "audiobook";
+        live.book = { id: "b", title: "b", author: "x", coverUrl: null, duration: 3000 };
+        engine.duration = 0;
+        advance(10_000);
+        await render();
+        setPositionState.mockClear();
+
+        advance(500);
+        live.time = 1200;
+        await render();
+
+        expect(setPositionState).toHaveBeenLastCalledWith({ duration: 3000, playbackRate: 1, position: 1200 });
+    });
+});
+
+describe("the lock-screen metadata", () => {
+    const meta = () => (navigator.mediaSession.metadata as unknown as { init: Record<string, unknown> }).init;
+    const sizes = () => (meta().artwork as { sizes: string; src: string }[]).map((a) => a.sizes);
+
+    it("names a song, its artist and album, with a cover at every size", async () => {
+        live.track = {
+            id: "a",
+            title: "file",
+            displayTitle: "shown",
+            artist: { name: "" },
+            album: { title: "", coverArt: "art" },
+            duration: 200,
+        } as never;
+        await render();
+
+        expect(meta()).toMatchObject({ title: "shown", artist: "unknown artist", album: "unknown album" });
+        expect(sizes()).toEqual(["96x96", "128x128", "192x192", "256x256", "384x384", "512x512"]);
+        expect((meta().artwork as { src: string }[])[0].src).toContain("art?s=512");
+    });
+
+    it("names an audiobook and a podcast episode", async () => {
+        live.track = null;
+        live.type = "audiobook";
+        live.book = { id: "b", title: "Book", author: "Author", narrator: "Reader", coverUrl: null, duration: 9 };
+        await render();
+        expect(meta()).toMatchObject({ title: "Book", artist: "Author", album: "narrated by Reader" });
+
+        live.book = null;
+        live.type = "podcast";
+        live.podcast = { id: "p:e", title: "Episode", podcastTitle: "Show", coverUrl: null, duration: 5 };
+        await render();
+        expect(meta()).toMatchObject({ title: "Episode", artist: "Show", album: "podcast" });
+    });
+
+    it("is cleared when nothing is loaded", async () => {
+        live.track = null;
+        live.type = null;
+        await render();
+        expect(navigator.mediaSession.metadata).toBeNull();
     });
 });

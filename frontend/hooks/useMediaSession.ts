@@ -1,14 +1,23 @@
-import { useEffect, useCallback, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useCurrentMedia } from "@/lib/audio-state-context";
 import { useCurrentTime } from "@/lib/audio-playback-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { useAudioController } from "@/lib/audio-controller-context";
-import { api } from "@/lib/api";
 import type { AudioController } from "@/lib/audio-controller";
+import type { CurrentMedia } from "@/lib/audio-state-context";
 import type { EngineSnapshot } from "@/lib/audio-engine-policy";
-import { shownTitle } from "@/lib/track-title";
+import { currentMediaId, nowPlaying } from "@/lib/now-playing";
+import { playbackLength } from "@/lib/format";
+import { useLatest } from "@/hooks/useLatest";
 
+/** Playing moves the time well under this between two ticks; a bigger step is a seek or a restored position. */
+const JUMP_SECONDS = 2;
 const ARTWORK_SIZES = [96, 128, 192, 256, 384, 512];
+
+function absoluteUrl(url: string): string {
+    if (url.startsWith("http://") || url.startsWith("https://")) return url;
+    return typeof window !== "undefined" ? `${window.location.origin}${url}` : url;
+}
 
 function artworkFrom(coverUrl: string | undefined, fallback: MediaImage[]): MediaImage[] {
     return coverUrl
@@ -16,22 +25,32 @@ function artworkFrom(coverUrl: string | undefined, fallback: MediaImage[]): Medi
         : fallback;
 }
 
-/** Pushes the controller's position to the lock screen; false when nothing was set. */
-function pushControllerPosition(controller: AudioController): boolean {
+/**
+ * Tells the lock screen where the book, episode or song is. Time is the whole book's (a multi-file book's file time
+ * plus its offset) and length is the progress bar's rule, so every push agrees. False when nothing was set.
+ */
+function setLockScreenPosition(media: CurrentMedia, time: number, engineDuration: number): boolean {
     if (!("setPositionState" in navigator.mediaSession)) return false;
-    const duration = controller.getDuration();
+    const { currentTrack, currentAudiobook, currentPodcast, playbackType } = media;
+    const duration = playbackLength({
+        multiFile: playbackType === "audiobook" && (currentAudiobook?.tracks?.length ?? 0) > 1,
+        stored: currentTrack?.duration || currentAudiobook?.duration || currentPodcast?.duration || 0,
+        engine: engineDuration,
+    });
     if (duration <= 0) return false;
     try {
-        navigator.mediaSession.setPositionState({
-            duration,
-            playbackRate: 1,
-            position: Math.min(controller.getCurrentTime(), duration),
-        });
+        navigator.mediaSession.setPositionState({ duration, playbackRate: 1, position: Math.min(time, duration) });
         return true;
     } catch {
-        // Position state not supported
+        // the lock screen keeps the last position it was given
         return false;
     }
+}
+
+/** The controller's own position, as book time. */
+function pushControllerPosition(controller: AudioController, media: CurrentMedia): boolean {
+    const offset = media.playbackType === "audiobook" ? media.currentAudiobook?.trackOffset ?? 0 : 0;
+    return setLockScreenPosition(media, controller.getCurrentTime() + offset, controller.getDuration());
 }
 
 export function useMediaSession() {
@@ -45,20 +64,15 @@ export function useMediaSession() {
     const currentTime = useCurrentTime();
     const { next, previous, seek, pause } = useAudioControls();
 
-    const currentTimeRef = useRef(currentTime);
-    const playbackTypeRef = useRef(playbackType);
-    const nextRef = useRef(next);
-    const previousRef = useRef(previous);
-    const seekRef = useRef(seek);
-    const pauseRef = useRef(pause);
+    const media: CurrentMedia = { currentTrack, currentAudiobook, currentPodcast, playbackType };
+    const mediaRef = useLatest(media);
+    const currentTimeRef = useLatest(currentTime);
+    const playbackTypeRef = useLatest(playbackType);
+    const nextRef = useLatest(next);
+    const previousRef = useLatest(previous);
+    const seekRef = useLatest(seek);
+    const pauseRef = useLatest(pause);
     const lastPositionUpdateRef = useRef(0);
-
-    useEffect(() => { currentTimeRef.current = currentTime; }, [currentTime]);
-    useEffect(() => { playbackTypeRef.current = playbackType; }, [playbackType]);
-    useEffect(() => { nextRef.current = next; }, [next]);
-    useEffect(() => { previousRef.current = previous; }, [previous]);
-    useEffect(() => { seekRef.current = seek; }, [seek]);
-    useEffect(() => { pauseRef.current = pause; }, [pause]);
 
     // Sync playbackState from snapshot (single source of truth).
     useEffect(() => {
@@ -78,7 +92,7 @@ export function useMediaSession() {
                 navigator.mediaSession.playbackState = "playing";
             } else if (status === "paused") {
                 navigator.mediaSession.playbackState = "paused";
-                if (pushControllerPosition(controller)) lastPositionUpdateRef.current = Date.now();
+                if (pushControllerPosition(controller, mediaRef.current)) lastPositionUpdateRef.current = Date.now();
             } else if (
                 status === "blocked" ||
                 status === "error" ||
@@ -93,7 +107,7 @@ export function useMediaSession() {
         const onEnded = () => { navigator.mediaSession.playbackState = "paused"; };
         const onError = () => { navigator.mediaSession.playbackState = "paused"; };
         const onSeeked = () => {
-            if (pushControllerPosition(controller)) lastPositionUpdateRef.current = Date.now();
+            if (pushControllerPosition(controller, mediaRef.current)) lastPositionUpdateRef.current = Date.now();
         };
         controller.on("ended", onEnded);
         controller.on("error", onError);
@@ -105,7 +119,7 @@ export function useMediaSession() {
             controller.off("error", onError);
             controller.off("seeked", onSeeked);
         };
-    }, [controller]);
+    }, [controller, mediaRef]);
 
     useEffect(() => {
         if (!("mediaSession" in navigator)) return;
@@ -113,7 +127,7 @@ export function useMediaSession() {
 
         navigator.mediaSession.setActionHandler("play", () => {
             // Eagerly push position state before iOS defers JS execution
-            pushControllerPosition(controller);
+            pushControllerPosition(controller, mediaRef.current);
 
             // play() handles retry-from-error/blocked internally; no catch needed.
             controller.play();
@@ -169,66 +183,39 @@ export function useMediaSession() {
                 try { navigator.mediaSession.setActionHandler(action, null); } catch {}
             });
         };
-    }, [controller]);
-
-    const getAbsoluteUrl = useCallback((url: string): string => {
-        if (!url) return "";
-        if (url.startsWith("http://") || url.startsWith("https://")) return url;
-        if (typeof window !== "undefined") return `${window.location.origin}${url}`;
-        return url;
-    }, []);
+    }, [controller, mediaRef, currentTimeRef, playbackTypeRef, nextRef, previousRef, seekRef, pauseRef]);
 
     useEffect(() => {
         if (!("mediaSession" in navigator)) return;
 
-        if (!currentTrack && !currentAudiobook && !currentPodcast) {
+        const media = { currentTrack, currentAudiobook, currentPodcast, playbackType };
+        if (currentMediaId(media) === null) {
             navigator.mediaSession.metadata = null;
             navigator.mediaSession.playbackState = "none";
             return;
         }
 
-        const fallbackArtwork = [
-            { src: getAbsoluteUrl("/assets/icons/icon-512.webp"), sizes: "512x512", type: "image/webp" },
-        ];
-
-        if (playbackType === "track" && currentTrack) {
-            const coverUrl = currentTrack.album?.coverArt
-                ? getAbsoluteUrl(api.getCoverArtUrl(currentTrack.album.coverArt, 512))
-                : undefined;
-            navigator.mediaSession.metadata = new MediaMetadata({
-                title: shownTitle(currentTrack),
-                artist: currentTrack.artist?.name || "Unknown Artist",
-                album: currentTrack.album?.title || "Unknown Album",
-                artwork: artworkFrom(coverUrl, fallbackArtwork),
-            });
-        } else if (playbackType === "audiobook" && currentAudiobook) {
-            const coverUrl = currentAudiobook.coverUrl
-                ? getAbsoluteUrl(api.getCoverArtUrl(currentAudiobook.coverUrl, 512))
-                : undefined;
-            navigator.mediaSession.metadata = new MediaMetadata({
-                title: currentAudiobook.title,
-                artist: currentAudiobook.author,
-                album: currentAudiobook.narrator ? `Narrated by ${currentAudiobook.narrator}` : "Audiobook",
-                artwork: artworkFrom(coverUrl, fallbackArtwork),
-            });
-        } else if (playbackType === "podcast" && currentPodcast) {
-            const coverUrl = currentPodcast.coverUrl
-                ? getAbsoluteUrl(api.getCoverArtUrl(currentPodcast.coverUrl, 512))
-                : undefined;
-            navigator.mediaSession.metadata = new MediaMetadata({
-                title: currentPodcast.title,
-                artist: currentPodcast.podcastTitle,
-                album: "Podcast",
-                artwork: artworkFrom(coverUrl, fallbackArtwork),
-            });
-        } else {
+        const shown = nowPlaying(media, 512);
+        if (!shown) {
             navigator.mediaSession.metadata = null;
+            return;
         }
-    }, [currentTrack, currentAudiobook, currentPodcast, playbackType, getAbsoluteUrl]);
+        const fallbackArtwork = [
+            { src: absoluteUrl("/assets/icons/icon-512.webp"), sizes: "512x512", type: "image/webp" },
+        ];
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title: shown.title,
+            artist: shown.artist,
+            album: shown.album,
+            artwork: artworkFrom(shown.coverUrl ? absoluteUrl(shown.coverUrl) : undefined, fallbackArtwork),
+        });
+    }, [currentTrack, currentAudiobook, currentPodcast, playbackType]);
 
-    // Position state for lock screen scrubbing: every 5s while playing, at once for a new song.
-    const mediaId = currentTrack?.id ?? currentAudiobook?.id ?? currentPodcast?.id ?? null;
+    // Position state for lock screen scrubbing: every 5s while playing, at once for a new song or a time that jumped
+    // (a saved position restored).
+    const mediaId = currentMediaId(media);
     const lastMediaIdRef = useRef(mediaId);
+    const lastTimeRef = useRef(currentTime);
     useEffect(() => {
         if (!("mediaSession" in navigator)) return;
         if (!("setPositionState" in navigator.mediaSession)) return;
@@ -236,20 +223,12 @@ export function useMediaSession() {
         const now = Date.now();
         const newMedia = lastMediaIdRef.current !== mediaId;
         lastMediaIdRef.current = mediaId;
-        if (!newMedia && now - lastPositionUpdateRef.current < 5000) return;
+        const jumped = Math.abs(currentTime - lastTimeRef.current) > JUMP_SECONDS;
+        lastTimeRef.current = currentTime;
+        if (!newMedia && !jumped && now - lastPositionUpdateRef.current < 5000) return;
 
-        const duration = currentTrack?.duration || currentAudiobook?.duration || currentPodcast?.duration;
-        if (duration && currentTime !== undefined) {
-            try {
-                navigator.mediaSession.setPositionState({
-                    duration,
-                    playbackRate: 1,
-                    position: Math.min(currentTime, duration),
-                });
-                lastPositionUpdateRef.current = now;
-            } catch {
-                // the lock screen keeps the last position it was given
-            }
+        if (setLockScreenPosition(mediaRef.current, currentTime, controller?.getDuration() ?? 0)) {
+            lastPositionUpdateRef.current = now;
         }
-    }, [currentTime, currentTrack, currentAudiobook, currentPodcast, mediaId]);
+    }, [currentTime, mediaId, controller, mediaRef]);
 }

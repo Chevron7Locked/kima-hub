@@ -1,8 +1,6 @@
-import { pathFor } from "@/lib/paths";
 import { useMemo } from "react";
 import { useCurrentMedia } from "@/lib/audio-context";
-import { api } from "@/lib/api";
-import { shownTitle } from "@/lib/track-title";
+import { nowPlaying } from "@/lib/now-playing";
 
 interface MediaInfo {
     title: string;
@@ -24,63 +22,25 @@ export function useMediaInfo(coverSize: number = 100): MediaInfo {
 
     return useMemo(() => {
         const hasMedia = !!(currentTrack || currentAudiobook || currentPodcast);
-
-        if (playbackType === "track" && currentTrack) {
-            const albumLink = currentTrack.album?.id
-                ? pathFor("/album", currentTrack.album.id)
-                : null;
-            const artistLink = currentTrack.artist?.id
-                ? pathFor("/artist", currentTrack.artist.id)
-                : null;
+        const shown = nowPlaying({ currentTrack, currentAudiobook, currentPodcast, playbackType }, coverSize);
+        if (!shown) {
             return {
-                title: shownTitle(currentTrack),
-                subtitle: currentTrack.artist?.name || "Unknown Artist",
-                coverUrl: currentTrack.album?.coverArt
-                    ? api.getCoverArtUrl(currentTrack.album.coverArt, coverSize)
-                    : null,
-                albumLink,
-                artistLink,
-                mediaLink: albumLink,
-                hasMedia,
-            };
-        }
-
-        if (playbackType === "audiobook" && currentAudiobook) {
-            return {
-                title: currentAudiobook.title,
-                subtitle: currentAudiobook.author,
-                coverUrl: currentAudiobook.coverUrl
-                    ? api.getCoverArtUrl(currentAudiobook.coverUrl, coverSize)
-                    : null,
+                title: "Not Playing",
+                subtitle: "Select something to play",
+                coverUrl: null,
                 albumLink: null,
                 artistLink: null,
-                mediaLink: pathFor("/audiobooks", currentAudiobook.id),
+                mediaLink: null,
                 hasMedia,
             };
         }
-
-        if (playbackType === "podcast" && currentPodcast) {
-            const podcastId = currentPodcast.id.split(":")[0];
-            return {
-                title: currentPodcast.title,
-                subtitle: currentPodcast.podcastTitle,
-                coverUrl: currentPodcast.coverUrl
-                    ? api.getCoverArtUrl(currentPodcast.coverUrl, coverSize)
-                    : null,
-                albumLink: null,
-                artistLink: null,
-                mediaLink: pathFor("/podcasts", podcastId),
-                hasMedia,
-            };
-        }
-
         return {
-            title: "Not Playing",
-            subtitle: "Select something to play",
-            coverUrl: null,
-            albumLink: null,
-            artistLink: null,
-            mediaLink: null,
+            title: shown.title,
+            subtitle: shown.artist,
+            coverUrl: shown.coverUrl,
+            albumLink: shown.albumLink,
+            artistLink: shown.artistLink,
+            mediaLink: shown.mediaLink,
             hasMedia,
         };
     }, [currentTrack, currentAudiobook, currentPodcast, playbackType, coverSize]);
