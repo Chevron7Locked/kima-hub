@@ -7,8 +7,8 @@ import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
 import { libraryGenreTotals } from "../../utils/genreSql";
-import { getEffectiveYear, getDecadeFromYear } from "../../utils/dateFilters";
-import { PLAYABLE_SONG } from "../../utils/playableSong";
+import { effectiveDecadeSql, hasDecadeSql } from "../../utils/dateFilters";
+import { playableSongSql } from "../../utils/playableSong";
 import { featureDetection } from "../featureDetection";
 import { moodStationList } from "./stations";
 import { nightZone } from "./nightPlays";
@@ -48,23 +48,20 @@ export async function libraryGenres(): Promise<{ genre: string; count: number }[
         .slice(0, MAX_GENRES);
 }
 
-/** The library's decades with enough songs for a station, newest first. */
+/**
+ * The library's decades with enough songs for a station, newest first, counted from playable songs. An album's decade
+ * is its effective year's; one with no year, or year 0, is in none.
+ */
 export async function libraryDecades(): Promise<{ decade: number; count: number }[]> {
-    const albums = await prisma.album.findMany({
-        where: { tracks: { some: PLAYABLE_SONG } },
-        select: { year: true, originalYear: true, displayYear: true, _count: { select: { tracks: { where: PLAYABLE_SONG } } } },
-    });
-    const songs = new Map<number, number>();
-    for (const album of albums) {
-        const year = getEffectiveYear(album);
-        if (!year) continue;
-        const decade = getDecadeFromYear(year);
-        songs.set(decade, (songs.get(decade) ?? 0) + album._count.tracks);
-    }
-    return [...songs.entries()]
-        .map(([decade, count]) => ({ decade, count }))
-        .filter((d) => d.count >= MIN_STATION_SONGS)
-        .sort((a, b) => b.decade - a.decade);
+    return prisma.$queryRaw<{ decade: number; count: number }[]>`
+        SELECT ${effectiveDecadeSql("a")} AS decade, count(*)::int AS count
+        FROM "Track" t
+        JOIN "Album" a ON a.id = t."albumId"
+        WHERE ${playableSongSql("t", "a")}
+          AND ${hasDecadeSql("a")}
+        GROUP BY 1
+        HAVING count(*) >= ${MIN_STATION_SONGS}
+        ORDER BY 1 DESC`;
 }
 
 /** The stations of a page, in the order the tiles show: quick start, moods, genres, decades. */

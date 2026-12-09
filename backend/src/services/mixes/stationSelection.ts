@@ -143,7 +143,9 @@ export async function selectRadioTracks(
     }
 
     case "decade": {
-      const decadeStart = parseInt(value as string) || 2000;
+      const asked = parseInt(value as string);
+      // 0 is a decade (the 0s); only a value that is no number falls back to the 2000s.
+      const decadeStart = Number.isNaN(asked) ? 2000 : asked;
 
       trackIds = await sampleTrackIds({
         where: {

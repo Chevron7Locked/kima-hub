@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
+import { effectiveDecadeSql, hasDecadeSql, inDecadeSql } from "../../utils/dateFilters";
 import { ProgrammaticMix, sampledMix, getSeededRandom, seededOrder, TRACK_LIMIT } from "./helpers";
 import { recipeMixGenerator } from "./recipeMix";
 import { MIN_MIX_TRACKS, artistSql } from "./artistCap";
@@ -15,14 +16,13 @@ export async function mixableDecades(): Promise<number[]> {
     const reach = await prisma.$queryRaw<{ decade: number; songs: number; capped: number }[]>`
         SELECT decade, sum(n)::int AS songs, sum(least(n, 2))::int AS capped
         FROM (
-            SELECT (floor(COALESCE(a."displayYear", a."originalYear", a.year) / 10.0) * 10)::int AS decade,
+            SELECT ${effectiveDecadeSql("a")} AS decade,
                    ${artistSql()} AS artist, count(*) AS n
             FROM "Track" t
             JOIN "Album" a ON a.id = t."albumId"
             JOIN "Artist" ar ON ar.id = a."artistId"
             WHERE ${playableSongSql("t", "a")}
-              AND COALESCE(a."displayYear", a."originalYear", a.year) IS NOT NULL
-              AND COALESCE(a."displayYear", a."originalYear", a.year) <> 0
+              AND ${hasDecadeSql("a")}
             GROUP BY 1, 2
         ) per_artist
         GROUP BY decade`;
@@ -50,9 +50,7 @@ export async function generateEraMix(
         minTracks: ERA_MIN_TRACKS,
         limit: TRACK_LIMIT,
         seed: getSeededRandom(`era-${selectedDecade}-${today}`),
-        // The album's year as getEffectiveYear reads it: the display year, then the original year, then the year.
-        where: Prisma.sql`COALESCE(a."displayYear", a."originalYear", a.year) >= ${selectedDecade}
-                          AND COALESCE(a."displayYear", a."originalYear", a.year) < ${selectedDecade + 10}`,
+        where: inDecadeSql("a", selectedDecade),
     });
 }
 
