@@ -34,7 +34,7 @@ jest.mock("../../services/wikidata", () => ({
 
 const mockSearchArtist = jest.fn();
 const mockGetArtist = jest.fn();
-const mockGetReleaseGroups = jest.fn();
+const mockGetAllReleaseGroups = jest.fn();
 const mockGetReleaseGroup = jest.fn();
 const noData = { kind: "absent", evidence: { mocked: true } } as const;
 const answeredWith = (value: unknown) =>
@@ -46,7 +46,9 @@ jest.mock("../../services/musicbrainz", () => ({
         // Called first when the route is given an id and no name; without it
         // the handler never reaches the artwork lookup at all.
         getArtist: (...a: unknown[]) => mockGetArtist(...a),
-        getReleaseGroups: (...a: unknown[]) => mockGetReleaseGroups(...a),
+        // The single read stops at 100 release groups; the page must not use it.
+        getReleaseGroups: jest.fn().mockResolvedValue({ kind: "absent" }),
+        getAllReleaseGroups: (...a: unknown[]) => mockGetAllReleaseGroups(...a),
         getReleaseGroup: (...a: unknown[]) => mockGetReleaseGroup(...a),
         getRelease: jest.fn().mockResolvedValue(noData),
     },
@@ -94,7 +96,7 @@ describe("the discovery routes and the pictures they promise", () => {
         mockGetArtistTopTracks.mockResolvedValue([]);
         mockSearchArtist.mockResolvedValue(noData);
         mockGetArtist.mockResolvedValue(answeredWith({ name: "Perturbator", id: MBID }));
-        mockGetReleaseGroups.mockResolvedValue(noData);
+        mockGetAllReleaseGroups.mockResolvedValue(noData);
         mockGetReleaseGroup.mockResolvedValue(noData);
         mockFindArtistArtwork.mockResolvedValue(null);
         mockFindAlbumArtwork.mockResolvedValue(null);
@@ -147,7 +149,7 @@ describe("the discovery routes and the pictures they promise", () => {
         });
 
         it("serves but does not cache a page built while MusicBrainz was failing", async () => {
-            mockGetReleaseGroups.mockResolvedValue({ kind: "transient", error: { message: "timeout" } });
+            mockGetAllReleaseGroups.mockResolvedValue({ kind: "transient", error: { message: "timeout" } });
             const res = await request(makeApp()).get(`/artists/discover/${MBID}`);
             expect(res.status).toBe(200);
             expect(redisClient.setex).not.toHaveBeenCalled();
@@ -225,7 +227,7 @@ describe("the discovery routes and the pictures they promise", () => {
         });
 
         it("runs the whole discography through the artwork sources", async () => {
-            mockGetReleaseGroups.mockResolvedValue(answeredWith([
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith([
                 { id: "rg-1", title: "Dangerous Days", "primary-type": "Album", "first-release-date": "2014-05-01" },
             ]));
             mockWithAlbumArtwork.mockImplementation(
@@ -239,7 +241,7 @@ describe("the discovery routes and the pictures they promise", () => {
         });
 
         it("names each album by its release-group id when it asks", async () => {
-            mockGetReleaseGroups.mockResolvedValue(answeredWith([
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith([
                 { id: "rg-1", title: "Dangerous Days", "primary-type": "Album", "first-release-date": "2014-05-01" },
             ]));
 
@@ -252,7 +254,7 @@ describe("the discovery routes and the pictures they promise", () => {
         });
 
         it("carries no guessed archive address in its response", async () => {
-            mockGetReleaseGroups.mockResolvedValue(answeredWith([
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith([
                 { id: "rg-1", title: "Dangerous Days", "primary-type": "Album", "first-release-date": "2014-05-01" },
             ]));
 
@@ -310,7 +312,7 @@ describe("the discovery routes and the pictures they promise", () => {
             mockGetArtist.mockImplementation(async (_id: string, includes?: string[]) =>
                 answeredWith(includes ? { name: "Perturbator", genres: [{ name: "synthwave", count: 3 }, { name: "darksynth", count: 5 }] } : { name: "Perturbator" }),
             );
-            mockGetReleaseGroups.mockResolvedValue(answeredWith([
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith([
                 { id: "rg-1", title: "Dangerous Days", "primary-type": "Album", "first-release-date": "2014-06-17" },
                 { id: "rg-2", title: "Live", "primary-type": "Album", "secondary-types": ["Live"] },
             ]));
@@ -336,6 +338,29 @@ describe("the discovery routes and the pictures they promise", () => {
                 topTracks: [],
                 similarArtists: [],
             });
+        });
+
+        it("an artist page lists every album past MusicBrainz's first 100", async () => {
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith(
+                Array.from({ length: 130 }, (_, i) => ({ id: `rg-${i}`, title: `Album ${i}`, "primary-type": "Album" })),
+            ));
+
+            const res = await request(makeApp()).get(`/artists/discover/${MBID}`);
+
+            expect(res.body.albums).toHaveLength(130);
+            expect(res.body.albums[129].id).toBe("rg-129");
+        });
+
+        it("an artist page drops every release group the library page's discography drops", async () => {
+            const types = ["Demo", "Interview", "Audio drama", "Audiobook", "Spokenword", "Live", "Remix"];
+            mockGetAllReleaseGroups.mockResolvedValue(answeredWith([
+                { id: "rg-ok", title: "Studio", "primary-type": "Album", "secondary-types": [] },
+                ...types.map((t, i) => ({ id: `rg-${i}`, title: t, "primary-type": "Album", "secondary-types": [t] })),
+            ]));
+
+            const res = await request(makeApp()).get(`/artists/discover/${MBID}`);
+
+            expect(res.body.albums.map((a: { id: string }) => a.id)).toEqual(["rg-ok"]);
         });
 
         it("an album asked for by a release id is answered under its release group", async () => {

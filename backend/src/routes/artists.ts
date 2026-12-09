@@ -16,6 +16,7 @@ import {
 import { safeError } from "../utils/errors";
 import { proxyPreviewStream } from "../utils/previewProxy";
 import { failureCause } from "../utils/outcome";
+import { discographyReleaseGroups } from "../services/discography";
 
 const router = Router();
 // Cache TTL for discovery content (shorter since it's not owned)
@@ -141,7 +142,7 @@ router.get("/discover/:nameOrMbid", async (req, res) => {
         // Discography from MusicBrainz (parallel)
         const discographyPromise = (async (): Promise<any[]> => {
             if (!mbid) return [];
-            const rgs = await musicBrainzService.getReleaseGroups(mbid, undefined, undefined, {
+            const rgs = await musicBrainzService.getAllReleaseGroups(mbid, ["album", "ep"], {
                 interactive: true,
             });
             if (rgs.kind !== "answered") {
@@ -156,29 +157,8 @@ router.get("/discover/:nameOrMbid", async (req, res) => {
                 return [];
             }
             try {
-                // Filter albums - only show studio albums and EPs
-                const filteredReleaseGroups = rgs.value.filter(
-                    (rg: any) => {
-                        const isPrimaryType =
-                            rg["primary-type"] === "Album" ||
-                            rg["primary-type"] === "EP";
-                        if (!isPrimaryType) return false;
-
-                        const secondaryTypes = rg["secondary-types"] || [];
-                        const hasExcludedType = secondaryTypes.some(
-                            (type: string) =>
-                                [
-                                    "Live",
-                                    "Compilation",
-                                    "Soundtrack",
-                                    "Remix",
-                                    "DJ-mix",
-                                    "Mixtape/Street",
-                                ].includes(type)
-                        );
-
-                        return !hasExcludedType;
-                    }
+                const filteredReleaseGroups = discographyReleaseGroups(rgs.value).filter(
+                    (rg: any) => rg["primary-type"] === "Album" || rg["primary-type"] === "EP"
                 );
 
                 const candidates = filteredReleaseGroups.map((rg: any) => ({

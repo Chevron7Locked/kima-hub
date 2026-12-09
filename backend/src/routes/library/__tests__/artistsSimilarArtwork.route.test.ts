@@ -27,7 +27,7 @@ jest.mock("../../../services/listenBrainz", () => ({
 
 jest.mock("../../../services/musicbrainz", () => ({
     musicBrainzService: {
-        getReleaseGroups: jest.fn().mockResolvedValue({ kind: "absent" }),
+        getAllReleaseGroups: jest.fn().mockResolvedValue({ kind: "absent" }),
     },
 }));
 

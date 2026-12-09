@@ -17,9 +17,13 @@ jest.mock("../../../services/deezer", () => ({
     deezerService: { getArtistTopTracks: (...a: unknown[]) => mockTopTracks(...a) },
 }));
 
-const mockGetReleaseGroups = jest.fn();
+const mockGetAllReleaseGroups = jest.fn();
 jest.mock("../../../services/musicbrainz", () => ({
-    musicBrainzService: { getReleaseGroups: (...a: unknown[]) => mockGetReleaseGroups(...a) },
+    musicBrainzService: {
+        // The single read stops at 100 release groups; the page must not use it.
+        getReleaseGroups: jest.fn().mockResolvedValue({ kind: "absent" }),
+        getAllReleaseGroups: (...a: unknown[]) => mockGetAllReleaseGroups(...a),
+    },
 }));
 jest.mock("../../../services/artwork", () => ({
     findArtistArtwork: jest.fn().mockResolvedValue(null),
@@ -84,7 +88,7 @@ afterAll(async () => {
 });
 
 it("offers only albums the library has in no edition", async () => {
-    mockGetReleaseGroups.mockResolvedValue({
+    mockGetAllReleaseGroups.mockResolvedValue({
         kind: "answered",
         value: [
             releaseGroup("rg-antics", "Antics"),
@@ -104,8 +108,25 @@ it("offers only albums the library has in no edition", async () => {
     ]);
 });
 
+it("lists every MusicBrainz album past the first 100, and drops the types a discography leaves out", async () => {
+    mockGetAllReleaseGroups.mockResolvedValue({
+        kind: "answered",
+        value: [
+            ...Array.from({ length: 120 }, (_, i) => releaseGroup(`rg-many-${i}`, `Many ${i}`)),
+            { ...releaseGroup("rg-demo", "Demo tape"), "secondary-types": ["Demo"] },
+        ],
+    });
+
+    const res = await request(makeApp()).get(`/artists/${ARTIST}`);
+
+    const fromMb = res.body.albums.filter((a: any) => a.source === "musicbrainz");
+    expect(fromMb.map((a: any) => a.id)).toContain("rg-many-119");
+    expect(fromMb.map((a: any) => a.id)).not.toContain("rg-demo");
+    expect(fromMb).toHaveLength(120);
+});
+
 it("joins a popular song to the owned one whatever its apostrophes and accents", async () => {
-    mockGetReleaseGroups.mockResolvedValue({ kind: "answered", value: [] });
+    mockGetAllReleaseGroups.mockResolvedValue({ kind: "answered", value: [] });
     await prisma.track.create({
         data: {
             id: "disco_t_evil", albumId: "disco_antics", title: "Evil\u2019s Twin", trackNo: 1, duration: 200,

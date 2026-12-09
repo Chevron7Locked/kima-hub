@@ -39,6 +39,7 @@ import { editionlessKey } from "../../services/albumIdentity";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { popularSongs } from "../../services/popularSongs";
+import { discographyReleaseGroups } from "../../services/discography";
 
 /**
  * The artist list's order for `sortBy`; anything unknown sorts by name. Names sort on `sortName` (article-stripped,
@@ -488,17 +489,17 @@ router.get("/artists/:id", async (req, res) => {
     // the condition for the id to narrow to string inside the block.
     if (isMbid(artist.mbid)) {
       try {
-        const discoCacheKey = `discography:${artist.mbid}`;
+        // Every release group of the artist, all pages, cached for a day.
+        const discoCacheKey = `discography:all:${artist.mbid}`;
         let releaseGroups: any[] = [];
 
         const cachedDisco = await redisClient.get(discoCacheKey);
         if (cachedDisco && cachedDisco !== "NOT_FOUND") {
           releaseGroups = JSON.parse(cachedDisco);
         } else {
-          const fetched = await musicBrainzService.getReleaseGroups(
+          const fetched = await musicBrainzService.getAllReleaseGroups(
             artist.mbid,
             ["album", "ep"],
-            100,
             { interactive: true },
           );
           if (fetched.kind === "answered") {
@@ -517,28 +518,7 @@ router.get("/artists/:id", async (req, res) => {
           }
         }
 
-        const excludedSecondaryTypes = [
-          "Live",
-          "Compilation",
-          "Soundtrack",
-          "Remix",
-          "DJ-mix",
-          "Mixtape/Street",
-          "Demo",
-          "Interview",
-          "Audio drama",
-          "Audiobook",
-          "Spokenword",
-        ];
-
-        const filteredReleaseGroups = releaseGroups.filter((rg: any) => {
-          if (!rg["secondary-types"] || rg["secondary-types"].length === 0) {
-            return true;
-          }
-          return !rg["secondary-types"].some((type: string) =>
-            excludedSecondaryTypes.includes(type),
-          );
-        });
+        const filteredReleaseGroups = discographyReleaseGroups(releaseGroups);
 
         const mbAlbums = filteredReleaseGroups.map((rg: any) => ({
           id: rg.id,
