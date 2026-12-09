@@ -6,6 +6,7 @@ import { assertSqlName, playableSongSql } from "../utils/playableSong";
 import { libraryChangedAtCached } from "./libraryChanged";
 import { albumHasPlayableSongSql, artistHasPlayableSongSql } from "./libraryFilters";
 import { songGenreFilterSql } from "../utils/genreSql";
+import { dropKeysMatching } from "../utils/redisKeys";
 import { searchRows, containsSql, hasNonAscii, inOrder } from "./textMatch";
 import { audiobookCoverAddress } from "./imageStorage";
 
@@ -70,16 +71,7 @@ interface FollowedSearchOptions extends SearchOptions {
  * following or removing a show must not leave an older answer cached.
  */
 export async function forgetSearchesOf(userId: string): Promise<void> {
-    const keys: string[] = [];
-    for (const prefix of [`search:all:${userId}:`, `search:podcasts:${userId}:`, `search:episodes:${userId}:`]) {
-        let cursor = "0";
-        do {
-            const [next, batch] = await redisClient.scan(cursor, "MATCH", `${prefix}*`, "COUNT", 500);
-            cursor = next;
-            keys.push(...batch);
-        } while (cursor !== "0");
-    }
-    if (keys.length > 0) await redisClient.del(...keys);
+    await dropKeysMatching(redisClient, [`search:all:${userId}:*`, `search:podcasts:${userId}:*`, `search:episodes:${userId}:*`]);
 }
 
 interface ArtistSearchResult {

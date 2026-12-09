@@ -6,6 +6,7 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
+import { scanKeys } from "../../utils/redisKeys";
 import { libraryGenreTotals } from "../../utils/genreSql";
 import { effectiveDecadeSql, hasDecadeSql } from "../../utils/dateFilters";
 import { playableSongSql } from "../../utils/playableSong";
@@ -112,14 +113,7 @@ async function withCovers(stations: Omit<RadioRowStation, "cover">[], listener: 
  * (within a week of their last visit). The radio page's list holds the home row's, so one pick serves both.
  */
 export async function warmRadioCovers(): Promise<void> {
-    const keys: string[] = [];
-    let cursor = "0";
-    do {
-        const [next, batch] = await redisClient.scan(cursor, "MATCH", zoneKey("*"), "COUNT", 200);
-        cursor = next;
-        keys.push(...batch);
-    } while (cursor !== "0");
-
+    const keys = await scanKeys(redisClient, zoneKey("*"));
     if (keys.length === 0) return;
     const stations = await rowStations("all");
     for (const key of keys) {

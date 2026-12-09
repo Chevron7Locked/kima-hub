@@ -91,7 +91,6 @@ describe("the mood step", () => {
 
         expect(await stepOver(redis)()).toBe(result.scored);
 
-        expect(redis.scan).toHaveBeenCalledWith("0", "MATCH", "mixes:*", "COUNT", 100);
         expect(redis.dropped).toEqual(["mixes:u1", "mixes:u2"]);
         expect(redis.notes.has(OWED)).toBe(false);
     });

@@ -6,6 +6,7 @@ import { logger } from "../utils/logger";
 import { mayAcquire } from "../utils/acquirePermission";
 import { prisma } from "../utils/db";
 import { redisClient } from "../utils/redis";
+import { dropKeysMatching } from "../utils/redisKeys";
 import { z } from "zod";
 import { QUEUE_LENGTH, getSystemSettings, saveSystemSettings } from "../utils/systemSettings";
 import {
@@ -420,39 +421,17 @@ const PROTECTED_KEY_PREFIXES = [
 // Clear all rebuildable caches (never queue, session, or control-plane state)
 router.post("/clear-caches", async (_req, res) => {
   try {
-    // SCAN with the ioredis signature: positional MATCH/COUNT args, and an
-    // [nextCursor, keys] array result; the cursor is a string, "0" terminates.
-    const keysToDelete: string[] = [];
-    let cursor = "0";
-    do {
-      const [next, keys] = await redisClient.scan(
-        cursor,
-        "MATCH",
-        "*",
-        "COUNT",
-        500,
-      );
-      cursor = next;
-      for (const key of keys) {
-        if (!PROTECTED_KEY_PREFIXES.some((p) => key.startsWith(p))) {
-          keysToDelete.push(key);
-        }
-      }
-    } while (cursor !== "0");
-
-    if (keysToDelete.length > 0) {
-      // Delete in chunks so a large cache doesn't build one oversized command.
-      for (let i = 0; i < keysToDelete.length; i += 500) {
-        await redisClient.del(...keysToDelete.slice(i, i + 500));
-      }
-      logger.debug(
-        `[CACHE] Cleared ${keysToDelete.length} cache entries`,
-      );
-
+    const cleared = await dropKeysMatching(
+      redisClient,
+      "*",
+      (key) => !PROTECTED_KEY_PREFIXES.some((p) => key.startsWith(p)),
+    );
+    if (cleared > 0) {
+      logger.debug(`[CACHE] Cleared ${cleared} cache entries`);
       res.json({
         success: true,
-        message: `Cleared ${keysToDelete.length} cache entries`,
-        clearedKeys: keysToDelete.length,
+        message: `Cleared ${cleared} cache entries`,
+        clearedKeys: cleared,
       });
     } else {
       res.json({
