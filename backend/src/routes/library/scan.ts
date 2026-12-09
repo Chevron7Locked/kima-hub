@@ -39,8 +39,8 @@ async function flaggedSongs<Extra extends object>(
 
 router.post("/scan", async (req, res) => {
   try {
-    // Files left in the old Soulseek/ folder move into Singles/ first (once; a marker file guards it). A failure
-    // there does not stop the scan.
+    // Files left in the old Soulseek/ folder move into Singles/ first (once; a marker file guards it), so the scan
+    // sees them where they end up. A caller mid-move waits on the one run. A failure there does not stop the scan.
     try {
       await organizeSingles();
     } catch (err: any) {

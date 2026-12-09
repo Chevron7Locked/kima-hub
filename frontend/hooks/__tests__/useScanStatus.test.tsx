@@ -17,11 +17,11 @@ function Probe({ jobId }: { jobId: string | null }) {
 
 async function mount(jobId: string | null) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const render = () =>
+    const render = (id = jobId) =>
         act(async () =>
             dom.root.render(
                 <QueryClientProvider client={client}>
-                    <Probe jobId={jobId} />
+                    <Probe jobId={id} />
                 </QueryClientProvider>,
             ),
         );
@@ -112,6 +112,34 @@ describe("the scan status of a job", () => {
         await act(async () => { client.removeQueries({ queryKey: ["scan-status", "scan-full"] }); });
         await render();
         await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+        expect(dom.host.textContent).toBe("none");
+    });
+
+    it("does not count a read begun before the new sync cleared the job as that sync's failure", async () => {
+        const down = Object.assign(new Error("server error"), { status: 500 });
+        let failLate: (e: Error) => void = () => {};
+        getScanStatus.mockReturnValueOnce(new Promise((_, reject) => { failLate = reject; }));
+        getScanStatus.mockRejectedValue(down);
+        const { client, render } = await mount("scan-full");
+        await act(async () => { client.removeQueries({ queryKey: ["scan-status", "scan-full"] }); });
+        await act(async () => { failLate(down); });
+        await render();
+        // Five failed reads of the new sync: one short of unreachable, unless the late failure was counted too.
+        await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+        expect(getScanStatus).toHaveBeenCalledTimes(6);
+        expect(dom.host.textContent).toBe("none");
+    });
+
+    it("does not count a read of the previous job that fails after the job id changed", async () => {
+        const down = Object.assign(new Error("server error"), { status: 500 });
+        let failLate: (e: Error) => void = () => {};
+        getScanStatus.mockReturnValueOnce(new Promise((_, reject) => { failLate = reject; }));
+        getScanStatus.mockRejectedValue(down);
+        const { render } = await mount("scan-a");
+        await render("scan-b");
+        await act(async () => { failLate(down); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+        expect(getScanStatus).toHaveBeenCalledTimes(6);
         expect(dom.host.textContent).toBe("none");
     });
 

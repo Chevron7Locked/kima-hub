@@ -69,6 +69,23 @@ it("moves into a Singles folder already there whose name differs only in case", 
     expect(fs.readdirSync(path.join(root, "Singles", "artist x", "album y")).sort()).toEqual(["01 one.flac", "02 two.flac"]);
 });
 
+it("runs once for callers that arrive mid-run, and again for one that arrives after", async () => {
+    const started = () => mockSessionLog.mock.calls.filter(([, line]) => String(line).includes("STARTING SINGLES")).length;
+    await Promise.all([organizeSingles(), organizeSingles(), organizeSingles()]);
+    expect(started()).toBe(1);
+    await organizeSingles();
+    expect(started()).toBe(2);
+});
+
+it("gives a failed run to every caller waiting on it, then lets the next call start afresh", async () => {
+    mockSessionLog.mockImplementationOnce(() => {
+        throw new Error("log unwritable");
+    });
+    const waiting = await Promise.allSettled([organizeSingles(), organizeSingles()]);
+    expect(waiting.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    await expect(organizeSingles()).resolves.toBeUndefined();
+});
+
 it("runs once: the marker stops a second migration", async () => {
     await organizeSingles();
     fs.mkdirSync(path.join(root, "Soulseek", "Late"), { recursive: true });

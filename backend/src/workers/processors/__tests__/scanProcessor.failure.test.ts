@@ -75,12 +75,21 @@ it("reports a job with a single attempt, or none set, on its only try", async ()
     expect(eventBus.emit).toHaveBeenCalledTimes(2);
 });
 
-it("files a person's row only for a scan a person started, and an event only when there is a person", async () => {
-    await reportScanFailure(job({ source: "cron", userId: "u1" }, 1, 1), failure());
+it("files a person's row for any scan they started, whatever started it, under the same key and text", async () => {
+    await reportScanFailure(job({ source: "subsonic-scan", userId: "u1" }, 1, 1), failure());
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
-    expect(notificationService.create).not.toHaveBeenCalled();
+    expect(notificationService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "u1", title: "Library scan failed", groupKey: "library-scan", type: "error", message: "disk gone" }),
+    );
+    await reportScanFailure(job({ userId: "u1" }, 1, 1), failure());
+    expect(notificationService.create).toHaveBeenCalledTimes(2);
+    expect(notificationService.notifyAdmins).not.toHaveBeenCalled();
+});
+
+it("files no person's row, and sends no event, for a scan nobody started", async () => {
     await reportScanFailure(job({ source: "cron" }, 1, 1), failure());
-    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(notificationService.create).not.toHaveBeenCalled();
 });
 
 it("tells every admin when a scan nobody asked for fails for good, and not before its last try", async () => {
@@ -94,7 +103,7 @@ it("tells every admin when a scan nobody asked for fails for good, and not befor
     expect(eventBus.emit).not.toHaveBeenCalled();
 });
 
-it("tells the admins about an automatic scan with no source too, but not about a scan someone asked for", async () => {
+it("tells the admins about an automatic scan with no source too, but not about a scan someone started", async () => {
     await reportScanFailure(job({}, 1, 1), failure());
     expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
     await reportScanFailure(job(manual, 1, 1), failure());

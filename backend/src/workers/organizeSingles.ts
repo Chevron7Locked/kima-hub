@@ -200,10 +200,7 @@ async function migrateExistingSoulseekFiles(musicPath: string): Promise<void> {
     }
 }
 
-/**
- * Move files from the old Soulseek/ folder into Singles/Artist/Album/.
- */
-export async function organizeSingles(): Promise<void> {
+async function organize(): Promise<void> {
     sessionLog('ORGANIZE', '=== STARTING SINGLES ORGANIZATION ===');
 
     // The one music folder: the one scans read and every download writes to.
@@ -217,3 +214,15 @@ export async function organizeSingles(): Promise<void> {
     sessionLog('ORGANIZE', '=== ORGANIZATION COMPLETE ===');
 }
 
+let inFlight: Promise<void> | null = null;
+
+/**
+ * Move files from the old Soulseek/ folder into Singles/Artist/Album/. One run at a time: a caller that arrives
+ * mid-run waits on that run (and its failure), so two runs never overlap on the same files.
+ */
+export function organizeSingles(): Promise<void> {
+    inFlight ??= organize().finally(() => {
+        inFlight = null;
+    });
+    return inFlight;
+}

@@ -42,11 +42,11 @@ function scanSummary(r: ScanCounts): string {
 
 /**
  * Tells the person who asked for a scan that it failed, from the worker's `failed` event, which also fires for a job
- * BullMQ fails without running it (stalled too often). Said once, after the last try. A scan nobody asked for has no
- * person, so the admins are told.
+ * BullMQ fails without running it (stalled too often). Said once, after the last try: the person's event and tray
+ * row, whatever started the scan; a scan nobody started has no person, so the admins are told.
  */
 export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Promise<void> {
-    const { userId, source } = job.data;
+    const { userId } = job.data;
     if (!failedForGood(job, error)) return;
     const notice = {
         type: "error" as const,
@@ -66,11 +66,9 @@ export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Pr
         userId,
         payload: { jobId: String(job.id), error: error.message || "Scan failed" },
     });
-    if (source === "manual-scan") {
-        await notificationService
-            .create({ userId, ...notice })
-            .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
-    }
+    await notificationService
+        .create({ userId, ...notice })
+        .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
 }
 
 export async function processScan(

@@ -27,16 +27,21 @@ const FAILED_READS_BEFORE_UNREACHABLE = 6;
 export function useScanStatus(jobId: string | null) {
     const queryClient = useQueryClient();
     const failedReads = useRef(0);
+    const generation = useRef(0);
     useEffect(() => {
         failedReads.current = 0;
+        generation.current++;
         return queryClient.getQueryCache().subscribe((event) => {
-            if (event.type === "removed" && event.query.queryKey[1] === jobId) failedReads.current = 0;
+            if (event.type !== "removed" || event.query.queryKey[1] !== jobId) return;
+            failedReads.current = 0;
+            generation.current++;
         });
     }, [jobId, queryClient]);
 
     const { data } = useQuery<ScanStatus>({
         queryKey: ["scan-status", jobId],
         queryFn: async () => {
+            const startedIn = generation.current;
             try {
                 const status = { ...(await api.getScanStatus(jobId!)), jobId: jobId! };
                 failedReads.current = 0;
@@ -47,7 +52,9 @@ export function useScanStatus(jobId: string | null) {
                     return { status: "completed", progress: 100, jobId: jobId! };
                 }
                 // Once unreachable the answer is data, so a read in flight never blanks it back to "scanning".
-                if (++failedReads.current < FAILED_READS_BEFORE_UNREACHABLE) throw error;
+                // A read begun before the job changed or was cleared is not a failure of the new one.
+                const staleRead = startedIn !== generation.current;
+                if (staleRead || ++failedReads.current < FAILED_READS_BEFORE_UNREACHABLE) throw error;
                 return { status: "unreachable", progress: 0, jobId: jobId! };
             }
         },

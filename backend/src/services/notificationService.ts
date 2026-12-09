@@ -81,11 +81,13 @@ class NotificationService {
         return notification;
     }
 
-    /** The same alert for every admin. */
+    /** The same alert for every admin it can reach: one admin's failed row is logged and the rest still get theirs. */
     async notifyAdmins(params: Omit<CreateNotificationParams, "userId">) {
         const admins = await prisma.user.findMany({ where: { role: "admin" }, select: { id: true } });
         for (const admin of admins) {
-            await this.create({ ...params, userId: admin.id });
+            await this.create({ ...params, userId: admin.id }).catch((e) =>
+                logger.error(`[NOTIFICATION] Could not alert admin ${admin.id} (${params.title}):`, e),
+            );
         }
     }
 
