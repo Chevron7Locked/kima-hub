@@ -71,10 +71,16 @@ export function storedCodec(format: ScannedFormat): string | null {
     return format.lossless === false ? `WavPack ${named} (hybrid)` : `WavPack ${named}`;
 }
 
-/** Whether the headers found no audio and name no codec or container: a .wav that is not RIFF. An ASF file may report
- * no audio yet name its codec, and is not meant. */
-export function foundNoAudio(format: ScannedFormat): boolean {
-    return format.hasAudio === false && storedCodec(format) === null;
+const WAV_FAMILY_IDS = new Set(["RIFF", "RIFX", "RF64", "BW64"]);
+
+/**
+ * Whether a `.wav` holds no WAV data at all (text, an MP3): its headers found no audio, name no codec or container,
+ * and its first four bytes (`head`) are not a WAV-family chunk id. An RF64, RIFX or BW64 file the parser cannot read
+ * is a real song and is not meant. Nor is an ASF that names a codec yet reports no audio.
+ */
+export function foundNoAudio(format: ScannedFormat, filePath: string, head: Uint8Array): boolean {
+    if (format.hasAudio !== false || storedCodec(format) !== null || fileExtension(filePath) !== "wav") return false;
+    return !WAV_FAMILY_IDS.has(String.fromCharCode(...head.subarray(0, 4)));
 }
 
 /** A WavPack song stored before the scan said whether it was hybrid: its codec is a bare "PCM" or "DSD". */

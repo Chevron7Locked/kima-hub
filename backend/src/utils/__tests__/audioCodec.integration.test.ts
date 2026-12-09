@@ -6,7 +6,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { isLosslessCodec, losslessCodecSql } from "../audioCodec";
+import { foundNoAudio, isLosslessCodec, losslessCodecSql } from "../audioCodec";
 
 const LOSSLESS = [
     "FLAC", "flac", "ALAC", "PCM", "WavPack", "Monkey's Audio", "APE", "TTA", "DSD", "DSD64", "Lossless", "WAV", "AIFF",
@@ -96,5 +96,25 @@ describe("losslessCodecSql", () => {
         const [row] = await prisma.$queryRaw<Array<{ lossless: boolean | null }>>`
             SELECT (${losslessCodecSql({ mime: Prisma.sql`${null}::text`, filePath: Prisma.sql`${null}::text` })}) AS lossless`;
         expect(row.lossless).toBe(false);
+    });
+});
+
+describe("foundNoAudio", () => {
+    const head = (id: string) => Buffer.from(id);
+
+    it.each([
+        ["text named .wav", {}, "a.wav", "text", true],
+        ["an MP3 named .wav", {}, "a.WAV", "ID3\u0003", true],
+        ["a head shorter than four bytes", {}, "a.wav", "RI", true],
+        ["RIFF with no audio found", {}, "a.wav", "RIFF", false],
+        ["RF64", {}, "a.wav", "RF64", false],
+        ["RIFX", {}, "a.wav", "RIFX", false],
+        ["BW64", {}, "a.wav", "BW64", false],
+        ["audio found", { hasAudio: true }, "a.wav", "text", false],
+        ["audio unknown", { hasAudio: undefined }, "a.wav", "text", false],
+        ["a codec named", { codec: "Windows Media Audio 9" }, "a.wav", "text", false],
+        ["another extension", {}, "a.ape", "text", false],
+    ])("%s", (_name, format, file, id, expected) => {
+        expect(foundNoAudio({ hasAudio: false, ...format }, file, head(id))).toBe(expected);
     });
 });

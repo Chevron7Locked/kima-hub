@@ -21,7 +21,7 @@ import { runReconcile } from "./libraryReconcile";
 import { adoptKeptPlays } from "./library/songHistory";
 import { pruneEmptyAlbumsAndArtists } from "./libraryPrune";
 import { PLAYABLE_SONG } from "../utils/playableSong";
-import { foundNoAudio, isUncheckedWavPack, storedCodec, type ScannedFormat } from "../utils/audioCodec";
+import { fileExtension, foundNoAudio, isUncheckedWavPack, storedCodec, type ScannedFormat } from "../utils/audioCodec";
 import { discoverEvidence, isDiscoverEvidence, loadDiscoverRecords } from "./discovery/discoverEvidence";
 
 /**
@@ -114,9 +114,24 @@ function storedBitrate(reported: number | undefined): number | null {
 // headers report no bitrate stays empty, so a song is read once per process (`headersRead`) and then left alone.
 const HEADER_BACKFILL_PER_SCAN = 5000;
 const NO_AUDIO_FOUND = "No audio found in the file";
+const EMPTY_FILE = "The file is empty";
 // The songs whose headers this process has read for that: a read that gives nothing leaves a song owed, so without
 // this it would be read every scan and fill the cap ahead of songs not yet tried. A restart reads each once more.
 const headersRead = new Set<string>();
+
+// Reads a file's first four bytes only when its headers found no audio, to tell text or an MP3 named .wav from a
+// WAV-family file the parser cannot read.
+async function holdsNoAudio(file: string, format: ScannedFormat): Promise<boolean> {
+    if (format.hasAudio !== false || fileExtension(file) !== "wav") return false;
+    const handle = await fs.promises.open(file, "r");
+    try {
+        const head = Buffer.alloc(4);
+        const { bytesRead } = await handle.read(head, 0, 4, 0);
+        return foundNoAudio(format, file, head.subarray(0, bytesRead));
+    } finally {
+        await handle.close();
+    }
+}
 
 export class MusicScannerService {
     private scanQueue = new PQueue({ concurrency: 10 });
@@ -192,6 +207,7 @@ export class MusicScannerService {
                 corrupt: true,
                 bitrate: true,
                 mime: true,
+                fileSize: true,
             },
         });
 
@@ -262,10 +278,21 @@ export class MusicScannerService {
                 try {
                     const relativePath = path.relative(musicPath, audioFile);
                     const stats = await fs.promises.stat(audioFile);
-                    // An empty file is an unfinished download or a stub.
-                    if (stats.size === 0) return finished();
                     const existingTrack = tracksByPath.get(relativePath);
-                    if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime) {
+                    // An empty file is an unfinished download or a stub; a song already filed from it is no longer
+                    // there to play.
+                    if (stats.size === 0) {
+                        if (existingTrack && !existingTrack.corrupt) {
+                            // Its stored time is reset so the file restored with the same time and bytes is read again.
+                            await markFailed(audioFile, new Error(EMPTY_FILE))
+                                .then(() => prisma.track.update({ where: { id: existingTrack.id }, data: { fileModified: new Date(0) } }))
+                                .catch((markErr) => logger.error(`Could not record the failure for ${audioFile}:`, markErr));
+                        }
+                        return finished();
+                    }
+                    // A stored size of 0 means unknown (an empty file is never filed), so it never forces a re-read.
+                    const sameSize = !existingTrack?.fileSize || existingTrack.fileSize === stats.size;
+                    if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime && sameSize) {
                         const needsHeaders = existingTrack.bitrate === null || isUncheckedWavPack({ mime: existingTrack.mime, filePath: audioFile });
                         if (needsHeaders && !existingTrack.missingSince && !existingTrack.corrupt && !headersRead.has(existingTrack.id)) {
                             unfilled.set(audioFile, { id: existingTrack.id, mime: existingTrack.mime });
@@ -301,7 +328,7 @@ export class MusicScannerService {
             const owed = unfilled.get(audioFile);
             if (!owed) return;
             unfilled.delete(audioFile);
-            if (foundNoAudio(format)) {
+            if (await holdsNoAudio(audioFile, format)) {
                 await markFailed(audioFile, new Error(NO_AUDIO_FOUND));
                 headersRead.add(owed.id);
                 return;
@@ -727,8 +754,8 @@ export class MusicScannerService {
         // The tags the vote step already read; a file it could not read is read again, to report why. Nothing here
         // uses the embedded pictures (the cover is extracted from the file itself), so they are never read.
         const metadata = read ?? slimMetadata(await parseFile(absolutePath, { skipCovers: true }));
-        // A file the headers found no audio in (a .wav that is not RIFF) has nothing to play, so it is never a song.
-        if (foundNoAudio(metadata.format)) throw new Error(NO_AUDIO_FOUND);
+        // A .wav that holds no WAV data at all has nothing to play, so it is never a song.
+        if (await holdsNoAudio(absolutePath, metadata.format)) throw new Error(NO_AUDIO_FOUND);
         const stats = await fs.promises.stat(absolutePath);
 
         // Parse basic info

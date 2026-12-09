@@ -26,6 +26,7 @@ const P = "zz58";
 const LONG_AGO = new Date("2001-01-01T00:00:00Z");
 const FAR_AHEAD = new Date("2099-01-01T00:00:00Z");
 const STALE = 7;
+const FILE_TEXT = "dummy audio bytes";
 
 let musicDir: string;
 
@@ -48,7 +49,7 @@ async function seed(
             tracks: {
                 create: songs.map((s, i) => ({
                     id: `${P}-${key}-t${i}`, title: `${P} ${key} ${i}`, trackNo: i + 1, duration: 100, filePath: s.file,
-                    fileModified: s.fileModified ?? FAR_AHEAD, fileSize: 1, missingSince: s.missingSince ?? null,
+                    fileModified: s.fileModified ?? FAR_AHEAD, fileSize: FILE_TEXT.length, missingSince: s.missingSince ?? null,
                 })),
             },
         },
@@ -72,7 +73,7 @@ async function seed(
 function putFile(rel: string) {
     const full = path.join(musicDir, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, "dummy audio bytes");
+    fs.writeFileSync(full, FILE_TEXT);
 }
 
 /** What the tags of each scanned file say: the file's artist and album, by file name. */

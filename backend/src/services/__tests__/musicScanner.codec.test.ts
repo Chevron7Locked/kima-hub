@@ -18,6 +18,7 @@ import os from "os";
 import path from "path";
 import { parseFile } from "music-metadata";
 import { prisma } from "../../utils/db";
+import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { MusicScannerService } from "../musicScanner";
 
 jest.setTimeout(60_000);
@@ -36,10 +37,14 @@ async function wipe(): Promise<void> {
     await prisma.$executeRawUnsafe(`DELETE FROM "Artist" WHERE name LIKE $1`, `${P}%`);
 }
 
-function put(name: string, format: { codec?: string; container?: string; lossless?: boolean; bitrate?: number; hasAudio?: boolean }): void {
+function put(
+    name: string,
+    format: { codec?: string; container?: string; lossless?: boolean; bitrate?: number; hasAudio?: boolean },
+    content = `dummy audio ${name} ${Math.random()}`,
+): void {
     const file = path.join(musicDir, "album", name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `dummy audio ${name} ${Math.random()}`);
+    fs.writeFileSync(file, content);
     named.set(file, format);
 }
 
@@ -180,6 +185,81 @@ describe("a file whose headers found no audio", () => {
         put("a.wav", { container: "WAVE" });
         await new MusicScannerService().scanLibrary(musicDir);
         await prisma.track.updateMany({ where: { filePath: path.join("album", "a.wav") }, data: { corrupt: true } });
+
+        (parseFile as jest.Mock).mockClear();
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(parseFile).not.toHaveBeenCalled();
+    });
+
+    it.each(["RF64", "RIFX", "BW64"])("files a %s WAV the parser could not read", async (id) => {
+        put("a.wav", { hasAudio: false }, `${id} dummy wave ${Math.random()}`);
+
+        const first = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(first.errors).toEqual([]);
+        const filed = await prisma.track.findFirst({ where: { filePath: path.join("album", "a.wav"), ...PLAYABLE_SONG } });
+        expect(filed).not.toBeNull();
+    });
+
+    it("refuses a .wav whose content is an MP3 but not an RF64 one, and leaves the RF64 row alone on the next scan", async () => {
+        put("a.wav", { hasAudio: false }, "ID3 an mp3 named wav");
+        put("b.wav", { hasAudio: false }, "RF64 a real one");
+
+        const first = await new MusicScannerService().scanLibrary(musicDir);
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(first.errors.map((e) => path.basename(e.file))).toEqual(["a.wav"]);
+        const b = await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "b.wav") } });
+        expect(b.corrupt).toBe(false);
+    });
+});
+
+describe("a file that is empty or changed in size", () => {
+    it("marks an existing song corrupt once its file is empty, and files it again when the same file returns", async () => {
+        put("a.mp3", { codec: "MPEG 1 Layer 3", container: "MPEG", bitrate: 320_000 });
+        await new MusicScannerService().scanLibrary(musicDir);
+        const file = path.join(musicDir, "album", "a.mp3");
+        const original = fs.statSync(file);
+        const content = fs.readFileSync(file);
+
+        fs.writeFileSync(file, "");
+        const second = await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(second.tracksCorrupt).toBe(1);
+        expect(second.errors.map((e) => path.basename(e.file))).toEqual(["a.mp3"]);
+        expect((await prisma.track.findFirst({ where: { filePath: path.join("album", "a.mp3"), ...PLAYABLE_SONG } }))).toBeNull();
+
+        const third = await new MusicScannerService().scanLibrary(musicDir);
+        expect(third.tracksCorrupt).toBe(0);
+        expect(third.errors).toEqual([]);
+
+        fs.writeFileSync(file, content);
+        fs.utimesSync(file, original.atime, original.mtime);
+        await new MusicScannerService().scanLibrary(musicDir);
+        expect((await prisma.track.findFirst({ where: { filePath: path.join("album", "a.mp3"), ...PLAYABLE_SONG } }))).not.toBeNull();
+    });
+
+    it("reads a song again when its size differs though its modified time does not", async () => {
+        put("a.mp3", { codec: "MPEG 1 Layer 3", container: "MPEG", bitrate: 320_000 });
+        await new MusicScannerService().scanLibrary(musicDir);
+        const file = path.join(musicDir, "album", "a.mp3");
+        const original = fs.statSync(file);
+
+        fs.writeFileSync(file, "a different file of another length");
+        fs.utimesSync(file, original.atime, original.mtime);
+        (parseFile as jest.Mock).mockClear();
+        await new MusicScannerService().scanLibrary(musicDir);
+
+        expect(parseFile).toHaveBeenCalled();
+        const row = await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "a.mp3") } });
+        expect(row.fileSize).toBe(fs.statSync(file).size);
+    });
+
+    it("does not read a song whose stored size is unknown (0) when its time is unchanged", async () => {
+        put("a.mp3", { codec: "MPEG 1 Layer 3", container: "MPEG", bitrate: 320_000 });
+        await new MusicScannerService().scanLibrary(musicDir);
+        await prisma.track.updateMany({ where: { filePath: path.join("album", "a.mp3") }, data: { fileSize: 0 } });
 
         (parseFile as jest.Mock).mockClear();
         await new MusicScannerService().scanLibrary(musicDir);
