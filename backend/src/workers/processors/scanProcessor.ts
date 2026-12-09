@@ -8,6 +8,7 @@ import { coversBasePath } from "../../services/imageStorage";
 import { markLibraryChanged } from "../../services/libraryChanged";
 import { forgetOwnedIndex } from "../../services/discovery/ownedIndexVersion";
 import { failedForGood } from "../failedForGood";
+import { organizeSingles } from "../organizeSingles";
 
 export interface ScanJobData {
     /** Absent for scans nobody asked for. */
@@ -43,7 +44,7 @@ function scanSummary(r: ScanCounts): string {
 /**
  * Tells the person who asked for a scan that it failed, from the worker's `failed` event, which also fires for a job
  * BullMQ fails without running it (stalled too often). Said once, after the last try: the person's event and tray
- * row, whatever started the scan; a scan nobody started has no person, so the admins are told.
+ * row, whatever started the scan, and the admins too (bar that person), since the whole library is affected.
  */
 export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Promise<void> {
     const { userId } = job.data;
@@ -55,12 +56,11 @@ export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Pr
         groupKey: SCAN_RESULT_KEY,
         renotify: true,
     };
-    if (!userId) {
-        await notificationService
-            .notifyAdmins(notice)
+    const tellAdmins = () =>
+        notificationService
+            .notifyAdmins(notice, { except: userId })
             .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to tell the admins the scan failed:`, e));
-        return;
-    }
+    if (!userId) return tellAdmins();
     eventBus.emit({
         type: "scan:complete",
         userId,
@@ -69,6 +69,7 @@ export async function reportScanFailure(job: Job<ScanJobData>, error: Error): Pr
     await notificationService
         .create({ userId, ...notice })
         .catch((e) => logger.error(`[ScanJob ${job.id}] Failed to record scan failure:`, e));
+    await tellAdmins();
 }
 
 export async function processScan(
@@ -96,6 +97,12 @@ export async function processScan(
     }
 
     await job.updateProgress(0);
+
+    // Files left in the old Soulseek/ folder move into Singles/ first, so this scan sees them where they end up. A
+    // scan that arrives mid-move waits on that one run; a move that fails does not stop the scan.
+    await organizeSingles().catch((e) =>
+        logger.warn(`[ScanJob ${job.id}] Moving the old Soulseek folder failed, scanning anyway: ${e instanceof Error ? e.message : String(e)}`),
+    );
 
     let lastEmittedPercent = -1;
     const scanner = new MusicScannerService((progress) => {

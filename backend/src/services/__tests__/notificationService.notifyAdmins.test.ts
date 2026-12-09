@@ -58,3 +58,15 @@ it("logs an admin whose row fails and still files the rest", async () => {
     expect(owners).toEqual(expect.arrayContaining([ADMINS[1], ADMINS[2]]));
     expect(logged).toHaveBeenCalledTimes(1);
 });
+
+it("skips the admin it is told to leave out, who has been told already, and files the rest", async () => {
+    await notificationService.notifyAdmins(alert(), { except: ADMINS[0] });
+    const owners = await rowOwners();
+    expect(owners).not.toContain(ADMINS[0]);
+    expect(owners).toEqual(expect.arrayContaining([ADMINS[1], ADMINS[2]]));
+});
+
+it("leaves out nobody when the one to skip is not an admin", async () => {
+    await notificationService.notifyAdmins(alert(), { except: USER });
+    expect(await rowOwners()).toEqual(expect.arrayContaining(ADMINS));
+});

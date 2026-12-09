@@ -14,6 +14,8 @@ jest.mock("../../../services/musicScanner", () => ({
     })),
 }));
 
+jest.mock("../../organizeSingles", () => ({ organizeSingles: jest.fn().mockResolvedValue(undefined) }));
+
 import { UnrecoverableError, type Job } from "bullmq";
 import { prisma } from "../../../utils/db";
 import { eventBus } from "../../../services/eventBus";
@@ -83,7 +85,25 @@ it("files a person's row for any scan they started, whatever started it, under t
     );
     await reportScanFailure(job({ userId: "u1" }, 1, 1), failure());
     expect(notificationService.create).toHaveBeenCalledTimes(2);
+});
+
+it("also tells the admins, leaving out the person who started it, who has their own row", async () => {
+    await reportScanFailure(job({ source: "discover-cleanup", userId: "u1" }, 2, 3), failure());
     expect(notificationService.notifyAdmins).not.toHaveBeenCalled();
+    await reportScanFailure(job({ source: "discover-cleanup", userId: "u1" }, 3, 3), failure());
+    expect(notificationService.create).toHaveBeenCalledTimes(1);
+    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+    expect(notificationService.notifyAdmins).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Library scan failed", groupKey: "library-scan", message: "disk gone" }),
+        { except: "u1" },
+    );
+});
+
+it("logs an admin notice for a person's scan it could not file, after the person's own row", async () => {
+    jest.spyOn(notificationService, "notifyAdmins").mockRejectedValue(new Error("db down"));
+    await expect(reportScanFailure(job(manual, 1, 1), failure())).resolves.toBeUndefined();
+    expect(notificationService.create).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalled();
 });
 
 it("files no person's row, and sends no event, for a scan nobody started", async () => {
@@ -99,15 +119,15 @@ it("tells every admin when a scan nobody asked for fails for good, and not befor
     expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
     expect(notificationService.notifyAdmins).toHaveBeenCalledWith(
         expect.objectContaining({ type: "error", title: "Library scan failed", groupKey: "library-scan", message: "disk gone" }),
+        { except: undefined },
     );
     expect(eventBus.emit).not.toHaveBeenCalled();
 });
 
-it("tells the admins about an automatic scan with no source too, but not about a scan someone started", async () => {
+it("tells the admins about an automatic scan with no source too, leaving nobody out", async () => {
     await reportScanFailure(job({}, 1, 1), failure());
     expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
-    await reportScanFailure(job(manual, 1, 1), failure());
-    expect(notificationService.notifyAdmins).toHaveBeenCalledTimes(1);
+    expect(notificationService.notifyAdmins).toHaveBeenCalledWith(expect.anything(), { except: undefined });
 });
 
 it("logs an admin notice it could not file instead of rejecting", async () => {

@@ -18,6 +18,7 @@ jest.mock("../../../jobs/queueCleaner", () => ({ queueCleaner: { reconcileWithLo
 jest.mock("../../../services/eventBus", () => ({ eventBus: { emit: jest.fn() } }));
 jest.mock("../../../services/notificationService", () => ({ notificationService: { create: jest.fn().mockResolvedValue(undefined) } }));
 jest.mock("../../../services/libraryChanged", () => ({ markLibraryChanged: jest.fn().mockResolvedValue(new Date()) }));
+jest.mock("../../organizeSingles", () => ({ organizeSingles: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../../../utils/logger", () => ({ logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
 import type { Job } from "bullmq";

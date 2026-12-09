@@ -27,7 +27,7 @@ const mockRequestScan = jest.spyOn(scanRequest, "requestScan");
 beforeEach(() => {
     mockGetJob.mockReset();
     mockRequestScan.mockReset();
-    jest.spyOn(organize, "organizeSingles").mockResolvedValue(undefined as never);
+    jest.spyOn(organize, "organizeSingles").mockReturnValue(new Promise<void>(() => {}));
 });
 
 describe.each(["waiting", "prioritized", "delayed", "active", "completed", "failed"])("a scan job that is %s", (state) => {
@@ -62,4 +62,11 @@ it("says a request that joined a scan already live did not queue one", async () 
     mockRequestScan.mockResolvedValue({ queued: false, jobId: "scan-full", reason: "identical scan already active" });
     const res = await request(app).post("/library/scan");
     expect(res.body).toEqual(expect.objectContaining({ jobId: "scan-full", queued: false }));
+});
+
+it("queues the scan without waiting for the move of the old Soulseek folder, which the scan job waits for", async () => {
+    mockRequestScan.mockResolvedValue({ queued: true, jobId: "scan-full" });
+    const res = await request(app).post("/library/scan");
+    expect(res.status).toBe(200);
+    expect(organize.organizeSingles).not.toHaveBeenCalled();
 });
