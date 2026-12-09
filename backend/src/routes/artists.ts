@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { logger } from "../utils/logger";
 import { withTimeout } from "../utils/timeout";
-import { getSimilarArtists } from "../services/artistSimilarity";
+import { findSimilarArtists } from "../services/artistSimilarity";
 import { listenBrainzService } from "../services/listenBrainz";
 import { musicBrainzService } from "../services/musicbrainz";
 import { resolveArtistMbid } from "../services/artistCorrection";
@@ -140,6 +140,7 @@ router.get("/discover/:nameOrMbid", async (req, res) => {
             .catch(() => null);
 
         // Discography from MusicBrainz (parallel)
+        // Every album here is one the listener does not own.
         const discographyPromise = (async (): Promise<any[]> => {
             if (!mbid) return [];
             const rgs = await musicBrainzService.getAllReleaseGroups(mbid, ["album", "ep"], {
@@ -201,127 +202,140 @@ router.get("/discover/:nameOrMbid", async (req, res) => {
             return [];
         })();
 
-        // Every album here is one the listener does not own.
-        const [image, albums] = await Promise.all([
-            artworkPromise,
-            discographyPromise,
-        ]);
-
         // Similar artists: ListenBrainz, then Deezer, nudged by the library's matching;
         // images through the artwork cascade (Fanart, Deezer).
-        const similarList = await getSimilarArtists(
-            mbid || "",
-            artistName,
-            10,
-            { interactive: true }
-        );
-        const similarArtists = await Promise.all(
-            similarList.map(async (s) => {
-                const image =
-                    (
-                        await findArtistArtwork({
-                            name: s.name,
-                            mbid: s.mbid || undefined,
-                            interactive: true,
-                        })
-                    )?.url ?? null;
+        const similarPromise = (async () => {
+            const { artists: similarList, failed } = await findSimilarArtists(
+                mbid || "",
+                artistName,
+                10,
+                { interactive: true }
+            );
+            // A source that could not answer leaves the page built without it, so it is not cached.
+            if (failed) complete = false;
+            return Promise.all(
+                similarList.map(async (s) => {
+                    const image =
+                        (
+                            await findArtistArtwork({
+                                name: s.name,
+                                mbid: s.mbid || undefined,
+                                interactive: true,
+                            })
+                        )?.url ?? null;
 
-                return {
-                    id: s.mbid || s.name,
-                    name: s.name,
-                    mbid: s.mbid || null,
-                    url: s.url,
-                    image,
-                };
-            })
-        );
+                    return {
+                        id: s.mbid || s.name,
+                        name: s.name,
+                        mbid: s.mbid || null,
+                        url: s.url,
+                        image,
+                    };
+                })
+            );
+        })();
 
         // Genres from the MusicBrainz artist record.
-        let tags: string[] = [];
-        if (mbid) {
-            const mbArtist = await musicBrainzService.getArtist(mbid, [
-                "genres",
-            ], { interactive: true });
-            if (mbArtist.kind === "answered") {
-                tags = (mbArtist.value.genres || [])
-                    .sort((a: any, b: any) => (b.count || 0) - (a.count || 0))
-                    .slice(0, 5)
-                    .map((g: any) => g.name)
-                    .filter(Boolean);
-            } else if (mbArtist.kind !== "absent") {
-                logger.debug(
-                    `MB genres ${mbArtist.kind} for ${artistName}: ${failureCause(mbArtist)}`
-                );
+        const tagsPromise = (async (): Promise<string[]> => {
+            let tags: string[] = [];
+            if (mbid) {
+                const mbArtist = await musicBrainzService.getArtist(mbid, [
+                    "genres",
+                ], { interactive: true });
+                if (mbArtist.kind === "answered") {
+                    tags = (mbArtist.value.genres || [])
+                        .sort((a: any, b: any) => (b.count || 0) - (a.count || 0))
+                        .slice(0, 5)
+                        .map((g: any) => g.name)
+                        .filter(Boolean);
+                } else if (mbArtist.kind !== "absent") {
+                    complete = false;
+                    logger.debug(
+                        `MB genres ${mbArtist.kind} for ${artistName}: ${failureCause(mbArtist)}`
+                    );
+                }
             }
-        }
+            return tags;
+        })();
 
         // Popular tracks: global popularity, not the local echo. Same tiers
         // as the library artist page (LB sitewide top recordings, then Deezer),
         // but with no owned library to join against, every row is unowned and
         // previewable.
-        let topTracks: any[] = [];
-        if (mbid) {
-            try {
-                topTracks = (
-                    await listenBrainzService.getTopRecordingsForArtist(mbid, req.user!.id, 10)
-                ).map((r) => ({
-                    id: r.recordingMbid,
-                    title: r.title,
-                    duration: Math.round(r.lengthMs / 1000) || 0,
-                    playCount: r.playCount,
-                    listeners: r.listeners,
-                    userPlayCount: 0,
-                    popularitySource: "listenbrainz",
-                    album: {
-                        id: null,
-                        title: r.releaseName || "Unknown Album",
-                    },
-                }));
-            } catch (lbError) {
-                logger.debug(
-                    `[Discovery] LB top recordings failed for ${artistName}:`,
-                    lbError
-                );
-            }
-        }
-        if (topTracks.length === 0) {
-            try {
-                // Deezer can rank one song twice under one title (a single and its album cut): keep the first,
-                // higher-ranked row, as the library artist page does, so each song has one id.
-                const seenTitles = new Set<string>();
-                const ranked = (await deezerService.getArtistTopTracks(artistName, 10)).filter((r) => {
-                    const title = r.title.toLowerCase();
-                    if (seenTitles.has(title)) return false;
-                    seenTitles.add(title);
-                    return true;
-                });
-                topTracks = ranked.map(
-                    (r) => ({
-                        id: `dz:${r.title.toLowerCase()}`,
+        const topTracksPromise = (async () => {
+            let topTracks: any[] = [];
+            if (mbid) {
+                try {
+                    topTracks = (
+                        await listenBrainzService.getTopRecordingsForArtist(mbid, req.user!.id, 10)
+                    ).map((r) => ({
+                        id: r.recordingMbid,
                         title: r.title,
-                        duration: Math.round(r.durationMs / 1000) || 0,
-                        playCount: r.rank,
-                        listeners: 0,
+                        duration: Math.round(r.lengthMs / 1000) || 0,
+                        playCount: r.playCount,
+                        listeners: r.listeners,
                         userPlayCount: 0,
-                        popularitySource: "deezer",
-                        previewUrl: r.previewUrl,
+                        popularitySource: "listenbrainz",
                         album: {
                             id: null,
-                            title: r.album || "Unknown Album",
-                            coverUrl: r.coverUrl,
-                            coverArt: r.coverUrl,
+                            title: r.releaseName || "Unknown Album",
                         },
-                    })
-                );
-            } catch (dzError) {
-                // Unanswered, not empty: the page is built without Deezer and not cached.
-                complete = false;
-                logger.debug(
-                    `[Discovery] Deezer top tracks failed for ${artistName}:`,
-                    dzError
-                );
+                    }));
+                } catch (lbError) {
+                    logger.debug(
+                        `[Discovery] LB top recordings failed for ${artistName}:`,
+                        lbError
+                    );
+                }
             }
-        }
+            if (topTracks.length === 0) {
+                try {
+                    // Deezer can rank one song twice under one title (a single and its album cut): keep the first,
+                    // higher-ranked row, as the library artist page does, so each song has one id.
+                    const seenTitles = new Set<string>();
+                    const ranked = (await deezerService.getArtistTopTracks(artistName, 10)).filter((r) => {
+                        const title = r.title.toLowerCase();
+                        if (seenTitles.has(title)) return false;
+                        seenTitles.add(title);
+                        return true;
+                    });
+                    topTracks = ranked.map(
+                        (r) => ({
+                            id: `dz:${r.title.toLowerCase()}`,
+                            title: r.title,
+                            duration: Math.round(r.durationMs / 1000) || 0,
+                            playCount: r.rank,
+                            listeners: 0,
+                            userPlayCount: 0,
+                            popularitySource: "deezer",
+                            previewUrl: r.previewUrl,
+                            album: {
+                                id: null,
+                                title: r.album || "Unknown Album",
+                                coverUrl: r.coverUrl,
+                                coverArt: r.coverUrl,
+                            },
+                        })
+                    );
+                } catch (dzError) {
+                    // Unanswered, not empty: the page is built without Deezer and not cached.
+                    complete = false;
+                    logger.debug(
+                        `[Discovery] Deezer top tracks failed for ${artistName}:`,
+                        dzError
+                    );
+                }
+            }
+            return topTracks;
+        })();
+
+        const [image, albums, similarArtists, tags, topTracks] = await Promise.all([
+            artworkPromise,
+            discographyPromise,
+            similarPromise,
+            tagsPromise,
+            topTracksPromise,
+        ]);
 
         // A name MusicBrainz does not know still gets a page when Deezer (or the artwork sources) know it, or when
         // Deezer could not be asked; when every source answered and none knows it, it is a broken or made-up link.

@@ -21,8 +21,9 @@ jest.mock("../../utils/redis", () => ({
 // Similar artists come from the local-centroid / ListenBrainz engine; mock it so
 // the suite stays offline.
 const mockGetSimilarArtists = jest.fn();
+let similarSourceFailed = false;
 jest.mock("../../services/artistSimilarity", () => ({
-    getSimilarArtists: (...a: unknown[]) => mockGetSimilarArtists(...a),
+    findSimilarArtists: async (...a: unknown[]) => ({ artists: await mockGetSimilarArtists(...a), failed: similarSourceFailed }),
     enrichSimilarArtists: jest.fn().mockResolvedValue([]),
 }));
 
@@ -92,6 +93,7 @@ const COVER = "https://e-cdns-images.dzcdn.net/images/cover/abc/500x500.jpg";
 describe("the discovery routes and the pictures they promise", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        similarSourceFailed = false;
         mockGetSimilarArtists.mockResolvedValue([]);
         mockGetArtistTopTracks.mockResolvedValue([]);
         mockSearchArtist.mockResolvedValue(noData);
@@ -155,9 +157,60 @@ describe("the discovery routes and the pictures they promise", () => {
             expect(redisClient.setex).not.toHaveBeenCalled();
         });
 
+        it("serves but does not cache a page built while MusicBrainz could not give the genres", async () => {
+            mockGetArtist.mockImplementation(async (_id: string, includes?: string[]) =>
+                includes ? { kind: "transient", error: { message: "timeout" } } : answeredWith({ name: "Perturbator" }),
+            );
+            const res = await request(makeApp()).get(`/artists/discover/${MBID}`);
+            expect(res.status).toBe(200);
+            expect(res.body.tags).toEqual([]);
+            expect(redisClient.setex).not.toHaveBeenCalled();
+        });
+
+        it("serves but does not cache a page built while a similar-artist source failed", async () => {
+            similarSourceFailed = true;
+            const res = await request(makeApp()).get(`/artists/discover/${MBID}`);
+            expect(res.status).toBe(200);
+            expect(res.body.similarArtists).toEqual([]);
+            expect(redisClient.setex).not.toHaveBeenCalled();
+        });
+
+        it("caches a page whose genres MusicBrainz has none of", async () => {
+            mockGetArtist.mockImplementation(async (_id: string, includes?: string[]) =>
+                includes ? noData : answeredWith({ name: "Perturbator" }),
+            );
+            await request(makeApp()).get(`/artists/discover/${MBID}`);
+            expect(redisClient.setex).toHaveBeenCalled();
+        });
+
         it("caches a page MusicBrainz answered in full", async () => {
             await request(makeApp()).get(`/artists/discover/${MBID}`);
             expect(redisClient.setex).toHaveBeenCalled();
+        });
+
+        it("asks for similar artists, genres and top songs together, not one after another", async () => {
+            let release: (() => void) | undefined;
+            const held = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            mockGetSimilarArtists.mockImplementation(async () => (await held, []));
+            mockGetArtist.mockImplementation(async (_id: string, includes?: string[]) =>
+                includes ? (await held, answeredWith({ genres: [{ name: "synthwave", count: 3 }] })) : answeredWith({ name: "Perturbator" }),
+            );
+            mockGetArtistTopTracks.mockImplementation(async () => (await held, []));
+
+            const pending = request(makeApp()).get(`/artists/discover/${MBID}`).then((r) => r);
+            for (let i = 0; i < 200 && !(mockGetSimilarArtists.mock.calls.length && mockGetArtistTopTracks.mock.calls.length); i++) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            const genresAsked = mockGetArtist.mock.calls.some(([, includes]) => includes);
+            release!();
+            const res = await pending;
+
+            expect(mockGetSimilarArtists).toHaveBeenCalled();
+            expect(mockGetArtistTopTracks).toHaveBeenCalled();
+            expect(genresAsked).toBe(true);
+            expect(res.body.tags).toEqual(["synthwave"]);
         });
 
         it("sends no artist image when no source had one", async () => {

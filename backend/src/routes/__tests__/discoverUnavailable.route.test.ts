@@ -38,7 +38,7 @@ const week = () => resolveViewWeek(startOfWeek(new Date(), { weekStartsOn: WEEK_
 async function cleanup() {
     await prisma.user.deleteMany({ where: { username: { startsWith: MARK } } });
     await prisma.album.deleteMany({ where: { title: { startsWith: MARK } } });
-    await prisma.artist.deleteMany({ where: { name: { startsWith: MARK } } });
+    await prisma.artist.deleteMany({ where: { OR: [{ name: { startsWith: MARK } }, { name: "!!!" }] } });
 }
 
 const unavailable = (albumMbid: string, artistName: string, albumTitle: string) =>
@@ -91,6 +91,42 @@ describe("unavailable albums that have turned up", () => {
         expect(res.body).toMatchObject({ success: true, queued: 0 });
         expect(await prisma.unavailableAlbum.count({ where: { userId: listener } })).toBe(0);
         expect(await prisma.downloadJob.count({ where: { userId: listener } })).toBe(0);
+    });
+});
+
+describe("what the turned-up check reads", () => {
+    it("reads albums of the artists the unavailable rows name, not the whole library", async () => {
+        const other = await prisma.artist.create({ data: { name: `${MARK} Unrelated`, identityKey: `${MARK}-unrelated` } });
+        await prisma.album.create({
+            data: { rgMbid: `${MARK}-rg-other`, identityKey: `${MARK}-other`, title: `${MARK} Plain`, primaryType: "Album", artistId: other.id },
+        });
+        const read = jest.spyOn(prisma.album, "findMany");
+        try {
+            const res = await request(app).get("/discover/current").expect(200);
+            expect(res.body.unavailable).toHaveLength(2);
+            const band = await prisma.artist.findFirstOrThrow({ where: { name: `${MARK} Band` } });
+            const byArtist = read.mock.calls.map(([args]) => args?.where?.artistId);
+            expect(byArtist).toContainEqual({ in: [band.id] });
+            expect(read.mock.calls.every(([args]) => args?.where !== undefined)).toBe(true);
+        } finally {
+            read.mockRestore();
+        }
+    });
+});
+
+describe("the turned-up check folds artist names as the name fold does", () => {
+    it.each([
+        ["an accented name", `${MARK} Sigur Rós`, `${MARK} Sigur Ros`],
+        ["a name of symbols only", "!!!", "!!!"],
+    ])("finds the library album under %s", async (_what, held, wanted) => {
+        const artist = await prisma.artist.create({ data: { name: held, identityKey: `${MARK}-fold-${held}` } });
+        await prisma.album.create({
+            data: { rgMbid: `${MARK}-rg-fold`, identityKey: `${MARK}-fold`, title: `${MARK} Fold Title`, primaryType: "Album", artistId: artist.id },
+        });
+        await unavailable(`${MARK}-rg-fold-wanted`, wanted, `${MARK} Fold Title`);
+
+        const res = await request(app).get("/discover/current").expect(200);
+        expect(res.body.unavailable.map((a: { albumId: string }) => a.albumId)).not.toContain(`${MARK}-rg-fold-wanted`);
     });
 });
 

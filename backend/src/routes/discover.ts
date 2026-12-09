@@ -18,6 +18,7 @@ import { previewDiscoverArtists, requestDiscoverArtistCleanup } from "../service
 import { createDiscoveryDownloadJob } from "../services/discovery/discoveryDownloadJob";
 import { discoveryAlbumLifecycle, inClearTurn, returnToDiscover, takeIntoLibrary } from "../services/discovery/discoveryAlbumLifecycle";
 import { findDiscoverAlbum, findScannedAlbum, recordedLidarrAlbumId, reportLidarrFailures, takeAlbumClaimTurn } from "../services/discovery/discoverClearing";
+import { nameKey } from "../services/nameFold";
 import { NameIndex, hasRealArtistId, relocateDiscoverAlbums, sameArtist, sameName } from "../services/discovery/discoverEvidence";
 import { artistNamed, isArtistNamed } from "../services/artistIdentity";
 import { LockHeldError, LockLostError, LockUnavailableError } from '../utils/lockErrors';
@@ -306,14 +307,35 @@ async function unavailableStillMissing(
 ): Promise<{ missing: UnavailableRow[]; turnedUp: UnavailableRow[] }> {
     if (albums.length === 0) return { missing: [], turnedUp: [] };
     const mbids = albums.map((a) => a.albumMbid).filter(Boolean);
-    const [suggested, withMbid, everyAlbum] = await Promise.all([
+    const [suggested, withMbid, artists] = await Promise.all([
         prisma.discoveryAlbum.findMany({
             where: { userId, rgMbid: { in: mbids }, status: { in: ["ACTIVE", "LIKED"] } },
             select: { rgMbid: true },
         }),
         prisma.album.findMany({ where: { rgMbid: { in: mbids } }, select: { rgMbid: true } }),
-        prisma.album.findMany({ select: { title: true, artist: { select: { name: true, mbid: true } } } }),
+        prisma.artist.findMany({ select: { id: true, name: true, mbid: true } }),
     ]);
+    // Only an artist that `sameArtist` could pair with an unavailable row has albums worth reading.
+    const artistKey = (name: string) => nameKey(name) || `\u0000${name}`;
+    const asked = new Map<string, UnavailableRow[]>();
+    for (const a of albums) {
+        const key = artistKey(a.artistName);
+        const rows = asked.get(key);
+        if (rows) rows.push(a);
+        else asked.set(key, [a]);
+    }
+    const named = artists.filter((artist) =>
+        (asked.get(artistKey(artist.name)) ?? []).some((a) =>
+            sameArtist({ artistName: artist.name, artistMbid: artist.mbid }, a),
+        ),
+    );
+    const everyAlbum =
+        named.length === 0
+            ? []
+            : await prisma.album.findMany({
+                  where: { artistId: { in: named.map((artist) => artist.id) } },
+                  select: { title: true, artist: { select: { name: true, mbid: true } } },
+              });
     const suggestedMbids = new Set(suggested.map((a) => a.rgMbid));
     const existingMbids = new Set(withMbid.map((a) => a.rgMbid));
     const byName = new NameIndex();
