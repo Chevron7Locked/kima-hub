@@ -1,9 +1,8 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
 import { subsonicError, subsonicOk, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { DIRECT_PARAMS, knownSuffix, mapSong, songFormat, transcodeParamsFor, wrap } from "./mappers";
+import { DIRECT_PARAMS, knownSuffix, mapSongs, songFormat, transcodeParamsFor, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
-import { shownGenresOfSongs } from "../../utils/genreSql";
 import { resolveWithinMusicRoot } from "../library/trackPath";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { songsOfShare } from "../../services/shareContents";
@@ -54,8 +53,7 @@ type ShareEntityType = "track" | "album" | "playlist";
 /** The playable songs a share covers, as Subsonic entries, in the share's order. */
 async function shareEntries(entityType: ShareEntityType, entityId: string) {
     const tracks = await songsOfShare({ entityType, entityId }, SONG_WITH_ALBUM);
-    const shown = await shownGenresOfSongs(tracks.map((t) => ({ id: t.id, album: t.album, artist: t.album.artist })));
-    return tracks.map((t) => mapSong(t, t.album, t.album.artist.displayName || t.album.artist.name, t.album.artist.id, shown.get(t.id)));
+    return mapSongs(tracks);
 }
 
 // Endpoints Kima does not implement answer with a real Subsonic error, never

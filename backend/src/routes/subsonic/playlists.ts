@@ -1,13 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import type { Playlist } from "@prisma/client";
 import { rankForPosition } from "../../utils/lexoRank";
-import { allocateAppendRanks, deletePlaylist, lockPlaylist, replaceItems } from "../../services/playlistService";
+import { allocateAppendRanks, deletePlaylist, lockPlaylist, nextSort, replaceItems } from "../../services/playlistService";
 import { prisma } from "../../utils/db";
 import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
-import { shownGenresOfSongs } from "../../utils/genreSql";
-import { mapSong, wrap } from "./mappers";
+import { mapSongs, wrap } from "./mappers";
 import { announcePlaylistChange } from "../../services/playlistEvents";
-import { PLAYABLE_SONG } from "../../utils/playableSong";
+import { PLAYABLE_SONG, playableSongSql, withPlayableIds } from "../../utils/playableSong";
 import { one, many } from "../../utils/subsonicParams";
 
 export const playlistRouter = Router();
@@ -40,26 +39,36 @@ async function ownPlaylist(req: Request, res: Response, param: "id" | "playlistI
 
 // ===================== PLAYLISTS =====================
 
+/** The songs a client is shown in each of these playlists and their total length, summed in the database. */
+async function shownTotals(playlistIds: string[]): Promise<Map<string, { songCount: number; duration: number }>> {
+    if (playlistIds.length === 0) return new Map();
+    const rows = await prisma.$queryRaw<{ playlistId: string; songCount: number; duration: number }[]>`
+        SELECT i."playlistId", COUNT(*)::int AS "songCount", COALESCE(SUM(t.duration), 0)::float8 AS duration
+          FROM "PlaylistItem" i
+          JOIN "Track" t ON t.id = i."trackId"
+          JOIN "Album" al ON al.id = t."albumId"
+         WHERE i."playlistId" = ANY(${playlistIds}::text[]) AND ${playableSongSql("t", "al")}
+         GROUP BY i."playlistId"`;
+    return new Map(rows.map((r) => [r.playlistId, r]));
+}
+
 playlistRouter.all("/getPlaylists.view", wrap(async (req, res) => {
     const userId = req.user!.id;
 
     const playlists = await prisma.playlist.findMany({
         where: { OR: [{ userId }, { isPublic: true }] },
-        include: {
-            _count: { select: { items: { where: SHOWN } } },
-            items: { where: SHOWN, select: { track: { select: { duration: true } } } },
-            user: { select: { username: true } },
-        },
+        include: { user: { select: { username: true } } },
         orderBy: { createdAt: "desc" },
     });
+    const totals = await shownTotals(playlists.map((pl) => pl.id));
 
     return subsonicOk(req, res, {
         playlists: {
             playlist: playlists.map((pl) => ({
                 "@_id": pl.id,
                 "@_name": pl.name,
-                "@_songCount": pl._count.items,
-                "@_duration": Math.round(pl.items.reduce((sum, i) => sum + (i.track.duration ?? 0), 0)),
+                "@_songCount": totals.get(pl.id)?.songCount ?? 0,
+                "@_duration": Math.round(totals.get(pl.id)?.duration ?? 0),
                 "@_public": pl.isPublic,
                 "@_owner": pl.user.username,
                 "@_created": pl.createdAt.toISOString(),
@@ -85,11 +94,7 @@ function loadPlaylist(id: string) {
 }
 
 async function playlistReply(playlist: NonNullable<Awaited<ReturnType<typeof loadPlaylist>>>) {
-    const shown = await shownGenresOfSongs(playlist.items.map(({ track }) => ({ id: track.id, album: track.album, artist: track.album.artist })));
-    const entries = playlist.items.map(({ track }) => {
-        const { album } = track;
-        return mapSong(track, album, album.artist.displayName || album.artist.name, album.artist.id, shown.get(track.id));
-    });
+    const entries = await mapSongs(playlist.items.map(({ track }) => track));
     return {
         "@_id": playlist.id,
         "@_name": playlist.name,
@@ -122,13 +127,15 @@ playlistRouter.all("/getPlaylist.view", wrap(async (req, res) => {
     return subsonicOk(req, res, { playlist: await playlistReply(playlist) });
 }));
 
+const SONG_NOT_FOUND = { code: SubsonicError.NOT_FOUND, message: "Song not found" } as const;
+
 /**
- * Whether every id names a playable song: a playlist change naming one that does not is refused whole, as not found.
+ * Runs `write` only when every id names a playable song; a change naming one that is not is refused whole, as not
+ * found, and so is one whose song was deleted before the write. `write` must be safe to run twice.
  */
-async function allSongsPlayable(ids: string[]): Promise<boolean> {
+async function whenAllPlayable<T extends object>(ids: string[], write: () => Promise<T>): Promise<T | typeof SONG_NOT_FOUND> {
     const unique = [...new Set(ids)];
-    if (unique.length === 0) return true;
-    return (await prisma.track.count({ where: { id: { in: unique }, ...PLAYABLE_SONG } })) === unique.length;
+    return withPlayableIds(unique, async (playable) => (unique.every((id) => playable.has(id)) ? write() : SONG_NOT_FOUND));
 }
 
 playlistRouter.all("/createPlaylist.view", wrap(async (req, res) => {
@@ -137,42 +144,33 @@ playlistRouter.all("/createPlaylist.view", wrap(async (req, res) => {
     const userId = req.user!.id;
 
     const songIds = many(req, "songId");
-    if (!(await allSongsPlayable(songIds))) {
-        return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
-    }
+    type Made = { id: string; changed: boolean } | { code: number; message: string };
+    const made: Made = await whenAllPlayable(songIds, async (): Promise<Made> => {
+        if (playlistId) {
+            const playlist = await prisma.playlist.findUnique({ where: { id: playlistId } });
+            if (!playlist) return { code: SubsonicError.NOT_FOUND, message: "Playlist not found" };
+            if (playlist.userId !== userId) return { code: SubsonicError.NOT_AUTHORIZED, message: "Access denied" };
 
-    let resolvedPlaylistId: string;
-    let changed = true;
-
-    if (playlistId) {
-        const playlist = await prisma.playlist.findUnique({ where: { id: playlistId } });
-        if (!playlist) {
-            return subsonicError(req, res, SubsonicError.NOT_FOUND, "Playlist not found");
+            // Replacing rewrites every entry (new ids, even for the same songs): devices are told unless nothing was
+            // there before or after. The client replaces only the songs it was shown; the hidden ones are kept, after
+            // them, so a song whose file comes back is not lost to a client that saved the playlist meanwhile.
+            const changed = await prisma.$transaction(async (tx) => {
+                await lockPlaylist(tx, playlistId);
+                const hidden = (
+                    await tx.playlistItem.findMany({
+                        where: { playlistId, NOT: SHOWN },
+                        orderBy: { rank: "asc" },
+                        select: { trackId: true },
+                    })
+                ).map((item) => item.trackId);
+                // rank is the playlist order and must be unique per playlist; a song named twice is two entries. The
+                // entries an import still waits for keep their ranks, which the client never saw, and the songs go
+                // around them.
+                return replaceItems(tx, playlistId, songIds, hidden);
+            });
+            return { id: playlistId, changed };
         }
-        if (playlist.userId !== userId) {
-            return subsonicError(req, res, SubsonicError.NOT_AUTHORIZED, "Access denied");
-        }
-
-        // Replacing rewrites every entry (new ids, even for the same songs): devices are told unless nothing was there
-        // before or after. The client replaces only the songs it was shown; the hidden ones are kept, after them, so a
-        // song whose file comes back is not lost to a client that saved the playlist meanwhile.
-        const written = await prisma.$transaction(async (tx) => {
-            await lockPlaylist(tx, playlistId);
-            const hidden = (
-                await tx.playlistItem.findMany({
-                    where: { playlistId, NOT: SHOWN },
-                    orderBy: { rank: "asc" },
-                    select: { trackId: true },
-                })
-            ).map((item) => item.trackId);
-            // rank is the playlist order and must be unique per playlist; a song named twice is two entries. The
-            // entries an import still waits for keep their ranks, which the client never saw, and the songs go around
-            // them.
-            return replaceItems(tx, playlistId, songIds, hidden);
-        });
-        resolvedPlaylistId = playlistId;
-        changed = written;
-    } else if (name) {
+        if (!name) return { code: SubsonicError.MISSING_PARAM, message: "playlistId or name is required" };
         // One write: the playlist exists with all its songs or not at all. A song named twice is kept twice, in the
         // order given.
         const playlist = await prisma.playlist.create({
@@ -189,10 +187,11 @@ playlistRouter.all("/createPlaylist.view", wrap(async (req, res) => {
                 },
             },
         });
-        resolvedPlaylistId = playlist.id;
-    } else {
-        return subsonicError(req, res, SubsonicError.MISSING_PARAM, "playlistId or name is required");
-    }
+        return { id: playlist.id, changed: true };
+    });
+    if ("code" in made) return subsonicError(req, res, made.code, made.message);
+    const resolvedPlaylistId = made.id;
+    const changed = made.changed;
 
     if (changed) announcePlaylistChange(userId, resolvedPlaylistId);
 
@@ -232,12 +231,8 @@ playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
         ),
     ];
 
-    if (!(await allSongsPlayable(songIdsToAdd))) {
-        return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
-    }
-
     // One transaction: the name, the visibility and the songs change together or not at all.
-    const changes = await prisma.$transaction(async (tx) => {
+    const outcome = await whenAllPlayable(songIdsToAdd, () => prisma.$transaction(async (tx) => {
         let count = 0;
         let songRows = 0;
         if (indexesToRemove.length > 0 || songIdsToAdd.length > 0) await lockPlaylist(tx, playlistId);
@@ -265,17 +260,12 @@ playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
         }
 
         if (songIdsToAdd.length > 0) {
-            const aggregate = await tx.playlistItem.aggregate({
-                where: { playlistId },
-                _max: { sort: true },
-            });
-            const maxSort = aggregate._max.sort ?? -1;
-
+            const firstSort = await nextSort(tx, playlistId);
             const ranks = await allocateAppendRanks(tx, playlistId, songIdsToAdd.length);
             const rows = songIdsToAdd.map((trackId, index) => ({
                 playlistId,
                 trackId,
-                sort: maxSort + 1 + index,
+                sort: firstSort + index,
                 rank: ranks[index],
             }));
 
@@ -286,10 +276,11 @@ playlistRouter.all("/updatePlaylist.view", wrap(async (req, res) => {
         // A write to the songs moves the playlist's changed time with it (a rename or a visibility change already
         // does).
         if (songRows > 0) await tx.playlist.update({ where: { id: playlistId }, data: { updatedAt: new Date() } });
-        return count;
-    });
+        return { count };
+    }));
+    if ("code" in outcome) return subsonicError(req, res, outcome.code, outcome.message);
 
-    if (changes > 0) announcePlaylistChange(req.user!.id, playlistId);
+    if (outcome.count > 0) announcePlaylistChange(req.user!.id, playlistId);
     return subsonicOk(req, res);
 }));
 

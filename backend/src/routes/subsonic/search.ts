@@ -8,8 +8,8 @@ import { foldedPattern } from "../../services/textMatch";
 import { subsonicOk, missingParam } from "../../utils/subsonicResponse";
 import { searchService, shownSongTitleSql } from "../../services/search";
 import { popularSongs } from "../../services/popularSongs";
-import { type AlbumColumns, wrap, clamp, parseIntParam, mapSong, mapAlbum, mapAlbumChild, mapArtist } from "./mappers";
-import { shownAlbumGenres, shownGenresOfSongs, songGenreFilterSql } from "../../utils/genreSql";
+import { type AlbumColumns, wrap, clamp, parseIntParam, mapSongs, type SongWithAlbum, mapAlbum, mapAlbumChild, mapArtist } from "./mappers";
+import { shownAlbumGenres, songGenreFilterSql } from "../../utils/genreSql";
 import { one } from "../../utils/subsonicParams";
 import { effectiveYearSql } from "../../utils/dateFilters";
 
@@ -56,21 +56,20 @@ type SongRow = {
     artistUserGenres: unknown;
 };
 
-function songOf(row: SongRow, genres: string[]) {
-    return mapSong(
-        {
-            id: row.id,
-            title: row.title,
-            displayTitle: row.displayTitle,
-            trackNo: row.trackNo,
-            discNumber: row.discNumber,
-            duration: row.duration,
-            filePath: null,
-            mime: row.mime,
-            bitrate: row.bitrate,
-            fileSize: row.fileSize,
-        },
-        {
+/** A song row as the track with its album and artist the song reply reads. */
+function trackOf(row: SongRow): SongWithAlbum {
+    return {
+        id: row.id,
+        title: row.title,
+        displayTitle: row.displayTitle,
+        trackNo: row.trackNo,
+        discNumber: row.discNumber,
+        duration: row.duration,
+        filePath: null,
+        mime: row.mime,
+        bitrate: row.bitrate,
+        fileSize: row.fileSize,
+        album: {
             id: row.albumId,
             title: row.albumTitle,
             displayTitle: row.albumDisplayTitle,
@@ -79,24 +78,22 @@ function songOf(row: SongRow, genres: string[]) {
             displayYear: row.albumDisplayYear,
             coverUrl: row.albumCoverUrl,
             userCoverUrl: row.albumUserCoverUrl,
+            genres: row.albumGenres,
+            userGenres: row.albumUserGenres,
+            artist: {
+                id: row.artistId,
+                name: row.artistName,
+                normalizedName: row.artistNormalizedName,
+                displayName: row.artistDisplayName,
+                genres: row.artistGenres,
+                userGenres: row.artistUserGenres,
+            },
         },
-        row.artistDisplayName || row.artistName,
-        row.artistId,
-        genres,
-    );
+    };
 }
 
 /** Subsonic songs for these rows, each with the genres it shows (its own tags, else its album's). */
-async function songsOf(rows: SongRow[]) {
-    const genres = await shownGenresOfSongs(
-        rows.map((row) => ({
-            id: row.id,
-            album: { genres: row.albumGenres, userGenres: row.albumUserGenres },
-            artist: { name: row.artistName, normalizedName: row.artistNormalizedName, genres: row.artistGenres, userGenres: row.artistUserGenres },
-        })),
-    );
-    return rows.map((row) => songOf(row, genres.get(row.id) ?? []));
-}
+const songsOf = (rows: SongRow[]) => mapSongs(rows.map(trackOf));
 
 /** The rows named by `ids`, in the order given; an id with no row is left out. */
 function inOrderOf<T extends { id: string }>(ids: string[], rows: T[]): T[] {

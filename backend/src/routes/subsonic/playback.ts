@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import fs from "fs";
+import { access } from "fs/promises";
 import path from "path";
 import { ListenSource, Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
@@ -8,9 +8,8 @@ import { isFileGone } from "../../utils/errors";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { getAudioStreamingService } from "../../services/audioStreaming";
 import { config } from "../../config";
-import { ARTIST_SELECT, artistPicture, mapSong, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
+import { ARTIST_SELECT, artistPicture, mapSongs, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
-import { shownGenresOfSongs } from "../../utils/genreSql";
 import { normalizeArtistName } from "../../services/artistIdentity";
 import { accentBlind, containsAccentBlindSql } from "../../services/textMatch";
 import { sameName } from "../../services/discovery/discoverEvidence";
@@ -114,22 +113,19 @@ playbackRouter.all("/getNowPlaying.view", wrap(async (req, res) => {
           })
         : [];
 
-    const trackById = new Map(tracks.map((track) => [track.id, track]));
-
-    const genresOf = await shownGenresOfSongs(tracks.map((t) => ({ id: t.id, album: t.album, artist: t.album.artist })));
+    const songs = await mapSongs(tracks);
+    const songById = new Map(tracks.map((t, i) => [t.id, songs[i]]));
 
     // One state per listener; the limit counts only the songs shown, so unplayable ones never crowd them out.
     const entries = states.flatMap((state) => {
         if (!state.trackId) return [];
-        const track = trackById.get(state.trackId);
-        if (!track) return [];
+        const song = songById.get(state.trackId);
+        if (!song) return [];
 
-        const artistName = track.album.artist.displayName || track.album.artist.name;
-        const genres = genresOf.get(track.id);
         const minutesAgo = Math.max(0, Math.floor((Date.now() - state.updatedAt.getTime()) / 60000));
 
         return [{
-            ...mapSong(track, track.album, artistName, track.album.artist.id, genres),
+            ...song,
             "@_username": state.user.username,
             "@_minutesAgo": minutesAgo,
             "@_playerName": "Kima",
@@ -307,7 +303,7 @@ playbackRouter.all("/getCoverArt.view", wrap(async (req, res) => {
             return subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art not found");
         }
 
-        if (!fs.existsSync(resolvedPath)) {
+        if (!(await access(resolvedPath).then(() => true, () => false))) {
             return subsonicError(req, res, SubsonicError.NOT_FOUND, "Cover art file not found");
         }
 
@@ -394,28 +390,18 @@ playbackRouter.all("/getBookmarks.view", wrap(async (req, res) => {
     const bookmarks = await prisma.subsonicBookmark.findMany({
         where: { userId, track: PLAYABLE_SONG },
         include: { track: { include: { album: { include: { artist: true } } } } },
+        orderBy: [{ created: "asc" }, { trackId: "asc" }],
     });
 
-    const shown = await shownGenresOfSongs(bookmarks.map((b) => ({ id: b.track.id, album: b.track.album, artist: b.track.album.artist })));
-    const bookmarkEntries = bookmarks.map((b) => {
-        const track = b.track;
-        const album = track.album;
-        const artist = album.artist;
-        return {
-            "@_position": b.position,
-            "@_username": req.user!.username,
-            "@_comment": b.comment || undefined,
-            "@_created": b.created.toISOString(),
-            "@_changed": b.changed.toISOString(),
-            entry: mapSong(
-                track,
-                album,
-                artist.displayName || artist.name,
-                artist.id,
-                shown.get(track.id),
-            ),
-        };
-    });
+    const songs = await mapSongs(bookmarks.map((b) => b.track));
+    const bookmarkEntries = bookmarks.map((b, i) => ({
+        "@_position": b.position,
+        "@_username": req.user!.username,
+        "@_comment": b.comment || undefined,
+        "@_created": b.created.toISOString(),
+        "@_changed": b.changed.toISOString(),
+        entry: songs[i],
+    }));
 
     return subsonicOk(req, res, {
         bookmarks: bookmarkEntries.length ? { bookmark: bookmarkEntries } : {},

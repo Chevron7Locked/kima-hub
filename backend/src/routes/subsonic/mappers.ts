@@ -8,6 +8,7 @@ import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import type { Prisma } from "@prisma/client";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
+import { shownGenresOfSongs, type GenreAlbum, type GenreArtist } from "../../utils/genreSql";
 
 /** The artist fields every song and album mapper reads. */
 export const ARTIST_SELECT = {
@@ -191,13 +192,23 @@ export function mapAlbumChild(album: AlbumRow, artistName: string) {
     };
 }
 
-export function mapSong(
-    track: TrackRow,
-    album: { id: string; title: string; displayTitle: string | null; year: number | null; originalYear: number | null; displayYear: number | null; coverUrl?: string | null; userCoverUrl?: string | null },
-    artistName: string,
-    artistId: string,
-    genres?: string[]
-) {
+type SongAlbum = {
+    id: string;
+    title: string;
+    displayTitle: string | null;
+    year: number | null;
+    originalYear: number | null;
+    displayYear: number | null;
+    coverUrl?: string | null;
+    userCoverUrl?: string | null;
+} & GenreAlbum;
+
+type SongArtist = { id: string; name: string; displayName: string | null } & GenreArtist;
+
+/** A song with the album and artist its reply reads. */
+export type SongWithAlbum = TrackRow & { album: SongAlbum & { artist: SongArtist } };
+
+export function mapSong(track: TrackRow, album: SongAlbum, artistName: string, artistId: string, genres?: string[]) {
     return {
         "@_id": track.id,
         "@_parent": album.id,
@@ -219,6 +230,15 @@ export function mapSong(
         "@_type": "music",
         ...genreFields(genres),
     };
+}
+
+/**
+ * The song entries every Subsonic song list sends, one per track and in its order: the artist's shown name and the
+ * genres each song shows (its own tags, else its album's) are resolved here. A route adds only what is its own.
+ */
+export async function mapSongs(tracks: readonly SongWithAlbum[]): Promise<ReturnType<typeof mapSong>[]> {
+    const genres = await shownGenresOfSongs(tracks.map((t) => ({ id: t.id, album: t.album, artist: t.album.artist })));
+    return tracks.map((t) => mapSong(t, t.album, t.album.artist.displayName || t.album.artist.name, t.album.artist.id, genres.get(t.id)));
 }
 
 // Normalize codec names stored by the library scanner (e.g. "FLAC", "MPEG 1 Layer 3")

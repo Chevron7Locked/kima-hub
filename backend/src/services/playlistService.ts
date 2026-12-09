@@ -91,7 +91,7 @@ async function nextRankAfter(
 }
 
 /** The next `sort` value: rank orders the items, and sort is kept monotonic for readers that still use it. */
-async function nextSort(tx: Pick<typeof prisma, "playlistItem">, playlistId: string): Promise<number> {
+export async function nextSort(tx: Pick<typeof prisma, "playlistItem">, playlistId: string): Promise<number> {
     const { _max } = await tx.playlistItem.aggregate({ where: { playlistId }, _max: { sort: true } });
     return (_max.sort ?? -1) + 1;
 }

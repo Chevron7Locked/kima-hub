@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { prisma, Prisma } from "../../utils/db";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { type AlbumColumns, ARTIST_SELECT, ALBUM_WITH_PLAYABLE_SONGS, mapArtist, mapAlbum, mapAlbumChild, mapSong, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
+import { type AlbumColumns, ARTIST_SELECT, ALBUM_WITH_PLAYABLE_SONGS, mapArtist, mapAlbum, mapAlbumChild, mapSongs, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
 import { effectiveYearSql, getEffectiveYear } from "../../utils/dateFilters";
 import { LEADING_ARTICLES, unaccent } from "../../services/pgTextRules";
 import { LIBRARY_LOCATION, PLAYABLE_ALBUM_WHERE, albumHasPlayableSongSql } from "../../services/libraryFilters";
 import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
 import { listenRows } from "../../services/stats/listens";
-import { librarySongGenreTotals, libraryAlbumIdsOfGenre, shownAlbumGenres, shownGenresOfSongs } from "../../utils/genreSql";
+import { librarySongGenreTotals, libraryAlbumIdsOfGenre, shownAlbumGenres } from "../../utils/genreSql";
 import { one } from "../../utils/subsonicParams";
 import { libraryChangedAt } from "../../services/libraryChanged";
 
@@ -199,21 +199,14 @@ libraryRouter.all("/getMusicDirectory.view", wrap(async (req, res) => {
         return subsonicError(req, res, SubsonicError.NOT_FOUND, "Directory not found");
     }
 
-    const artistName = album.artist.displayName || album.artist.name;
-    const shown = await shownGenresOfSongs(album.tracks.map((t) => ({ id: t.id, album, artist: album.artist })));
+    const child = await mapSongs(album.tracks.map((track) => ({ ...track, album })));
 
     return subsonicOk(req, res, {
         directory: {
             "@_id": album.id,
             "@_parent": album.artist.id,
             "@_name": album.displayTitle || album.title,
-            ...(album.tracks.length > 0
-                ? {
-                      child: album.tracks.map((track) =>
-                          mapSong(track, album, artistName, album.artist.id, shown.get(track.id))
-                      ),
-                  }
-                : {}),
+            ...(child.length > 0 ? { child } : {}),
         },
     });
 }));
@@ -232,15 +225,13 @@ libraryRouter.all("/getAlbum.view", wrap(async (req, res) => {
 
     const artistName = album.artist.displayName || album.artist.name;
     const genres = shownAlbumGenres(album, album.artist);
-    const shown = await shownGenresOfSongs(album.tracks.map((t) => ({ id: t.id, album, artist: album.artist })));
+    const song = await mapSongs(album.tracks.map((track) => ({ ...track, album })));
     const totalDuration = album.tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
 
     subsonicOk(req, res, {
         album: {
             ...mapAlbum({ ...album, songCount: album.tracks.length, duration: totalDuration, genres }, artistName),
-            song: album.tracks.map((t) =>
-                mapSong(t, album, artistName, album.artist.id, shown.get(t.id))
-            ),
+            song,
         },
     });
 }));
@@ -265,11 +256,8 @@ libraryRouter.all("/getSong.view", wrap(async (req, res) => {
         return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
     }
 
-    const artistName = track.album.artist.displayName || track.album.artist.name;
-    const shown = await shownGenresOfSongs([{ id: track.id, album: track.album, artist: track.album.artist }]);
-    subsonicOk(req, res, {
-        song: mapSong(track, track.album, artistName, track.album.artist.id, shown.get(track.id)),
-    });
+    const [song] = await mapSongs([track]);
+    subsonicOk(req, res, { song });
 }));
 
 // ===================== ALBUM LIST =====================

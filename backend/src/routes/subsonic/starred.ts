@@ -3,8 +3,7 @@ import { prisma } from "../../utils/db";
 import { PLAYABLE_SONG, withPlayableIds } from "../../utils/playableSong";
 import { logger } from "../../utils/logger";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { shownGenresOfSongs } from "../../utils/genreSql";
-import { ARTIST_SELECT, mapSong, wrap } from "./mappers";
+import { ARTIST_SELECT, mapSongs, wrap } from "./mappers";
 import { one, many } from "../../utils/subsonicParams";
 
 export const starredRouter = Router();
@@ -30,18 +29,11 @@ const starredRoute = (key: "starred2" | "starred") => wrap(async (req, res) => {
         orderBy: [{ likedAt: "desc" }, { trackId: "asc" }],
     });
 
-    const shown = await shownGenresOfSongs(liked.map((l) => ({ id: l.track.id, album: l.track.album, artist: l.track.album.artist })));
+    const entries = await mapSongs(liked.map((l) => l.track));
     return subsonicOk(req, res, {
         [key]: {
             ...(liked.length > 0 ? {
-                song: liked.map((l) => {
-                    const t = l.track;
-                    const artistName = t.album.artist.displayName || t.album.artist.name;
-                    return {
-                        ...mapSong(t, t.album, artistName, t.album.artist.id, shown.get(t.id)),
-                        "@_starred": l.likedAt.toISOString(),
-                    };
-                }),
+                song: liked.map((l, i) => ({ ...entries[i], "@_starred": l.likedAt.toISOString() })),
             } : {}),
         },
     });
