@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["scripts/*.ts", "healthcheck.js", "healthcheck-stack.js"],
+  "ignoreBinaries": ["fpcalc", "yt-dlp"]
+}
