@@ -138,12 +138,24 @@ it("leaves an event stored moments ago to the route still processing it", async 
     expect((await webhookEventStore.getUnprocessedEvents(SOURCE, 3, 0)).map((e) => e.id)).toEqual([event.id]);
 });
 
-it("deletes events older than the cutoff whether processed or not", async () => {
-    const old = await webhookEventStore.storeEvent(SOURCE, "Test", { eventType: "Test", note: "store-test old" });
-    const fresh = await webhookEventStore.storeEvent(SOURCE, "Test", { eventType: "Test", note: "store-test new" });
-    await prisma.webhookEvent.update({ where: { id: old.event.id }, data: { createdAt: new Date(Date.now() - 31 * 86_400_000) } });
+it("deletes events older than the cutoff whether processed or not, and keeps younger ones", async () => {
+    const store = (note: string) => webhookEventStore.storeEvent(SOURCE, "Test", { eventType: "Test", note: `store-test ${note}` });
+    const ageTo = (id: string, days: number) =>
+        prisma.webhookEvent.update({ where: { id }, data: { createdAt: new Date(Date.now() - days * 86_400_000) } });
+    const unprocessed = await store("old-unprocessed");
+    const processed = await store("old-processed");
+    const youngProcessed = await store("young-processed");
+    const youngUnprocessed = await store("young-unprocessed");
+    await webhookEventStore.markProcessed(processed.event.id);
+    await webhookEventStore.markProcessed(youngProcessed.event.id);
+    await ageTo(unprocessed.event.id, 30.1);
+    await ageTo(processed.event.id, 30.1);
+    await ageTo(youngProcessed.event.id, 29.9);
+    await ageTo(youngUnprocessed.event.id, 29.9);
 
-    expect(await webhookEventStore.cleanupOldEvents(30)).toBeGreaterThanOrEqual(1);
-    expect(await prisma.webhookEvent.findUnique({ where: { id: old.event.id } })).toBeNull();
-    expect(await prisma.webhookEvent.findUnique({ where: { id: fresh.event.id } })).not.toBeNull();
+    expect(await webhookEventStore.cleanupOldEvents(30)).toBeGreaterThanOrEqual(2);
+    const left = await prisma.webhookEvent.findMany({
+        where: { id: { in: [unprocessed, processed, youngProcessed, youngUnprocessed].map((e) => e.event.id) } },
+    });
+    expect(left.map((e) => e.id).sort()).toEqual([youngProcessed.event.id, youngUnprocessed.event.id].sort());
 });

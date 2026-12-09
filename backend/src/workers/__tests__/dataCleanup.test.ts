@@ -15,7 +15,6 @@ const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 10
 
 async function wipe() {
     await prisma.user.deleteMany({ where: { id: USER } }); // its jobs and batches go too
-    await prisma.webhookEvent.deleteMany({ where: { eventId: { startsWith: P } } });
 }
 
 const job = (n: string, status: string, completedDaysAgo: number | null) =>
@@ -23,14 +22,6 @@ const job = (n: string, status: string, completedDaysAgo: number | null) =>
         data: {
             id: `${P}job-${n}`, userId: USER, subject: n, type: "album", status,
             completedAt: completedDaysAgo === null ? null : daysAgo(completedDaysAgo),
-        },
-    });
-
-const webhook = (n: string, processed: boolean, createdDaysAgo: number) =>
-    prisma.webhookEvent.create({
-        data: {
-            eventId: `${P}event-${n}`, source: "lidarr", eventType: "Grab", payload: {},
-            processed, createdAt: daysAgo(createdDaysAgo),
         },
     });
 
@@ -43,7 +34,6 @@ const batch = (n: string, status: string, completedDaysAgo: number | null) =>
     });
 
 const jobsLeft = async () => (await prisma.downloadJob.findMany({ where: { userId: USER }, orderBy: { id: "asc" } })).map((j) => j.id.slice(P.length));
-const eventsLeft = async () => (await prisma.webhookEvent.findMany({ where: { eventId: { startsWith: P } }, orderBy: { eventId: "asc" } })).map((e) => e.eventId.slice(P.length));
 const batchesLeft = async () => (await prisma.discoveryBatch.findMany({ where: { userId: USER }, orderBy: { id: "asc" } })).map((b) => b.id.slice(P.length));
 
 describe("Data Cleanup", () => {
@@ -84,18 +74,6 @@ describe("Data Cleanup", () => {
 
         expect(result.downloadJobs).toBe(1);
         expect(await jobsLeft()).toEqual(["job-old-owing"]);
-    });
-
-    it("should clean up old webhook events", async () => {
-        await webhook("old-done", true, 31);
-        await webhook("recent", true, 29);
-        await webhook("old-unprocessed", false, 31);
-
-        const result = await runDataCleanup();
-
-        expect(result.webhookEvents).toBe(1);
-        expect(result.total).toBe(1);
-        expect(await eventsLeft()).toEqual(["event-old-unprocessed", "event-recent"]);
     });
 
     it("should clean up old discovery batches", async () => {
@@ -175,22 +153,17 @@ describe("Data Cleanup", () => {
     it("should clean up all types in one run", async () => {
         await job("a", "completed", 40);
         await job("b", "failed", 40);
-        await webhook("a", true, 40);
-        await webhook("b", true, 40);
-        await webhook("c", true, 40);
         await batch("a", "completed", 90);
 
         const result = await runDataCleanup();
 
         expect(result.downloadJobs).toBe(2);
-        expect(result.webhookEvents).toBe(3);
         expect(result.discoveryBatches).toBe(1);
-        expect(result.total).toBe(6);
+        expect(result.total).toBe(3);
     });
 
     it("runs the later deletes when an earlier one fails, and logs which failed", async () => {
         await job("old-done", "completed", 31);
-        await webhook("old-done", true, 31);
         await batch("old-done", "completed", 61);
         const deleteJobs = jest.spyOn(downloadJobs, "deleteSettledBefore").mockRejectedValueOnce(new Error("db down"));
         const logged = jest.spyOn(logger, "error").mockImplementation(() => undefined);
@@ -199,9 +172,8 @@ describe("Data Cleanup", () => {
 
             expect(deleteJobs).toHaveBeenCalledTimes(1);
             expect(deleteJobs.mock.calls[0][0]).toBeInstanceOf(Date);
-            expect(result).toEqual({ downloadJobs: 0, webhookEvents: 1, discoveryBatches: 1, total: 2 });
+            expect(result).toEqual({ downloadJobs: 0, discoveryBatches: 1, total: 1 });
             expect(await jobsLeft()).toEqual(["job-old-done"]);
-            expect(await eventsLeft()).toEqual([]);
             expect(await batchesLeft()).toEqual([]);
             expect(logged).toHaveBeenCalledTimes(1);
             expect(logged).toHaveBeenCalledWith(expect.stringContaining("download jobs"), expect.any(Error));
@@ -212,18 +184,15 @@ describe("Data Cleanup", () => {
     });
 
     it("should use correct retention periods", async () => {
-        // Just either side of each period: jobs and webhook events 30 days, discovery batches 60.
+        // Just either side of each period: jobs 30 days, discovery batches 60.
         await job("30-in", "completed", 29.9);
         await job("30-out", "completed", 30.1);
-        await webhook("30-in", true, 29.9);
-        await webhook("30-out", true, 30.1);
         await batch("60-in", "completed", 59.9);
         await batch("60-out", "completed", 60.1);
 
         await runDataCleanup();
 
         expect(await jobsLeft()).toEqual(["job-30-in"]);
-        expect(await eventsLeft()).toEqual(["event-30-in"]);
         expect(await batchesLeft()).toEqual(["batch-60-in"]);
     });
 });

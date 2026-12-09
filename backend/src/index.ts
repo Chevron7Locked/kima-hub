@@ -337,7 +337,7 @@ const listeningStartSteps: StartStep[] = [
     {
         name: "webhook event cleanup",
         run: async () => {
-            // Webhook event cleanup - runs daily to remove old processed events
+            // Webhook event cleanup - runs daily to remove events older than 30 days, processed or not
             const { webhookEventStore } = await import("./services/webhookEventStore");
             if (gracefulShutdown.hasBegun()) return; // the import can outlast a stop signal
 
