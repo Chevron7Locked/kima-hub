@@ -12,7 +12,7 @@ import { redisClient } from "../utils/redis";
 import { z } from "zod";
 import { rankForPosition } from "../utils/lexoRank";
 import { announcePlaylistChange } from "../services/playlistEvents";
-import { PLAYABLE_SONG } from "../utils/playableSong";
+import { PLAYABLE_SONG, withPlayableIds } from "../utils/playableSong";
 import { invalidRequest, refuseRequest } from "../utils/errors";
 
 const router = Router();
@@ -269,55 +269,49 @@ router.post("/:id/save", async (req, res) => {
         const mix = await ownMixOr404(req, res);
         if (!mix) return;
 
-        const existingPlaylist = await prisma.playlist.findFirst({
-            where: {
-                userId,
-                mixId: mix.id,
-            },
-            select: {
-                id: true,
-                name: true,
-            },
-        });
-
-        if (existingPlaylist) {
-            return res.status(409).json({
-                error: "Mix already saved as playlist",
-                playlistId: existingPlaylist.id,
-                name: existingPlaylist.name,
-            });
-        }
+        const alreadySaved = async () => {
+            const existing = await prisma.playlist.findFirst({ where: { userId, mixId: mix.id }, select: { id: true, name: true } });
+            return existing
+                ? res.status(409).json({ error: "Mix already saved as playlist", playlistId: existing.id, name: existing.name })
+                : null;
+        };
+        if (await alreadySaved()) return;
 
         // Mixes are cached: a song deleted since the mix was made, or whose album has left the library (Discover songs
         // live only in Discover), is left out, in the mix's order otherwise; the same rule as loadTracksInMixOrder.
         const mixTrackIds: string[] = [...new Set<string>(mix.trackIds)];
-        const present = new Set(
-            (
-                await prisma.track.findMany({ where: { id: { in: mixTrackIds }, ...PLAYABLE_SONG }, select: { id: true } })
-            ).map((t) => t.id)
-        );
-        const trackIds = mixTrackIds.filter((id) => present.has(id));
-        if (trackIds.length === 0) {
+        let saved: { playlist: { id: string; name: string }; trackIds: string[] } | null;
+        try {
+            saved = await withPlayableIds(mixTrackIds, async (present) => {
+                const trackIds = mixTrackIds.filter((id) => present.has(id));
+                if (trackIds.length === 0) return null;
+                // One write: the playlist has all its songs or none, with positional ranks (it starts empty).
+                const playlist = await prisma.playlist.create({
+                    data: {
+                        userId,
+                        mixId: mix.id,
+                        name: customName || mix.name,
+                        isPublic: false,
+                        items: {
+                            create: trackIds.map((trackId, index) => ({
+                                trackId,
+                                sort: index,
+                                rank: rankForPosition(index),
+                            })),
+                        },
+                    },
+                });
+                return { playlist, trackIds };
+            });
+        } catch (error) {
+            // Another save of this mix won the race: answer its 409.
+            if ((error as { code?: string }).code === "P2002" && (await alreadySaved())) return;
+            throw error;
+        }
+        if (!saved) {
             return res.status(422).json({ error: "None of this mix's songs are in the library any more" });
         }
-
-        // One write: the playlist exists with all its songs or not at all. `rank` is unique per playlist, and the
-        // playlist starts empty, so positional ranks are correct.
-        const playlist = await prisma.playlist.create({
-            data: {
-                userId,
-                mixId: mix.id,
-                name: customName || mix.name,
-                isPublic: false,
-                items: {
-                    create: trackIds.map((trackId, index) => ({
-                        trackId,
-                        sort: index,
-                        rank: rankForPosition(index),
-                    })),
-                },
-            },
-        });
+        const { playlist, trackIds } = saved;
 
         logger.debug(
             `[MIXES] Saved mix ${mixId} as playlist ${playlist.id} (${trackIds.length} tracks)`

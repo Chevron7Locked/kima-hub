@@ -8,7 +8,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { rankAfter, rankBetween, rankForPosition, rankSequence, ranksBetween } from "../utils/lexoRank";
-import { PLAYABLE_SONG, playableSongSql } from "../utils/playableSong";
+import { playableIds, playableSongSql } from "../utils/playableSong";
 
 /** Cap on a single bulk operation, so one request cannot pin a connection. */
 const MAX_BULK_TRACKS = 1000;
@@ -128,12 +128,8 @@ export async function allocateAppendRanks(
 export async function markUnavailable<T extends { trackId: string }>(
     items: T[]
 ): Promise<Array<T & { unavailable: boolean }>> {
-    const ids = [...new Set(items.map((item) => item.trackId))];
-    const playable = ids.length === 0
-        ? []
-        : await prisma.track.findMany({ where: { id: { in: ids }, ...PLAYABLE_SONG }, select: { id: true } });
-    const playableIds = new Set(playable.map((t) => t.id));
-    return items.map((item) => ({ ...item, unavailable: !playableIds.has(item.trackId) }));
+    const playable = await playableIds(items.map((item) => item.trackId));
+    return items.map((item) => ({ ...item, unavailable: !playable.has(item.trackId) }));
 }
 
 // Append tracks in the given order. A playlist can hold a song more than once (an import or a Subsonic client puts one
@@ -164,11 +160,11 @@ export async function addTracks(
             SELECT t.id FROM "Track" t JOIN "Album" al ON al.id = t."albumId"
             WHERE t.id = ANY(${requested}::text[]) AND ${playableSongSql("t", "al")}
             ORDER BY t.id FOR KEY SHARE OF t`;
-        const playableIds = new Set(playable.map((t) => t.id));
-        const rejected = requested.filter((id) => !playableIds.has(id));
+        const playableSet = new Set(playable.map((t) => t.id));
+        const rejected = requested.filter((id) => !playableSet.has(id));
 
         // Preserve the caller's order among the tracks we will actually add.
-        const toAdd = requested.filter((id) => playableIds.has(id));
+        const toAdd = requested.filter((id) => playableSet.has(id));
         if (toAdd.length === 0) {
             return { added: 0, duplicates: 0, duplicateIds: [], rejected };
         }

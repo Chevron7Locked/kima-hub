@@ -24,7 +24,7 @@ import path from "path";
 import { prisma } from "../db";
 import { artistIdentityKey, normalizeArtistName } from "../../services/artistIdentity";
 import { config } from "../../config";
-import { PLAYABLE_SONG, ownedSongSql, playableSongSql } from "../playableSong";
+import { PLAYABLE_SONG, ownedSongSql, playableIds, playableSongSql, withPlayableIds } from "../playableSong";
 import { albumHasPlayableSongSql, artistHasPlayableSongSql } from "../../services/libraryFilters";
 import { compatRouter } from "../../routes/subsonic/compat";
 import { playbackRouter } from "../../routes/subsonic/playback";
@@ -309,6 +309,9 @@ const PICKERS: Record<string, () => Promise<string[]>> = {
                 SELECT "Track".id FROM "Track" JOIN "Album" ON "Album".id = "Track"."albumId"
                 WHERE "Track".id LIKE ${`${P}%`} AND ${playableSongSql("Track", "Album")}`
         ).map((t) => t.id),
+    "playableIds": async () => [...(await playableIds([...Object.values(SONG), `${P}-no-such-song`]))],
+    "playableIds inside a transaction": async () =>
+        prisma.$transaction(async (tx) => [...(await playableIds([...Object.values(SONG), `${P}-no-such-song`], tx))]),
     "Subsonic search3 by title": async () => {
         const body = (await subsonic("search3.view", { query: P, songCount: "50" }).expect(200)).body["subsonic-response"];
         return (body.searchResult3.song ?? []).map((s: { id: string }) => s.id);
@@ -951,6 +954,10 @@ it("builds an artist's sound profile from its playable songs only", async () => 
     expect(Array.from(profile?.sound ?? [], (x) => Number(x.toFixed(5)))).toEqual(own.map((x) => Number((x / length).toFixed(5))));
 });
 
+it("answers no playable ids for no ids", async () => {
+    expect(await playableIds([])).toEqual(new Set());
+});
+
 it("refuses a table name that is not a plain identifier", () => {
     expect(() => playableSongSql(`t"; DROP TABLE "Track"; --`, "al")).toThrow();
 });
@@ -1450,5 +1457,71 @@ describe("a song whose missing file returns", () => {
         // Playable again, so owed feel: the similarity step's next run gives it some.
         await buildMatching();
         for (const name of [...returning, "similar songs"]) expect(await PICKERS[name]()).toContain(SONG.missing);
+    });
+});
+
+// A write that names songs reads which are playable, writes, and reads again once if a song was deleted in between.
+describe("withPlayableIds", () => {
+    const WHO = `${P}-writer`;
+    const vanishing = `${P}-vanishing`;
+    const likedBy = async () => (await prisma.likedTrack.findMany({ where: { userId: WHO }, select: { trackId: true } })).map((l) => l.trackId);
+    const like = (playable: ReadonlySet<string>) =>
+        prisma.likedTrack.createMany({ data: [...playable].map((trackId) => ({ userId: WHO, trackId })), skipDuplicates: true });
+    beforeEach(async () => {
+        await prisma.user.create({ data: { id: WHO, username: WHO, passwordHash: "x" } });
+        await prisma.track.create({
+            data: { id: vanishing, albumId: `${SONG.playable}-al`, title: vanishing, trackNo: 9, duration: 50, filePath: `${P}/vanishing.flac`, fileModified: new Date(), fileSize: 1 },
+        });
+    });
+    afterEach(async () => {
+        await prisma.likedTrack.deleteMany({ where: { userId: WHO } });
+        await prisma.track.deleteMany({ where: { id: vanishing } });
+        await prisma.user.deleteMany({ where: { id: WHO } });
+    });
+
+    it("gives the write the playable ids only, and answers what the write answers", async () => {
+        const answer = await withPlayableIds([SONG.playable, ...UNPLAYABLE, `${P}-no-such-song`], async (playable) => {
+            expect([...playable]).toEqual([SONG.playable]);
+            return "written";
+        });
+        expect(answer).toBe("written");
+    });
+
+    it("reads the playable songs again once when a song is deleted between the read and the write", async () => {
+        const reads: string[][] = [];
+        await withPlayableIds([SONG.playable, vanishing], async (playable) => {
+            reads.push([...playable].sort());
+            if (reads.length === 1) await prisma.track.deleteMany({ where: { id: vanishing } });
+            await like(playable);
+        });
+        expect(reads).toEqual([[SONG.playable, vanishing].sort(), [SONG.playable]]);
+        expect(await likedBy()).toEqual([SONG.playable]);
+    });
+
+    it("gives up when a song is deleted again on the second try", async () => {
+        const other = `${P}-vanishing-too`;
+        await prisma.track.create({
+            data: { id: other, albumId: `${SONG.playable}-al`, title: other, trackNo: 10, duration: 50, filePath: `${P}/vanishing-too.flac`, fileModified: new Date(), fileSize: 1 },
+        });
+        let writes = 0;
+        await expect(
+            withPlayableIds([SONG.playable, vanishing, other], async (playable) => {
+                writes++;
+                await prisma.track.deleteMany({ where: { id: writes === 1 ? vanishing : other } });
+                await like(playable);
+            }),
+        ).rejects.toMatchObject({ code: "P2003" });
+        expect(writes).toBe(2);
+    });
+
+    it("does not retry any other failure", async () => {
+        let writes = 0;
+        await expect(
+            withPlayableIds([SONG.playable], async () => {
+                writes++;
+                throw new Error("the write failed");
+            }),
+        ).rejects.toThrow("the write failed");
+        expect(writes).toBe(1);
     });
 });

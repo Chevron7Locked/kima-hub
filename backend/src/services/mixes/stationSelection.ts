@@ -21,7 +21,7 @@ import { pickNightStationPage } from "../mixes/nightPlays";
 import { SEED_PATTERN, emptyPage } from "../mixes/stationOrder";
 import { resolveMoodStation } from "../mixes/stations";
 import { listenRows } from "../stats/listens";
-import { PLAYABLE_SONG, playableSongSql } from "../../utils/playableSong";
+import { PLAYABLE_SONG, playableIds, playableSongSql } from "../../utils/playableSong";
 
 /** A recipe station's refill; no songs when the library cannot rank its songs for the recipe. */
 async function recipeStationPage(recipe: string, request: StationRequest): Promise<StationPage> {
@@ -32,12 +32,6 @@ async function recipeStationPage(recipe: string, request: StationRequest): Promi
     logger.debug(error.message);
     return emptyPage(request);
   }
-}
-
-/** Which of these ids are still playable songs: a station paging through its order skips any that stopped being one. */
-async function stillPlayable(ids: string[]): Promise<Set<string>> {
-  const rows = await prisma.track.findMany({ where: { id: { in: ids }, ...PLAYABLE_SONG }, select: { id: true } });
-  return new Set(rows.map((t) => t.id));
 }
 
 const BAD_STATION_REQUEST = "A station's offset needs its seed, and a seed is 1 to 128 letters, digits, - or _";
@@ -52,7 +46,7 @@ function parseStationRequest(query: Record<string, unknown>, limit: number, list
   if (offset !== undefined && (typeof offset !== "string" || !/^\d{1,9}$/.test(offset))) return null;
   const at = offset === undefined ? 0 : Number(offset);
   if (seed === undefined && at > 0) return null;
-  return { limit, seed, offset: at, listener, playable: stillPlayable };
+  return { limit, seed, offset: at, listener, playable: playableIds };
 }
 
 

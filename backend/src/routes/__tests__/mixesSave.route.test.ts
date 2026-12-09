@@ -131,4 +131,42 @@ describe("saving a mix as a playlist", () => {
         expect(await prisma.playlist.count({ where: { userId } })).toBe(1);
         expect(announced()).toEqual([]);
     });
+
+    it("answers the 409 with the existing playlist when another save of the mix wins between the check and the write", async () => {
+        await cacheMixes([{ id: "mix-6", name: `${MARK} Raced`, trackIds: [songs[0], songs[1]] }]);
+        const winner = await prisma.playlist.create({ data: { userId, mixId: "mix-6", name: `${MARK} Winner`, isPublic: false } });
+        // The check runs before the winner's write is visible to it.
+        const check = jest.spyOn(prisma.playlist, "findFirst").mockResolvedValueOnce(null);
+        try {
+            const res = await request(app).post("/mixes/mix-6/save").send({});
+
+            expect(res.status).toBe(409);
+            expect(res.body).toEqual({ error: "Mix already saved as playlist", playlistId: winner.id, name: `${MARK} Winner` });
+            expect(await prisma.playlist.count({ where: { userId } })).toBe(1);
+            expect(announced()).toEqual([]);
+        } finally {
+            check.mockRestore();
+        }
+    });
+
+    it("saves the rest when a song is deleted between the read of the playable songs and the write", async () => {
+        await cacheMixes([{ id: "mix-7", name: `${MARK} Vanishing`, trackIds: [songs[0], songs[1], songs[2]] }]);
+        const write = prisma.playlist.create.bind(prisma.playlist) as (args: unknown) => Promise<unknown>;
+        const create = jest.spyOn(prisma.playlist, "create").mockImplementationOnce((async (args: unknown) => {
+            await prisma.track.deleteMany({ where: { id: songs[1] } });
+            return write(args);
+        }) as never);
+        try {
+            const res = await request(app).post("/mixes/mix-7/save").send({});
+
+            expect(res.status).toBe(200);
+            expect(res.body.trackCount).toBe(2);
+            const items = await prisma.playlistItem.findMany({ where: { playlistId: res.body.id }, orderBy: { rank: "asc" } });
+            expect(items.map((i) => i.trackId)).toEqual([songs[0], songs[2]]);
+            expect(await prisma.playlist.count({ where: { userId } })).toBe(1);
+            expect(announced()).toEqual([{ playlistId: res.body.id, deleted: false }]);
+        } finally {
+            create.mockRestore();
+        }
+    });
 });

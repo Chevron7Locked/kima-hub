@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
-import { PLAYABLE_SONG } from "../../utils/playableSong";
+import { PLAYABLE_SONG, withPlayableIds } from "../../utils/playableSong";
 import { logger } from "../../utils/logger";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { shownGenresOfSongs } from "../../utils/genreSql";
@@ -102,23 +102,15 @@ starredRouter.all("/star.view", wrap(async (req, res) => {
     if (!ids) return;
 
     // A song the app is never offered (Discover, missing, corrupt) is skipped like one that is not there.
-    const playable = async () =>
-        (await prisma.track.findMany({ where: { id: { in: ids }, ...PLAYABLE_SONG }, select: { id: true } })).map((t) => ({
-            userId,
-            trackId: t.id,
-        }));
-
     // One write for every song; a song already liked is left as it is, so a retry is safe. A song deleted between the
-    // read and the write (P2003) fails the write, so it is read again once and the rest are still starred.
+    // read and the write is caught by a second read of the playable songs, and the rest are still starred.
     try {
-        for (let attempt = 0; ; attempt++) {
-            try {
-                await prisma.likedTrack.createMany({ data: await playable(), skipDuplicates: true });
-                break;
-            } catch (err) {
-                if ((err as { code?: string }).code !== "P2003" || attempt > 0) throw err;
-            }
-        }
+        await withPlayableIds(ids, (playable) =>
+            prisma.likedTrack.createMany({
+                data: [...playable].map((trackId) => ({ userId, trackId })),
+                skipDuplicates: true,
+            }),
+        );
     } catch (err) {
         logger.warn(`[Subsonic] star failed for ${ids.join(",")}:`, err);
         return subsonicError(req, res, SubsonicError.GENERIC, "Failed to star track");

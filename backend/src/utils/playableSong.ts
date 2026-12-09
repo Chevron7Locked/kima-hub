@@ -36,6 +36,9 @@
  * Every export, and why it exists:
  *
  * - PLAYABLE_SONG: the rule as a Prisma `where` piece on Track.
+ * - playableIds: which of the given song ids are playable, as a Set; takes a transaction client to read inside one.
+ * - withPlayableIds: a write that names songs: reads the playable ids, runs the write, and once more if a song was
+ *   deleted in between (P2003). The write must be safe to run twice and must not be inside a transaction.
  * - playableSongSql: the rule as a SQL fragment, given the song and album table names the query uses (the album must
  *   be joined). assertSqlName is the one check every name written into raw SQL goes through.
  * - PLAYABLE_DISCOVER_SONG: the rule's file test on a Discover album, for Discover's own song lookups (above).
@@ -50,6 +53,7 @@
  *   song-history module and the listens module pick the same copy.
  */
 import { Prisma } from "@prisma/client";
+import { prisma } from "./db";
 import { losslessCodecSql } from "./audioCodec";
 
 /** `Album.location` for owned albums. */
@@ -57,6 +61,26 @@ export const LIBRARY_LOCATION = "LIBRARY";
 
 /** The rule for a Prisma `where` on Track. */
 export const PLAYABLE_SONG = { missingSince: null, corrupt: false, album: { location: LIBRARY_LOCATION } } as const;
+
+/** Which of `ids` are playable songs now. Reads through `db`, so a caller inside a transaction passes its client. */
+export async function playableIds(ids: readonly string[], db: Pick<Prisma.TransactionClient, "track"> = prisma): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await db.track.findMany({ where: { id: { in: [...new Set(ids)] }, ...PLAYABLE_SONG }, select: { id: true } });
+    return new Set(rows.map((t) => t.id));
+}
+
+/** Reads the playable ids, runs `write`, and once more if a song was deleted in between (P2003). */
+export async function withPlayableIds<T>(
+    ids: readonly string[],
+    write: (playable: ReadonlySet<string>) => Promise<T>,
+): Promise<T> {
+    try {
+        return await write(await playableIds(ids));
+    } catch (err) {
+        if ((err as { code?: string }).code !== "P2003") throw err;
+        return write(await playableIds(ids));
+    }
+}
 
 /** Discover's own song lookup (the Discover Weekly playlist builder): the rule's file test, on a Discover album. */
 export const PLAYABLE_DISCOVER_SONG = { ...PLAYABLE_SONG, album: { location: "DISCOVER" } } as const;

@@ -12,7 +12,7 @@ import { logger } from "../../utils/logger";
 import { announcePlaylistChange } from "../playlistEvents";
 import { moodBucketService, VALID_MOODS, type MoodType } from "../moodBucketService";
 import { addTracks } from "../playlistService";
-import { PLAYABLE_SONG } from "../../utils/playableSong";
+import { playableIds } from "../../utils/playableSong";
 
 /** The ReleaseChoice key the answer is stored under (the catalog items are "moods.mixes*"). */
 const MOOD_MIX_DECISION_KEY = "moods.mixes.rebuild";
@@ -76,8 +76,7 @@ async function savedMoodMix(userId: string): Promise<SavedMix | null> {
 
 /** The ids that are playable songs now, in the order given. */
 async function playableIdsOf(ids: string[]): Promise<string[]> {
-    const rows = await prisma.track.findMany({ where: { id: { in: ids }, ...PLAYABLE_SONG }, select: { id: true } });
-    const playable = new Set(rows.map((t) => t.id));
+    const playable = await playableIds(ids);
     return ids.filter((id) => playable.has(id));
 }
 

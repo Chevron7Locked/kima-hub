@@ -36,7 +36,7 @@
  * are what the library sweep reads a queue it rewrites with.
  */
 import { prisma, Prisma } from "../utils/db";
-import { PLAYABLE_SONG } from "../utils/playableSong";
+import { PLAYABLE_SONG, playableIds } from "../utils/playableSong";
 import { getSystemSettings, QUEUE_LENGTH } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
 import { z } from "zod";
@@ -195,9 +195,7 @@ async function indexIntoStoredQueue(
     if (namesSong(trackId) && !stored.some((item) => item.id === trackId)) return null;
     if (typeof clientIndex !== "number") return placeNearest(stored, trackId, state?.currentIndex ?? 0);
     if (stored.length === 0) return 0;
-    const playable = new Set(
-        (await tx.track.findMany({ where: { id: { in: stored.map((item) => item.id) }, ...PLAYABLE_SONG }, select: { id: true } })).map((t) => t.id),
-    );
+    const playable = await playableIds(stored.map((item) => item.id), tx);
     return pointIntoStored(stored, clientIndex, trackId, playable);
 }
 
@@ -292,9 +290,7 @@ async function planQueue(
     const state = await tx.playbackState.findUnique({ where: { userId }, select: { queue: true, currentIndex: true } });
     const storedIds = entriesOf(state?.queue).map((item) => item.id);
     const every = [...new Set([...sent.map((item) => item.id), ...storedIds])];
-    const playable = new Set(
-        every.length === 0 ? [] : (await tx.track.findMany({ where: { id: { in: every }, ...PLAYABLE_SONG }, select: { id: true } })).map((t) => t.id),
-    );
+    const playable = await playableIds(every, tx);
 
     const behind = hiddenBehind(sent.map((item) => item.id), storedIds, playable);
     const described = new Map(
