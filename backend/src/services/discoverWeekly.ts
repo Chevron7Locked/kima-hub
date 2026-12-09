@@ -198,6 +198,29 @@ type FailedWeekReasons = { week: string; downloads: string };
 const jobArtistMbid = (job: { artistMbid: string | null; metadata: unknown }): string | null =>
     job.artistMbid ?? (job.metadata as { artistMbid?: string | null } | null)?.artistMbid ?? null;
 
+/** The months a listener's past picks stay out of new weeks: their `exclusionMonths` (6 until they save one). */
+async function exclusionMonthsOf(userId: string): Promise<number> {
+    const userConfig = await prisma.userDiscoverConfig.findUnique({ where: { userId } });
+    return userConfig?.exclusionMonths ?? 6;
+}
+
+/** Keeps a pick out of the listener's new weeks until `exclusionMonths` from now; 0 writes no exclusion. */
+async function excludePick(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    exclusionMonths: number,
+    album: { rgMbid: string; title: string; artist: { name: string } },
+): Promise<void> {
+    if (exclusionMonths <= 0) return;
+    const expiresAt = new Date();
+    expiresAt.setMonth(expiresAt.getMonth() + exclusionMonths);
+    await tx.discoverExclusion.upsert({
+        where: { userId_albumMbid: { userId, albumMbid: album.rgMbid } },
+        create: { userId, albumMbid: album.rgMbid, artistName: album.artist.name, albumTitle: album.title, expiresAt },
+        update: { lastSuggestedAt: new Date(), expiresAt },
+    });
+}
+
 class DiscoverWeeklyService {
     // The songs whose files are there and were read, on the DISCOVER album an artist and title name by `nameKey` (case,
     // accents and punctuation do not matter). The artist is the one named, or the one with the same real MusicBrainz id
@@ -1431,10 +1454,7 @@ class DiscoverWeeklyService {
         // userId is fixed for the whole build, so read the config once outside the
         // interactive transaction instead of per album, keeping the transaction well
         // inside Postgres's 5 s default.
-        const userConfig = await prisma.userDiscoverConfig.findUnique({
-            where: { userId: batch.userId },
-        });
-        const exclusionMonths = userConfig?.exclusionMonths ?? 6;
+        const exclusionMonths = await exclusionMonthsOf(batch.userId);
 
         return prisma.$transaction(async (tx) => {
             const status = await lockBatch(tx, batchId);
@@ -1526,32 +1546,7 @@ class DiscoverWeeklyService {
                     discoveryAlbumId = discoveryAlbum.id;
                     createdAlbums.set(albumKey, discoveryAlbumId);
 
-                    if (exclusionMonths > 0) {
-                        const expiresAt = new Date();
-                        expiresAt.setMonth(
-                            expiresAt.getMonth() + exclusionMonths
-                        );
-
-                        await tx.discoverExclusion.upsert({
-                            where: {
-                                userId_albumMbid: {
-                                    userId: batch.userId,
-                                    albumMbid: track.album.rgMbid,
-                                },
-                            },
-                            create: {
-                                userId: batch.userId,
-                                albumMbid: track.album.rgMbid,
-                                artistName: track.album.artist.name,
-                                albumTitle: track.album.title,
-                                expiresAt,
-                            },
-                            update: {
-                                lastSuggestedAt: new Date(),
-                                expiresAt,
-                            },
-                        });
-                    }
+                    await excludePick(tx, batch.userId, exclusionMonths, track.album);
                 }
 
                 await tx.discoveryTrack.create({
@@ -1645,6 +1640,7 @@ class DiscoverWeeklyService {
                 `     Found ${completedJobs.length} completed download job(s)`
             );
 
+            const exclusionMonths = await exclusionMonthsOf(batch.userId);
             for (const job of completedJobs) {
                 const metadata = job.metadata as any;
                 const albumMbid = metadata?.albumMbid || job.targetMbid;
@@ -1721,6 +1717,7 @@ class DiscoverWeeklyService {
                             },
                             update: {},
                         });
+                        await excludePick(tx, batch.userId, exclusionMonths, album);
 
                         for (const track of tracks) {
                             const existingTrack =
@@ -2066,7 +2063,7 @@ class DiscoverWeeklyService {
         return owned;
     }
 
-    /** Whether the album was recommended in the last six months. */
+    /** Whether the album was picked for this listener within their `exclusionMonths` (a row not yet expired). */
     private async isAlbumExcluded(
         albumMbid: string,
         userId: string

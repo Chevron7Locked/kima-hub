@@ -252,16 +252,18 @@ describe('DiscoverySeeding', () => {
             expect(await owned()).toBe(false);
         });
 
-        it('is true for an album already suggested to this listener, but not for one suggested to another', async () => {
-            const suggestTo = (userId: string) =>
+        it('is not owned for an album suggested to this listener before, whatever its age or status', async () => {
+            const suggestTo = (userId: string, weekStartDate: Date, status: 'ACTIVE' | 'DELETED') =>
                 prisma.discoveryAlbum.create({
-                    data: { userId, rgMbid: MBID, artistName: 'A', albumTitle: 'B', weekStartDate: OLD_WEEK, status: 'ACTIVE' },
+                    data: { userId, rgMbid: MBID, artistName: 'A', albumTitle: 'B', weekStartDate, status },
                 });
-            await suggestTo(OTHER_USER);
+            await suggestTo(OTHER_USER, OLD_WEEK, 'ACTIVE');
+            await suggestTo(USER, OLD_WEEK, 'DELETED');
             expect(await owned()).toBe(false);
 
-            await suggestTo(USER);
-            expect(await owned()).toBe(true);
+            await prisma.discoveryAlbum.deleteMany({ where: { userId: USER } });
+            await suggestTo(USER, new Date(), 'ACTIVE');
+            expect(await owned()).toBe(false);
         });
 
         it('is true for an album with a download pending or processing, false once it is settled', async () => {

@@ -204,8 +204,9 @@ export class DiscoverySeeding {
     }
 
     /**
-     * Whether an album is owned: OwnedAlbum, Album, past discovery, pending downloads, Lidarr, then fuzzy names. Fuzzy
-     * names never take an owned album of a namesake: another real MusicBrainz id than `artistMbid` is another artist.
+     * Whether an album is owned: OwnedAlbum, Album, pending downloads, Lidarr, recent failures, then fuzzy names. A
+     * past Discover pick is not owned: how long it stays out is the listener's `exclusionMonths`. Fuzzy names never
+     * take an owned album of a namesake: another real MusicBrainz id than `artistMbid` is another artist.
      */
     async isAlbumOwned(
         albumMbid: string,
@@ -229,11 +230,6 @@ export class DiscoverySeeding {
             if (ownedAlbum) return true;
         }
 
-        const previousDiscovery = await prisma.discoveryAlbum.findFirst({
-            where: { rgMbid: albumMbid, userId },
-        });
-        if (previousDiscovery) return true;
-
         const pendingDownload = await prisma.downloadJob.findFirst({
             where: {
                 targetMbid: albumMbid,
@@ -244,9 +240,6 @@ export class DiscoverySeeding {
 
         const inLidarr = await lidarrService.isAlbumAvailable(albumMbid);
         if (inLidarr) return true;
-
-        const recentlyRecommended = await this.wasRecentlyRecommended(albumMbid, userId);
-        if (recentlyRecommended) return true;
 
         const unavailable = await this.isAlbumUnavailable(albumMbid, userId);
         if (unavailable) return true;
@@ -283,27 +276,6 @@ export class DiscoverySeeding {
                     }
                 }
             }
-        }
-
-        return false;
-    }
-
-    /** Whether the album was recommended to this user in the last 12 weeks. */
-    private async wasRecentlyRecommended(albumMbid: string, userId: string): Promise<boolean> {
-        const EXCLUSION_WEEKS = 12;
-        const exclusionCutoff = subWeeks(new Date(), EXCLUSION_WEEKS);
-
-        const recentDiscovery = await prisma.discoveryAlbum.findFirst({
-            where: {
-                rgMbid: albumMbid,
-                userId,
-                weekStartDate: { gte: exclusionCutoff },
-            },
-        });
-
-        if (recentDiscovery) {
-            logger.debug(`[DiscoverySeeding] Album ${albumMbid} excluded - discovered within last ${EXCLUSION_WEEKS} weeks`);
-            return true;
         }
 
         return false;
