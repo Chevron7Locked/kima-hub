@@ -18,7 +18,10 @@ const audio = {
     playback: { currentTime: 0, duration: 0 },
 };
 vi.mock("@/lib/audio-state-context", () => ({ useCurrentMedia: () => audio.state }));
-vi.mock("@/lib/audio-playback-context", () => ({ useAudioPlayback: () => audio.playback }));
+vi.mock("@/lib/audio-playback-context", () => ({
+    useAudioPlayback: () => audio.playback,
+    useCurrentTime: () => audio.playback.currentTime,
+}));
 
 import { usePlaybackProgress } from "../usePlaybackProgress";
 

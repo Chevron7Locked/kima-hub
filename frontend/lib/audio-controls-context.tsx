@@ -175,16 +175,12 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const setters = useAudioSetters();
     const liveRef = useLiveAudioState();
     const playback = useAudioPlayback();
-    const { setDuration } = playback;
+    const { setDuration, getCurrentTime } = playback;
 
     const controller = useAudioController();
     const controllerRef = useRef(controller);
     useEffect(() => { controllerRef.current = controller; }, [controller]);
 
-    const currentTimeRef = useRef(playback.currentTime);
-    useEffect(() => {
-        currentTimeRef.current = playback.currentTime;
-    }, [playback.currentTime]);
     const currentIndexRef = useRef(queueState.currentIndex);
     const upNextInsertRef = useRef<number>(0);
     const shuffleInsertPosRef = useRef<number>(0);
@@ -195,10 +191,13 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const skipAccumulatorRef = useRef<number>(0);
     const skipBaseTimeRef = useRef<number>(0);
     const skipDebounceRef = useRef<NodeJS.Timeout | null>(null);
-    // A skip still waiting to seek must not fire after the player is gone.
-    useEffect(() => () => {
+    // Drops a skip still waiting to seek: it belongs to the song it was pressed on.
+    const cancelPendingSkip = useCallback(() => {
         if (skipDebounceRef.current) clearTimeout(skipDebounceRef.current);
+        skipDebounceRef.current = null;
+        skipAccumulatorRef.current = 0;
     }, []);
+    useEffect(() => cancelPendingSkip, [cancelPendingSkip]);
     // Stable ref for setCurrentTime to avoid adding unstable `playback` to skip deps
     const setCurrentTimeRef = useRef(playback.setCurrentTime);
     // The engine's duration, for seek to read without being rebuilt every time it changes.
@@ -613,6 +612,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
         if (liveRef.current.repeatMode === "one" && liveRef.current.repeatOneCount === 0) {
             setters.setRepeatOneCount(1);
+            cancelPendingSkip();
             seek(0);
             return;
         }
@@ -630,6 +630,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             controllerRef.current?.pause();
             return;
         }
+        cancelPendingSkip();
         const nextIndex = nextTrack.index;
 
         setters.setCurrentIndex(nextIndex);
@@ -639,12 +640,13 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
         const streamUrl = api.getStreamUrl(liveRef.current.queue[nextIndex].id);
         controllerRef.current?.load(streamUrl, { autoplay: true, expectedDurationS: liveRef.current.queue[nextIndex].duration });
-    }, [setters, liveRef, seek, nextPodcastEpisode]);
+    }, [setters, liveRef, seek, nextPodcastEpisode, cancelPendingSkip]);
 
     const previous = useCallback(() => {
         if (liveRef.current.queue.length === 0) return;
+        cancelPendingSkip();
 
-        if (currentTimeRef.current > 3) {
+        if (getCurrentTime() > 3) {
             seek(0);
             return;
         }
@@ -678,7 +680,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
         const streamUrl = api.getStreamUrl(liveRef.current.queue[prevIndex].id);
         controllerRef.current?.load(streamUrl, { autoplay: true, expectedDurationS: liveRef.current.queue[prevIndex].duration });
-    }, [setters, liveRef, seek]);
+    }, [setters, liveRef, seek, getCurrentTime, cancelPendingSkip]);
 
     const queueSnapshot = useCallback(
         () => ({
@@ -913,7 +915,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const skipBy = useCallback(
         (delta: number) => {
             if (skipAccumulatorRef.current === 0) {
-                skipBaseTimeRef.current = currentTimeRef.current;
+                skipBaseTimeRef.current = getCurrentTime();
             }
             skipAccumulatorRef.current += delta;
             setCurrentTimeRef.current(Math.max(0, skipBaseTimeRef.current + skipAccumulatorRef.current));
@@ -927,7 +929,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 seek(targetTime);
             }, 200);
         },
-        [seek]
+        [seek, getCurrentTime]
     );
     const skipForward = useCallback((seconds: number = 30) => skipBy(seconds), [skipBy]);
     const skipBackward = useCallback((seconds: number = 30) => skipBy(-seconds), [skipBy]);
@@ -1079,6 +1081,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         setCurrentTimeRef.current = playback.setCurrentTime;
         durationRef.current = playback.duration;
     });
+
+    // Whatever changes the song, book or episode drops a skip pressed on the old one.
+    const mediaId = media.currentTrack?.id ?? media.currentAudiobook?.id ?? media.currentPodcast?.id ?? null;
+    useEffect(() => cancelPendingSkip(), [mediaId, cancelPendingSkip]);
 
     // -- Progress saving callbacks --
     const saveAudiobookProgress = useCallback(

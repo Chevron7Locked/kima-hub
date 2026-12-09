@@ -11,18 +11,16 @@ import { useAudioControls } from "@/lib/audio-controls-context";
 import { usePlaybackProgress } from "@/hooks/usePlaybackProgress";
 
 /**
- * Gathers the four playback context reads for full-surface players. The sources
- * stay split so a currentTime tick re-renders only progress readers.
+ * Gathers the playback context reads for full-surface players, minus the time: a player that shows no clock reads
+ * this, so a currentTime tick leaves it alone.
  */
-export function usePlayerControls() {
+export function usePlayerState() {
     const { currentTrack, currentAudiobook, currentPodcast, playbackType } = useCurrentMedia();
     const { volume, isMuted } = useVolumeState();
     const { isShuffle, repeatMode } = usePlayMode();
     const activeOperation = useActiveOperation();
 
     const { isPlaying, isBuffering, audioError } = useAudioPlayback();
-
-    const { duration, displayTime, progress } = usePlaybackProgress();
 
     const {
         pause,
@@ -53,9 +51,6 @@ export function usePlayerControls() {
         isPlaying,
         isBuffering,
         audioError,
-        duration,
-        displayTime,
-        progress,
         pause,
         resumeWithGesture,
         next,
@@ -70,4 +65,11 @@ export function usePlayerControls() {
         toggleShuffle,
         toggleRepeat,
     };
+}
+
+/** usePlayerState plus the duration, shown time and progress: only for a player that draws the clock. */
+export function usePlayerControls() {
+    const state = usePlayerState();
+    const { duration, displayTime, progress } = usePlaybackProgress();
+    return { ...state, duration, displayTime, progress };
 }

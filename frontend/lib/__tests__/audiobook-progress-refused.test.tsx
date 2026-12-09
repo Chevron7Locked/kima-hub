@@ -14,10 +14,10 @@ vi.mock("@/lib/audio-context", () => ({
         pause: vi.fn(),
         resumeWithGesture: vi.fn(),
         playAudiobook: vi.fn(),
-        currentTime: 0,
         updateCurrentTime: vi.fn(),
         seek: vi.fn(),
     }),
+    useCurrentTime: () => 0,
 }));
 vi.mock("@/lib/audio-controls-context", () => ({ useAudioControls: () => ({ playAudiobookAt: vi.fn() }) }));
 vi.mock("@/lib/audio-state-context", () => ({ useAudioSetters: () => ({ setCurrentAudiobook: vi.fn() }) }));

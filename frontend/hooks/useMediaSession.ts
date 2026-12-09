@@ -1,6 +1,6 @@
 import { useEffect, useCallback, useRef } from "react";
 import { useCurrentMedia } from "@/lib/audio-state-context";
-import { useAudioPlayback } from "@/lib/audio-playback-context";
+import { useCurrentTime } from "@/lib/audio-playback-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { useAudioController } from "@/lib/audio-controller-context";
 import { api } from "@/lib/api";
@@ -42,7 +42,7 @@ export function useMediaSession() {
         currentPodcast,
         playbackType,
     } = useCurrentMedia();
-    const { currentTime } = useAudioPlayback();
+    const currentTime = useCurrentTime();
     const { next, previous, seek, pause } = useAudioControls();
 
     const currentTimeRef = useRef(currentTime);
@@ -76,8 +76,10 @@ export function useMediaSession() {
                 // avoid flicker; it corrects to "paused" if the ladder resolves to
                 // error/blocked/paused.
                 navigator.mediaSession.playbackState = "playing";
+            } else if (status === "paused") {
+                navigator.mediaSession.playbackState = "paused";
+                if (pushControllerPosition(controller)) lastPositionUpdateRef.current = Date.now();
             } else if (
-                status === "paused" ||
                 status === "blocked" ||
                 status === "error" ||
                 status === "idle" ||
@@ -224,13 +226,17 @@ export function useMediaSession() {
         }
     }, [currentTrack, currentAudiobook, currentPodcast, playbackType, getAbsoluteUrl]);
 
-    // Position state for lock screen scrubbing (throttled to every 5s)
+    // Position state for lock screen scrubbing: every 5s while playing, at once for a new song.
+    const mediaId = currentTrack?.id ?? currentAudiobook?.id ?? currentPodcast?.id ?? null;
+    const lastMediaIdRef = useRef(mediaId);
     useEffect(() => {
         if (!("mediaSession" in navigator)) return;
         if (!("setPositionState" in navigator.mediaSession)) return;
 
         const now = Date.now();
-        if (now - lastPositionUpdateRef.current < 5000) return;
+        const newMedia = lastMediaIdRef.current !== mediaId;
+        lastMediaIdRef.current = mediaId;
+        if (!newMedia && now - lastPositionUpdateRef.current < 5000) return;
 
         const duration = currentTrack?.duration || currentAudiobook?.duration || currentPodcast?.duration;
         if (duration && currentTime !== undefined) {
@@ -245,5 +251,5 @@ export function useMediaSession() {
                 // the lock screen keeps the last position it was given
             }
         }
-    }, [currentTime, currentTrack, currentAudiobook, currentPodcast]);
+    }, [currentTime, currentTrack, currentAudiobook, currentPodcast, mediaId]);
 }

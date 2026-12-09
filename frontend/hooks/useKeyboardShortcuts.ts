@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useAudio } from "@/lib/audio-context";
+import { useAudio, useAudioPlayback } from "@/lib/audio-context";
 import { useIsTV } from '@/lib/tv-utils';
 import { isTyping } from "@/lib/typing-target";
 
@@ -13,7 +13,6 @@ export function useKeyboardShortcuts() {
     next,
     previous,
     seek,
-    currentTime,
     setVolume,
     volume,
     toggleMute,
@@ -23,6 +22,7 @@ export function useKeyboardShortcuts() {
     currentAudiobook,
     currentPodcast,
   } = useAudio();
+  const { getCurrentTime } = useAudioPlayback();
 
   const isPlayingRef = useRef(isPlaying);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
@@ -41,9 +41,6 @@ export function useKeyboardShortcuts() {
 
   const seekRef = useRef(seek);
   useEffect(() => { seekRef.current = seek; }, [seek]);
-
-  const currentTimeRef = useRef(currentTime);
-  useEffect(() => { currentTimeRef.current = currentTime; }, [currentTime]);
 
   const setVolumeRef = useRef(setVolume);
   useEffect(() => { setVolumeRef.current = setVolume; }, [setVolume]);
@@ -92,13 +89,13 @@ export function useKeyboardShortcuts() {
         case 'arrowright': // Right arrow - Seek forward 10s
           if (playbackType === 'track' || playbackType === 'audiobook' || playbackType === 'podcast') {
             const duration = currentTrackRef.current?.duration || currentAudiobookRef.current?.duration || currentPodcastRef.current?.duration || 0;
-            seekRef.current(Math.min(currentTimeRef.current + 10, duration));
+            seekRef.current(Math.min(getCurrentTime() + 10, duration));
           }
           break;
 
         case 'arrowleft': // Left arrow - Seek backward 10s
           if (playbackType === 'track' || playbackType === 'audiobook' || playbackType === 'podcast') {
-            seekRef.current(Math.max(currentTimeRef.current - 10, 0));
+            seekRef.current(Math.max(getCurrentTime() - 10, 0));
           }
           break;
 
@@ -139,5 +136,5 @@ export function useKeyboardShortcuts() {
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [isTV, playbackType]);
+  }, [isTV, playbackType, getCurrentTime]);
 }

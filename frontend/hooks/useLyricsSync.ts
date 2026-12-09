@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { useAudioPlayback } from "@/lib/audio-playback-context";
+import { useCurrentTime } from "@/lib/audio-playback-context";
 import { useCurrentMedia } from "@/lib/audio-state-context";
 import { api } from "@/lib/api";
 import { parseLRC, type LyricLine } from "@/lib/lyrics-utils";
@@ -24,7 +24,7 @@ interface LyricsSyncState {
 }
 
 export function useLyricsSync(): LyricsSyncState {
-    const { currentTime } = useAudioPlayback();
+    const currentTime = useCurrentTime();
     const { currentTrack } = useCurrentMedia();
 
     const trackId = currentTrack?.id ?? null;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { useAudio } from "@/lib/audio-context";
+import { useAudio, useCurrentTime } from "@/lib/audio-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { useAudioSetters } from "@/lib/audio-state-context";
 import { notify } from "@/lib/notify";
@@ -20,10 +20,10 @@ export function useAudiobookActions(
     pause,
     resumeWithGesture,
     playAudiobook,
-    currentTime,
     updateCurrentTime,
     seek,
   } = useAudio();
+  const currentTime = useCurrentTime();
   const { playAudiobookAt } = useAudioControls();
   const { setCurrentAudiobook } = useAudioSetters();
 

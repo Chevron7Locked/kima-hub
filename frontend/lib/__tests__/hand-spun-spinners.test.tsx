@@ -47,7 +47,6 @@ vi.mock("@/lib/audio-context", () => ({
         currentPodcast: null,
         playbackType: null,
         isPlaying: false,
-        currentTime: 0,
         duration: 0,
         isShuffle: false,
         repeatMode: "off",
@@ -59,6 +58,7 @@ vi.mock("@/lib/audio-context", () => ({
         toggleRepeat: () => {},
         seek: () => {},
     }),
+    useCurrentTime: () => 0,
 }));
 vi.mock("@/hooks/useTVNavigation", () => ({
     useTVNavigation: () => ({ containerRef: { current: null }, focusFirstCard: () => {}, handleKeyDown: () => {} }),

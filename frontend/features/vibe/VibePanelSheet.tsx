@@ -10,7 +10,7 @@ import { QueueTab } from "./tabs/QueueTab";
 import { LyricsView } from "@/components/lyrics/LyricsView";
 import { ActivityOptions, ActivityPane, useActivityCounts, type ActivityView } from "@/components/activity/ActivityBody";
 import { PanelOptions, panelTabId } from "@/components/layout/panelChrome";
-import { usePlayerControls } from "@/hooks/usePlayerControls";
+import { usePlayerState } from "@/hooks/usePlayerControls";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { PlayPauseButton } from "@/components/player/PlayPauseButton";
@@ -108,7 +108,7 @@ export function VibePanelSheet({
     initialQuery,
     intro,
 }: VibePanelSheetProps) {
-    const { playbackType, isPlaying, isBuffering, audioError, pause, resumeWithGesture, openOverlay } = usePlayerControls();
+    const { playbackType, isPlaying, isBuffering, audioError, pause, resumeWithGesture, openOverlay } = usePlayerState();
     const { title: playingTitle, subtitle: playingSubtitle, coverUrl } = useMediaInfo(100);
     const hasPlayback = !!playbackType;
 

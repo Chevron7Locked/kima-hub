@@ -17,9 +17,10 @@ vi.mock("@/lib/tv-utils", async (importOriginal) => ({ ...(await importOriginal<
 vi.mock("@/lib/audio-context", () => ({
     useAudio: () => ({
         currentTrack: null, currentAudiobook: null, currentPodcast: null, playbackType: null, isPlaying: false,
-        pause: vi.fn(), resumeWithGesture: vi.fn(), currentTime: 0, duration: 0, next: vi.fn(), previous: vi.fn(),
+        pause: vi.fn(), resumeWithGesture: vi.fn(), duration: 0, next: vi.fn(), previous: vi.fn(),
         isShuffle: false, toggleShuffle: vi.fn(), repeatMode: "off", toggleRepeat: vi.fn(), seek: vi.fn(),
     }),
+    useCurrentTime: () => 0,
 }));
 vi.mock("@/lib/api", () => ({ api: { getCoverArtUrl: () => "", scanLibrary: vi.fn() } }));
 vi.mock("@/hooks/useSleepTimer", () => ({

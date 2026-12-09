@@ -20,7 +20,7 @@ const PlaybackCtx = createContext<PlaybackState>({});
 const AudioCtx = createContext<AudioStateState>({ currentTrack: null });
 
 vi.mock("@/lib/audio-playback-context", () => ({
-    useAudioPlayback: () => useContext(PlaybackCtx),
+    useCurrentTime: () => (useContext(PlaybackCtx) as { currentTime: number }).currentTime,
 }));
 
 vi.mock("@/lib/audio-state-context", () => ({

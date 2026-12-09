@@ -7,6 +7,7 @@ import {
     useRef,
     useCallback,
     useEffect,
+    useLayoutEffect,
     ReactNode,
     useMemo,
 } from "react";
@@ -19,16 +20,19 @@ import { useFeatures } from "./features-context";
 
 interface AudioPlaybackContextType {
     isPlaying: boolean;
-    currentTime: number;
     duration: number;
     isBuffering: boolean;
     audioError: string | null;
+    /** The latest time, read without subscribing to it: a handler reads it, a render never does. */
+    getCurrentTime: () => number;
     setCurrentTime: (time: number) => void;
     setCurrentTimeFromEngine: (time: number) => void;
     setDuration: (duration: number) => void;
 }
 
 const AudioPlaybackContext = createContext<AudioPlaybackContextType | undefined>(undefined);
+// The playing position changes about 4 times a second, so it has its own context: only what shows it re-renders.
+const AudioTimeContext = createContext<number | undefined>(undefined);
 
 export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     const [isPlaying, setIsPlaying] = useState(false);
@@ -38,6 +42,11 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     const [audioError, setAudioError] = useState<string | null>(null);
 
     const lastSeekTimeRef = useRef(0);
+    const currentTimeRef = useRef(0);
+    useLayoutEffect(() => {
+        currentTimeRef.current = currentTime;
+    }, [currentTime]);
+    const getCurrentTime = useCallback(() => currentTimeRef.current, []);
 
     const setCurrentTimeFromEngine = useCallback((time: number) => {
         if (Date.now() - lastSeekTimeRef.current < 300) return;
@@ -188,20 +197,20 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     const value = useMemo(
         () => ({
             isPlaying,
-            currentTime,
             duration,
             isBuffering,
             audioError,
+            getCurrentTime,
             setCurrentTime: setCurrentTimeWithSeekMark,
             setCurrentTimeFromEngine,
             setDuration,
         }),
         [
             isPlaying,
-            currentTime,
             duration,
             isBuffering,
             audioError,
+            getCurrentTime,
             setCurrentTimeWithSeekMark,
             setCurrentTimeFromEngine,
         ]
@@ -209,7 +218,9 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
 
     return (
         <AudioPlaybackContext.Provider value={value}>
-            {children}
+            <AudioTimeContext.Provider value={currentTime}>
+                {children}
+            </AudioTimeContext.Provider>
         </AudioPlaybackContext.Provider>
     );
 }
@@ -220,4 +231,12 @@ export function useAudioPlayback() {
         throw new Error("useAudioPlayback must be used within AudioPlaybackProvider");
     }
     return context;
+}
+
+export function useCurrentTime() {
+    const time = useContext(AudioTimeContext);
+    if (time === undefined) {
+        throw new Error("useCurrentTime must be used within AudioPlaybackProvider");
+    }
+    return time;
 }

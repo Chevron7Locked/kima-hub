@@ -40,7 +40,6 @@ export function useAudio() {
 
         // Playback
         isPlaying: playback.isPlaying,
-        currentTime: playback.currentTime,
         duration: playback.duration,
         isBuffering: playback.isBuffering,
         audioError: playback.audioError,
