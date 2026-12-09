@@ -8,6 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { plural } from "@/lib/format";
 import { api } from "@/lib/api";
 
 interface ShelfBlock {
@@ -26,7 +27,7 @@ function heardLine(shelf: ShelfBlock | undefined): string | null {
     const pct = Math.round((shelf.tracks.heard / shelf.tracks.total) * 100);
     const never = shelf.neverPlayed;
     if (never <= 0) return `${pct}% of library played`;
-    return `${pct}% of library played · ${never.toLocaleString()} ${never === 1 ? "track" : "tracks"} never played`;
+    return `${pct}% of library played · ${plural(never, "track")} never played`;
 }
 
 export function useShelfSummary() {

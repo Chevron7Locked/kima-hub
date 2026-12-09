@@ -9,10 +9,6 @@ import { pgLower, unaccent } from "./pgTextRules";
 /** Whether the text holds any character outside ASCII, which the database cannot fold case for. */
 export const hasNonAscii = (text: string): boolean => /[^\x00-\x7f]/.test(text);
 
-/** Whether `text` holds `query`, ignoring letter case in every script. */
-export const containsText = (text: string | null | undefined, query: string): boolean =>
-    (text ?? "").normalize("NFC").toLowerCase().includes(query.normalize("NFC").toLowerCase());
-
 const REGEX_SPECIAL = /[\\^$.|?*+()[\]{}]/;
 
 /** The characters a stored letter can be written as for `c`: itself, lower case and upper case. */

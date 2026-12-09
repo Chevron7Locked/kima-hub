@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AudioWaveform, Play, Sparkles, Waypoints } from "lucide-react";
+import { useClickOutside } from "@/hooks/useClickOutside";
 import { normalizeNFC } from "@/lib/format";
 import type { MapTrack } from "./types";
 
@@ -20,7 +21,7 @@ interface TrackMenuProps {
 
 const ITEM = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] transition-colors hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline-none";
 
-/** Right-click on a star: the same four actions as the track panel, at the pointer. */
+/** Right-click on a star: the same four actions as the track panel, at the pointer. Escape closes it. */
 export function TrackMenu({ track, at, avoidRight = 0, onClose, onPlay, onVibe, onSimilar, onSongPath }: TrackMenuProps) {
     const ref = useRef<HTMLDivElement>(null);
     const [pos, setPos] = useState(at);
@@ -37,16 +38,10 @@ export function TrackMenu({ track, at, avoidRight = 0, onClose, onPlay, onVibe, 
         el.querySelector<HTMLButtonElement>("button")?.focus();
     }, [at, avoidRight]);
 
+    useClickOutside([ref], onClose, true, onClose);
     useEffect(() => {
-        const onDown = (e: PointerEvent) => {
-            if (!ref.current?.contains(e.target as Node)) onClose();
-        };
-        document.addEventListener("pointerdown", onDown, true);
         window.addEventListener("wheel", onClose, { passive: true });
-        return () => {
-            document.removeEventListener("pointerdown", onDown, true);
-            window.removeEventListener("wheel", onClose);
-        };
+        return () => window.removeEventListener("wheel", onClose);
     }, [onClose]);
 
     const run = (fn: () => void) => () => { onClose(); fn(); };

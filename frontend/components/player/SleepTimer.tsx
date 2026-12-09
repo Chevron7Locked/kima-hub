@@ -4,12 +4,13 @@ import { useState, useRef } from "react";
 import { Timer } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useSleepTimer } from "@/hooks/useSleepTimer";
+import { plural } from "@/lib/format";
 import { useDialog } from "@/hooks/useDialog";
 
 const PRESETS = [15, 30, 45, 60, 90, 120] as const;
 
 function formatPreset(mins: number): string {
-    if (mins >= 60) return `${mins / 60} hour${mins > 60 ? "s" : ""}`;
+    if (mins >= 60) return plural(mins / 60, "hour");
     return `${mins} minutes`;
 }
 

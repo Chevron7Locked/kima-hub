@@ -8,6 +8,7 @@ import { notify } from "@/lib/notify";
 import { Trash2 } from "lucide-react";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import type { DiscoverConfig } from "@/features/discover/types";
+import { plural } from "@/lib/format";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 interface ConfigSliderProps {
@@ -110,14 +111,13 @@ export function DiscoverSettingsTab({
         try {
             const result = await api.clearDiscoverPlaylist();
 
-            const albums = (n: number) => `${n} album${n !== 1 ? "s" : ""}`;
             const kept = result.lidarrFailed?.length ?? 0;
             const parts = [
-                result.likedMoved > 0 && `moved ${albums(result.likedMoved)} you liked to your library.`,
-                result.activeDeleted > 0 && `deleted ${albums(result.activeDeleted)}.`,
+                result.likedMoved > 0 && `moved ${plural(result.likedMoved, "album")} you liked to your library.`,
+                result.activeDeleted > 0 && `deleted ${plural(result.activeDeleted, "album")}.`,
                 // Lidarr refusing, a file Kima could not delete, or Lidarr off: the server's own alert lists them and
                 // why.
-                kept > 0 && `kept ${albums(kept)} the clear could not finish; the alert says why.`,
+                kept > 0 && `kept ${plural(kept, "album")} the clear could not finish; the alert says why.`,
             ].filter(Boolean);
             notify.info("discover playlist cleared", {
                 message: parts.length > 0 ? parts.join(" ") : "there were no albums to clear.",

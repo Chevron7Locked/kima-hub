@@ -12,6 +12,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { api } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { StatTrackRow } from "./StatTrackRow";
 
 interface FalseStartTrack {
@@ -164,19 +165,19 @@ export function FalseStarts() {
                         </span>{" "}
                         for{" "}
                         <span className="text-[var(--text-primary)]">
-                            {audit.totalListens.toLocaleString()} {audit.totalListens === 1 ? "play" : "plays"}
+                            {plural(audit.totalListens, "play")}
                         </span>
                         {` · ${audit.duplicateRows.toLocaleString()} ${audit.duplicateRows === 1 ? "is a duplicate" : "are duplicates"} written mid-track · merging changes no play counts`}
                     </p>
                     <Button
                         onClick={() =>
                             act("collapse", [], (r) =>
-                                `merged ${(r.removed ?? 0).toLocaleString()} ${(r.removed ?? 0) === 1 ? "duplicate" : "duplicates"}`,
+                                `merged ${plural(r.removed ?? 0, "duplicate")}`,
                             )
                         }
                         isLoading={busy}
                     >
-                        merge {audit.collapsibleRows.toLocaleString()} {audit.collapsibleRows === 1 ? "duplicate" : "duplicates"}
+                        merge {plural(audit.collapsibleRows, "duplicate")}
                     </Button>
                 </div>
             )}
@@ -217,8 +218,8 @@ export function FalseStarts() {
                                 </button>
                                 <span className="t-meta truncate">
                                     {picked.size > 0
-                                        ? `${picked.size} selected · ${pickedStarts.toLocaleString()} ${pickedStarts === 1 ? "play" : "plays"} to remove`
-                                        : `${all.length} ${all.length === 1 ? "track" : "tracks"} with skipped plays`}
+                                        ? `${picked.size} selected · ${plural(pickedStarts, "play")} to remove`
+                                        : `${plural(all.length, "track")} with skipped plays`}
                                 </span>
                             </>
                         )}
@@ -246,7 +247,7 @@ export function FalseStarts() {
                                 ))
                                 : audit.tracks.slice(from, from + rows).map((t) => {
                                     const on = picked.has(t.trackId);
-                                    const plays = `${t.listens.toLocaleString()} ${t.listens === 1 ? "play" : "plays"}`;
+                                    const plays = plural(t.listens, "play");
                                     const counts = `${t.skipped.toLocaleString()} skipped · ${plays}${t.heard > 0 ? ` · ${t.heard} confirmed` : ""}`;
                                     const rule = t.requiredSeconds == null
                                         ? `${clock(t.durationSeconds)} long · too short to count`
@@ -332,9 +333,7 @@ export function FalseStarts() {
                             onClick={() =>
                                 arming
                                     ? act("remove", [...picked], (r) =>
-                                          `removed ${(r.removed ?? 0).toLocaleString()} ${(r.removed ?? 0) === 1 ? "record" : "records"} from ${
-                                              r.tracks ?? 0
-                                          } ${(r.tracks ?? 0) === 1 ? "track" : "tracks"}`,
+                                          `removed ${plural(r.removed ?? 0, "record")} from ${plural(r.tracks ?? 0, "track")}`,
                                       )
                                     : setArming(true)
                             }
@@ -342,15 +341,15 @@ export function FalseStarts() {
                             isLoading={busy}
                         >
                             {arming
-                                ? `delete ${pickedStarts.toLocaleString()} ${pickedStarts === 1 ? "play" : "plays"}?`
-                                : `remove skipped plays (${picked.size} ${picked.size === 1 ? "track" : "tracks"})`}
+                                ? `delete ${plural(pickedStarts, "play")}?`
+                                : `remove skipped plays (${plural(picked.size, "track")})`}
                         </Button>
 
                         <Button
                             variant="ghost"
                             onClick={() =>
                                 act("ignore", [...picked], (r) =>
-                                    `ignored ${r.ignored ?? 0} ${(r.ignored ?? 0) === 1 ? "track" : "tracks"}`,
+                                    `ignored ${plural(r.ignored ?? 0, "track")}`,
                                 )
                             }
                             disabled={busy}

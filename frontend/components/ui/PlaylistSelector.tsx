@@ -9,6 +9,7 @@ import { useDialog } from "@/hooks/useDialog";
 import { useAddToPlaylistMutation } from "@/hooks/useQueries";
 import { announcePlaylistEvent } from "@/lib/playlist-events";
 import type { PlaylistEntry } from "@/lib/playlist-track";
+import { plural } from "@/lib/format";
 import { usePlaylistCreate } from "@/lib/playlist-create";
 
 interface PlaylistSelectorProps {
@@ -32,8 +33,6 @@ interface AddOutcome {
     added: number;
     rejected: number;
 }
-
-const songCount = (n: number) => `${n} song${n === 1 ? "" : "s"}`;
 
 /**
  * Asks what to do with songs the playlist already holds: one song or all of them get add again / skip, a mix gets add
@@ -406,8 +405,8 @@ export function PlaylistSelector({
                 {outcome ? (
                     <div className="p-6 space-y-4">
                         <p className="text-white">
-                            {outcome.added > 0 && `added ${songCount(outcome.added)}. `}
-                            {`${songCount(outcome.rejected)} couldn't be added.`}
+                            {outcome.added > 0 && `added ${plural(outcome.added, "song")}. `}
+                            {`${plural(outcome.rejected, "song")} couldn't be added.`}
                         </p>
                         <div className="flex justify-end">
                             <Button variant="primary" onClick={onClose}>
@@ -468,10 +467,7 @@ export function PlaylistSelector({
                                                 {playlist.name}
                                             </p>
                                             <p className="text-xs text-[var(--text-secondary)] mt-1">
-                                                {playlist.trackCount || 0}{" "}
-                                                {playlist.trackCount === 1
-                                                    ? "track"
-                                                    : "tracks"}
+                                                {plural(playlist.trackCount || 0, "track")}
                                             </p>
                                         </div>
                                         <Plus className="w-5 h-5 text-[var(--text-secondary)] group-hover:text-brand transition-colors ml-2 shrink-0" />

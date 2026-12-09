@@ -3,6 +3,7 @@ import { Mic2 } from "lucide-react";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { cascadeStyle } from "@/lib/motion";
 import { Podcast } from "../types";
+import { plural } from "@/lib/format";
 import { api } from "@/lib/api";
 
 interface LibraryPodcastsGridProps {
@@ -15,7 +16,7 @@ export function LibraryPodcastsGrid({ podcasts }: LibraryPodcastsGridProps) {
             {podcasts.slice(0, 6).map((podcast, index) => {
                 const subtitle =
                     podcast.episodeCount && podcast.episodeCount > 0
-                        ? `${podcast.author || "Podcast"} • ${podcast.episodeCount} ${podcast.episodeCount === 1 ? "episode" : "episodes"}`
+                        ? `${podcast.author || "Podcast"} • ${plural(podcast.episodeCount, "episode")}`
                         : podcast.author || "Podcast";
 
                 return (

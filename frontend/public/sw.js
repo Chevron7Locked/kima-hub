@@ -186,9 +186,4 @@ self.addEventListener('fetch', (event) => {
 
   // Skip other API requests - always go to network
   if (url.pathname.startsWith('/api/')) return;
-
-  // Let Next.js handle its own static assets and navigation - don't cache them.
-  // Next.js already uses immutable cache headers on /_next/static/ and manages
-  // HTML responses with proper cache-control. Caching these in the SW causes
-  // stale CSS/JS after rebuilds (old HTML references old chunk hashes).
 });

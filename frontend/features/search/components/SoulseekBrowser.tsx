@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { Disclosure } from "@/components/ui/Disclosure";
 import { usePublicConfig } from "@/hooks/useQueries";
 import { useIsTV } from "@/lib/tv-utils";
+import { plural } from "@/lib/format";
 import { ACQUIRE_LOCKED } from "@/lib/acquire";
 
 interface SoulseekBrowserProps {
@@ -221,12 +222,12 @@ export function SoulseekBrowser({
                     <>
                         <GradientSpinner size="sm" />
                         <span className="text-sm text-[var(--text-primary)]">
-                            Searching... {results.length} results from {uniqueUserCount} users
+                            Searching... {plural(results.length, "result")} from {plural(uniqueUserCount, "user")}
                         </span>
                     </>
                 ) : (
                     <span className="text-sm text-[var(--text-secondary)]">
-                        Search complete &mdash; {results.length} results from {uniqueUserCount} users
+                        Search complete &mdash; {plural(results.length, "result")} from {plural(uniqueUserCount, "user")}
                     </span>
                 )}
             </div>
@@ -329,7 +330,7 @@ export function SoulseekBrowser({
             {viewMode === "flat" && hasMore && (
                 <div ref={sentinelRef} className="flex items-center justify-center py-4">
                     <span className="text-xs text-[var(--text-muted)]">
-                        Showing {displayResults.length} of {sorted.length} results
+                        Showing {displayResults.length} of {plural(sorted.length, "result")}
                     </span>
                 </div>
             )}
@@ -563,7 +564,7 @@ function GroupedView({
                         onToggle={() => onToggleGroup(username)}
                         label={username}
                         tvSection="search-soulseek-group"
-                        count={`${userResults.length} ${userResults.length === 1 ? "file" : "files"}`}
+                        count={plural(userResults.length, "file")}
                         regionClassName="p-2"
                     >
                         {userResults.map((result, index) => (

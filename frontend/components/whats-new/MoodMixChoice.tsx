@@ -17,6 +17,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { api, type MoodMixDecision, type MoodMixReleaseState } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { opensHere } from "./WhatsNewWindow";
 
 type Busy = "save" | MoodMixDecision | null;
@@ -121,7 +122,7 @@ export function MoodMixChoice({ onNavigate }: { onNavigate?: () => void }) {
     return (
         <div className="flex flex-col gap-3">
             <p className="text-sm text-white/80" data-testid="moodmix-name">
-                {mix.name} &middot; {mix.trackCount} {mix.trackCount === 1 ? "track" : "tracks"}
+                {mix.name} &middot; {plural(mix.trackCount, "track")}
             </p>
             {savedNote ?? (hasSongsToSave && (
                 <Button onClick={save} disabled={busy !== null} data-testid="moodmix-save" className="self-start">

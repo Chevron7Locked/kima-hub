@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useInView } from "@/hooks/useInView";
 import { hourLabel, whenLabel } from "../format";
 import type { ListeningStats } from "../types";
+import { plural } from "@/lib/format";
 import { StatCount, StatTrackRow } from "./StatTrackRow";
 
 /** Backend rows are Sunday-first; read them out Monday-first. */
@@ -154,7 +155,7 @@ export function ListeningClock({ listening, period }: { listening: ListeningStat
                                         aria-label={
                                             n === 0
                                                 ? `${whenLabel(dow, hour)}: no plays`
-                                                : `${whenLabel(dow, hour)}: ${n} ${n === 1 ? "play" : "plays"}`
+                                                : `${whenLabel(dow, hour)}: ${plural(n, "play")}`
                                         }
                                         aria-pressed={opened}
                                         onMouseEnter={() => { if (!open) setAt({ dow, hour }); }}
@@ -227,7 +228,7 @@ export function ListeningClock({ listening, period }: { listening: ListeningStat
                             <span className="text-sm text-[var(--text-primary)]">
                                 {whenLabel(dow, hour)}
                             </span>
-                            <span className="t-meta shrink-0">{n} {n === 1 ? "play" : "plays"}</span>
+                            <span className="t-meta shrink-0">{plural(n, "play")}</span>
                         </button>
                     );
                 })}
@@ -245,7 +246,7 @@ export function ListeningClock({ listening, period }: { listening: ListeningStat
                             <p className="t-meta">
                                 {shownCount === 0
                                     ? "no plays"
-                                    : `${shownCount.toLocaleString()} ${shownCount === 1 ? "play" : "plays"} · ${(
+                                    : `${plural(shownCount, "play")} · ${(
                                           (shownCount / plays) * 100
                                       ).toFixed(1)}% of all plays`}
                                 {isPeak && !open && " · busiest"}

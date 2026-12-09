@@ -19,6 +19,7 @@ import { timeAgo } from "@/lib/relative-time";
 import { ListHeader } from "./ListHeader";
 import { FractionBar } from "../ui/FractionBar";
 import { ActivityRow } from "./ActivityRow";
+import { plural } from "@/lib/format";
 import { RowAction } from "./DownloadRow";
 
 interface ImportJob {
@@ -122,9 +123,7 @@ export function ImportsTab() {
                     {activeImports.length > 0 ? (
                         <span className="text-brand">{activeImports.length} importing</span>
                     ) : (
-                        <>
-                            {pastImports.length} {pastImports.length === 1 ? "import" : "imports"}
-                        </>
+                        plural(pastImports.length, "import")
                     )}
                     {activeImports.length > 0 && pastImports.length > 0 && <> · {pastImports.length} earlier</>}
                 </span>
@@ -160,7 +159,7 @@ function ImportJobCard({
     const facts = [
         statusLabel(job.status),
         isActive && job.albumsTotal > 0 ? `${job.albumsCompleted}/${job.albumsTotal} albums` : null,
-        job.tracksMatched > 0 ? `${job.tracksMatched} tracks matched` : null,
+        job.tracksMatched > 0 ? `${plural(job.tracksMatched, "track")} matched` : null,
     ].filter(Boolean);
 
     return (

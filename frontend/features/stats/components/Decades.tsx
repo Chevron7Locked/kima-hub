@@ -6,6 +6,7 @@
  */
 
 import type { ShelfStats } from "../types";
+import { plural } from "@/lib/format";
 import { useInView } from "@/hooks/useInView";
 
 export function Decades({ decades }: { decades: ShelfStats["decades"] }) {
@@ -82,7 +83,7 @@ export function Decades({ decades }: { decades: ShelfStats["decades"] }) {
                                         transitionDelay: `${i * 70 + 110}ms`,
                                     }}
                                 />
-                                <title>{`${d.decade}s: ${d.heard} of ${d.albums} ${d.albums === 1 ? "album" : "albums"} played`}</title>
+                                <title>{`${d.decade}s: ${d.heard} of ${plural(d.albums, "album")} played`}</title>
                             </g>
                         );
                     })}

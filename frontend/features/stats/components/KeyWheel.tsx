@@ -9,6 +9,7 @@
 import { useMemo, useState } from "react";
 import { useInView } from "@/hooks/useInView";
 import { usePlaySlice } from "../usePlaySlice";
+import { plural } from "@/lib/format";
 import type { Signature } from "../types";
 
 /** Clockwise from the top. Neighbours differ by one sharp or flat. */
@@ -109,7 +110,7 @@ export function KeyWheel({ keys, period }: { keys: NonNullable<Signature["key"]>
                                 strokeWidth="0.7"
                                 role={dead ? undefined : "button"}
                                 tabIndex={dead ? undefined : 0}
-                                aria-label={dead ? undefined : `play ${label.toLowerCase()}, ${plays} ${plays === 1 ? "play" : "plays"}`}
+                                aria-label={dead ? undefined : `play ${label.toLowerCase()}, ${plural(plays, "play")}`}
                                 onPointerEnter={() => setHover({ name: label, plays })}
                                 onPointerLeave={() => setHover(null)}
                                 onFocus={() => setHover({ name: label, plays })}
@@ -196,9 +197,9 @@ export function KeyWheel({ keys, period }: { keys: NonNullable<Signature["key"]>
             <figcaption className="t-meta min-h-[2.5rem] max-w-[30ch]">
                 {hover
                     ? hover.plays > 0
-                        ? `${hover.name.toLowerCase()}: ${hover.plays.toLocaleString()} ${hover.plays === 1 ? "play" : "plays"}`
+                        ? `${hover.name.toLowerCase()}: ${plural(hover.plays, "play")}`
                         : `${hover.name.toLowerCase()}: no plays`
-                    : `outer: major · inner: minor · ${total.toLocaleString()} ${total === 1 ? "play" : "plays"}`}
+                    : `outer: major · inner: minor · ${plural(total, "play")}`}
             </figcaption>
         </figure>
     );

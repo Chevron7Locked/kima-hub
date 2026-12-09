@@ -588,7 +588,7 @@ export default function PlaylistsPage() {
             <PageHeader
                 title="playlists"
                 description={
-                    `${visiblePlaylists.length} ${visiblePlaylists.length === 1 ? "playlist" : "playlists"}` +
+                    plural(visiblePlaylists.length, "playlist") +
                     (hiddenPlaylists.length > 0 ? ` · ${hiddenPlaylists.length} hidden` : "")
                 }
                 actions={

@@ -23,7 +23,7 @@ import express from "express";
 import request from "supertest";
 import { prisma } from "../../utils/db";
 import { artistIdentityKey, normalizeArtistName } from "../artistIdentity";
-import { containsText, foldedPattern, hasNonAscii, searchRows } from "../textMatch";
+import { foldedPattern, hasNonAscii, searchRows } from "../textMatch";
 import { findScannedAlbum } from "../discovery/discoverClearing";
 import { removeDiscoveryAlbum } from "../discovery/lidarrRemoval";
 import { lidarrService } from "../lidarr";
@@ -149,11 +149,7 @@ describe("the test database", () => {
 });
 
 describe("textMatch", () => {
-    it("folds case in every script and spots non-ASCII text", () => {
-        expect(containsText("Björk Guðmundsdóttir", "BJÖRK")).toBe(true);
-        expect(containsText("ДДТ", "ддт")).toBe(true);
-        expect(containsText("坂本龍一", "龍")).toBe(true);
-        expect(containsText(null, "x")).toBe(false);
+    it("spots non-ASCII text", () => {
         expect(hasNonAscii("Björk")).toBe(true);
         expect(hasNonAscii("bjork")).toBe(false);
     });

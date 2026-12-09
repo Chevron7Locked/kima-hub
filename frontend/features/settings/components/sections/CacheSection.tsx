@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FractionBar } from "@/components/ui/FractionBar";
+import { plural } from "@/lib/format";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 
 interface CacheSectionProps {
@@ -129,7 +130,7 @@ function EnrichmentStage({
                     <span>
                         {completed} / {total - missing}
                     </span>
-                    {missing > 0 && <span>{missing} files missing</span>}
+                    {missing > 0 && <span>{plural(missing, "file")} missing</span>}
                     {queued > 0 && (
                         <span className="text-[var(--text-secondary)]">
                             {queued} queued

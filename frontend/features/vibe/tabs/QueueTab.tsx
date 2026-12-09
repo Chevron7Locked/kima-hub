@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { Play, Pause, Music, ChevronUp, ChevronDown, X, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { api } from "@/lib/api";
-import { formatTime } from "@/lib/format";
+import { formatTime, plural } from "@/lib/format";
 import { CachedImage } from "@/components/ui/CachedImage";
 import { shownTitle } from "@/lib/track-title";
 
@@ -95,7 +95,7 @@ export function QueueTab({ withNowPlaying = true }: { withNowPlaying?: boolean }
                 >
                     <span className="font-medium text-[var(--text-primary)]">{opStyle.label}</span>
                     {" -- "}
-                    {trackCount} track{trackCount !== 1 ? "s" : ""}
+                    {plural(trackCount, "track")}
                 </div>
             )}
 
@@ -127,7 +127,7 @@ export function QueueTab({ withNowPlaying = true }: { withNowPlaying?: boolean }
             {queue.length > 0 && (
                 <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/5 px-3 text-xs text-[var(--text-muted)]">
                     <span data-queue-count className="tabular-nums">
-                        {queue.length} {queue.length === 1 ? "track" : "tracks"} in the queue
+                        {plural(queue.length, "track")} in the queue
                     </span>
                     <button
                         type="button"

@@ -4,6 +4,7 @@ import { pathFor } from "@/lib/paths";
 import type { ReactNode } from "react";
 import type { ColorPalette } from "@/hooks/useImageColor";
 import { SpokenHero, type SpokenHeroDetail } from "@/features/spoken/SpokenHero";
+import { plural } from "@/lib/format";
 import type { CategoryRef } from "../types";
 
 interface PodcastHeroProps {
@@ -32,7 +33,7 @@ export function PodcastHero({
     children,
 }: PodcastHeroProps) {
     const details: SpokenHeroDetail[] = [
-        { text: `${episodeCount} ${episodeCount === 1 ? "episode" : "episodes"}` },
+        { text: plural(episodeCount, "episode") },
         ...(inProgressCount > 0
             ? [{ text: `${inProgressCount} in progress`, className: "text-[var(--color-brand)]" }]
             : []),

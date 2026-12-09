@@ -28,6 +28,7 @@ import Link from "next/link";
 import { Play } from "lucide-react";
 import { PERIODS, type Period, type ListeningStats, type StatsResponse } from "@/features/stats/types";
 import { PageMessage } from "@/components/ui/PageMessage";
+import { plural } from "@/lib/format";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 export default function StatsPage() {
@@ -151,7 +152,7 @@ export default function StatsPage() {
             label: "unplayed",
             content: (
                 <Finding
-                    claim={`${shelf.neverPlayed.toLocaleString()} ${shelf.neverPlayed === 1 ? "track" : "tracks"} never played`}
+                    claim={`${plural(shelf.neverPlayed, "track")} never played`}
                     scope={shown === "all" ? undefined : "all time"}
                     evidence={
                         <div className="flex flex-col gap-(--stat-gap-block)">
@@ -260,7 +261,7 @@ function Overview({
             note: "busiest hour of the week",
         },
         signature.concentration && {
-            value: `${signature.concentration.forHalf} ${signature.concentration.forHalf === 1 ? "track" : "tracks"}`,
+            value: plural(signature.concentration.forHalf, "track"),
             note: signature.concentration.forHalf === 1 ? "makes up half your plays" : "make up half your plays",
         },
         signature.key && {

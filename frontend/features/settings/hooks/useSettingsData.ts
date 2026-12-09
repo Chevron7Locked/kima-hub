@@ -16,7 +16,6 @@ export function useSettingsData() {
     const [settings, setSettings] = useState<UserSettings>(defaultSettings);
     const [isLoading, setIsLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [isSaving, setIsSaving] = useState(false);
 
     // An answer that arrives after someone else signed in is dropped.
     const currentUserRef = useRef(userId);
@@ -52,14 +51,11 @@ export function useSettingsData() {
 
     const saveSettings = async (newSettings: UserSettings) => {
         try {
-            setIsSaving(true);
             await api.updateSettings(newSettings);
             setSettings(newSettings);
         } catch (error) {
             console.error("Failed to save settings:", error);
             throw error;
-        } finally {
-            setIsSaving(false);
         }
     };
 
@@ -71,8 +67,6 @@ export function useSettingsData() {
         settings,
         isLoading,
         loadError,
-        isSaving,
-        setSettings,
         updateSettings,
         saveSettings,
         loadSettings,

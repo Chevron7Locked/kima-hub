@@ -262,9 +262,7 @@ export function Sidebar() {
                 href={pathFor("/playlist", playlist.id)}
                 prefetch={false}
                 aria-current={isActive ? "page" : undefined}
-                aria-label={`${playlist.name}, ${playlist.trackCount} ${
-                    playlist.trackCount === 1 ? "song" : "songs"
-                }${shared ? `, shared by ${playlist.user?.username || "someone else"}` : ""}`}
+                aria-label={`${playlist.name}, ${plural(playlist.trackCount, "song")}${shared ? `, shared by ${playlist.user?.username || "someone else"}` : ""}`}
                 title={playlist.name}
                 className={cn(
                     "group flex h-12 items-center gap-2.5 rounded-lg px-2 outline-none",

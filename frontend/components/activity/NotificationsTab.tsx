@@ -18,6 +18,7 @@ import { useNotifications, type Notification } from "@/hooks/useNotifications";
 import { timeAgo } from "@/lib/relative-time";
 import { ListHeader } from "./ListHeader";
 import { ActivityRow } from "./ActivityRow";
+import { plural } from "@/lib/format";
 import { RowAction } from "./DownloadRow";
 
 export function NotificationsTab() {
@@ -81,7 +82,7 @@ export function NotificationsTab() {
         <div className="flex flex-col h-full">
             <ListHeader action={{ label: "clear all", onClick: handleClearAll }}>
                 <span>
-                    {notifications.length} {notifications.length === 1 ? "alert" : "alerts"}
+                    {plural(notifications.length, "alert")}
                     {unread > 0 && <span className="text-brand"> · {unread} new</span>}
                 </span>
             </ListHeader>

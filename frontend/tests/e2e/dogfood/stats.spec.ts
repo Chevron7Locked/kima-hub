@@ -161,7 +161,7 @@ test.describe("Dogfood: stats, filters, audit, queue", () => {
                 expect(
                     body,
                     "the concentration figure the ledger prints must be the one the API returned",
-                ).toContain(`${allTime!.forHalf} ${allTime!.forHalf === 1 ? "track" : "tracks"}`);
+                ).toContain(`${allTime!.forHalf.toLocaleString()} ${allTime!.forHalf === 1 ? "track" : "tracks"}`);
             }
         });
 

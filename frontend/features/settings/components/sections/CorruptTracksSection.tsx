@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/Button";
+import { plural } from "@/lib/format";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 
 export function CorruptTracksSection() {
@@ -45,7 +46,7 @@ export function CorruptTracksSection() {
                         <GradientSpinner size="sm" />
                     ) : (
                         <span className={`text-sm tabular-nums ${count > 0 ? "text-warning": "text-[var(--text-muted)]"}`}>
-                            {count} file{count !== 1 ? "s" : ""}
+                            {plural(count, "file")}
                         </span>
                     )}
                 </div>
@@ -110,7 +111,7 @@ export function CorruptTracksSection() {
                 onClose={() => setShowConfirm(false)}
                 onConfirm={() => clearMutation.mutate()}
                 title="clear the corrupt marks"
-                message={`this clears the corrupt mark on ${count} track${count !== 1 ? "s" : ""}. nothing is deleted. the next library scan reads each file again and marks any that are still broken.`}
+                message={`this clears the corrupt mark on ${plural(count, "track")}. nothing is deleted. the next library scan reads each file again and marks any that are still broken.`}
                 confirmText="clear marks"
                 variant="warning"
             />

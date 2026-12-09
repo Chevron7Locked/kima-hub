@@ -294,19 +294,18 @@ export default function VibePage() {
         setMoodPinned((cur) => (cur === m ? null : m));
     }, [mode, clearAll]);
 
-    // One Escape handler for the page, undoing the latest thing first: the menu,
-    // an open Song Path or Blend panel, a pending song-path pick, then the
-    // selection. Inputs that handle Escape themselves mark the event handled.
+    // One Escape handler for the page, undoing the latest thing first: an open Song Path or Blend panel,
+    // a pending song-path pick, then the selection. The menu and inputs that handle Escape themselves mark it handled.
     const escapeState = useRef({ menu: false, panel: false, drift: false, selected: false });
     useEffect(() => {
-        escapeState.current = { menu: !!menu, panel: showAlchemy || showPathPicker, drift: !!driftSourceId, selected: !!selectedTrackId };
-    }, [menu, showAlchemy, showPathPicker, driftSourceId, selectedTrackId]);
+        escapeState.current = { menu: !!(menu && trackMap.has(menu.trackId)), panel: showAlchemy || showPathPicker, drift: !!driftSourceId, selected: !!selectedTrackId };
+    }, [menu, trackMap, showAlchemy, showPathPicker, driftSourceId, selectedTrackId]);
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key !== "Escape" || e.defaultPrevented) return;
             const state = escapeState.current;
-            if (state.menu) setMenu(null);
-            else if (state.panel) { setShowAlchemy(false); setShowPathPicker(false); resetMode(); }
+            if (state.menu) return;
+            if (state.panel) { setShowAlchemy(false); setShowPathPicker(false); resetMode(); }
             else if (state.drift) setDriftSourceId(null);
             else if (state.selected) selectTrack(null);
             else return;

@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { previewLabels } from "@/lib/preview-labels";
 import { TrackRow } from "@/components/ui/TrackRow";
 import { UnavailableAlbum } from "../types";
+import { plural } from "@/lib/format";
 import { tierColors, tierLabels } from "../constants";
 
 interface UnavailableAlbumsProps {
@@ -39,7 +40,7 @@ export function UnavailableAlbums({
                 >
                     <Music className="w-5 h-5 text-warning" />
                     <span className="text-sm font-medium text-[var(--text-secondary)]">
-                        {unavailable.length} album{unavailable.length !== 1 ? "s" : ""} unavailable
+                        {plural(unavailable.length, "album")} unavailable
                     </span>
                     {isExpanded ? (
                         <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" />

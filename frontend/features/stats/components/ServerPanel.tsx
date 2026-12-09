@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { api } from "@/lib/api";
 import { bytes, uptime } from "../format";
+import { plural } from "@/lib/format";
 import type { SystemStats } from "../types";
 
 export function ServerPanel({ system }: { system: SystemStats }) {
@@ -63,12 +64,12 @@ export function ServerPanel({ system }: { system: SystemStats }) {
                     label="clear finished jobs"
                     confirmLabel="clear jobs?"
                     path="/settings/cleanup-stale-jobs"
-                    done={(r) => `cleared ${(r.totalCleaned ?? 0).toLocaleString()} ${(r.totalCleaned ?? 0) === 1 ? "job" : "jobs"}`}
+                    done={(r) => `cleared ${plural(r.totalCleaned ?? 0, "job")}`}
                 />
                 <Action<RetryFailedResult>
                     label="retry failed analysis"
                     path="/analysis/retry-failed"
-                    done={(r) => `requeued ${(r.reset ?? 0).toLocaleString()} ${(r.reset ?? 0) === 1 ? "track" : "tracks"}`}
+                    done={(r) => `requeued ${plural(r.reset ?? 0, "track")}`}
                 />
             </div>
         </div>

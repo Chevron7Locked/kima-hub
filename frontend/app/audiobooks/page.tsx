@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/Button";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { scrollMainToTop } from "@/lib/scroll";
 import type { Audiobook } from "@/features/audiobook/types";
+import { plural } from "@/lib/format";
 import { coverArtUrl } from "@/lib/cover-art";
 
 type FilterType = "all" | "listening" | "finished";
@@ -378,7 +379,7 @@ export default function AudiobooksPage() {
         <div className="min-h-screen">
             <PageHeader
                 title="Audiobooks"
-                description={`${audiobooks.length} ${audiobooks.length === 1 ? "book" : "books"}`}
+                description={plural(audiobooks.length, "book")}
                 className="pb-2"
             />
 
@@ -418,7 +419,7 @@ export default function AudiobooksPage() {
                         </Button>
 
                         <span className="hidden md:inline text-xs tabular-nums text-[var(--text-muted)] ml-auto">
-                            {filteredBooks.length} {filteredBooks.length === 1 ? "book" : "books"}
+                            {plural(filteredBooks.length, "book")}
                         </span>
                     </div>
 
@@ -483,7 +484,7 @@ export default function AudiobooksPage() {
                     </div>
 
                     <div className="md:hidden text-xs tabular-nums text-[var(--text-muted)]">
-                        {filteredBooks.length} {filteredBooks.length === 1 ? "book" : "books"}
+                        {plural(filteredBooks.length, "book")}
                     </div>
                 </div>
 
@@ -504,7 +505,7 @@ export default function AudiobooksPage() {
                                         >
                                             {pageSeries.map(([seriesName, books], index) => {
                                                 const firstBook = books[0];
-                                                const bookCount = `${books.length} ${books.length === 1 ? "book" : "books"}`;
+                                                const bookCount = plural(books.length, "book");
                                                 return (
                                                     <MediaCard
                                                         key={seriesName}

@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { useInView } from "@/hooks/useInView";
 import { monthLabel, monthLong } from "../format";
 import type { ListeningStats } from "../types";
+import { plural } from "@/lib/format";
 import { StatCount, StatTrackRow } from "./StatTrackRow";
 
 const BUCKETS = 24;
@@ -42,7 +43,7 @@ interface Region {
 
 const brightness = (v: number) => (v < 0.4 ? "dark" : v > 0.6 ? "bright" : "neutral");
 const energyWord = (e: number) => (e < 0.4 ? "low energy" : e > 0.6 ? "high energy" : "medium energy");
-const plays = (n: number) => `${n.toLocaleString()} ${n === 1 ? "play" : "plays"}`;
+const plays = (n: number) => plural(n, "play");
 
 export function ShapePlot({ listening, period }: { listening: ListeningStats; period?: string }) {
     const { shape, drift } = listening;

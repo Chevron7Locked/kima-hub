@@ -51,6 +51,6 @@ describe("a long queue", () => {
         expect(rows.length).toBeGreaterThan(0);
         expect(rows.length).toBeLessThan(100);
         expect(rows[0].querySelector("button")?.getAttribute("aria-label")).toBe("play Track 1");
-        expect(dom.host.querySelector("[data-queue-count]")?.textContent).toBe("10000 tracks in the queue");
+        expect(dom.host.querySelector("[data-queue-count]")?.textContent).toBe("10,000 tracks in the queue");
     });
 });

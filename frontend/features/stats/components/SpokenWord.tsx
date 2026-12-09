@@ -6,6 +6,7 @@
  */
 
 import { hoursValue } from "../format";
+import { plural } from "@/lib/format";
 import type { SpokenStats } from "../types";
 
 export function SpokenWord({ spoken }: { spoken: SpokenStats }) {
@@ -45,12 +46,12 @@ export function SpokenWord({ spoken }: { spoken: SpokenStats }) {
                     lines={[
                         joined([
                             podcasts.subscriptions > 0 &&
-                                `${podcasts.subscriptions} ${podcasts.subscriptions === 1 ? "subscription" : "subscriptions"}`,
+                                plural(podcasts.subscriptions, "subscription"),
                             podcasts.finished > 0 &&
-                                `${podcasts.finished} ${podcasts.finished === 1 ? "episode" : "episodes"} finished`,
+                                `${plural(podcasts.finished, "episode")} finished`,
                         ]),
                         podcasts.backlog > 0 &&
-                            `${podcasts.backlog.toLocaleString()} unplayed ${podcasts.backlog === 1 ? "episode" : "episodes"}`,
+                            plural(podcasts.backlog, "unplayed episode"),
                     ]}
                 />
             )}

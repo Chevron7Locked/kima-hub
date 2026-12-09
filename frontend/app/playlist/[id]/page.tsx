@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useState, useMemo, useRef, useLayoutEffect, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useParams, useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -11,6 +11,7 @@ import { queueSource, useQueueFrom } from "@/lib/queue-source";
 import { cn } from "@/lib/cn";
 import { shuffleArray } from "@/lib/shuffle";
 import { formatHoursMinutes, plural } from "@/lib/format";
+import { useClickOutside } from "@/hooks/useClickOutside";
 import { anchorForScreenMove, queryKeys, usePlaylistQuery, useRemoveFromPlaylistMutation, useDeletePlaylistMutation, useUpdatePlaylistMutation, useSetPlaylistReverseMutation, useMoveTrackInPlaylistMutation, usePublicConfig } from "@/hooks/useQueries";
 import { usePreview } from "@/hooks/usePreview";
 import { useLeaveDeletedPlaylist } from "@/hooks/useLeaveDeletedPlaylist";
@@ -181,6 +182,7 @@ export default function PlaylistDetailPage() {
     const [shareLoading, setShareLoading] = useState(false);
     const [shareCopied, setShareCopied] = useState(false);
     const [showSharePopover, setShowSharePopover] = useState(false);
+    const shareRef = useRef<HTMLDivElement>(null);
     const preview = usePreview();
     const listRef = useRef<HTMLDivElement>(null);
     const scrollContainerRef = useRef<HTMLElement | null>(null);
@@ -193,22 +195,13 @@ export default function PlaylistDetailPage() {
         scrollContainerRef.current = el;
     }, []);
 
-    useEffect(() => {
-        if (!showSharePopover) return;
-        const handleClickOutside = (e: MouseEvent) => {
-            const target = e.target as HTMLElement;
-            if (!target.closest("[data-share-popover]")) {
-                setShowSharePopover(false);
-            }
-        };
-        const timer = setTimeout(() => {
-            document.addEventListener("click", handleClickOutside);
-        }, 0);
-        return () => {
-            clearTimeout(timer);
-            document.removeEventListener("click", handleClickOutside);
-        };
-    }, [showSharePopover]);
+    useClickOutside([shareRef], () => setShowSharePopover(false), showSharePopover, () => {
+        setShowSharePopover(false);
+        const now = document.activeElement;
+        if (!now || now === document.body || shareRef.current?.contains(now)) {
+            shareRef.current?.querySelector("button")?.focus();
+        }
+    });
 
     const handlePlayPreview = (pendingId: string) =>
         preview.toggle(pendingId, api.getPendingTrackPreviewStreamUrl(playlistId, pendingId));
@@ -886,7 +879,7 @@ export default function PlaylistDetailPage() {
                         )}
 
                         {playlist.isOwner && (
-                            <div className="relative" data-share-popover>
+                            <div className="relative" ref={shareRef}>
                                 <MediaActionButton
                                     icon={shareLoading ? <GradientSpinner size="sm" /> : <Share2 className="w-5 h-5" />}
                                     label="share playlist"
@@ -988,8 +981,7 @@ export default function PlaylistDetailPage() {
                             <div className="flex items-center gap-2">
                                 <AlertCircle className="w-4 h-4 text-danger-light" />
                                 <span className="text-xs tabular-nums text-danger-light">
-                                    {playlist.pendingCount} track
-                                    {playlist.pendingCount !== 1 ? "s" : ""} failed to
+                                    {plural(playlist.pendingCount, "track")} failed to
                                     download
                                 </span>
                             </div>
