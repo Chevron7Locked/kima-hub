@@ -30,8 +30,8 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_BUILD_TYPE=$NEXT_PUBLIC_BUILD_TYPE
 ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
 
-# Build Next.js application
-RUN npm run build
+# Build Next.js application, then drop dev dependencies: next start needs only the runtime ones.
+RUN npm run build && npm prune --omit=dev && npm cache clean --force
 
 # Stage 3: Production (Hardened)
 FROM node:24-trixie-slim

@@ -17,15 +17,16 @@ RUN pip3 install --no-cache-dir 'numpy==1.24.3' \
     && pip3 install --no-cache-dir --no-deps 'tf2onnx==1.16.1' 'onnx==1.14.1'
 
 # Essentia dev1389 from source: the reference pass needs TensorflowInputMusiCNN.
-RUN curl -fsSL --retry 5 -o essentia.tar.gz \
+WORKDIR /reprove/essentia-src
+RUN curl -fsSL --retry 5 -o /reprove/essentia.tar.gz \
         'https://github.com/MTG/essentia/archive/36ec3d929402d491cbbb1120c54631e8c205b0ff.tar.gz' \
-    && mkdir essentia-src && tar xzf essentia.tar.gz -C essentia-src --strip-components=1 \
-    && cd essentia-src \
+    && tar xzf /reprove/essentia.tar.gz --strip-components=1 \
     && python3 waf configure --mode=release --with-python \
     && python3 waf -j"$(nproc)" \
     && python3 waf install \
     && ldconfig \
-    && cd /reprove && rm -rf essentia-src essentia.tar.gz
+    && rm -rf /reprove/essentia-src /reprove/essentia.tar.gz
+WORKDIR /reprove
 
 COPY pb/ ./pb/
 COPY models/ ./models/
@@ -35,8 +36,7 @@ COPY convert_musicnn.py musicnn_onnx.py ./
 # fresh onnx/ directory, and gate the FRESH conversion against the VENDORED
 # reference answers. Then gate the VENDORED onnx on the same answers: both
 # must pass, which ties the committed artifacts to the committed sources.
-RUN cd /reprove \
-    && (cd pb && sha256sum -c onnx-source.sha256) \
+RUN (cd pb && sha256sum -c onnx-source.sha256) \
     && (cd models && sha256sum -c MANIFEST.sha256) \
     && python3 convert_musicnn.py convert pb fresh-onnx \
     && python3 convert_musicnn.py gate fresh-onnx models/musicnn-answers.npz \

@@ -22,6 +22,7 @@ The image is published for `linux/amd64` and `linux/arm64`.
 ```bash
 docker run -d \
   --name kima \
+  --stop-timeout 30 \
   -p 3030:3030 \
   -v /path/to/your/music:/music \
   -v kima_data:/data \
@@ -29,6 +30,8 @@ docker run -d \
 ```
 
 Open `http://localhost:3030` and create your account. The first account you create becomes the administrator.
+
+`--stop-timeout 30` (`stop_grace_period: 30s` in Compose) gives Kima time to finish its work in hand and close its database cleanly when the container stops. Docker's default of 10 seconds can cut the database off mid-shutdown.
 
 Two folders matter:
 
@@ -49,6 +52,7 @@ services:
             - kima_data:/data
         extra_hosts:
             - "host.docker.internal:host-gateway"
+        stop_grace_period: 30s
         restart: unless-stopped
 
 volumes:

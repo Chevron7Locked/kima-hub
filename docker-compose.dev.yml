@@ -14,9 +14,9 @@
 
 services:
     postgres:
-        # Pinned to the pgvector release verified in production (0.8.6): the
+        # Pinned to the newest 0.8.x pgvector, the series the all-in-one installs: the
         # pg16 float tag moves across releases on pull.
-        image: pgvector/pgvector:0.8.6-pg16
+        image: pgvector/pgvector:0.8.7-pg16
         container_name: kima_v1_pg
         environment:
             POSTGRES_USER: kima
@@ -34,7 +34,7 @@ services:
             retries: 5
 
     redis:
-        image: redis:8.0-alpine
+        image: redis:8.2-alpine
         container_name: kima_v1_redis
         ports:
             - "6390:6379"

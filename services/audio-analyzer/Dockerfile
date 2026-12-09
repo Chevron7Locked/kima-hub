@@ -21,33 +21,31 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
         libeigen3-dev libfftw3-dev libyaml-dev libsamplerate0-dev \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
-
 # The main image's versions. Essentia is built from the pinned source on every architecture (no Linux arm64 wheel
 # exists), so amd64 and arm64 run the same build; numpy 1.24.4 is the sound-vector parity pin.
+WORKDIR /tmp/essentia-src
 RUN pip3 install --no-cache-dir 'numpy==1.24.4' 'onnxruntime==1.30.0' pyyaml six redis psycopg2-binary \
     && curl -fsSL --retry 5 -o /tmp/essentia.tar.gz \
         'https://github.com/MTG/essentia/archive/36ec3d929402d491cbbb1120c54631e8c205b0ff.tar.gz' \
-    && mkdir /tmp/essentia-src && tar xzf /tmp/essentia.tar.gz -C /tmp/essentia-src --strip-components=1 \
-    && cd /tmp/essentia-src \
+    && tar xzf /tmp/essentia.tar.gz --strip-components=1 \
     && python3 waf configure --mode=release --with-python \
     && python3 waf -j"$(nproc)" \
     && python3 waf install \
     && ldconfig \
-    && cd / && rm -rf /tmp/essentia-src /tmp/essentia.tar.gz \
     && apt-get purge -y --auto-remove build-essential pkg-config curl ca-certificates \
         libeigen3-dev libfftw3-dev libyaml-dev libsamplerate0-dev \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /tmp/essentia-src /tmp/essentia.tar.gz
+WORKDIR /app
 
-# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
-RUN pip3 install --no-cache-dir 'setuptools==80.10.2'
+# The base image's pip 24.0 and setuptools 79 (vendoring wheel 0.45.1 and jaraco.context 5.3.0) carry fixed advisories.
+RUN pip3 install --no-cache-dir 'pip==26.3' 'setuptools==84.2.1'
 
 # MusiCNN and its heads as vendored ONNX, checked on this image's own ONNX
 # Runtime against the vendored reference answers. The answers stay in the image:
 # the analyzer checks its GPU session against them at every start.
 COPY services/audio-analyzer/models/ /app/models/
 COPY services/audio-analyzer/convert_musicnn.py services/audio-analyzer/musicnn_onnx.py /tmp/musicnn-gate/
-RUN cd /tmp/musicnn-gate && python3 convert_musicnn.py gate /app/models /app/models/musicnn-answers.npz \
+RUN python3 /tmp/musicnn-gate/convert_musicnn.py gate /app/models /app/models/musicnn-answers.npz \
     && rm -rf /tmp/musicnn-gate
 
 # analyzer.py imports classifier and musicnn_onnx at load. The wrapper puts the shared

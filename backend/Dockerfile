@@ -1,4 +1,4 @@
-# Stage 1: Dependencies (all deps for tsx runtime)
+# Stage 1: Dependencies (runtime only: tsx is a runtime dependency)
 FROM node:24-trixie-slim AS deps
 
 WORKDIR /app
@@ -7,8 +7,7 @@ WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma/
 
-# Install ALL dependencies (tsx needs dev dependencies)
-RUN npm ci && \
+RUN npm ci --omit=dev && \
     npm cache clean --force
 
 # Generate Prisma Client
@@ -29,7 +28,6 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     openssl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy all node_modules (including tsx)
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/package*.json ./
 COPY --from=deps /app/prisma ./prisma

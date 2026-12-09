@@ -42,20 +42,19 @@ RUN ln -s /usr/local/bin/node /usr/local/bin/nodejs \
 
 # Point-release the base layer before anything is installed, so a cached base digest still gets the current
 # Debian security updates.
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* && apt-get update
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
-# Add the PostgreSQL 16 repository (Debian 13 ships PostgreSQL 17)
-RUN apt-get install -y --no-install-recommends \
+# The PostgreSQL 16 repository (Debian 13 ships PostgreSQL 17), then the system dependencies (Python 3.11 and pip come
+# from the base image), in one step so the install never reads package lists from a cached layer. pgvector stays on
+# 0.8.x (0.8.7 verified): ef_search and iterative_scan behaviour varies by version. PostgreSQL is pinned to one exact
+# build, which the archive repo keeps installable.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gnupg lsb-release curl ca-certificates && \
     echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
     echo "deb http://apt-archive.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg-archive main" >> /etc/apt/sources.list.d/pgdg.list && \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg && \
-    apt-get update
-
-# System dependencies (Python 3.11 and pip come from the base image). pgvector stays on 0.8.x (0.8.6 verified):
-# ef_search and iterative_scan behaviour varies by version. PostgreSQL is pinned to one exact build, which the
-# archive repo above keeps installable.
-RUN apt-get install -y --no-install-recommends \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
     postgresql-16=16.16-1.pgdg13+1 \
     postgresql-client-16=16.16-1.pgdg13+1 \
     postgresql-contrib-16 \
@@ -104,7 +103,9 @@ RUN pip3 install --no-cache-dir \
     # pins msgpack 1.2.3, the fixed release for GHSA-j586-36cw-2gc2.
     'bullmq==3.4.5' \
     'msgpack==1.2.3' \
-    'yt-dlp>=2024.12.0'
+    'yt-dlp>=2024.12.0' \
+    # bullmq pins semver 3.1.0 exactly; 3.1.3 is its patch release fixing CVE-2026-140095.
+    && pip3 install --no-cache-dir --no-deps 'semver==3.1.3'
 
 # ML dependencies, exact pins: the sound vectors and MusiCNN parity were validated on them (same pins as
 # services/audio-analyzer-clap/requirements.txt, checked by test_onnx_runtime_ready.py). CLAP runs on ONNX Runtime only;
@@ -119,11 +120,11 @@ RUN pip3 install --no-cache-dir \
 # Essentia for signal analysis and MusiCNN's input features (MusiCNN runs on ONNX Runtime; no TensorFlow). Built from
 # source at dev1389 (upstream 36ec3d92) on every architecture, as wheels exist for x86_64 only; it matches the wheel to
 # 1e-6 on library tracks. The gate below proves it works here; a failed build fails the image.
+WORKDIR /tmp/essentia-src
 RUN pip3 install --no-cache-dir 'numpy==1.24.4' 'six' 'pyyaml' \
     && curl -fsSL --retry 5 -o /tmp/essentia.tar.gz \
         'https://github.com/MTG/essentia/archive/36ec3d929402d491cbbb1120c54631e8c205b0ff.tar.gz' \
-    && mkdir /tmp/essentia-src && tar xzf /tmp/essentia.tar.gz -C /tmp/essentia-src --strip-components=1 \
-    && cd /tmp/essentia-src \
+    && tar xzf /tmp/essentia.tar.gz --strip-components=1 \
     && python3 waf configure --mode=release --with-python \
     && python3 waf -j"$(nproc)" \
     && python3 waf install \
@@ -132,7 +133,8 @@ RUN pip3 install --no-cache-dir 'numpy==1.24.4' 'six' 'pyyaml' \
     && if [ -d /usr/local/lib/python3/dist-packages/essentia ] && [ ! -e "$LIB/essentia" ]; then \
         mv /usr/local/lib/python3/dist-packages/essentia "$LIB/"; fi \
     && python3 -c 'import essentia; print("essentia importable:", essentia.__version__)' \
-    && cd / && rm -rf /tmp/essentia-src /tmp/essentia.tar.gz
+    && rm -rf /tmp/essentia-src /tmp/essentia.tar.gz
+WORKDIR /app/audio-analyzer
 
 # numpy 1.24.4 is what Essentia, the MusiCNN gate and the CLAP parity were validated with.
 # Force exact wheel versions so the resolver cannot leave an incompatible scipy.
@@ -144,9 +146,9 @@ RUN pip3 uninstall -y scipy numpy || true \
 # Fail fast during build if the CLAP ONNX runtime stack imports cleanly.
 RUN python3 -c "import numpy, scipy, onnxruntime, librosa, transformers; from transformers import RobertaTokenizer; from transformers.audio_utils import spectrogram, mel_filter_bank, window_function; print(f'CLAP ONNX deps OK: ort={onnxruntime.__version__} transformers={transformers.__version__} numpy={numpy.__version__}')" 
 
-# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
+# The base image's pip 24.0 and setuptools 79 (vendoring wheel 0.45.1 and jaraco.context 5.3.0) carry fixed advisories.
 # Upgraded after the source builds above, so they keep the setuptools they were validated with.
-RUN pip3 install --no-cache-dir 'setuptools==80.10.2'
+RUN pip3 install --no-cache-dir 'pip==26.3' 'setuptools==84.2.1'
 
 # Cleanup
 RUN pip cache purge \
@@ -158,7 +160,7 @@ RUN pip cache purge \
 # the analyzer checks its GPU session against them at every start.
 COPY services/audio-analyzer/models/ /app/models/
 COPY services/audio-analyzer/convert_musicnn.py services/audio-analyzer/musicnn_onnx.py /tmp/musicnn-gate/
-RUN cd /tmp/musicnn-gate && python3 convert_musicnn.py gate /app/models /app/models/musicnn-answers.npz \
+RUN python3 /tmp/musicnn-gate/convert_musicnn.py gate /app/models /app/models/musicnn-answers.npz \
     && rm -rf /tmp/musicnn-gate
 
 # analyzer.py imports classifier and musicnn_onnx at load.
@@ -182,7 +184,7 @@ COPY services/audio-analyzer-clap/test_fixtures/ /app/audio-analyzer-clap/test_f
 
 # Prove the analyzer is importable in the image, so a missing file fails the
 # build instead of shipping a dead analyzer. Needs no model weights.
-RUN cd /app/audio-analyzer-clap && python3 -c "import onnx_backend; print('[CLAP] onnx_backend importable')"
+RUN PYTHONPATH=/app/audio-analyzer-clap python3 -c "import onnx_backend; print('[CLAP] onnx_backend importable')"
 
 # ============================================================
 # CLAP ONNX WEIGHTS -- PUBLIC SOURCES ONLY, SHA-GATED IN THE BUILDER
@@ -210,8 +212,7 @@ RUN ROB='https://huggingface.co/roberta-base/resolve/e2da8e2f811d1448a5b465c236f
 # Build-time parity gate: embed the tracked fixtures offline (HF_HUB_OFFLINE=1, so the baked cache must suffice) and
 # require cosine >= 0.999 against expected_music_embeddings.npy, laion_clap's own embeddings on the music checkpoint.
 # Any preprocessing or toolchain drift fails the build. The text encoder is exercised end to end too.
-RUN cd /app/audio-analyzer-clap \
-    && HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 verify_runtime.py
+RUN HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 /app/audio-analyzer-clap/verify_runtime.py
 
 # Create database readiness check script
 RUN cat > /app/wait-for-db.sh << 'EOF'
@@ -348,6 +349,8 @@ user=root
 
 [program:postgres]
 command=/usr/lib/postgresql/16/bin/postgres -D /data/postgres
+; Fast shutdown: SIGTERM waits for every client to leave; INT ends their sessions and closes cleanly.
+stopsignal=INT
 user=postgres
 autostart=true
 autorestart=true
@@ -369,7 +372,8 @@ stderr_logfile_maxbytes=0
 priority=20
 
 [program:backend]
-command=/bin/bash -c "/app/wait-for-db.sh 120 && cd /app/backend && node dist/index.js"
+; exec, so supervisor's stop signal reaches node and its graceful shutdown runs.
+command=/bin/bash -c "/app/wait-for-db.sh 120 && exec node dist/index.js"
 autostart=true
 autorestart=true
 startretries=3
@@ -383,7 +387,8 @@ priority=30
 
 [program:frontend]
 ; Idle connections stay open longer than a reverse proxy keeps its own (nginx: 60 s), so the proxy always closes first.
-command=/bin/bash -c "sleep 10 && cd /app/frontend && exec node node_modules/next/dist/bin/next start -H 0.0.0.0 -p 3030 --keepAliveTimeout 65000"
+command=/bin/bash -c "sleep 10 && exec node node_modules/next/dist/bin/next start -H 0.0.0.0 -p 3030 --keepAliveTimeout 65000"
+directory=/app/frontend
 autostart=true
 autorestart=true
 stdout_logfile=/dev/stdout
@@ -394,7 +399,8 @@ environment=NODE_ENV="production",BACKEND_URL="http://localhost:3006",PORT="3030
 priority=40
 
 [program:audio-analyzer]
-command=/bin/bash -c "/app/wait-for-db.sh 120 && cd /app/audio-analyzer && KIMA_GPU_FOR=analysis /app/audio-analyzer-clap/gpu_env.sh python3 analyzer.py"
+command=/bin/bash -c "/app/wait-for-db.sh 120 && KIMA_GPU_FOR=analysis exec /app/audio-analyzer-clap/gpu_env.sh python3 analyzer.py"
+directory=/app/audio-analyzer
 autostart=true
 autorestart=true
 startretries=3
@@ -407,7 +413,8 @@ environment=DATABASE_URL="postgresql://kima:kima@localhost:5432/kima",REDIS_URL=
 priority=50
 
 [program:audio-analyzer-clap]
-command=/bin/bash -c "/app/wait-for-db.sh 120 && cd /app/audio-analyzer-clap && ./gpu_env.sh python3 analyzer.py"
+command=/bin/bash -c "/app/wait-for-db.sh 120 && exec ./gpu_env.sh python3 analyzer.py"
+directory=/app/audio-analyzer-clap
 autostart=true
 autorestart=true
 startretries=3

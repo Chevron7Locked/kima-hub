@@ -52,13 +52,13 @@ if [ -z "${FRONTEND_IMAGE:-}" ]; then
   BUILT="$BUILT $FRONTEND_IMAGE"
 fi
 
-docker pull -q pgvector/pgvector:0.8.6-pg16 >/dev/null
-docker pull -q redis:8.0-alpine >/dev/null
+docker pull -q pgvector/pgvector:0.8.7-pg16 >/dev/null
+docker pull -q redis:8.2-alpine >/dev/null
 docker network create "$NET" >/dev/null
 docker run -d --name "$ID-pg" --network "$NET" \
   -e POSTGRES_USER=kima -e POSTGRES_PASSWORD=kima -e POSTGRES_DB=kima \
-  pgvector/pgvector:0.8.6-pg16 >/dev/null
-docker run -d --name "$ID-redis" --network "$NET" redis:8.0-alpine >/dev/null
+  pgvector/pgvector:0.8.7-pg16 >/dev/null
+docker run -d --name "$ID-redis" --network "$NET" redis:8.2-alpine >/dev/null
 
 i=0
 until docker exec "$ID-pg" pg_isready -U kima >/dev/null 2>&1; do

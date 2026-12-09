@@ -18,7 +18,7 @@ The GPU runtime is for Linux on x86-64 only. Kima on ARM, on a Mac or without a 
 Run the all-in-one image with:
 
 ```bash
-docker run -d --name kima --gpus all \
+docker run -d --name kima --gpus all --stop-timeout 30 \
   --device /dev/nvidia0 --device /dev/nvidiactl \
   --device /dev/nvidia-uvm --device /dev/nvidia-uvm-tools \
   -p 3030:3030 \

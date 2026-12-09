@@ -122,8 +122,8 @@ With the split stack you can also build the web app with `NEXT_PUBLIC_API_URL` s
 | --- | --- | --- |
 | 3030 | Web app. The only port you publish. | All setups |
 | 3006 | API server | Inside the all-in-one image; published by the split stack |
-| 5432 | Postgres | Inside the all-in-one image; published by the split stack |
-| 6379 | Redis | Inside the all-in-one image; published by the split stack |
+| 5432 | Postgres | Inside the all-in-one image; published by the split stack on this machine only (`127.0.0.1`) |
+| 6379 | Redis | Inside the all-in-one image; published by the split stack on this machine only (`127.0.0.1`) |
 | 5455, 6390 | Postgres and Redis for development | `docker-compose.dev.yml` |
 
 ## Storage paths

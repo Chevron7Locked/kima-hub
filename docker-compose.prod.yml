@@ -39,6 +39,8 @@ services:
     # Fix Redis memory overcommit warning
     sysctls:
       - vm.overcommit_memory=1
+    # Stopping finishes the work in hand, then closes the database: more than Docker's default 10 s.
+    stop_grace_period: 30s
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "/app/healthcheck.js"]

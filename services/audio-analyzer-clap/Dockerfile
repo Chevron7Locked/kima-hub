@@ -55,10 +55,12 @@ WORKDIR /app
 
 # Torch-free: requirements.txt carries the ONNX stack only, pinned.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    # bullmq pins semver 3.1.0 exactly; 3.1.3 is its patch release fixing CVE-2026-140095.
+    && pip install --no-cache-dir --no-deps 'semver==3.1.3'
 
-# The base image's setuptools 79 vendors wheel 0.45.1 and jaraco.context 5.3.0, both with fixed HIGH advisories.
-RUN pip install --no-cache-dir 'setuptools==80.10.2'
+# The base image's pip 24.0 and setuptools 79 (vendoring wheel 0.45.1 and jaraco.context 5.3.0) carry fixed advisories.
+RUN pip install --no-cache-dir 'pip==26.3' 'setuptools==84.2.1'
 
 # Application code -- ALL of the runtime modules. analyzer.py imports
 # onnx_backend at module load, which loads music_clap_mel and music_clap_onnx.

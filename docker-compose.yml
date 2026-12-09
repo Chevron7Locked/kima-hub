@@ -105,9 +105,9 @@ services:
     # ==============================================================================
 
     postgres:
-        # Pinned to the pgvector release verified in production (0.8.6): the
+        # Pinned to the newest 0.8.x pgvector, the series the all-in-one installs: the
         # pg16 float tag moves across releases on pull.
-        image: pgvector/pgvector:0.8.6-pg16
+        image: pgvector/pgvector:0.8.7-pg16
         container_name: kima_db
         environment:
             POSTGRES_USER: ${POSTGRES_USER:-kimadb}
@@ -116,7 +116,8 @@ services:
         volumes:
             - postgres_data:/var/lib/postgresql/data
         ports:
-            - "${POSTGRES_PORT:-5432}:5432"
+            # This machine only: the password defaults to changeme.
+            - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
         restart: unless-stopped
         healthcheck:
             # IMPORTANT:
@@ -133,10 +134,11 @@ services:
             retries: 5
 
     redis:
-        image: redis:8.0-alpine
+        image: redis:8.2-alpine
         container_name: kima_redis
         ports:
-            - "${REDIS_PORT:-6379}:6379"
+            # This machine only: Redis here has no password, and the image turns protected mode off.
+            - "127.0.0.1:${REDIS_PORT:-6379}:6379"
         restart: unless-stopped
         healthcheck:
             test: ["CMD", "redis-cli", "ping"]

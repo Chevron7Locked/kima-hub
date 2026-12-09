@@ -143,6 +143,7 @@ After each update, Kima shows a short list of what changed, sometimes with a not
 ```bash
 docker run -d \
   --name kima \
+  --stop-timeout 30 \
   -p 3030:3030 \
   -v /path/to/your/music:/music \
   -v kima_data:/data \
@@ -165,6 +166,7 @@ services:
             - kima_data:/data
         extra_hosts:
             - "host.docker.internal:host-gateway"
+        stop_grace_period: 30s
         restart: unless-stopped
 
 volumes:

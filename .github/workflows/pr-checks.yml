@@ -81,7 +81,7 @@ jobs:
         # falls back to locally; the test setup creates and migrates it itself.
         services:
             postgres:
-                image: pgvector/pgvector:0.8.6-pg16
+                image: pgvector/pgvector:0.8.7-pg16
                 env:
                     POSTGRES_USER: test
                     POSTGRES_PASSWORD: test
@@ -95,7 +95,7 @@ jobs:
                     --health-retries 5
             # Queues, locks and the analyzers' report secret run on a real Redis in the tests too.
             redis:
-                image: redis:8.0-alpine
+                image: redis:8.2-alpine
                 ports:
                     - 6379:6379
                 options: >-
@@ -128,7 +128,7 @@ jobs:
         runs-on: ubuntu-latest
         services:
             redis:
-                image: redis:8.0-alpine
+                image: redis:8.2-alpine
                 ports:
                     - 6379:6379
                 options: >-
