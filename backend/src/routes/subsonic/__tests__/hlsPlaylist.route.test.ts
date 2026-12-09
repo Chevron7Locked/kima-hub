@@ -24,14 +24,19 @@ const PASSWORD = "correct horse battery staple";
 const app = express();
 app.use("/rest", subsonicRouter);
 
+// The mime strings are the codec names the library scan stores.
+const MP3: [string, string] = ["mp3", "MPEG 1 Layer 3"];
 const song = (suffix: string) => `${P}-${suffix}`;
-const SONGS: Record<string, { title: string; displayTitle?: string; duration: number; album?: string; corrupt?: boolean; missing?: boolean }> = {
+const SONGS: Record<string, { title: string; displayTitle?: string; duration: number; album?: string; corrupt?: boolean; missing?: boolean; file?: [string, string] }> = {
     plain: { title: "Plain Song", duration: 247.4 as number },
     edited: { title: "Raw", displayTitle: "Shown\r\n#EXT-X-ENDLIST\nTitle", duration: 61 },
     unmeasured: { title: "Unmeasured", duration: 0 },
     corrupt: { title: "Corrupt", duration: 10, corrupt: true },
     gone: { title: "Gone", duration: 10, missing: true },
     discover: { title: "Discover", duration: 10, album: "discover" },
+    flac: { title: "Flac", duration: 30, file: ["flac", "FLAC"] },
+    m4a: { title: "M4a", duration: 30, file: ["m4a", "MPEG-4/AAC"] },
+    aac: { title: "Aac", duration: 30, file: ["aac", "AAC"] },
 };
 
 let credentials: { u: string; p: string };
@@ -54,7 +59,8 @@ beforeAll(async () => {
                 displayTitle: s.displayTitle,
                 trackNo: 1,
                 duration: Math.round(s.duration),
-                filePath: `${song(key)}.flac`,
+                filePath: `${song(key)}.${(s.file ?? MP3)[0]}`,
+                mime: (s.file ?? MP3)[1],
                 fileModified: new Date(),
                 fileSize: 1,
                 corrupt: !!s.corrupt,
@@ -92,6 +98,17 @@ describe.each(["/rest/hls.view", "/rest/hls.m3u8"])("%s", (path) => {
             "#EXT-X-ENDLIST",
             "",
         ]);
+    });
+
+    it("streams an MP3 as it is, and asks for the MP3 transcode of any other format, which a playlist cannot carry", async () => {
+        const urlOf = async (key: string) => lines((await hls(path, { id: song(key), bitRate: "192" })).text)[5];
+        expect(await urlOf("plain")).not.toContain("format=");
+        for (const key of ["flac", "m4a", "aac"]) {
+            const params = new URL(await urlOf(key)).searchParams;
+            expect(params.get("format")).toBe("mp3");
+            expect(params.get("maxBitRate")).toBe("192");
+            expect(params.get("id")).toBe(song(key));
+        }
     });
 
     it("keeps the bitRate cap on the stream url, the first of a list, without its size", async () => {

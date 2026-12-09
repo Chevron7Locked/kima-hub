@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../utils/db";
 import { subsonicError, subsonicOk, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { DIRECT_PARAMS, knownSuffix, mapSongs, songFormat, transcodeParamsFor, wrap } from "./mappers";
+import { DIRECT_PARAMS, SONG_WITH_ARTIST, knownSuffix, mapSongs, songFormat, transcodeParamsFor, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
 import { resolveWithinMusicRoot } from "../library/trackPath";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
@@ -47,13 +47,11 @@ function parseExpires(value: unknown): { ok: true; expiresAt: Date | null | unde
     return Number.isNaN(date.getTime()) ? { ok: false } : { ok: true, expiresAt: date };
 }
 
-const SONG_WITH_ALBUM = { album: { include: { artist: true } } } as const;
-
 type ShareEntityType = "track" | "album" | "playlist";
 
 /** The playable songs a share covers, as Subsonic entries, in the share's order. */
 async function shareEntries(entityType: ShareEntityType, entityId: string) {
-    const tracks = await songsOfShare({ entityType, entityId }, SONG_WITH_ALBUM);
+    const tracks = await songsOfShare({ entityType, entityId }, SONG_WITH_ARTIST);
     return mapSongs(tracks);
 }
 

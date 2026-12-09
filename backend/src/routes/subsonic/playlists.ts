@@ -4,7 +4,7 @@ import { rankForPosition } from "../../utils/lexoRank";
 import { allocateAppendRanks, deletePlaylist, lockPlaylist, nextSort, replaceItems } from "../../services/playlistService";
 import { prisma } from "../../utils/db";
 import { subsonicOk, subsonicError, SubsonicError } from "../../utils/subsonicResponse";
-import { mapSongs, wrap } from "./mappers";
+import { SONG_WITH_ARTIST, mapSongs, wrap } from "./mappers";
 import { announcePlaylistChange } from "../../services/playlistEvents";
 import { PLAYABLE_SONG, playableSongSql, withPlayableIds } from "../../utils/playableSong";
 import { one, many } from "../../utils/subsonicParams";
@@ -87,7 +87,7 @@ function loadPlaylist(id: string) {
             items: {
                 where: SHOWN,
                 orderBy: { rank: "asc" },
-                include: { track: { include: { album: { include: { artist: true } } } } },
+                include: { track: { include: SONG_WITH_ARTIST } },
             },
         },
     });

@@ -6,10 +6,13 @@ function senderTrusted(req: Request): boolean {
     return trusts(req.socket.remoteAddress ?? "", 0);
 }
 
-/** The host the browser asked for: `X-Kima-Host` (the web app) or `X-Forwarded-Host`, from a trusted sender. */
+const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/;
+
+/** The host the browser asked for: `X-Kima-Host` (the web app) or `X-Forwarded-Host`, from a trusted sender and only
+ * as `host[:port]` or a bracketed IPv6 with an optional port; any other value falls back to the Host header. */
 export function requestHost(req: Request): string | undefined {
-    const carried = req.get("x-kima-host") || req.get("x-forwarded-host");
-    if (carried && senderTrusted(req)) return carried.split(",")[0].trim();
+    const carried = (req.get("x-kima-host") || req.get("x-forwarded-host"))?.split(",")[0].trim();
+    if (carried && HOST_SHAPE.test(carried) && senderTrusted(req)) return carried;
     return req.get("host");
 }
 

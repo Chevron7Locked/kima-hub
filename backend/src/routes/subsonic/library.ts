@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma, Prisma } from "../../utils/db";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { type AlbumColumns, ARTIST_SELECT, ALBUM_WITH_PLAYABLE_SONGS, mapArtist, mapAlbum, mapAlbumChild, mapSongs, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
+import { type AlbumColumns, ARTIST_SELECT, ALBUM_WITH_PLAYABLE_SONGS, playableSongById, mapArtist, mapAlbum, mapAlbumChild, mapSongs, coverArtId, artistPicture, wrap, clamp, parseIntParam } from "./mappers";
 import { effectiveYearSql, getEffectiveYear } from "../../utils/dateFilters";
 import { LEADING_ARTICLES, unaccent } from "../../services/pgTextRules";
 import { LIBRARY_LOCATION, PLAYABLE_ALBUM_WHERE, albumHasPlayableSongSql } from "../../services/libraryFilters";
@@ -242,16 +242,7 @@ libraryRouter.all("/getSong.view", wrap(async (req, res) => {
     const id = one(req, "id");
     if (!id) return missingParam(req, res, "id");
 
-    const track = await prisma.track.findFirst({
-        where: { id, ...PLAYABLE_SONG },
-        include: {
-            album: {
-                include: {
-                    artist: ARTIST_SELECT,
-                },
-            },
-        },
-    });
+    const track = await playableSongById(id);
     if (!track) {
         return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
     }

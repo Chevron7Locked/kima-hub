@@ -3,7 +3,7 @@ import { prisma } from "../../utils/db";
 import { PLAYABLE_SONG, withPlayableIds } from "../../utils/playableSong";
 import { logger } from "../../utils/logger";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
-import { ARTIST_SELECT, mapSongs, wrap } from "./mappers";
+import { SONG_WITH_ARTIST, mapSongs, wrap } from "./mappers";
 import { one, many } from "../../utils/subsonicParams";
 
 export const starredRouter = Router();
@@ -16,15 +16,7 @@ const starredRoute = (key: "starred2" | "starred") => wrap(async (req, res) => {
     const liked = await prisma.likedTrack.findMany({
         where: { userId, track: PLAYABLE_SONG },
         include: {
-            track: {
-                include: {
-                    album: {
-                        include: {
-                            artist: ARTIST_SELECT,
-                        },
-                    },
-                },
-            },
+            track: { include: SONG_WITH_ARTIST },
         },
         orderBy: [{ likedAt: "desc" }, { trackId: "asc" }],
     });

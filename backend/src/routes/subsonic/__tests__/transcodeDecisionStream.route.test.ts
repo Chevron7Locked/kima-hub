@@ -199,9 +199,12 @@ it("stream.view, download.view and hls.view follow the same rule", async () => {
     expect((await request(app()).get(`/rest/stream.view?id=${track("flac")}&format=opus`)).headers["content-type"]).toBe("audio/flac");
     // A download is always the file itself.
     expect((await request(app()).get(`/rest/download.view?id=${track("flac")}&maxBitRate=128`)).headers["content-type"]).toBe("audio/flac");
-    // HLS hands the client a stream.view link carrying its bitrate as the cap.
+    // HLS hands the client a stream.view link asking for an MP3 under its bitrate, which a playlist can carry.
     const hls = await request(app()).get(`/rest/hls.view?id=${track("flac")}&bitRate=192`);
-    expect(hls.text).toMatch(new RegExp(`/rest/stream\\.view\\?id=${track("flac")}&maxBitRate=192`));
+    const link = hls.text.split("\n").find((l) => l.includes("/rest/stream.view"))!;
+    expect(link).toContain(`id=${track("flac")}&format=mp3&maxBitRate=192`);
+    const segment = await asBuffer(request(app()).get(link.slice(link.indexOf("/rest/"))));
+    expect([segment.headers["content-type"], servedKbps(segment.body) <= 192]).toEqual(["audio/mpeg", true]);
 });
 
 it("transcodeParams Kima would not hand out are an error, not a stream", async () => {

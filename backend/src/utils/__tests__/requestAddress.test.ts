@@ -56,6 +56,31 @@ describe("a trusted sender", () => {
     });
 });
 
+describe("a carried host that is not host[:port] or a bracketed IPv6 with an optional port", () => {
+    it.each([
+        ["a space", "music.example.com evil.example"],
+        ["a #", "music.example.com#evil"],
+        ["a /", "music.example.com/evil"],
+        ["an @", "user@evil.example"],
+        ["nothing", ""],
+        ["a bare colon", "music.example.com:"],
+        ["a path after the port", "music.example.com:3030/x"],
+    ])("falls back to the Host header for %s", async (_what, carried) => {
+        for (const header of ["X-Kima-Host", "X-Forwarded-Host"]) {
+            const res = await request(appWith(1)).get("/").set({ Host: "kima:3006", [header]: carried });
+            expect(res.body).toEqual({ host: "kima:3006", base: "http://kima:3006" });
+        }
+    });
+
+    it.each(["music.example.com", "192.168.1.20:3030", "[::1]", "[fd7a:115c::1]:3030", "kima-hub_1.local:8080"])(
+        "keeps %s",
+        async (carried) => {
+            const res = await request(appWith(1)).get("/").set({ Host: "kima:3006", "X-Kima-Host": carried });
+            expect(res.body.host).toBe(carried);
+        },
+    );
+});
+
 describe("a sender that `trust proxy` does not trust", () => {
     it("is reached at the Host and scheme the connection itself carried, whatever the headers say", async () => {
         const res = await request(appWith(false))

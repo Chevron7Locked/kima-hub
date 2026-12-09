@@ -8,7 +8,7 @@ import { isFileGone } from "../../utils/errors";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { getAudioStreamingService } from "../../services/audioStreaming";
 import { config } from "../../config";
-import { ARTIST_SELECT, artistPicture, mapSongs, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
+import { SONG_WITH_ARTIST, artistPicture, mapSongs, playableSongById, serveFromTranscodeParams, splitCoverArtId, type SubsonicServe, wrap } from "./mappers";
 import { planSubsonicSong } from "./streamPlan";
 import { normalizeArtistName } from "../../services/artistIdentity";
 import { accentBlind, containsAccentBlindSql } from "../../services/textMatch";
@@ -104,13 +104,7 @@ playbackRouter.all("/getNowPlaying.view", wrap(async (req, res) => {
     const tracks = trackIds.length > 0
         ? await prisma.track.findMany({
               where: { id: { in: trackIds }, ...PLAYABLE_SONG },
-              include: {
-                  album: {
-                      include: {
-                          artist: ARTIST_SELECT,
-                      },
-                  },
-              },
+              include: SONG_WITH_ARTIST,
           })
         : [];
 
@@ -146,15 +140,14 @@ playbackRouter.all(["/hls.view", "/hls.m3u8.view"], wrap(async (req, res) => {
     const id = one(req, "id");
     if (!id) return missingParam(req, res, "id");
 
-    const track = await prisma.track.findFirst({
-        where: { id, ...PLAYABLE_SONG },
-        include: { album: { include: { artist: ARTIST_SELECT } } },
-    });
+    const track = await playableSongById(id);
     if (!track) return subsonicError(req, res, SubsonicError.NOT_FOUND, "Song not found");
     const [song] = await mapSongs([track]);
 
     const streamParams = new URLSearchParams();
     streamParams.set("id", track.id);
+    // A playlist's segment must be a format HLS allows: an .mp3 file is streamed as it is, any other as Kima's MP3.
+    if (path.extname(track.filePath ?? "").toLowerCase() !== ".mp3") streamParams.set("format", "mp3");
 
     const firstBitRate = one(req, "bitRate");
     if (firstBitRate?.trim()) {
@@ -410,7 +403,7 @@ playbackRouter.all("/getBookmarks.view", wrap(async (req, res) => {
     const userId = req.user!.id;
     const bookmarks = await prisma.subsonicBookmark.findMany({
         where: { userId, track: PLAYABLE_SONG },
-        include: { track: { include: { album: { include: { artist: true } } } } },
+        include: { track: { include: SONG_WITH_ARTIST } },
         orderBy: [{ created: "asc" }, { trackId: "asc" }],
     });
 

@@ -7,6 +7,7 @@ import { isLosslessCodec } from "../../utils/audioCodec";
 import { isWebAddress } from "../../utils/webAddress";
 import { getEffectiveYear } from "../../utils/dateFilters";
 import type { Prisma } from "@prisma/client";
+import { prisma } from "../../utils/db";
 import { PLAYABLE_SONG } from "../../utils/playableSong";
 import { shownGenresOfSongs, type GenreAlbum, type GenreArtist } from "../../utils/genreSql";
 
@@ -14,6 +15,14 @@ import { shownGenresOfSongs, type GenreAlbum, type GenreArtist } from "../../uti
 export const ARTIST_SELECT = {
     select: { id: true, name: true, normalizedName: true, displayName: true, genres: true, userGenres: true },
 } as const;
+
+/** A song with its album and the album's artist: what the song mappers read. */
+export const SONG_WITH_ARTIST = { album: { include: { artist: ARTIST_SELECT } } } satisfies Prisma.TrackInclude;
+
+/** The playable song with this id, with what the song mappers read, or null for any other. */
+export function playableSongById(id: string) {
+    return prisma.track.findFirst({ where: { id, ...PLAYABLE_SONG }, include: SONG_WITH_ARTIST });
+}
 
 /** An album with its artist and its playable songs in disc and track order. */
 export const ALBUM_WITH_PLAYABLE_SONGS = {
