@@ -113,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         token?: string
     ) => {
         try {
+            forgetUnrecordedNotifications();
             const userData = await api.login(username, password, token);
 
             if (userData.requires2FA) {
