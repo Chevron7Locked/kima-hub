@@ -105,7 +105,7 @@ it("caches a file whose host states no size, and stores the size of the file it 
     const got = await download("no-length");
     expect(got.cached).not.toBeNull();
     expect(got.bytes).toBe(BODY.length);
-    expect(got.storedSize).toBe(BODY.length);
+    expect(got.storedSize).toBe(BigInt(BODY.length));
 }, 30_000);
 
 it("caches from a host that refuses an identity carrying a web address", async () => {
@@ -117,7 +117,7 @@ it("caches from a host that refuses an identity carrying a web address", async (
 it("caches a file sized by the host's Content-Length, not by the feed's declared length", async () => {
     const got = await download("full");
     expect(got.cached).not.toBeNull();
-    expect(got.storedSize).toBe(BODY.length);
+    expect(got.storedSize).toBe(BigInt(BODY.length));
 }, 30_000);
 
 it("keeps nothing from a download that ends short of the host's Content-Length", async () => {

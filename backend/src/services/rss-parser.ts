@@ -57,6 +57,31 @@ interface FeedNotModifiedResult {
 
 type ParseFeedResult = FeedFetchResult | FeedNotModifiedResult;
 
+/** The largest value a 32-bit database column holds: an episode's length, number and season. */
+const INT4_MAX = 2147483647;
+
+/** A feed's figure when it is a whole number from `min` to `max`, else undefined. A feed's figures are its word, not a
+ * fact: one with a fraction or trailing text, below `min` or past what is stored is unknown, and never stops its
+ * episode being stored. */
+function feedWhole(text: unknown, min: number, max: number): number | undefined {
+    const n = typeof text === "string" && /^\s*\d+\s*$/.test(text) ? Number(text) : NaN;
+    return Number.isSafeInteger(n) && n >= min && n <= max ? n : undefined;
+}
+
+/** Every string in a parsed feed with each lone surrogate (an entity such as `&#xD800;`) made U+FFFD: the database
+ * refuses one, and one bad title must not lose a show's new episodes. A parsed feed holds only strings, arrays and
+ * plain objects, which is all it copies. */
+function wellFormed<T>(value: T): T {
+    if (typeof value === "string") {
+        return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD") as T;
+    }
+    if (Array.isArray(value)) return value.map(wellFormed) as T;
+    if (value && typeof value === "object") {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wellFormed(v)])) as T;
+    }
+    return value;
+}
+
 /** A feed that could not be fetched or read; its cause says which (utils/upstream tells them apart). */
 export class FeedReadError extends UpstreamReplyError {
     name = "FeedReadError";
@@ -124,7 +149,8 @@ class RSSParserService {
                 return { notModified: true };
             }
 
-            const feed = await this.parser.parseString(response.data as string);
+            // XML allows no NUL character and Postgres text refuses one, so a feed carrying it loses it here.
+            const feed = wellFormed(await this.parser.parseString((response.data as string).replace(/\u0000/g, "")));
 
             const podcast: RSSPodcast = {
                 title: feed.title || "Unknown Podcast",
@@ -152,9 +178,11 @@ class RSSParserService {
                             return null;
                         }
 
-                        // An item with no readable date takes today's, so it can still be listed and stored.
+                        // An item with no readable date, or one past year 9999 (which the database refuses), takes
+                        // today's, so it can still be listed and stored.
                         const parsedDate = item.pubDate ? new Date(item.pubDate) : null;
-                        const published = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : null;
+                        const year = parsedDate?.getUTCFullYear() ?? NaN;
+                        const published = parsedDate && year >= 1 && year <= 9999 ? parsedDate : null;
 
                         const episode: RSSEpisode = {
                             guid: item.guid || item.link || item.title || "",
@@ -169,19 +197,14 @@ class RSSParserService {
                             ),
                             publishedAt: published ?? new Date(),
                             publishedGiven: published !== null,
-                            episodeNumber: (item as any).itunesEpisode
-                                ? parseInt((item as any).itunesEpisode)
-                                : undefined,
-                            season: (item as any).itunesSeason
-                                ? parseInt((item as any).itunesSeason)
-                                : undefined,
+                            episodeNumber: feedWhole((item as any).itunesEpisode, 0, INT4_MAX),
+                            season: feedWhole((item as any).itunesSeason, 0, INT4_MAX),
                             imageUrl:
                                 this.extractImageUrl(item) ||
                                 podcast.imageUrl ||
                                 undefined,
-                            fileSize: audioEnclosure.length
-                                ? parseInt(audioEnclosure.length)
-                                : undefined,
+                            // 0 is how many feeds say "not known".
+                            fileSize: feedWhole(audioEnclosure.length, 1, Number.MAX_SAFE_INTEGER),
                             mimeType: audioEnclosure.type || "audio/mpeg",
                         };
 
@@ -273,20 +296,12 @@ class RSSParserService {
         );
     }
 
-    /** An itunes:duration in seconds: "HH:MM:SS", "MM:SS" or plain seconds; 0 when unreadable. */
+    /** An itunes:duration in seconds: "HH:MM:SS", "MM:SS" or plain seconds; 0 when unreadable or past storing. */
     private parseDuration(duration?: string): number {
-        if (!duration) return 0;
-
-        const asNumber = parseInt(duration);
-        if (!isNaN(asNumber) && asNumber.toString() === duration) {
-            return asNumber;
-        }
-
-        const parts = duration.split(":").map((p) => parseInt(p));
-        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-        if (parts.length === 2) return parts[0] * 60 + parts[1];
-
-        return 0;
+        const parts = duration?.trim().match(/^(?:(\d+):)?(?:(\d+):)?(\d+)(?:\.\d+)?$/);
+        if (!parts) return 0;
+        const seconds = parts.slice(1).reduce((total, p) => (p === undefined ? total : total * 60 + Number(p)), 0);
+        return seconds <= INT4_MAX ? seconds : 0;
     }
 
     private parseExplicit(explicit?: string): boolean {

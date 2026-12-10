@@ -531,7 +531,7 @@ model PodcastEpisode {
   episodeNumber Int?
   season        Int?
   imageUrl      String?
-  fileSize      Int?
+  fileSize      BigInt?
   mimeType      String?                  @default("audio/mpeg")
   createdAt     DateTime                 @default(now())
   searchVector  Unsupported("tsvector")?

@@ -123,6 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Progress saves retry.** Audiobook and podcast progress that fails to save is tried again at the same spot, a "finished" mark survives a session expiring, and a podcast with no length from the player still shows how far you are.
 - **The lock screen matches the progress bar**, multi-file audiobooks no longer jump, and a saved position reaches it at once.
 - **Podcast episodes from hosts like The Daily** no longer sit at 0:00 the first time they play.
+- **A feed listing a wrong size, length, episode number or date no longer stops a show's new episodes being stored**; the bad figure counts as unknown, and a stray null or broken character in a feed no longer does either. A downloaded episode over 2 GiB is kept, and a length given with fractions of a second (`2400.5`) is read instead of shown as none.
 - A paused queue's play button says "resume", the 0s decade station plays the 0s, and a show that lists an episode twice counts it once.
 
 #### Setup and sign-in

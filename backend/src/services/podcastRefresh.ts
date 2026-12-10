@@ -62,7 +62,7 @@ export async function refreshPodcastFeed(podcastId: string): Promise<{ newEpisod
         // A figure the feed leaves out (no date, no length, no size) is not the feed saying it changed.
         if (ep.publishedGiven !== false && have.publishedAt.getTime() !== ep.publishedAt.getTime()) changes.publishedAt = ep.publishedAt;
         if (!measured && ep.duration > 0 && have.duration !== ep.duration) changes.duration = ep.duration;
-        if (!measured && ep.fileSize != null && have.fileSize !== ep.fileSize) changes.fileSize = ep.fileSize;
+        if (!measured && ep.fileSize != null && have.fileSize !== BigInt(ep.fileSize)) changes.fileSize = ep.fileSize;
         if (Object.keys(changes).length > 0) {
             await prisma.podcastEpisode.updateMany({ where: { id: have.id }, data: changes });
         }

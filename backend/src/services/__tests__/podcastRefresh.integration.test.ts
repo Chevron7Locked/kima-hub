@@ -123,7 +123,7 @@ it("updates an episode already stored to the feed's current fields, keeping its 
         description: "new notes",
         audioUrl: "https://cdn.example.invalid/new.mp3",
         duration: 2400,
-        fileSize: 9000,
+        fileSize: 9000n,
     });
     expect(ep.publishedAt.toISOString()).toBe("2026-01-05T00:00:00.000Z");
     const progress = await prisma.podcastProgress.findFirstOrThrow({ where: { episodeId: `${P}-ep1`, userId: USER } });
@@ -148,7 +148,7 @@ it("leaves the measured length and size of an episode whose copy is cached", asy
     const ep = await prisma.podcastEpisode.findUniqueOrThrow({ where: { id: `${P}-ep1` } });
     expect(ep.title).toBe("New title");
     expect(ep.duration).toBe(100);
-    expect(ep.fileSize).toBe(5);
+    expect(ep.fileSize).toBe(5n);
 });
 
 it("keeps the stored date, length and size when the feed gives none of its own", async () => {
@@ -161,7 +161,7 @@ it("keeps the stored date, length and size when the feed gives none of its own",
     const ep = await prisma.podcastEpisode.findUniqueOrThrow({ where: { id: `${P}-ep1` } });
     expect(ep.publishedAt.toISOString()).toBe("2025-12-01T00:00:00.000Z");
     expect(ep.duration).toBe(100);
-    expect(ep.fileSize).toBe(5);
+    expect(ep.fileSize).toBe(5n);
 });
 
 it("stores every new episode in one insert, and counts only the rows it stored when a refresh raced it", async () => {
@@ -227,7 +227,7 @@ describe("a cached copy of an episode", () => {
         expect(await prisma.podcastDownload.count({ where: { episodeId: `${P}-ep1` } })).toBe(0);
         // The measured figures belonged to the old audio, so the feed's replace them.
         const ep = await prisma.podcastEpisode.findUniqueOrThrow({ where: { id: `${P}-ep1` } });
-        expect(ep).toMatchObject({ audioUrl: "https://cdn.example.invalid/new.mp3", duration: 2400, fileSize: 9000 });
+        expect(ep).toMatchObject({ audioUrl: "https://cdn.example.invalid/new.mp3", duration: 2400, fileSize: 9000n });
     });
 
     it("is dropped when a download filed it after the refresh read the episode, before the new address was saved", async () => {

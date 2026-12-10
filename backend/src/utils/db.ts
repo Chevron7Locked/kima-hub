@@ -28,8 +28,8 @@ export const prisma = new PrismaClient({
     },
 });
 
-// A song's size is a bigint (a file can pass 2 GiB), which JSON refuses; any row sent or cached whole writes it as a
-// number, exact to 8 PiB. Prisma's documented answer; code that reads the size converts it itself.
+// A song's or podcast episode's size is a bigint (a file can pass 2 GiB), which JSON refuses; any row sent or cached
+// whole writes it as a number, exact to 8 PiB. Prisma's documented answer; code that reads the size converts it itself.
 declare global {
     interface BigInt {
         toJSON(): number;
