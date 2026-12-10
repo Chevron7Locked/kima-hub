@@ -38,7 +38,7 @@ type SongRow = {
     filePath: string | null;
     mime: string | null;
     bitrate: number | null;
-    fileSize: number | null;
+    fileSize: bigint | null;
     albumId: string;
     albumTitle: string;
     albumDisplayTitle: string | null;

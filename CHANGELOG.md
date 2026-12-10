@@ -115,6 +115,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scans report once, to the right people.** The first-scan page and sync button no longer wait forever on a scan the server forgot, a failed scan is reported once after its last try, and it reaches the person who started it and the admins.
 - **Subsonic apps see the real file type** of Monkey's Audio, WMA, WavPack, DSF, AAC, Ogg and WAV songs, and lossless copies (Monkey's Audio, float WAV and AIFF, DSF) win when Kima picks the best copy of a song. A lossy (hybrid) WavPack stops counting as lossless.
 - **A corrupt or replaced file is read again** when its size changes, an unreadable song is no longer reported on every scan, and a good copy that returns plays again.
+- **Song files over 2 GiB are filed** (a long hi-res WAV or DSF); a scan used to list them as errors and they never appeared.
 - Subsonic playlist edits with a removed song answer "song not found", and bookmarks list oldest first.
 
 #### Playback, audiobooks and podcasts

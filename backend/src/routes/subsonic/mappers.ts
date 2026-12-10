@@ -110,7 +110,8 @@ export type TrackRow = {
     mime: string | null;
     /** The file's own bitrate in kbps as the scan read it; null until the file is next read. */
     bitrate: number | null;
-    fileSize: number | null;
+    /** Bytes, 64-bit: a file can pass 2 GiB. */
+    fileSize: bigint | null;
 };
 
 // The versions Kima stores are ten hex characters; only those are told from an id's own characters.
@@ -231,7 +232,7 @@ export function mapSong(track: TrackRow, album: SongAlbum, artistName: string, a
         "@_track": track.trackNo || undefined,
         "@_discNumber": track.discNumber ?? undefined,
         "@_year": shownAlbumYear(album),
-        "@_size": track.fileSize ?? undefined,
+        "@_size": track.fileSize === null ? undefined : Number(track.fileSize),
         "@_contentType": audioMime(track) ?? "audio/mpeg",
         "@_suffix": knownSuffix(track) ?? "mp3",
         "@_albumId": album.id,

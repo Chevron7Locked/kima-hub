@@ -7,8 +7,8 @@ import { logger } from "./logger";
 const parsedLimit = parseInt(process.env.DATABASE_POOL_SIZE || "20", 10);
 const parsedTimeout = parseInt(process.env.DATABASE_POOL_TIMEOUT || "30", 10);
 /** The most connections the client keeps in its pool. */
-export const connectionLimit = Number.isNaN(parsedLimit) ? 20 : parsedLimit;
-const poolTimeout = Number.isNaN(parsedTimeout) ? 30 : parsedTimeout;
+export const connectionLimit = parsedLimit >= 1 ? parsedLimit : 20;
+const poolTimeout = parsedTimeout >= 1 ? parsedTimeout : 30;
 
 export const prisma = new PrismaClient({
     log:
@@ -27,6 +27,17 @@ export const prisma = new PrismaClient({
         },
     },
 });
+
+// A song's size is a bigint (a file can pass 2 GiB), which JSON refuses; any row sent or cached whole writes it as a
+// number, exact to 8 PiB. Prisma's documented answer; code that reads the size converts it itself.
+declare global {
+    interface BigInt {
+        toJSON(): number;
+    }
+}
+BigInt.prototype.toJSON = function (this: bigint) {
+    return Number(this);
+};
 
 // Log pool configuration on startup
 logger.info(

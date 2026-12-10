@@ -254,7 +254,7 @@ describe("a file that is empty or changed in size", () => {
 
         expect(parseFile).toHaveBeenCalled();
         const row = await prisma.track.findUniqueOrThrow({ where: { filePath: path.join("album", "a.mp3") } });
-        expect(row.fileSize).toBe(fs.statSync(file).size);
+        expect(row.fileSize).toBe(BigInt(fs.statSync(file).size));
     });
 
     it("does not read a song whose stored size is unknown (0) when its time is unchanged", async () => {

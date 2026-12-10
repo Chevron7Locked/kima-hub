@@ -78,13 +78,13 @@ describe("a file replaced while a scan reads its tags", () => {
         });
 
         await new MusicScannerService().scanLibrary(musicDir);
-        expect((await song()).fileSize).toBe(before.size);
+        expect((await song()).fileSize).toBe(BigInt(before.size));
 
         (parseFile as jest.Mock).mockClear();
         await new MusicScannerService().scanLibrary(musicDir);
 
         expect(parseFile).toHaveBeenCalled();
-        expect((await song()).fileSize).toBe(fs.statSync(file).size);
+        expect((await song()).fileSize).toBe(BigInt(fs.statSync(file).size));
     });
 });
 

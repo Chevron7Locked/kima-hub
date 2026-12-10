@@ -8,7 +8,7 @@ import { mapSong, songFormat, type TrackRow } from "../mappers";
 
 const album = { id: "alb", title: "Album", displayTitle: null, year: null, originalYear: null, displayYear: null };
 const song = (mime: string | null, filePath: string, bitrate: number | null = null) => {
-    const track: TrackRow = { id: "t", title: "T", displayTitle: null, trackNo: 1, discNumber: null, duration: 200, filePath, mime, bitrate, fileSize: 1 };
+    const track: TrackRow = { id: "t", title: "T", displayTitle: null, trackNo: 1, discNumber: null, duration: 200, filePath, mime, bitrate, fileSize: 1n };
     const row = mapSong(track, album, "Artist", "art");
     return { contentType: row["@_contentType"], suffix: row["@_suffix"], bitRate: row["@_bitRate"], format: songFormat(track) };
 };

@@ -118,9 +118,7 @@ async function fingerprint(moodSignature: string): Promise<string> {
             (SELECT "builtAt" FROM matching_state WHERE id = 'default') AS matching
         ${MAPPED}
     `;
-    const raw = JSON.stringify([EXPORT_VERSION, row, moodSignature, plays], (_k, v) =>
-        typeof v === "bigint" ? v.toString() : v
-    );
+    const raw = JSON.stringify([EXPORT_VERSION, row, moodSignature, plays]);
     return '"' + crypto.createHash("sha256").update(raw).digest("hex").slice(0, 32) + '"';
 }
 

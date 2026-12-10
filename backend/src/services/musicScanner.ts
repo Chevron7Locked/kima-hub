@@ -309,7 +309,7 @@ export class MusicScannerService {
                         return finished();
                     }
                     // A stored size of 0 means unknown (an empty file is never filed), so it never forces a re-read.
-                    const sameSize = !existingTrack?.fileSize || existingTrack.fileSize === stats.size;
+                    const sameSize = !existingTrack?.fileSize || existingTrack.fileSize === BigInt(stats.size);
                     // A corrupt song is never unchanged: its file is read each scan, so a good file returning with its
                     // old time and size is filed.
                     if (existingTrack?.fileModified && existingTrack.fileModified >= stats.mtime && sameSize && !existingTrack.corrupt) {
