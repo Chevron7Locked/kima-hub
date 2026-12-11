@@ -10,6 +10,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { listenBrainzService } from "./listenBrainz";
 import { hasPlayBetween, listenersOf } from "./stats/listens";
+import { bumpTasteVersion } from "./smartPlaylists/taste";
 
 /** A track at or below this length can never be scrobbled. Last.fm's floor. */
 export const MIN_TRACK_DURATION_SECONDS = 30;
@@ -252,6 +253,9 @@ export async function recordPlay(
                 : `[Play] ${trackId} counted for ${userId} after ${Math.round(params.secondsListened ?? 0)}s ` +
                       `(needed ${Math.round(required)}s of ${track.duration}s)`,
         );
+
+        // A new play changes what any smart playlist of theirs can hold, so their cached answers are keyed again.
+        await bumpTasteVersion(userId);
 
         // Mirror to ListenBrainz only when we know what was actually played.
         // Mocked/partial track rows (tests, half-enriched libraries) simply

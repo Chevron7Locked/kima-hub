@@ -19,6 +19,7 @@ import settingsRoutes from "./settings";
 import systemSettingsRoutes from "./systemSettings";
 import playbackStateRoutes from "./playbackState";
 import playlistsRoutes from "./playlists";
+import smartPlaylistsRoutes from "./smartPlaylists";
 import searchRoutes from "./search";
 import recommendationsRoutes from "./recommendations";
 import downloadsRoutes from "./downloads";
@@ -93,6 +94,7 @@ export function apiMounts(options: MountOptions): Mount[] {
         mount("/api/system-settings", systemSettingsRoutes),
         mount("/api/playback-state", playbackStateRoutes),
         mount("/api/playlists", playlistsRoutes),
+        mount("/api/smart-playlists", smartPlaylistsRoutes),
         mount("/api/search", searchRoutes),
         mount("/api/recommendations", recommendationsRoutes),
         mount("/api/downloads", downloadsRoutes),

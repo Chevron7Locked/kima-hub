@@ -10,6 +10,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { lockPlayHistory, PLAY_HISTORY_REPAIR_MAX_MS, requiredListenSeconds } from "./playRecording";
 import { MIN_LISTEN_WINDOW_SECONDS, playHistoryPages, type PlayHistoryRow } from "./stats/listens";
+import { bumpTasteVersion } from "./smartPlaylists/taste";
 
 // Rows are grouped into listens first: rows of one track closer together than its length are one listen. A listen's
 // span (first row to last) is a floor on what was heard: "heard" if the span clears the threshold, "skipped" only if
@@ -316,11 +317,14 @@ async function repair(
     userId: string,
     pick: (tx: Prisma.TransactionClient) => Promise<{ ids: string[]; tracks: number }>,
 ): Promise<{ removed: number; tracks: number }> {
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
         await lockPlayHistory(tx, userId, { exclusive: true });
         const { ids, tracks } = await pick(tx);
         return { removed: await deletePlayIdsInChunks(tx, userId, ids), tracks };
     }, REPAIR_TRANSACTION);
+    // Deleted plays change what a smart playlist of theirs can hold, so their cached answers are keyed again.
+    if (result.removed > 0) await bumpTasteVersion(userId);
+    return result;
 }
 
 /**

@@ -14,14 +14,18 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/api", () => ({
-    api: { getPlaylists: async () => [], getCoverArtUrl: (id: string, size?: number) => `/cover/${id}?size=${size}` },
+    api: {
+        getPlaylists: async () => [],
+        getSmartPlaylists: async () => [],
+        getCoverArtUrl: (id: string, size?: number) => `/cover/${id}?size=${size}`,
+    },
 }));
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 vi.mock("@/lib/features-context", () => ({ useFeatures: () => ({ audiobookshelfEnabled: false }) }));
 vi.mock("@/hooks/useMediaQuery", () => ({ useIsMobile: () => false, useIsTablet: () => false }));
 vi.mock("@/lib/playlist-create", () => ({ usePlaylistCreate: () => ({ create: vi.fn() }) }));
 vi.mock("@/hooks/useQueries", () => ({
-    queryKeys: {},
+    queryKeys: { smartPlaylists: () => ["smart-playlists"] },
     useMixesQuery: () => ({
         data: [
             { id: "m1", name: "Daily Mix 1", description: "rock and roll", coverUrls: ["a", "b", "c", "d"], trackCount: 25 },

@@ -109,6 +109,8 @@ export const mountAccess: Record<string, MountAccess> = {
     // the access check has passed.
     "/api/playback-state": { access: signedIn, largeJsonBody: true },
     "/api/playlists": { access: signedInByUrlToken, runawayLimit: true },
+    // Owner-only; no sharing, so nothing here takes a url token or a public route.
+    "/api/smart-playlists": { access: signedIn, runawayLimit: true },
     "/api/search": { access: signedIn, runawayLimit: true },
     "/api/recommendations": { access: signedInByUrlToken, runawayLimit: true },
     "/api/downloads": {

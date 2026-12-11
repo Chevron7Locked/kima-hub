@@ -3,6 +3,7 @@ import type { DiscoveryPodcast, ForYouRow, ListeningRow, PodcastCategory } from 
 import type { Mix } from "@/features/home/types";
 import type { RadioRowEntry } from "@/features/home/radioData";
 import type { DiscoverConfig } from "@/features/discover/types";
+import type { RuleTree, SmartPlaylist, SmartPlaylistInput, SmartPlaylistPage, SmartPlaylistSortDir, SmartPlaylistSortField } from "@/features/smart-playlists/types";
 import { backendUrl } from "@/lib/backend-url";
 
 const AUTH_TOKEN_KEY = "auth_token";
@@ -785,6 +786,7 @@ class ApiClient {
 
     // Library
     async getArtists(params?: {
+        query?: string;
         limit?: number;
         offset?: number;
         filter?: "owned" | "discovery" | "all";
@@ -1154,6 +1156,70 @@ class ApiClient {
         return this.tokenizedUrl(
             `/api/playlists/${encodeURIComponent(playlistId)}/pending/${encodeURIComponent(pendingTrackId)}/preview/stream`
         );
+    }
+
+    // Smart playlists. Every route answers 400 for an invalid request, 401 signed out, 403 for another user's
+    // playlist and 404 for one that is gone; `request` throws those with the status on the error.
+    async getSmartPlaylists(): Promise<SmartPlaylist[]> {
+        const body = await this.request<ApiData>("/smart-playlists");
+        return (Array.isArray(body) ? body : (body?.smartPlaylists ?? [])) as SmartPlaylist[];
+    }
+
+    /** Answers 404 (not thrown quiet, just unlogged) when the playlist is gone or not the caller's. */
+    async getSmartPlaylist(id: string): Promise<SmartPlaylist> {
+        return this.request<SmartPlaylist>(`/smart-playlists/${encodeURIComponent(id)}`, {
+            expectedStatuses: [404],
+        });
+    }
+
+    /** `rules` is the version 1 tree: { version: 1, root: <group> }. */
+    async createSmartPlaylist(data: SmartPlaylistInput): Promise<SmartPlaylist> {
+        return this.request<SmartPlaylist>("/smart-playlists", {
+            method: "POST",
+            body: JSON.stringify(data),
+        });
+    }
+
+    /** A partial body is enough: the server takes any part of the spec, name and description. */
+    async updateSmartPlaylist(id: string, data: SmartPlaylistInput): Promise<SmartPlaylist> {
+        return this.request<SmartPlaylist>(`/smart-playlists/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify(data),
+        });
+    }
+
+    async deleteSmartPlaylist(id: string): Promise<void> {
+        return this.request<void>(`/smart-playlists/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    /** Runs unsaved rules through the matcher: { rules, sortField?, sortDir?, limit?, offset? }. */
+    async previewSmartPlaylist(body: {
+        rules: RuleTree;
+        sortField?: SmartPlaylistSortField | null;
+        sortDir?: SmartPlaylistSortDir;
+        limit?: number | null;
+        offset?: number;
+        pageSize?: number;
+    }): Promise<SmartPlaylistPage> {
+        return this.request<SmartPlaylistPage>("/smart-playlists/preview", {
+            method: "POST",
+            body: JSON.stringify(body),
+        });
+    }
+
+    /** One page of a smart playlist's result; the rows use the existing track DTO. */
+    async getSmartPlaylistItems(
+        id: string,
+        params: { offset?: number; limit?: number },
+    ): Promise<SmartPlaylistPage> {
+        return this.request<SmartPlaylistPage>(
+            `/smart-playlists/${encodeURIComponent(id)}/items?${toSearchParams(params)}`,
+        );
+    }
+
+    /** Every genre the library holds, with how many tracks carry it. */
+    async getLibraryGenres(): Promise<{ genres: { genre: string; count: number }[] }> {
+        return this.request<{ genres: { genre: string; count: number }[] }>("/library/tracks/genres");
     }
 
     // Settings
