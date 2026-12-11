@@ -5,12 +5,8 @@ import { CachedImage } from "@/components/ui/CachedImage";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
-import {
-    playablePlaylist,
-    playingItemId,
-    type PlaylistEntry,
-    type PlaylistTrack,
-} from "@/lib/playlist-track";
+import { playablePlaylist, playingItemId, type PlaylistEntry } from "@/lib/playlist-track";
+import type { SmartTrack } from "../types";
 import { shownTitle } from "@/lib/track-title";
 import { isGeneratedKey } from "@/lib/queue-key";
 import { useQueueFrom } from "@/lib/queue-source";
@@ -18,12 +14,12 @@ import { useAudioControls, useAudioPlayback, useCurrentMedia, useQueueState } fr
 import { usePlayRow } from "@/hooks/usePlayRow";
 
 /** A smart playlist result row as a queue entry: its track id keys the entry, so the playing row is marked. */
-export function asEntries(tracks: PlaylistTrack[]): PlaylistEntry[] {
+export function asEntries(tracks: SmartTrack[]): PlaylistEntry[] {
     return tracks.map((track) => ({ id: track.id, track }));
 }
 
 interface SmartTrackRowProps {
-    track: PlaylistTrack;
+    track: SmartTrack;
     index: number;
     /** The row whose entry is the playing queue entry, or null. */
     playingId: string | null;
@@ -101,7 +97,7 @@ export function SmartTrackRow({ track, index, playingId, isPlaying, onPlay }: Sm
 }
 
 interface SmartTrackListProps {
-    tracks: PlaylistTrack[];
+    tracks: SmartTrack[];
     source: string;
     /** Plays a pressed row outside this list, e.g. from a whole result the list only shows one page of. */
     onPlayRow?: (index: number, isCurrent: boolean) => void;

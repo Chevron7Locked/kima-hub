@@ -279,7 +279,7 @@ export function SmartPlaylistForm({ initial, onSaved, onCancel }: SmartPlaylistF
                 onClose={guard.question.keepEditing}
                 onConfirm={guard.question.discard}
                 title="discard unsaved changes?"
-                message="This smart playlist has edits that are not saved. Leave without saving them?"
+                message="this smart playlist has edits that are not saved. leave without saving them?"
                 confirmText="discard"
                 cancelText="keep editing"
                 variant="warning"

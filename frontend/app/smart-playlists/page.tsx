@@ -13,14 +13,14 @@ import { MediaCard } from "@/components/cards/MediaCard";
 import { notify } from "@/lib/notify";
 import { plural } from "@/lib/format";
 import { pathFor } from "@/lib/paths";
-import { playablePlaylist, type PlaylistTrack } from "@/lib/playlist-track";
+import { playablePlaylist } from "@/lib/playlist-track";
 import { queueSource } from "@/lib/queue-source";
 import { useAudioControls } from "@/lib/audio-context";
 import { asEntries } from "@/features/smart-playlists/components/SmartTrackList";
 import { useSmartPlaylistsQuery } from "@/features/smart-playlists/hooks";
 import { emptyGroup, parseRules, ruleCount } from "@/features/smart-playlists/rules";
 import { fetchSmartPlaylistResult } from "@/features/smart-playlists/playback";
-import type { SmartPlaylist } from "@/features/smart-playlists/types";
+import type { SmartPlaylist, SmartTrack } from "@/features/smart-playlists/types";
 
 function SmartPlaylistCard({
     playlist,
@@ -61,7 +61,7 @@ export default function SmartPlaylistsPage() {
     const handlePlay = async (playlist: SmartPlaylist) => {
         setPlayingId(playlist.id);
         try {
-            const result: PlaylistTrack[] = await fetchSmartPlaylistResult(playlist.id);
+            const result: SmartTrack[] = await fetchSmartPlaylistResult(playlist.id);
             const queue = playablePlaylist(asEntries(result));
             if (queue) playTracks(queue.tracks, 0, { source: queueSource.smart(playlist.id) });
             else notify.info("nothing matches these rules yet");

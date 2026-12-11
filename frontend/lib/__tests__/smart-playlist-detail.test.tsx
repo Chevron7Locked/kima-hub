@@ -193,7 +193,7 @@ describe("SmartPlaylistPage", () => {
         await render();
 
         await act(async () => {
-            container.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click();
+            container.querySelector<HTMLButtonElement>('button[aria-label="next page"]')!.click();
             await new Promise((resolve) => setTimeout(resolve, 20));
         });
         await press("Song 0");

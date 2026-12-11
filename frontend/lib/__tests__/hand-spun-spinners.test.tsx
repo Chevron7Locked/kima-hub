@@ -86,12 +86,13 @@ vi.mock("@/lib/api", () => ({
         clearDownloadFromHistory: async () => {},
         clearAllDownloadHistory: async () => {},
         getCoverArtUrl: () => "",
+        getSmartPlaylists: async () => [],
         request: async () => ({}),
     },
 }));
 vi.mock("@/hooks/useQueries", () => ({
     usePublicConfig: () => ({ canAcquire: true }),
-    queryKeys: {},
+    queryKeys: { smartPlaylists: () => ["smart-playlists"] },
     useMixesQuery: () => ({ data: [], isLoading: false, isError: true, refetch: () => {} }),
     useRefreshMixesMutation: () => ({ mutate: () => {}, isPending: state.refreshingMixes }),
 }));

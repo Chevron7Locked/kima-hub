@@ -17,7 +17,7 @@ import { cn } from "@/lib/cn";
 import { plural } from "@/lib/format";
 import { notify } from "@/lib/notify";
 import { pathFor } from "@/lib/paths";
-import { playablePlaylist, type PlaylistTrack } from "@/lib/playlist-track";
+import { playablePlaylist } from "@/lib/playlist-track";
 import { queueSource, useQueueFrom } from "@/lib/queue-source";
 import { shuffleArray } from "@/lib/shuffle";
 import { useAudioControls, useAudioPlayback } from "@/lib/audio-context";
@@ -33,7 +33,7 @@ import {
 } from "@/features/smart-playlists/hooks";
 import { asEntries, SmartTrackList } from "@/features/smart-playlists/components/SmartTrackList";
 import { describeTree } from "@/features/smart-playlists/rules";
-import { MAX_LIMIT, fieldDef, sortFieldLabel, type RuleNode, type SmartPlaylist } from "@/features/smart-playlists/types";
+import { MAX_LIMIT, fieldDef, sortFieldLabel, type RuleNode, type SmartPlaylist, type SmartTrack } from "@/features/smart-playlists/types";
 import { fetchSmartPlaylistResult } from "@/features/smart-playlists/playback";
 
 /** Songs per page of the result. */
@@ -106,7 +106,7 @@ export default function SmartPlaylistPage() {
     );
 
     /** The whole result, gathered page by page before anything plays from it. */
-    const withResult = async (apply: (result: PlaylistTrack[]) => void) => {
+    const withResult = async (apply: (result: SmartTrack[]) => void) => {
         setGathering(true);
         try {
             apply(await fetchSmartPlaylistResult(id));
@@ -371,7 +371,7 @@ export default function SmartPlaylistPage() {
                 onClose={() => setShowDeleteConfirm(false)}
                 onConfirm={handleDelete}
                 title="delete smart playlist?"
-                message={`Are you sure you want to delete "${playlist.name}"? The songs it matches stay in your library.`}
+                message={`are you sure you want to delete "${playlist.name}"? the songs it matches stay in your library.`}
                 confirmText="delete"
                 cancelText="cancel"
                 variant="danger"

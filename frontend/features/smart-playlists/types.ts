@@ -4,7 +4,10 @@
  * The rule value is the tree wrapped with its format version: { version: 1, root: <group> }. A group has
  * kind "group", match "all" or "any", children; a rule has kind "rule", field, op, value.
  */
-import type { PlaylistTrack } from "@/lib/playlist-track";
+import type { PlaylistEntry } from "@/lib/playlist-track";
+
+/** A song as the smart playlist pages send it: the track row a playlist entry carries. */
+export type SmartTrack = PlaylistEntry["track"];
 
 export type SmartPlaylistSortDir = "asc" | "desc";
 
@@ -47,7 +50,10 @@ export interface RuleCondition {
     kind: "rule";
     field: RuleField;
     op: RuleOp;
-    /** A "between" value is its two ends, lower first, an end a number or date input cleared holding ""; the emptiness operators take no value. */
+    /**
+     * A "between" value is its two ends, lower first, an end a number or date input cleared holding ""; the emptiness
+     * operators take no value.
+     */
     value: RuleValue;
 }
 
@@ -57,7 +63,7 @@ export type RuleValue = string | number | boolean | null | [number | "", number 
 
 /** One page of a result, as the preview and items routes answer it: the track rows the frontend already renders. */
 export interface SmartPlaylistPage {
-    tracks: PlaylistTrack[];
+    tracks: SmartTrack[];
     total: number;
     offset: number;
     limit: number;

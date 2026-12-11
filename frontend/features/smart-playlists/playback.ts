@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import type { PlaylistTrack } from "@/lib/playlist-track";
+import type { SmartTrack } from "./types";
 
 /** How far gathering a result goes before it stops, so a runaway limit cannot pull the whole library into the queue. */
 const RESULT_CAP = 5000;
@@ -11,8 +11,8 @@ const PAGE_SIZE = 500;
  * The songs a smart playlist's result holds, gathered page by page from its items route. Playback starts from any
  * song of the whole result, so it is gathered whole before the queue is built, up to the safety cap.
  */
-export async function fetchSmartPlaylistResult(id: string): Promise<PlaylistTrack[]> {
-    const tracks: PlaylistTrack[] = [];
+export async function fetchSmartPlaylistResult(id: string): Promise<SmartTrack[]> {
+    const tracks: SmartTrack[] = [];
     let total = Number.POSITIVE_INFINITY;
     while (tracks.length < total && tracks.length < RESULT_CAP) {
         const answer = await api.getSmartPlaylistItems(id, { offset: tracks.length, limit: PAGE_SIZE });

@@ -227,9 +227,10 @@ export async function songGenreFilterSql(
 }
 
 /**
- * A SQL condition on the songs that show no genre at all: no usable tag of their own and nothing shown by their album
- * (shownGenresOfSongs, the same shown-genre rule the filter above answers by), for a query that names the song `"Track"`
- * as `songAlias` and its album as `albumAlias`. The names are compared here for the same reason as the filter's.
+ * A SQL condition on the songs that show no genre at all: no usable tag of their own and nothing shown by
+ * their album (shownGenresOfSongs, the same shown-genre rule the filter above answers by), for a query that
+ * names the song `"Track"` as `songAlias` and its album as `albumAlias`. The names are compared here for the
+ * same reason as the filter's.
  */
 export async function songGenreEmptySql(songAlias: string, albumAlias: string): Promise<Prisma.Sql> {
     assertSqlName(songAlias, "songGenreEmptySql");

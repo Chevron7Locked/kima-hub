@@ -207,7 +207,8 @@ function isCondition(value: unknown): boolean {
     return rule.kind === "rule" && typeof rule.field === "string" && typeof rule.op === "string";
 }
 
-/** A stored smart playlist with its rules read as a tree; a playlist whose rules cannot be read keeps an empty group. */
+/** A stored smart playlist with its rules read as a tree; a playlist whose rules cannot be read keeps an empty
+ * group. */
 export function withParsedRules(playlist: Omit<SmartPlaylist, "rules"> & { rules: unknown }): SmartPlaylist {
     const parsed = parseRules(playlist.rules);
     return { ...playlist, rules: parsed ?? { version: 1, root: emptyGroup() } };
