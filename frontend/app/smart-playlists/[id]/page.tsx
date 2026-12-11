@@ -25,7 +25,7 @@ import { usePlayRow } from "@/hooks/usePlayRow";
 import { mosaicCovers } from "@/features/playlist/coverMosaic";
 import {
     useAlbumNames,
-    useArtistOptions,
+    useArtistNames,
     useDeleteSmartPlaylist,
     useGenreOptions,
     useSmartPlaylistItemsQuery,
@@ -33,35 +33,34 @@ import {
 } from "@/features/smart-playlists/hooks";
 import { asEntries, SmartTrackList } from "@/features/smart-playlists/components/SmartTrackList";
 import { describeTree } from "@/features/smart-playlists/rules";
-import { MAX_LIMIT, fieldDef, sortFieldLabel, type RuleNode, type SmartPlaylist, type SmartTrack } from "@/features/smart-playlists/types";
+import { fieldDef, sortFieldLabel, type FieldType, type RuleNode, type SmartPlaylist, type SmartTrack } from "@/features/smart-playlists/types";
 import { fetchSmartPlaylistResult } from "@/features/smart-playlists/playback";
 
 /** Songs per page of the result. */
 const PAGE_SIZE = 100;
 
-/** The album ids a rule names: the ones the summary resolves to names. */
-function albumIdsIn(node: RuleNode): string[] {
-    if (node.kind === "group") return node.children.flatMap(albumIdsIn);
-    return node.field === "albumId" && typeof node.value === "string" ? [node.value] : [];
+/** The ids a rule names of one kind (artist or album): the ones the summary resolves to names. */
+function idsIn(node: RuleNode, type: FieldType): string[] {
+    if (node.kind === "group") return node.children.flatMap((child) => idsIn(child, type));
+    return fieldDef(node.field).type === type && typeof node.value === "string" ? [node.value] : [];
 }
 
 /** The rules of a saved playlist in words, with artist and album ids shown as their names. */
 function RuleSummary({ playlist }: { playlist: SmartPlaylist }) {
-    const { data: artists = [] } = useArtistOptions("");
     const { data: genres = [] } = useGenreOptions();
-    const albumIds = useMemo(() => [...new Set(albumIdsIn(playlist.rules.root))], [playlist]);
+    const artistIds = useMemo(() => [...new Set(idsIn(playlist.rules.root, "artist"))], [playlist]);
+    const albumIds = useMemo(() => [...new Set(idsIn(playlist.rules.root, "album"))], [playlist]);
+    const artistQueries = useArtistNames(artistIds);
     const albumQueries = useAlbumNames(albumIds);
 
     const lines = useMemo(() => {
-        const albums = albumQueries.flatMap((query) => (query.data ? [query.data] : []));
-        const names = new Map(
-            [...artists, ...albums, ...genres].map((option) => [option.value, option.label]),
-        );
+        const resolved = [...artistQueries, ...albumQueries].flatMap((query) => (query.data ? [query.data] : []));
+        const names = new Map([...resolved, ...genres].map((option) => [option.value, option.label]));
         return describeTree(playlist.rules.root, (field, value) => {
             const type = fieldDef(field).type;
             return type === "artist" || type === "album" ? (names.get(value) ?? value) : value;
         });
-    }, [playlist, artists, albumQueries, genres]);
+    }, [playlist, artistQueries, albumQueries, genres]);
 
     return (
         <ul className="flex flex-wrap items-center gap-2">
@@ -241,7 +240,7 @@ export default function SmartPlaylistPage() {
                                           }`}
                                 </span>
                                 <span className="text-[var(--text-muted)]">|</span>
-                                <span>up to {playlist.limit ?? MAX_LIMIT}</span>
+                                <span>{playlist.limit === null ? "no limit" : `up to ${playlist.limit}`}</span>
                             </div>
                             <div className="mt-3">
                                 <RuleSummary playlist={playlist} />

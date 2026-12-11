@@ -19,7 +19,7 @@ export interface SmartPlaylist {
     /** Null means title. */
     sortField: SmartPlaylistSortField | null;
     sortDir: SmartPlaylistSortDir;
-    /** Null means 500; otherwise 1..500, applied after filtering and sorting. */
+    /** Null keeps every matching song; otherwise a whole number of at least 1, applied after filtering and sorting. */
     limit: number | null;
     createdAt: string;
     updatedAt: string;
@@ -203,9 +203,14 @@ export const SORT_FIELDS: readonly SmartPlaylistSortField[] = [
     "lastPlayedAt",
 ];
 
-/** The smallest and largest number of songs a result holds; null means the largest. */
+/** The smallest number of songs a limited result keeps. There is no product cap: a null limit keeps every match. */
 export const MIN_LIMIT = 1;
-export const MAX_LIMIT = 500;
+
+/**
+ * The largest number of songs a limited result keeps: the stored column's integer range, a storage bound and not a
+ * product cap. A write past it cannot be stored, so the form refuses it.
+ */
+export const MAX_LIMIT = 2_147_483_647;
 
 /** The field a key names. */
 export function fieldDef(field: string): RuleFieldDef {

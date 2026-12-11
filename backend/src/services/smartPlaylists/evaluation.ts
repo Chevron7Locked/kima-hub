@@ -47,8 +47,9 @@ const LISTEN_STATS_CTE = Prisma.sql`
 const LISTEN_STATS_JOIN = Prisma.sql`LEFT JOIN listen_stats ${listenStats} ON ${listenStats}.tid = ${song}.id`;
 
 /**
- * The songs that match the spec, in order, the first `spec.limit` of them. `userId` is the only
- * person whose plays, likes and library the query can see: every aggregate binds it.
+ * The songs that match the spec, in order: all of them, or the first `spec.limit` when the spec
+ * names one. `userId` is the only person whose plays, likes and library the query can see: every
+ * aggregate binds it.
  */
 export async function evaluateSmartPlaylistIds(userId: string, spec: SmartPlaylistSpec): Promise<string[]> {
     const where = await compileRules(spec.rules, { userId });
@@ -62,7 +63,7 @@ export async function evaluateSmartPlaylistIds(userId: string, spec: SmartPlayli
         ${needsStats ? LISTEN_STATS_JOIN : Prisma.empty}
         WHERE ${playableSongSql(SONG_ALIAS, ALBUM_ALIAS)} AND (${where})
         ORDER BY ${orderBySql(spec.sortField, spec.sortDir)}, ${song}.id ASC
-        LIMIT ${spec.limit}
+        ${spec.limit === null ? Prisma.empty : Prisma.sql`LIMIT ${spec.limit}`}
     `;
 
     // With listens needed, the fold is the query's own prefix: one WITH chain, listen_stats beside

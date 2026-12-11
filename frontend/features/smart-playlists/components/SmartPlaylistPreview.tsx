@@ -1,14 +1,17 @@
 "use client";
 
+import { useState } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/format";
+import { notify } from "@/lib/notify";
+import { playablePlaylist } from "@/lib/playlist-track";
+import { useAudioControls } from "@/lib/audio-context";
+import { usePlayRow } from "@/hooks/usePlayRow";
 import { useSmartPlaylistPreview, type SmartPlaylistDraft } from "../hooks";
-import { PreviewCount, SmartTrackList, SmartTrackSkeleton } from "./SmartTrackList";
-
-/** How many matching songs a preview draws before it says there are more. */
-export const PREVIEW_WINDOW = 50;
+import { fetchSmartPlaylistDraftResult } from "../playback";
+import { asEntries, PreviewCount, SmartTrackList, SmartTrackSkeleton } from "./SmartTrackList";
 
 interface SmartPlaylistPreviewProps {
     /** The rules the form holds; null while a rule is incomplete, when nothing is asked. */
@@ -25,6 +28,38 @@ export function SmartPlaylistPreview({ draft, source }: SmartPlaylistPreviewProp
     const preview = useSmartPlaylistPreview(draft);
     const tracks = preview.data?.tracks ?? [];
     const total = preview.data?.total ?? 0;
+    const { playTracks } = useAudioControls();
+    const { playRow } = usePlayRow();
+    const [gathering, setGathering] = useState(false);
+
+    // A pressed row plays from the whole draft result, not just the window the preview draws. The rows on screen
+    // and this gather run the same draft — the one the rows were fetched with, never one still being typed — two
+    // evaluations of which the pressed song is looked up by identity: where it left the result, no other song is
+    // started in its place.
+    const handlePlayRow = (index: number, isCurrent: boolean) => {
+        const base = preview.settledDraft;
+        if (gathering || !base) return;
+        playRow(isCurrent, () => {
+            setGathering(true);
+            void (async () => {
+                try {
+                    const result = await fetchSmartPlaylistDraftResult(base);
+                    const start = result.findIndex((track) => track.id === tracks[index]?.id);
+                    if (start < 0) {
+                        notify.info("that song isn't in the result anymore");
+                        return;
+                    }
+                    const queue = playablePlaylist(asEntries(result), start);
+                    if (queue) playTracks(queue.tracks, queue.start, { source });
+                } catch (error) {
+                    console.error("Failed to load the draft's songs:", error);
+                    notify.error("couldn't load the smart playlist's songs");
+                } finally {
+                    setGathering(false);
+                }
+            })();
+        });
+    };
 
     return (
         <section aria-label="preview" className="space-y-3">
@@ -73,7 +108,7 @@ export function SmartPlaylistPreview({ draft, source }: SmartPlaylistPreviewProp
                         preview.isFetching && "opacity-70",
                     )}
                 >
-                    <SmartTrackList tracks={tracks} source={source} />
+                    <SmartTrackList tracks={tracks} source={source} onPlayRow={handlePlayRow} />
                     <div className="px-4 pb-2 pt-1">
                         <PreviewCount shown={tracks.length} total={total} />
                     </div>

@@ -159,7 +159,10 @@ export function opsForField(field: FieldName): readonly OpName[] {
     return EMPTINESS_KINDS.includes(FIELDS[field]) ? [...ops, "isEmpty", "isNotEmpty"] : ops;
 }
 
-/** A rule's value as the validated tree keeps it: JSON-safe, dates as day strings or ISO moments, none for an emptiness operator. */
+/**
+ * A rule's value as the validated tree keeps it: JSON-safe, dates as day strings or ISO moments, none for an
+ * emptiness operator.
+ */
 export type RuleValue = string | number | boolean | [number, number] | [string, string];
 
 export interface Rule {
@@ -191,15 +194,18 @@ export interface SmartPlaylistSpec {
     rules: RuleTree;
     sortField: SmartPlaylistSortField;
     sortDir: SmartPlaylistSortDir;
-    limit: number;
+    /** Null keeps every matching song; otherwise a whole number of at least 1, kept after filtering and sorting. */
+    limit: number | null;
 }
 
-/** The smallest and largest number of songs an evaluated result holds, after filtering and sorting. */
+/** The smallest number of songs a limited result keeps. There is no largest: null keeps every match. */
 export const MIN_LIMIT = 1;
-export const MAX_LIMIT = 500;
 
-/** What a request's absent or null limit means. */
-export const DEFAULT_LIMIT = MAX_LIMIT;
+/**
+ * The largest number of songs a limited result keeps: the stored column's PostgreSQL INTEGER range, a storage bound
+ * and not a product cap. A write past it cannot be stored, so it is refused at the door.
+ */
+export const MAX_LIMIT = 2_147_483_647;
 
 /** The sort fields as the API names them; the stored enum is the same list in SCREAMING_CASE. */
 export const SORT_FIELD_VALUES = [

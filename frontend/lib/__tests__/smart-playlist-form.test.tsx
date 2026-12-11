@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const preview = vi.fn();
 const create = vi.fn();
 const push = vi.fn();
+const playTracks = vi.fn();
 
 vi.mock("@/lib/api", () => ({
     api: {
@@ -27,7 +28,7 @@ vi.mock("@/lib/notify", () => ({ notify: { error: vi.fn(), info: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
 vi.mock("@/components/ui/CachedImage", () => ({ CachedImage: () => null }));
 vi.mock("@/lib/audio-context", () => ({
-    useAudioControls: () => ({ playTracks: vi.fn(), addToQueue: vi.fn(), pause: vi.fn(), resumeWithGesture: vi.fn() }),
+    useAudioControls: () => ({ playTracks, addToQueue: vi.fn(), pause: vi.fn(), resumeWithGesture: vi.fn() }),
     useAudioPlayback: () => ({ isPlaying: false }),
     useCurrentMedia: () => ({ currentTrack: null }),
     useQueueState: () => ({ currentQueueKey: null, currentQueueSource: null }),
@@ -174,6 +175,98 @@ describe("SmartPlaylistForm", () => {
             limit: 100,
         });
         expect(onSaved).toHaveBeenCalled();
+    });
+
+    it("takes a limit above 500 and saves it as it stands", async () => {
+        create.mockResolvedValue({ id: "sp1", name: "late night" });
+        await render();
+        type(q<HTMLInputElement>("#smart-playlist-name")!, "late night");
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen");
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "1200");
+
+        await click(q<HTMLButtonElement>('button[aria-label="create smart playlist"]')!);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ limit: 1200 }));
+    });
+
+    it("saves an empty limit as no limit", async () => {
+        create.mockResolvedValue({ id: "sp1", name: "late night" });
+        await render();
+        type(q<HTMLInputElement>("#smart-playlist-name")!, "late night");
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen");
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "40");
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "");
+
+        await click(q<HTMLButtonElement>('button[aria-label="create smart playlist"]')!);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(create).toHaveBeenCalledWith(expect.objectContaining({ limit: null }));
+    });
+
+    it("holds a limit that is not whole, below 1, or past the storable range from being saved", async () => {
+        await render();
+        type(q<HTMLInputElement>("#smart-playlist-name")!, "late night");
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen");
+        const save = () => q<HTMLButtonElement>('button[aria-label="create smart playlist"]')!;
+
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "0");
+        expect(save().disabled).toBe(true);
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "2.5");
+        expect(save().disabled).toBe(true);
+        // Past the stored column's integer range: a whole number of at least 1, but unsaveable.
+        type(q<HTMLInputElement>("#smart-playlist-limit")!, "2147483648");
+        expect(save().disabled).toBe(true);
+    });
+
+    it("plays a pressed preview row from the whole draft result, not just the window shown", async () => {
+        const songs = Array.from({ length: 120 }, (_, i) => ({ ...TRACK, id: `t${i}`, title: `Song ${i}` }));
+        preview.mockImplementation(async (body: { offset?: number; pageSize?: number }) => {
+            const offset = body.offset ?? 0;
+            const size = body.pageSize ?? 50;
+            return { tracks: songs.slice(offset, offset + size), total: songs.length, offset, limit: size };
+        });
+        await render();
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen");
+        await settle();
+
+        // The window shows 50 of the 120 matches; pressing a row queues every one of them.
+        expect(container.textContent).toContain("showing 50 of 120");
+        await click(q<HTMLButtonElement>('button[aria-label="play"]')!);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+
+        expect(playTracks).toHaveBeenCalledTimes(1);
+        expect(playTracks.mock.calls[0][0]).toHaveLength(120);
+        expect(playTracks.mock.calls[0][1]).toBe(0);
+    });
+
+    it("gathers the draft the rows were fetched with, never one still being typed", async () => {
+        const songs = Array.from({ length: 120 }, (_, i) => ({ ...TRACK, id: `t${i}`, title: `Song ${i}` }));
+        preview.mockImplementation(async (body: { offset?: number; pageSize?: number }) => {
+            const offset = body.offset ?? 0;
+            const size = body.pageSize ?? 50;
+            return { tracks: songs.slice(offset, offset + size), total: songs.length, offset, limit: size };
+        });
+        await render();
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen");
+        await settle();
+
+        // An edit the debounce has not settled yet: the rows on screen still show the previous result.
+        type(q<HTMLInputElement>('input[aria-label="title"]')!, "seventeen x");
+        await click(q<HTMLButtonElement>('button[aria-label="play"]')!);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+
+        const gather = preview.mock.calls
+            .map((call) => call[0] as { pageSize?: number; rules: { root: { children: Array<{ value?: unknown }> } } })
+            .find((body) => body.pageSize === 500)!;
+        expect(gather.rules.root.children[0].value).toBe("seventeen");
+        expect(playTracks).toHaveBeenCalledTimes(1);
     });
 
     it("keeps a rule without its value from being saved", async () => {

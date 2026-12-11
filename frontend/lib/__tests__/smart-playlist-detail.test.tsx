@@ -12,6 +12,8 @@ const playTracks = vi.fn();
 const pause = vi.fn();
 const resumeWithGesture = vi.fn(async () => {});
 const getSmartPlaylistItems = vi.fn();
+const getArtists = vi.fn(async () => ({ artists: [], total: 0, offset: 0, limit: 50 }));
+const getArtist = vi.fn(async (id: string) => ({ id, name: "The Artist The Rule Names" }));
 const getAlbums = vi.fn(async (_opts?: { offset?: number }) => ({ albums: [], total: 0, offset: 0, limit: 500 }));
 const getAlbum = vi.fn(async (id: string) => ({ id, title: "The Album The Rule Names" }));
 
@@ -27,7 +29,8 @@ vi.mock("@/lib/api", () => ({
     api: {
         getSmartPlaylist: async () => playlist,
         getSmartPlaylistItems: (...a: unknown[]) => getSmartPlaylistItems(...a),
-        getArtists: vi.fn(async () => ({ artists: [], total: 0, offset: 0, limit: 50 })),
+        getArtists: () => getArtists(),
+        getArtist: (id: string) => getArtist(id),
         getAlbums: (opts?: { offset?: number }) => getAlbums(opts),
         getAlbum: (id: string) => getAlbum(id),
         getLibraryGenres: vi.fn(async () => ({ genres: [] })),
@@ -67,13 +70,14 @@ const PLAYLIST = {
             match: "all",
             children: [
                 { kind: "rule", field: "title", op: "contains", value: "Song" },
+                { kind: "rule", field: "artistId", op: "is", value: "a9" },
                 { kind: "rule", field: "albumId", op: "is", value: "al1" },
             ],
         },
     },
     sortField: "title",
     sortDir: "asc",
-    limit: null,
+    limit: null as number | null,
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
 };
@@ -243,6 +247,18 @@ describe("SmartPlaylistPage", () => {
         expect(vi.mocked(notify.info)).toHaveBeenCalled();
     });
 
+    it("says no limit when the spec keeps every match", async () => {
+        await render();
+        expect(container.textContent).toContain("no limit");
+    });
+
+    it("says the limit the spec sets, above the old cap", async () => {
+        playlist = { ...PLAYLIST, limit: 900 };
+        await render();
+        expect(container.textContent).toContain("up to 900");
+        expect(container.textContent).not.toContain("up to 500");
+    });
+
     it("names the albums the rules mention one by one, without walking the whole library", async () => {
         await render();
 
@@ -250,6 +266,15 @@ describe("SmartPlaylistPage", () => {
         expect(getAlbums).not.toHaveBeenCalled();
         expect(getAlbum).toHaveBeenCalledWith("al1");
         expect(container.textContent).toContain("The Album The Rule Names");
+    });
+
+    it("names the artists the rules mention one by one, without the artist list", async () => {
+        await render();
+
+        // The rule summary asks only for the artist the rule names, never for the picker's first page of artists.
+        expect(getArtists).not.toHaveBeenCalled();
+        expect(getArtist).toHaveBeenCalledWith("a9");
+        expect(container.textContent).toContain("The Artist The Rule Names");
     });
 
     it("resolves only a few named albums, however many the rules name", async () => {

@@ -7,11 +7,9 @@
 
 import { SmartPlaylistSortDir, SmartPlaylistSortField } from "@prisma/client";
 import {
-    DEFAULT_LIMIT,
     DEFAULT_SORT_DIR,
     DEFAULT_SORT_FIELD,
     FIELDS,
-    MAX_LIMIT,
     MIN_LIMIT,
     RULES_LIMITS,
     RULES_VERSION,
@@ -290,10 +288,9 @@ describe("what a tree decides", () => {
         expect(SORT_DIR_FROM_ENUM[SmartPlaylistSortDir.DESC]).toBe("desc");
     });
 
-    it("holds the limit between 1 and 500, and says what absent means", () => {
+    it("names the smallest limit there is and the sort defaults", () => {
+        // No largest limit exists: a spec keeps any whole number of at least 1, or every match on null.
         expect(MIN_LIMIT).toBe(1);
-        expect(MAX_LIMIT).toBe(500);
-        expect(DEFAULT_LIMIT).toBe(500);
         expect(DEFAULT_SORT_FIELD).toBe("title");
         expect(DEFAULT_SORT_DIR).toBe("asc");
     });

@@ -127,10 +127,17 @@ describe("create, read, update, delete", () => {
         id = res.body.id;
     });
 
-    it("takes absent or null spec parts as the defaults", async () => {
+    it("takes absent or null spec parts as the defaults, and a null limit as no cap", async () => {
         const made = (await create({ name: `${MARK} Defaults`, rules: allSongs, sortField: null, sortDir: null, limit: null })).body;
-        expect(made).toMatchObject({ sortField: "title", sortDir: "asc", limit: 500 });
+        expect(made).toMatchObject({ sortField: "title", sortDir: "asc", limit: null });
         await request(app).delete(`/smart-playlists/${made.id}`).set("Authorization", as(owner));
+    });
+
+    it("takes a limit above 500 and keeps it", async () => {
+        const made = await create({ name: `${MARK} Big`, rules: allSongs, sortField: "title", sortDir: "asc", limit: 1200 });
+        expect(made.status).toBe(200);
+        expect(made.body.limit).toBe(1200);
+        await request(app).delete(`/smart-playlists/${made.body.id}`).set("Authorization", as(owner));
     });
 
     it("lists the caller's own and nobody else's", async () => {
@@ -156,7 +163,7 @@ describe("create, read, update, delete", () => {
         expect(theirs.body).toEqual({ error: "Access denied" });
     });
 
-    it("patches what changed and nothing else, and a null part takes its default", async () => {
+    it("patches what changed and nothing else; a null sort takes its default and a null limit is no cap", async () => {
         const res = await request(app)
             .patch(`/smart-playlists/${id}`)
             .set("Authorization", as(owner))
@@ -175,7 +182,7 @@ describe("create, read, update, delete", () => {
             .patch(`/smart-playlists/${id}`)
             .set("Authorization", as(owner))
             .send({ limit: null, sortDir: null });
-        expect(cleared.body).toMatchObject({ sortDir: "asc", limit: 500 });
+        expect(cleared.body).toMatchObject({ sortDir: "asc", limit: null });
     });
 
     it("refuses an invalid rule tree as 400 invalid rules, and a body that does not parse as 400 invalid request", async () => {
@@ -196,9 +203,12 @@ describe("create, read, update, delete", () => {
         expect(patched.status).toBe(400);
         expect(patched.body).toEqual({ error: "Invalid rules" });
 
-        const badLimit = await create({ name: `${MARK} Bad`, rules: allSongs, sortField: "title", sortDir: "asc", limit: 501 });
-        expect(badLimit.status).toBe(400);
-        expect(badLimit.body).toEqual({ error: "Invalid request" });
+        // A limit must be a whole number of at least 1 and storable: the column's integer range is the bound.
+        for (const limit of [0, -5, 2.5, 2147483648]) {
+            const badLimit = await create({ name: `${MARK} Bad`, rules: allSongs, sortField: "title", sortDir: "asc", limit });
+            expect(badLimit.status).toBe(400);
+            expect(badLimit.body).toEqual({ error: "Invalid request" });
+        }
 
         const badSort = await create({ name: `${MARK} Bad`, rules: allSongs, sortField: "filePath", sortDir: "sideways", limit: 10 });
         expect(badSort.status).toBe(400);
@@ -218,21 +228,35 @@ describe("create, read, update, delete", () => {
 describe("preview", () => {
     const preview = (body: object) => request(app).post("/smart-playlists/preview").set("Authorization", as(owner)).send(body);
 
-    it("evaluates rules nobody saved, with the body's offset and limit and the track shape", async () => {
+    it("evaluates rules nobody saved, in a window of the result the body's limit caps", async () => {
         const res = await preview({ rules: allSongs, sortField: "title", sortDir: "asc", limit: 500, offset: 0 });
         expect(res.status).toBe(200);
         expect(res.body.total).toBe(3);
         expect(res.body.offset).toBe(0);
-        expect(res.body.limit).toBe(500);
+        // The answer's limit is the window the page draws, never the result cap.
+        expect(res.body.limit).toBe(50);
         expect(names(res.body)).toEqual(["Alpha Song", "Beta Song", "Gamma Song"]);
 
-        // The limit caps the result and sizes the page; the offset walks it.
+        // The limit caps the result and the offset walks the window.
         const capped = await preview({ rules: allSongs, sortField: "title", sortDir: "asc", limit: 2, offset: 0 });
         expect(names(capped.body)).toEqual(["Alpha Song", "Beta Song"]);
         expect(capped.body.total).toBe(2);
         const stepped = await preview({ rules: allSongs, sortField: "title", sortDir: "asc", limit: 2, offset: 1 });
         expect(names(stepped.body)).toEqual(["Beta Song"]);
         expect(stepped.body.total).toBe(2);
+
+        // The caller sizes the window, and the answer reports that size with the whole result as total.
+        const windowed = await preview({ rules: allSongs, sortField: "title", sortDir: "asc", limit: 500, offset: 0, pageSize: 2 });
+        expect(names(windowed.body)).toEqual(["Alpha Song", "Beta Song"]);
+        expect(windowed.body.limit).toBe(2);
+        expect(windowed.body.total).toBe(3);
+
+        // A null limit keeps every match; the same holds for one left out.
+        const open = await preview({ rules: allSongs, sortField: "title", sortDir: "asc", limit: null, offset: 0 });
+        expect(open.body.total).toBe(3);
+        expect(names(open.body)).toEqual(["Alpha Song", "Beta Song", "Gamma Song"]);
+        const bare = await preview({ rules: allSongs, sortField: "title", sortDir: "asc" });
+        expect(bare.body.total).toBe(3);
 
         // Each track is the bare track row the playlists API sends, not a playlist entry.
         const track = res.body.tracks[0];
@@ -277,6 +301,10 @@ describe("items", () => {
         const past = await itemsOf(id, "?offset=9&limit=2");
         expect(past.body.tracks).toEqual([]);
         expect(past.body.total).toBe(3);
+
+        // One page's window is bounded like any library page (paging.ts), not at the old 500.
+        const wide = await itemsOf(id, "?offset=0&limit=600");
+        expect(wide.body.limit).toBe(600);
     });
 
     it("sorts descending when the spec says so", async () => {

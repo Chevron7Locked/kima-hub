@@ -1199,6 +1199,7 @@ class ApiClient {
         sortDir?: SmartPlaylistSortDir;
         limit?: number | null;
         offset?: number;
+        pageSize?: number;
     }): Promise<SmartPlaylistPage> {
         return this.request<SmartPlaylistPage>("/smart-playlists/preview", {
             method: "POST",

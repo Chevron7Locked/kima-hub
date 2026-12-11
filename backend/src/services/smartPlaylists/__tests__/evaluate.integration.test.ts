@@ -409,6 +409,45 @@ describe("order and limit", () => {
         const byId = [...zeroTies].sort((a, b) => (ids[a] < ids[b] ? -1 : 1));
         expect(zeroTies).toEqual(byId);
     });
+
+    it("keeps a limit above 500, and every match when the spec names no limit", async () => {
+        // 505 songs of their own album: enough that the old 500 cap would cut the result short.
+        const bulkArtist = await prisma.artist.create({
+            data: { name: `${MARK} Bulk`, identityKey: `${MARK}-bulk` },
+        });
+        const bulkAlbum = await prisma.album.create({
+            data: {
+                rgMbid: `${MARK}-bulk-album`,
+                identityKey: `${MARK}-bulk-album`,
+                primaryType: "Album",
+                title: `${MARK} Bulk Album`,
+                artistId: bulkArtist.id,
+                location: AlbumLocation.LIBRARY,
+            },
+        });
+        await prisma.track.createMany({
+            data: Array.from({ length: 505 }, (_, i) => ({
+                title: `${MARK} Bulk Song ${i}`,
+                albumId: bulkAlbum.id,
+                trackNo: i + 1,
+                duration: 100,
+                filePath: `/${MARK}/bulk-${i}.flac`,
+                fileModified: new Date(),
+                fileSize: 1,
+            })),
+        });
+
+        try {
+            const tree = rules([rule("title", "contains", `${MARK} Bulk`)]);
+            const capped = await evaluateSmartPlaylistIds(owner, spec(tree, { limit: 501 }));
+            expect(capped).toHaveLength(501);
+            const every = await evaluateSmartPlaylistIds(owner, spec(tree, { limit: null }));
+            expect(every).toHaveLength(505);
+        } finally {
+            // The fixture's other rules match every song, so the bulk rows leave before the next test.
+            await prisma.artist.delete({ where: { id: bulkArtist.id } });
+        }
+    });
 });
 
 describe("the query itself", () => {

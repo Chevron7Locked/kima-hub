@@ -9,13 +9,18 @@
  * touches Playlist, PlaylistItem or the playlist routes.
  *
  * The wire: a rule tree is { version: 1, root: <group> } of rules and nested groups (rules.ts). A
- * request's sortField, sortDir and limit may be absent or null, and null means the default (title,
- * asc, 500). The preview takes its rules, sort, limit and offset in the JSON body, its limit both
- * capping the result and sizing the page; the items route takes offset and limit in the query, one
- * page of the stored spec's result. Both answer { tracks, total, offset, limit } where `total` is
- * the whole evaluated result after the spec's limit, and each track is the track row the playlists
- * API sends. A song that stopped being playable while its id was cached is dropped where the page
- * is served, which is the playable-song rule applied at the read.
+ * request's sortField, sortDir and limit may be absent or null: null sort parts take the default
+ * (title, asc) and a null limit keeps every matching song, as does a limit left out. A stated limit
+ * is a whole number of at least 1, up to the stored column's integer range, keeping that many songs
+ * after filtering and sorting. The preview takes its rules, sort, limit, offset and page size in the
+ * JSON body: its limit caps the result and its answer is one window of that result (page size rows
+ * from the offset, 50 by default). The
+ * items route takes offset and limit in the query, one page of the stored spec's result. Both
+ * answer { tracks, total, offset, limit } where `total` is the whole evaluated result after the
+ * spec's limit and `limit` is the page's size, so a window cut short is always visible in the
+ * answer. Each track is the track row the playlists API sends. A song that stopped being playable
+ * while its id was cached is dropped where the page is served, which is the playable-song rule
+ * applied at the read.
  *
  * Answers, following utils/errors.ts: 400 invalid rules (the rule tree), 400 invalid request (the
  * rest of a body that did not parse), 401 unauthorized (the signed-in check in front of the
@@ -29,12 +34,11 @@ import { z } from "zod";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { invalidRequest, refuseRequest } from "../utils/errors";
-import { parseLimit, parseOffset } from "./library/paging";
+import { limitField, offsetField } from "./library/paging";
 import { PLAYABLE_SONG } from "../utils/playableSong";
 import { dropSegment } from "../services/smartPlaylists/cache";
 import { evaluateCachedIds } from "../services/smartPlaylists/evaluation";
 import {
-    DEFAULT_LIMIT,
     DEFAULT_SORT_DIR,
     DEFAULT_SORT_FIELD,
     MAX_LIMIT,
@@ -53,6 +57,9 @@ import {
 } from "../services/smartPlaylists/rules";
 
 const router = Router();
+
+/** How many rows a preview draws of its result. The answer's total names the rest; the offset walks it. */
+const PREVIEW_PAGE = 50;
 
 /** Everything an answer carries of a smart playlist, named one by one. Not here on purpose: the owner's id. */
 const smartPlaylistFields = {
@@ -85,11 +92,11 @@ function namedSmartPlaylist(row: SmartPlaylistRow) {
 }
 
 /** The evaluation spec of a stored row, so one read runs exactly what the save validated. */
-function specOf(row: { rules: unknown; sortField: SmartPlaylistSpec["sortField"]; sortDir: SmartPlaylistSpec["sortDir"]; limit: number }): SmartPlaylistSpec {
+function specOf(row: { rules: unknown; sortField: SmartPlaylistSpec["sortField"]; sortDir: SmartPlaylistSpec["sortDir"]; limit: number | null }): SmartPlaylistSpec {
     return { rules: row.rules as SmartPlaylistSpec["rules"], sortField: row.sortField, sortDir: row.sortDir, limit: row.limit };
 }
 
-/** The spec parts a request sends beside the rule tree. Absent or null takes the default. */
+/** The spec parts a request sends beside the rule tree: absent or null takes each one's meaning. */
 const specShape = {
     sortField: z.enum(SORT_FIELD_VALUES).nullable().optional(),
     sortDir: z.enum(SORT_DIR_VALUES).nullable().optional(),
@@ -113,10 +120,21 @@ const updateSchema = z.object({
 const previewSchema = z.object({
     rules: z.unknown(),
     offset: z.number().int().min(0).optional(),
+    // The window's own size, never the result's: 50 rows unless the caller asks for another page of it.
+    pageSize: limitField(PREVIEW_PAGE),
     ...specShape,
 });
 
-/** The evaluation spec a request's parts mean: absent or null takes the default (rules.ts). */
+/** One page of the items route: where the window starts and how wide it is, bounded like every library page. */
+const itemsQuerySchema = z.object({
+    offset: offsetField,
+    limit: limitField(50),
+});
+
+/**
+ * The evaluation spec a request's parts mean: an absent or null sort part takes its default, and an
+ * absent or null limit keeps every matching song.
+ */
 function specOfRequest(
     rules: SmartPlaylistSpec["rules"],
     data: { sortField?: SortFieldValue | null; sortDir?: SortDirValue | null; limit?: number | null },
@@ -125,7 +143,7 @@ function specOfRequest(
         rules,
         sortField: SORT_FIELD_TO_ENUM[data.sortField ?? DEFAULT_SORT_FIELD],
         sortDir: SORT_DIR_TO_ENUM[data.sortDir ?? DEFAULT_SORT_DIR],
-        limit: data.limit ?? DEFAULT_LIMIT,
+        limit: data.limit ?? null,
     };
 }
 
@@ -166,15 +184,25 @@ async function ownedSmartPlaylist(req: Request, res: Response) {
  * One page of one evaluation as the track rows the playlists API sends: the evaluated ids, minus any
  * that left the library or stopped being playable while they were cached (the playable-song rule,
  * applied where the page is served), then one page of them hydrated with the fields a track row
- * reads.
+ * reads. Which ids survive is one light check over the whole result, so every page stays aligned; only the rows the
+ * page shows are hydrated, under the same playable-song rule. The two reads are not one: a row that goes between
+ * them is dropped from its page while the count holds it until the next evaluation re-keys.
  */
 async function evaluatedPage(userId: string, segment: string, spec: SmartPlaylistSpec, offset: number, pageSize: number) {
     const evaluated = await evaluateCachedIds(userId, segment, spec);
+    if (evaluated.length === 0) return { tracks: [], total: 0, offset, limit: pageSize };
+    const present = await prisma.track.findMany({
+        where: { id: { in: evaluated }, ...PLAYABLE_SONG },
+        select: { id: true },
+    });
+    const there = new Set(present.map((row) => row.id));
+    const kept = evaluated.filter((id) => there.has(id));
+    const pageIds = kept.slice(offset, offset + pageSize);
     const rows =
-        evaluated.length === 0
+        pageIds.length === 0
             ? []
             : await prisma.track.findMany({
-                  where: { id: { in: evaluated }, ...PLAYABLE_SONG },
+                  where: { id: { in: pageIds }, ...PLAYABLE_SONG },
                   select: {
                       id: true,
                       title: true,
@@ -191,8 +219,7 @@ async function evaluatedPage(userId: string, segment: string, spec: SmartPlaylis
                   },
               });
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const kept = evaluated.filter((id) => byId.has(id));
-    const tracks = kept.slice(offset, offset + pageSize).flatMap((id) => {
+    const tracks = pageIds.flatMap((id) => {
         const row = byId.get(id);
         return row
             ? [
@@ -229,8 +256,8 @@ router.get("/", async (req, res) => {
     }
 });
 
-// POST /smart-playlists - one new smart playlist, owned by the caller. A spec part sent as null
-// takes its default, and the stored row holds the resolved spec.
+// POST /smart-playlists - one new smart playlist, owned by the caller. A null sort part takes its
+// default, a null limit is the no-cap value it names, and the stored row holds what was sent.
 router.post("/", async (req, res) => {
     try {
         const parsed = createSchema.safeParse(req.body);
@@ -259,8 +286,8 @@ router.post("/", async (req, res) => {
 });
 
 // POST /smart-playlists/preview - the songs of rules nobody has saved yet. The body holds the whole
-// spec and the page: its limit caps the result and is the page's size, its offset where the page
-// starts.
+// spec and where the window starts: the limit caps the result and the answer draws one window of it
+// (pageSize rows, 50 by default), with the whole capped size as total.
 router.post("/preview", async (req, res) => {
     try {
         const parsed = previewSchema.safeParse(req.body);
@@ -270,7 +297,7 @@ router.post("/preview", async (req, res) => {
         const spec = specOfRequest(rules, parsed.data);
 
         const offset = parsed.data.offset ?? 0;
-        res.json(await evaluatedPage(req.user!.id, "preview", spec, offset, spec.limit));
+        res.json(await evaluatedPage(req.user!.id, "preview", spec, offset, parsed.data.pageSize));
     } catch (error) {
         logger.error("Preview smart playlist error:", error);
         res.status(500).json({ error: "Failed to preview smart playlist" });
@@ -310,10 +337,11 @@ router.patch("/:id", async (req, res) => {
                 ...(data.name !== undefined && { name: data.name }),
                 ...(data.description !== undefined && { description: data.description }),
                 ...(rules !== null && { rules: rules as object }),
-                // A named part sent as null takes its default, like on a create.
+                // A named sort part sent as null takes its default, like on a create; a null limit is
+                // the no-cap value it names, not a default.
                 ...(data.sortField !== undefined && { sortField: SORT_FIELD_TO_ENUM[data.sortField ?? DEFAULT_SORT_FIELD] }),
                 ...(data.sortDir !== undefined && { sortDir: SORT_DIR_TO_ENUM[data.sortDir ?? DEFAULT_SORT_DIR] }),
-                ...(data.limit !== undefined && { limit: data.limit ?? DEFAULT_LIMIT }),
+                ...(data.limit !== undefined && { limit: data.limit }),
             },
             select: smartPlaylistFields,
         });
@@ -346,8 +374,11 @@ router.get("/:id/items", async (req, res) => {
         const row = await ownedSmartPlaylist(req, res);
         if (row === null) return;
 
-        const offset = parseOffset(req.query.offset);
-        const pageSize = parseLimit(req.query.limit, 50, MAX_LIMIT);
+        const parsed = itemsQuerySchema.safeParse(req.query);
+        if (!parsed.success) return invalidRequest(req, res, parsed.error);
+        // The page is a window on the result, bounded like every library page (paging.ts); the result
+        // itself is only ever capped by the spec's limit.
+        const { offset, limit: pageSize } = parsed.data;
         res.json(await evaluatedPage(row.userId, row.id, specOf(row), offset, pageSize));
     } catch (error) {
         logger.error("Get smart playlist items error:", error);

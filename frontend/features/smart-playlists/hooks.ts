@@ -89,7 +89,8 @@ export function useSmartPlaylistPreview(draft: SmartPlaylistDraft | null) {
         enabled: !!settled,
         placeholderData: keepPreviousData,
     });
-    return { ...query, isDebouncing: pending };
+    // `settledDraft` is the draft the rows on screen were fetched with, whatever is being typed now.
+    return { ...query, isDebouncing: pending, settledDraft: settled };
 }
 
 export function useCreateSmartPlaylist() {
@@ -189,6 +190,23 @@ export function useAlbumNames(ids: string[]) {
             queryFn: async (): Promise<ValueOption> => {
                 const album: { title?: string } = await api.getAlbum(id);
                 return { value: id, label: album.title ?? id };
+            },
+            staleTime: 5 * 60 * 1000,
+        })),
+    });
+}
+
+/**
+ * The names of the artists some rules reference, each asked by its id, the same way and under the same cap as the
+ * albums: the summary names the artists its rules name and never depends on where the artist list pages them.
+ */
+export function useArtistNames(ids: string[]) {
+    return useQueries({
+        queries: ids.slice(0, NAME_LOOKUPS).map((id) => ({
+            queryKey: ["smart-playlists", "artist-name", id],
+            queryFn: async (): Promise<ValueOption> => {
+                const artist: { name?: string } = await api.getArtist(id);
+                return { value: id, label: artist.name ?? id };
             },
             staleTime: 5 * 60 * 1000,
         })),

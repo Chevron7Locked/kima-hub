@@ -245,7 +245,10 @@ function bindValue(field: FieldName, value: string | number): number | string {
     return FIELDS[field] === "number" ? Number(value) : String(value);
 }
 
-/** Equality of a text field (case-blind in every script) or a scalar field (null-safe for a field that can hold nothing). */
+/**
+ * Equality of a text field (case-blind in every script) or a scalar field (null-safe for a field that can hold
+ * nothing).
+ */
 function scalarIs(column: Prisma.Sql, field: FieldName, value: string | number): Prisma.Sql {
     if (FIELDS[field] === "text") return textIs(column, String(value));
     return Prisma.sql`${column} IS NOT DISTINCT FROM ${bindValue(field, value)}`;

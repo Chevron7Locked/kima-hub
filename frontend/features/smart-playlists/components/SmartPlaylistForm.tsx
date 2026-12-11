@@ -59,7 +59,7 @@ function formOf(playlist: SmartPlaylist | null | undefined): FormState {
           };
 }
 
-/** Null means the server's 500; a number must be whole and within 1..500. */
+/** Null means no limit, every matching song; a number must be a whole number of at least 1 and storable. */
 function limitOk(limit: number | null): boolean {
     return limit === null || (Number.isInteger(limit) && limit >= MIN_LIMIT && limit <= MAX_LIMIT);
 }
@@ -114,7 +114,7 @@ export function SmartPlaylistForm({ initial, onSaved, onCancel }: SmartPlaylistF
             return;
         }
         if (!limitOk(form.limit)) {
-            setError(`limit must be a whole number from ${MIN_LIMIT} to ${MAX_LIMIT}`);
+            setError(`limit must be a whole number from ${MIN_LIMIT} to ${MAX_LIMIT}, or empty for no limit`);
             return;
         }
         setSaving(true);
@@ -227,12 +227,11 @@ export function SmartPlaylistForm({ initial, onSaved, onCancel }: SmartPlaylistF
                                 id="smart-playlist-limit"
                                 type="number"
                                 min={MIN_LIMIT}
-                                max={MAX_LIMIT}
                                 value={form.limit ?? ""}
                                 onChange={(e) =>
                                     setForm({ ...form, limit: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : null })
                                 }
-                                placeholder="500 default"
+                                placeholder="no limit"
                                 className={cn(INPUT, "h-9 w-28")}
                             />
                         </div>
