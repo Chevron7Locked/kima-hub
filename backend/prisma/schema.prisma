@@ -582,6 +582,27 @@ model SimilarArtist {
   @@id([fromArtistId, toArtistId])
 }
 
+/// A smart playlist: a saved rule tree (services/smartPlaylists/rules.ts) evaluated over the
+/// library on read. No track snapshot and no duplicated track or artist metadata: the songs it
+/// holds change as the library and the owner's listening change. Owner-only, never shared.
+model SmartPlaylist {
+  id          String                 @id @default(cuid())
+  userId      String
+  name        String
+  description String?
+  /// The rule tree as validated on write: { version: 1, root: group } of rules and nested groups.
+  rules       Json
+  sortField   SmartPlaylistSortField
+  sortDir     SmartPlaylistSortDir
+  /// How many songs the evaluated result holds at most, after filtering and sorting: 1..500.
+  limit       Int
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
 model SpotifyImportJob {
   id                 String   @id @default(cuid())
   userId             String
@@ -869,6 +890,7 @@ model User {
   moodMemory             UserMoodMemory[]
   settings               UserSettings?
   shareLinks             ShareLink[]
+  smartPlaylists         SmartPlaylist[]
   subsonicBookmarks      SubsonicBookmark[]
   releaseAcks            ReleaseAcknowledgement[]
   releaseChoices         ReleaseChoice[]
@@ -1178,6 +1200,24 @@ enum DiscoverStatus {
 enum ListenSource {
   LIBRARY
   SUBSONIC
+}
+
+/// The column a smart playlist sorts by (services/smartPlaylists/rules.ts names these on the wire).
+enum SmartPlaylistSortField {
+  RANDOM
+  TITLE
+  ARTIST
+  ALBUM
+  YEAR
+  DATE_ADDED
+  PLAY_COUNT
+  LAST_PLAYED
+  DURATION
+}
+
+enum SmartPlaylistSortDir {
+  ASC
+  DESC
 }
 
 /// One row per user per release: its presence means that user closed the release

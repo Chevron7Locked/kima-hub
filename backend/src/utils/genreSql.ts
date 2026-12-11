@@ -50,6 +50,14 @@ function genreAnswersTo(name: string, wantedKey: string): boolean {
     return wantedKey !== "" && genreKey(name).includes(wantedKey);
 }
 
+/**
+ * Whether one genre name begins with a wanted genre key ("hip" answers "hip hop", not "chill hop"). An empty key begins
+ * no genre name.
+ */
+function genreStartsWith(name: string, wantedKey: string): boolean {
+    return wantedKey !== "" && genreKey(name).startsWith(wantedKey);
+}
+
 /** What the genre rule reads of an artist: its tags, and its names for dropping a tag that names the artist. */
 export interface GenreArtist {
     name?: string | null;
@@ -170,9 +178,11 @@ export async function libraryAlbumIdsOfGenre(genreValue: string): Promise<string
 
 /**
  * How a requested genre is compared with the genres a thing shows: `exact` is that genre in any spelling and no other
- * (the Subsonic genre filters), `contains` also takes genres that contain it ("hip hop" answers "alternative hip-hop").
+ * (the Subsonic genre filters), `contains` also takes genres that contain it ("hip hop" answers "alternative hip-hop";
+ * the radio stations and the web's search, which look for music near a genre), and `startsWith` takes the genres that
+ * begin with it.
  */
-export type GenreMatch = "exact" | "contains";
+export type GenreMatch = "exact" | "contains" | "startsWith";
 
 /** A SQL condition on the playable songs that show this genre, for a query naming the song `songAlias` and its album
  * `albumAlias`: a song with a usable tag of its own matches by its tags, one with none by its album's genres. `match`
@@ -187,7 +197,7 @@ export async function songGenreFilterSql(
     assertSqlName(albumAlias, "songGenreFilterSql");
     const wanted = genreKey(genreValue);
     if (wanted === "") return Prisma.sql`1 = 0`;
-    const matches = match === "exact" ? genreIsWanted : genreAnswersTo;
+    const matches = match === "exact" ? genreIsWanted : match === "contains" ? genreAnswersTo : genreStartsWith;
     const albumIds = await libraryAlbumIdsWhere(genreValue, matches);
     const genreIds = (await prisma.genre.findMany({ select: { id: true, name: true } }))
         .filter((g) => matches(g.name, wanted))
@@ -214,6 +224,48 @@ export async function songGenreFilterSql(
     const album = Prisma.raw(`"${albumAlias}"`);
     return Prisma.sql`(${song}.id = ANY(${included}::text[])
         OR (${album}.id = ANY(${albumIds}::text[]) AND NOT ${song}.id = ANY(${excluded}::text[])))`;
+}
+
+/**
+ * A SQL condition on the songs that show no genre at all: no usable tag of their own and nothing shown by their album
+ * (shownGenresOfSongs, the same shown-genre rule the filter above answers by), for a query that names the song `"Track"`
+ * as `songAlias` and its album as `albumAlias`. The names are compared here for the same reason as the filter's.
+ */
+export async function songGenreEmptySql(songAlias: string, albumAlias: string): Promise<Prisma.Sql> {
+    assertSqlName(songAlias, "songGenreEmptySql");
+    assertSqlName(albumAlias, "songGenreEmptySql");
+    const rows = await prisma.$queryRaw<
+        {
+            id: string;
+            albumGenres: unknown;
+            albumUserGenres: unknown;
+            name: string;
+            normalizedName: string | null;
+            artistGenres: unknown;
+            artistUserGenres: unknown;
+        }[]
+    >(Prisma.sql`
+        SELECT t.id, a.genres AS "albumGenres", a."userGenres" AS "albumUserGenres",
+               ar.name, ar."normalizedName", ar.genres AS "artistGenres", ar."userGenres" AS "artistUserGenres"
+        FROM "Track" t
+        JOIN "Album" a ON a.id = t."albumId"
+        JOIN "Artist" ar ON ar.id = a."artistId"
+        WHERE ${playableSongSql("t", "a")}
+    `);
+    const songs: GenreSong[] = rows.map((row) => ({
+        id: row.id,
+        album: { genres: row.albumGenres, userGenres: row.albumUserGenres },
+        artist: {
+            name: row.name,
+            normalizedName: row.normalizedName,
+            genres: row.artistGenres,
+            userGenres: row.artistUserGenres,
+        },
+    }));
+    const shown = await shownGenresOfSongs(songs);
+    const withoutGenre = songs.filter((song) => (shown.get(song.id) ?? []).length === 0).map((song) => song.id);
+    const song = Prisma.raw(`"${songAlias}"`);
+    return Prisma.sql`${song}.id = ANY(${withoutGenre}::text[])`;
 }
 
 /** One library album for the genre list: its id, its tags, its artist's, and the playable songs it holds. */

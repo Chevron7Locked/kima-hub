@@ -10,6 +10,8 @@ export const queueSource = {
     artist: (id: string) => `artist:${id}`,
     mix: (id: string) => `mix:${id}`,
     playlist: (id: string) => `playlist:${id}`,
+    /** A smart playlist's result, or the editor's preview while the playlist has no id yet. */
+    smart: (id: string) => `smart:${id}`,
     discover: "discover",
 } as const;
 

@@ -5,6 +5,7 @@ import { logger } from "../../utils/logger";
 import { subsonicOk, subsonicError, SubsonicError, missingParam } from "../../utils/subsonicResponse";
 import { SONG_WITH_ARTIST, mapSongs, wrap } from "./mappers";
 import { one, many } from "../../utils/subsonicParams";
+import { bumpTasteVersion } from "../../services/smartPlaylists/taste";
 
 export const starredRouter = Router();
 
@@ -51,13 +52,15 @@ starredRouter.all("/setRating.view", wrap(async (req, res) => {
     // Kima stores binary preference (liked/unliked). Ratings 1..5 map to liked, 0 removes.
     if (track) {
         if (rating === 0) {
-            await prisma.likedTrack.deleteMany({ where: { userId, trackId: id } });
+            const removed = await prisma.likedTrack.deleteMany({ where: { userId, trackId: id } });
+            if (removed.count > 0) await bumpTasteVersion(userId);
         } else {
             await prisma.likedTrack.upsert({
                 where: { userId_trackId: { userId, trackId: id } },
                 create: { userId, trackId: id },
                 update: {},
             });
+            await bumpTasteVersion(userId);
         }
     }
 
@@ -88,17 +91,21 @@ starredRouter.all("/star.view", wrap(async (req, res) => {
     // A song the app is never offered (Discover, missing, corrupt) is skipped like one that is not there.
     // One write for every song; a song already liked is left as it is, so a retry is safe. A song deleted between the
     // read and the write is caught by a second read of the playable songs, and the rest are still starred.
+    let starred = 0;
     try {
-        await withPlayableIds(ids, (playable) =>
-            prisma.likedTrack.createMany({
+        starred = await withPlayableIds(ids, async (playable) => {
+            const { count } = await prisma.likedTrack.createMany({
                 data: [...playable].map((trackId) => ({ userId, trackId })),
                 skipDuplicates: true,
-            }),
-        );
+            });
+            return count;
+        });
     } catch (err) {
         logger.warn(`[Subsonic] star failed for ${ids.join(",")}:`, err);
         return subsonicError(req, res, SubsonicError.GENERIC, "Failed to star track");
     }
+    // Songs first liked here change what a smart playlist of theirs can hold.
+    if (starred > 0) await bumpTasteVersion(userId);
     return subsonicOk(req, res);
 }));
 
@@ -107,8 +114,10 @@ starredRouter.all("/unstar.view", wrap(async (req, res) => {
     const ids = songIdsOrRefuse(req, res);
     if (!ids) return;
 
-    await prisma.likedTrack.deleteMany({
+    const removed = await prisma.likedTrack.deleteMany({
         where: { userId, trackId: { in: ids } },
     });
+    // Likes taken away change what a smart playlist of theirs can hold.
+    if (removed.count > 0) await bumpTasteVersion(userId);
     return subsonicOk(req, res);
 }));

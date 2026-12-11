@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import {
     ChevronLeft,
     ChevronRight,
+    ListFilter,
     ListMusic,
     Music,
     Plus,
@@ -51,6 +52,12 @@ interface Playlist {
     items?: {
         track?: { album?: { coverUrl?: string } };
     }[];
+}
+
+/** A smart playlist as the sidebar lists it; the rules decide what it holds, so it has no count of its own. */
+interface SmartPlaylistEntry {
+    id: string;
+    name: string;
 }
 
 /** A next step the empty library offers. */
@@ -144,6 +151,17 @@ export function Sidebar() {
     const { mutate: refreshMixes, isPending: isRefreshingMixes } =
         useRefreshMixesMutation();
 
+    const {
+        data: smartPlaylists = [],
+        isError: isErrorSmart,
+        refetch: refetchSmart,
+    } = useQuery<SmartPlaylistEntry[]>({
+        queryKey: queryKeys.smartPlaylists(),
+        queryFn: () => api.getSmartPlaylists(),
+        enabled: isAuthenticated,
+        staleTime: 60 * 1000,
+    });
+
     const visiblePlaylists = playlists.filter((p) => !p.isHidden);
     const ownPlaylists = visiblePlaylists.filter((p) => p.isOwner !== false);
     const sharedPlaylists = visiblePlaylists.filter((p) => p.isOwner === false);
@@ -155,19 +173,23 @@ export function Sidebar() {
     const shownOwn = ownPlaylists.filter((p) => matches(p.name));
     const shownShared = sharedPlaylists.filter((p) => matches(p.name));
     const shownMixes = mixes.filter((m) => matches(m.name));
+    const shownSmart = smartPlaylists.filter((p) => matches(p.name));
     // Nothing to show at all: one line and what to do about it, not one empty message per section.
     const libraryEmpty =
         query.length === 0 &&
         visiblePlaylists.length === 0 &&
         mixes.length === 0 &&
+        smartPlaylists.length === 0 &&
         !isLoadingMixes &&
         !isErrorPlaylists &&
-        !isErrorMixes;
+        !isErrorMixes &&
+        !isErrorSmart;
     const nothingMatches =
         query.length > 0 &&
         shownOwn.length === 0 &&
         shownShared.length === 0 &&
-        shownMixes.length === 0;
+        shownMixes.length === 0 &&
+        shownSmart.length === 0;
 
     const isCurrent = (item: NavItem) => isCurrentNav(item, pathname);
 
@@ -310,6 +332,46 @@ export function Sidebar() {
         );
     };
 
+    /**
+     * A smart playlist's row: the rules' mark in place of cover art, so a rule-driven list is told apart from a
+     * playlist at a glance while the row itself stays the same.
+     */
+    const smartRow = (playlist: SmartPlaylistEntry) => {
+        const isActive = pathname === pathFor("/smart-playlists", playlist.id);
+        return (
+            <Link
+                key={playlist.id}
+                href={pathFor("/smart-playlists", playlist.id)}
+                prefetch={false}
+                aria-current={isActive ? "page" : undefined}
+                aria-label={`${playlist.name}, smart playlist`}
+                title={playlist.name}
+                className={cn(
+                    "group flex h-12 items-center gap-2.5 rounded-lg px-2 outline-none",
+                    "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60",
+                    isActive && panelCurrentBar
+                )}
+            >
+                <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-brand/[0.08] transition-[filter] duration-150 group-hover:brightness-110">
+                    <ListFilter
+                        aria-hidden="true"
+                        className="absolute inset-0 m-auto h-3.5 w-3.5 text-brand/80"
+                    />
+                </span>
+                <span
+                    className={cn(
+                        "min-w-0 flex-1 truncate text-sm font-medium tracking-tight transition-colors duration-150",
+                        isActive
+                            ? "text-brand"
+                            : "text-[var(--text-primary)] group-hover:text-white"
+                    )}
+                >
+                    {playlist.name}
+                </span>
+            </Link>
+        );
+    };
+
     const sectionLabel = (label: string, count: number, action?: ReactNode) => (
         <SectionHeader
             size="xs"
@@ -326,6 +388,18 @@ export function Sidebar() {
             href="/playlists"
             prefetch={false}
             aria-label="all playlists"
+            className="flex items-center gap-0.5 rounded text-xs text-[var(--text-secondary)] outline-none transition-colors duration-150 hover:text-white focus-visible:ring-2 focus-visible:ring-brand/60"
+        >
+            show all
+            <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+        </Link>
+    );
+
+    const allSmartLink = (
+        <Link
+            href="/smart-playlists"
+            prefetch={false}
+            aria-label="all smart playlists"
             className="flex items-center gap-0.5 rounded text-xs text-[var(--text-secondary)] outline-none transition-colors duration-150 hover:text-white focus-visible:ring-2 focus-visible:ring-brand/60"
         >
             show all
@@ -538,6 +612,7 @@ export function Sidebar() {
                                     <div className="mt-2 flex flex-col items-start gap-1.5">
                                         {[
                                             { label: "make a playlist", run: () => { setShowCreatePlaylist(true); setNewPlaylistName(""); } },
+                                            { label: "make a smart playlist", run: () => router.push("/smart-playlists/new") },
                                             { label: "make today's mixes", run: () => refreshMixes(), busy: isRefreshingMixes },
                                         ].map(({ label, run, busy }) => (
                                             <button
@@ -597,6 +672,38 @@ export function Sidebar() {
                                         shownShared.length
                                     )}
                                     {shownShared.map(playlistRow)}
+                                </section>
+                            )}
+
+                            {!libraryEmpty && (query.length === 0 || shownSmart.length > 0 || isErrorSmart) && (
+                                <section>
+                                    {sectionLabel("smart playlists", shownSmart.length, allSmartLink)}
+                                    {isErrorSmart ? (
+                                        <div className="px-2 py-3">
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                couldn&apos;t load smart playlists
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() => refetchSmart()}
+                                                className="mt-1 rounded text-xs text-[var(--text-secondary)] outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-brand/60"
+                                            >
+                                                try again
+                                            </button>
+                                        </div>
+                                    ) : shownSmart.length > 0 ? (
+                                        shownSmart.map(smartRow)
+                                    ) : query.length === 0 ? (
+                                        <div className="px-2 py-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => router.push("/smart-playlists/new")}
+                                                className={libraryAction}
+                                            >
+                                                make your first smart playlist
+                                            </button>
+                                        </div>
+                                    ) : null}
                                 </section>
                             )}
 

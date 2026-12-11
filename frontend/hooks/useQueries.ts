@@ -47,6 +47,13 @@ export const queryKeys = {
     playlists: () => ["playlists"] as const,
     playlist: (id: string) => ["playlist", id] as const,
 
+    smartPlaylists: () => ["smart-playlists"] as const,
+    smartPlaylist: (id: string) => ["smart-playlist", id] as const,
+    smartPlaylistItems: (id: string, offset: number, limit: number) =>
+        ["smart-playlist", id, "items", offset, limit] as const,
+    /** One per rules shape, so an edit asks again and an unchanged form does not. */
+    smartPlaylistPreview: (params: unknown) => ["smart-playlist-preview", params] as const,
+
     mixes: () => ["mixes"] as const,
     mix: (id: string) => ["mix", id] as const,
 
