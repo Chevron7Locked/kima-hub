@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page stays still while you drag, and a quick tap or drag responds at once.
 - **Podcast feeds whose episodes have no id, link or title no longer collapse them into one episode** — each one is
   listed and updated on its own.
+- **Downloading a whole artist queues every album and EP the artist pages show** — nothing is dropped past the first
+  100, and live, compilation, soundtrack or remix releases are no longer queued.
 
 ## [1.13.1] - 2026-12-09
 

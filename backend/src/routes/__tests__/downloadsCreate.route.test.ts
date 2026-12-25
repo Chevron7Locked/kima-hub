@@ -23,12 +23,12 @@ jest.mock("../../services/lidarr", () => ({
 }));
 const mockGetReleaseGroup = jest.fn();
 const mockGetArtist = jest.fn();
-const mockGetReleaseGroups = jest.fn();
+const mockGetAllReleaseGroups = jest.fn();
 jest.mock("../../services/musicbrainz", () => ({
     musicBrainzService: {
         getReleaseGroup: (...a: unknown[]) => mockGetReleaseGroup(...a),
         getArtist: (...a: unknown[]) => mockGetArtist(...a),
-        getReleaseGroups: (...a: unknown[]) => mockGetReleaseGroups(...a),
+        getAllReleaseGroups: (...a: unknown[]) => mockGetAllReleaseGroups(...a),
     },
 }));
 const mockStartDownload = jest.fn();
@@ -80,6 +80,7 @@ beforeEach(async () => {
     for (const id of [USER, OTHER]) await prisma.user.create({ data: { id, username: id, passwordHash: "x" } });
     mockGetReleaseGroup.mockReset();
     mockGetArtist.mockReset();
+    mockGetAllReleaseGroups.mockReset();
     mockAddArtist.mockReset();
     mockStartDownload.mockReset().mockResolvedValue({ success: true });
 });
@@ -268,7 +269,7 @@ describe("POST /downloads", () => {
         it("queues one job per album, each in one batch, and skips an album already in the library", async () => {
             mockGetArtist.mockResolvedValue({ kind: "answered", value: { name: "Low" } });
             mockAddArtist.mockResolvedValue({ id: 7 });
-            mockGetReleaseGroups.mockResolvedValue({
+            mockGetAllReleaseGroups.mockResolvedValue({
                 kind: "answered",
                 value: [
                     { id: ALBUM, title: "Ones and Sixes" },
@@ -296,7 +297,7 @@ describe("POST /downloads", () => {
         it("holds back an album whose library job just failed, but not one whose Discover job just failed", async () => {
             mockGetArtist.mockResolvedValue({ kind: "answered", value: { name: "Low" } });
             mockAddArtist.mockResolvedValue({ id: 7 });
-            mockGetReleaseGroups.mockResolvedValue({
+            mockGetAllReleaseGroups.mockResolvedValue({
                 kind: "answered",
                 value: [
                     { id: ALBUM, title: "Ones and Sixes" },

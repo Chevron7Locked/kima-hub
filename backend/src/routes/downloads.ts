@@ -13,6 +13,7 @@ import { invalidRequest, LidarrSettingsUnreadable, safeError, UserFacingError } 
 import { z } from "zod";
 import { failureCause } from "../utils/outcome";
 import { isMbid } from "../services/artistIdentity";
+import { discographyReleaseGroups } from "../services/discography";
 
 const router = Router();
 
@@ -203,11 +204,9 @@ async function processArtistDownload(
 
     logger.debug(`   Artist added to Lidarr (ID: ${lidarrArtist.id})`);
 
-    const discography = await musicBrainzService.getReleaseGroups(
-        artistMbid,
-        ["album", "ep"],
-        100
-    );
+    // The artist's whole album/EP catalogue, every MusicBrainz page, so "download all"
+    // misses nothing past the first 100: the same helper both artist pages read.
+    const discography = await musicBrainzService.getAllReleaseGroups(artistMbid, ["album", "ep"]);
     if (discography.kind === "absent") {
         logger.debug(`   MusicBrainz has no albums for this artist`);
         return [];
@@ -219,7 +218,9 @@ async function processArtistDownload(
             `Discography lookup ${discography.kind}: ${failureCause(discography)}`
         );
     }
-    const releaseGroups = discography.value;
+    // The artist pages' discography filter: a release group carrying an excluded
+    // secondary type (live, compilation, soundtrack, remix, ...) is not an album to offer.
+    const releaseGroups = discographyReleaseGroups(discography.value);
 
     logger.debug(
         `   Found ${releaseGroups.length} albums/EPs from MusicBrainz`
