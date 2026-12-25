@@ -7,7 +7,7 @@ import { searchResultStore } from "@/lib/search-result-store";
 import { api, getApiBaseUrl } from "@/lib/api";
 import { announcePlaylistEvent } from "@/lib/playlist-events";
 import { DISCOVER_STATUS_KEY, readDiscoverStatus, showDiscoverStatus } from "@/lib/discover-status";
-import { playlistEditsInFlight } from "@/hooks/useQueries";
+import { playlistEditsInFlight, queryKeys } from "@/hooks/useQueries";
 import { subscribeQueryEvent } from "@/lib/query-events";
 
 /**
@@ -217,22 +217,23 @@ export function useEventSource() {
                 void queryClient.invalidateQueries({ queryKey, refetchType });
             }
         };
-        const offAudiobook = subscribeQueryEvent("audiobook-progress-updated", () =>
+        const offAudiobook = subscribeQueryEvent("audiobook-progress-updated", (event) => {
+            const audiobookId = (event.detail as { audiobookId?: string }).audiobookId;
             invalidate([
-                ["audiobooks"],
-                ["audiobook"],
-                ["audiobook-series"],
-                ["library", "recently-listened"],
-            ]),
-        );
+                queryKeys.audiobooks(),
+                audiobookId ? queryKeys.audiobook(audiobookId) : queryKeys.audiobookDetailPrefix(),
+                queryKeys.audiobookSeriesPrefix(),
+                queryKeys.recentlyListenedPrefix(),
+            ]);
+        });
         const offPodcast = subscribeQueryEvent("podcast-progress-updated", () => {
             invalidate([
-                ["podcasts", "listening"],
-                ["library", "recently-listened"],
+                queryKeys.podcastsListening(),
+                queryKeys.recentlyListenedPrefix(),
             ]);
             // The open show's page patches its episode rows in place from this event; mark other cached
             // shows stale without refetching the one on screen.
-            invalidate([["podcast"]], "none");
+            invalidate([queryKeys.podcastDetailPrefix()], "none");
         });
         return () => {
             offAudiobook();

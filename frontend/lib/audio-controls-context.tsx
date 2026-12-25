@@ -1118,7 +1118,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                         const dur = prev.duration || 0;
                         return { ...prev, progress: progressAt(finishing ? dur : totalBookTime, dur, finishing) };
                     });
-                    dispatchQueryEvent("audiobook-progress-updated");
+                    dispatchQueryEvent("audiobook-progress-updated", { audiobookId: audiobook.id });
                 },
                 failed: (err) => {
                     // Same as podcasts: gone means gone, so stop trying to save against it.

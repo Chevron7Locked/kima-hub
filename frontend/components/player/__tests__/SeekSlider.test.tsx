@@ -106,7 +106,7 @@ describe("SeekSlider touch target", () => {
     it("opts out of browser scrolling and gives the compact bar a taller hit area", () => {
         const slider = mount();
         expect(slider.className).toContain("touch-none");
-        expect(slider.className).toContain("before:-inset-y-2.5");
+        expect(slider.className).toContain("before:-inset-y-1.5");
     });
 
     it("gives the full-screen player a thumb-sized hit area", () => {

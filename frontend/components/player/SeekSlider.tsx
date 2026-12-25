@@ -234,7 +234,7 @@ export function SeekSlider({
             default:
                 return {
                     container: "h-1",
-                    hitArea: "before:-inset-y-2.5",
+                    hitArea: "before:-inset-y-1.5",
                     track: "bg-white/[0.15]",
                     progress: hasMedia ? "bg-brand" : "bg-gray-600",
                 };
@@ -248,7 +248,7 @@ export function SeekSlider({
             ref={sliderRef}
             className={cn(
                 // The visible bar is 4px tall; a pseudo-element raises the touch target to thumb-sized in the
-                // full-screen player and 24px in the compact bar, where the transport rows sit 6px away.
+                // full-screen player and 16px in the compact bar, stopping at the 6px gap to the transport rows.
                 "relative rounded-full transition-all outline-none touch-none select-none",
                 "before:absolute before:inset-x-0 before:content-['']",
                 styles.hitArea,

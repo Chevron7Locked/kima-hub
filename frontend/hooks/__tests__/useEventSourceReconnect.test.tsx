@@ -134,10 +134,13 @@ describe("the event stream reconnecting", () => {
 describe("progress saves from this device", () => {
     type Invalidation = { queryKey: QueryKey; refetchType?: string };
 
-    async function invalidationsAfter(event: "audiobook-progress-updated" | "podcast-progress-updated") {
+    async function invalidationsAfter(
+        event: "audiobook-progress-updated" | "podcast-progress-updated",
+        detail?: Record<string, unknown>,
+    ) {
         const spy = vi.spyOn(client, "invalidateQueries");
         await act(async () => {
-            dispatchQueryEvent(event);
+            dispatchQueryEvent(event, detail);
         });
         const calls: Invalidation[] = spy.mock.calls
             .map(([filters]) => filters)
@@ -155,7 +158,7 @@ describe("progress saves from this device", () => {
         calls.some((call) => call.refetchType === "none" && covers([call.queryKey], key));
 
     it("refreshes the list, detail, series and continue-listening views for a book", async () => {
-        const calls = await invalidationsAfter("audiobook-progress-updated");
+        const calls = await invalidationsAfter("audiobook-progress-updated", { audiobookId: "b-1" });
         for (const key of [
             ["audiobooks"],
             ["audiobook", "b-1"],
@@ -164,6 +167,13 @@ describe("progress saves from this device", () => {
         ]) {
             expect(active(calls, key), `not refreshed: ${key.join("/")}`).toBe(true);
         }
+        // A named book refreshes its own detail, not every cached book's detail.
+        expect(active(calls, ["audiobook", "b-2"])).toBe(false);
+    });
+
+    it("falls back to every cached audiobook detail when the event names no book", async () => {
+        const calls = await invalidationsAfter("audiobook-progress-updated");
+        expect(active(calls, ["audiobook", "b-1"])).toBe(true);
     });
 
     it("refreshes continue-listening and the show list for an episode, and only marks cached show pages stale", async () => {

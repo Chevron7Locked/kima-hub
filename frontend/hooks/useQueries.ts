@@ -33,6 +33,7 @@ export const queryKeys = {
     }) => ["library", "tracks", params] as const,
     recentlyListened: (limit?: number) =>
         ["library", "recently-listened", limit] as const,
+    recentlyListenedPrefix: () => ["library", "recently-listened"] as const,
     recentlyAdded: (limit?: number) =>
         ["library", "recently-added", limit] as const,
 
@@ -54,10 +55,13 @@ export const queryKeys = {
 
     audiobooks: () => ["audiobooks"] as const,
     audiobook: (id: string) => ["audiobook", id] as const,
+    audiobookDetailPrefix: () => ["audiobook"] as const,
     audiobookSeries: (name: string) => ["audiobook-series", name] as const,
+    audiobookSeriesPrefix: () => ["audiobook-series"] as const,
 
     podcasts: () => ["podcasts"] as const,
     podcast: (id: string) => ["podcast", id] as const,
+    podcastDetailPrefix: () => ["podcast"] as const,
     podcastEpisodes: (id: string, order: string) => ["podcast", id, order] as const,
     podcastPreview: (id: string) => ["podcast-preview", id] as const,
     podcastSimilar: (source: string, id: string) => ["podcast-similar", source, id] as const,

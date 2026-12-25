@@ -81,6 +81,7 @@ const engine = {
     time: 0,
     ended: false,
     pendingSeek: null as number | null,
+    subscribe: null as ((snap: { status: string }) => void) | null,
     load: vi.fn(),
     handlers: new Map<string, (data?: unknown) => void>(),
 };
@@ -92,7 +93,12 @@ function fakeController(): AudioController {
             if (!engine.handlers.has(event)) engine.handlers.set(event, handler);
         },
         off: () => undefined,
-        subscribe: () => () => undefined,
+        subscribe: (handler: (snap: { status: string }) => void) => {
+            engine.subscribe = handler;
+            return () => {
+                if (engine.subscribe === handler) engine.subscribe = null;
+            };
+        },
         load: engine.load,
         play: vi.fn(),
         pause: vi.fn(),
@@ -104,7 +110,9 @@ function fakeController(): AudioController {
         getState: () => ({ currentSrc: null, volume: 1, isMuted: false }),
         isPlaying: () => false,
         hasEnded: () => engine.ended,
-        isTransitioning: false,
+        get isTransitioning() {
+            return engine.pendingSeek !== null;
+        },
         getCurrentTime: () => engine.time,
         getDuration: () => 600,
         getSnapshot: () => ({ currentTime: engine.time, pendingSeek: engine.pendingSeek }),
@@ -154,6 +162,7 @@ beforeEach(async () => {
     engine.time = 0;
     engine.ended = false;
     engine.pendingSeek = null;
+    engine.subscribe = null;
     engine.load.mockClear();
     engine.handlers.clear();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -212,6 +221,7 @@ describe("saving audiobook progress", () => {
             { time: 100, finished: false },
         ]);
         expect(announced.filter((a) => a.type === "audiobook-progress-updated")).toHaveLength(1);
+        expect(announced.find((a) => a.type === "audiobook-progress-updated")?.detail).toMatchObject({ audiobookId: "book" });
     });
 
     it("stops playing the book when its save is answered not found", async () => {
@@ -237,6 +247,14 @@ describe("saving audiobook progress", () => {
         engine.time = 100;
         await playbackFails();
         expect(server.saves).toEqual([{ time: 100, finished: false }]);
+    });
+
+    it("a status save while a resume position is still pending does not overwrite the place with zero", async () => {
+        engine.time = 0;
+        engine.pendingSeek = 16635;
+        await act(async () => engine.subscribe?.({ status: "error" }));
+        await settle();
+        expect(server.saves).toEqual([]);
     });
 
     it("after a 401 on the stream, reloads at the pending resume position", async () => {
