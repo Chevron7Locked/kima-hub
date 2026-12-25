@@ -178,7 +178,7 @@ describe("a Lidarr slow to answer", () => {
     /**
      * The snapshot once the read ends on its own -- never past `QUEUE_READ_LONGEST_MS` of fake time, since its
      * asks' own timeouts end it there -- or `undefined` if fake time runs out first. A fake second only passes
-     * once Kima has acted on every answer Lidarr gave (the next queue ask arriving, or the read ending), never
+     * once the read has followed up every answer Lidarr gave (the next queue ask arriving, or the read ending), never
      * on a counted turn: a loaded host needs more turns than any fixed count gives (ticket 153).
      */
     async function snapshotAfterLongestRead() {
@@ -199,8 +199,9 @@ describe("a Lidarr slow to answer", () => {
             // hygiene, not the mechanism: nothing below passes a step on a counted turn.
             for (let turn = 0; turn < 5; turn++) await oneTurn();
             await jest.advanceTimersByTimeAsync(1000);
-            // A queue answer waits for Kima's next queue ask -- the proof it arrived -- or for the read to end.
-            // The album answer is scheduled with it and rides the same movement.
+            // A queue answer waits for Kima's next queue ask -- server-side catch-up on that answer -- or for the
+            // read to end; the assertions below prove what Kima consumed. The album answer is scheduled with it and
+            // rides the same movement.
             while (!settled && queueAnswered > 0 && queueAnswered >= queueSeen) await oneTurn();
         }
         // Fake time reached the limit with the last answer still on the wire: real turns until the read ends,

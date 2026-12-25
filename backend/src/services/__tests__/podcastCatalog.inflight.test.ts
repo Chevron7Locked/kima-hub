@@ -11,6 +11,10 @@ import * as catalog from "../podcastCatalog";
 import { INTERACTIVE_PRIORITY, rateLimiter } from "../rateLimiter";
 import { setEnv } from "../../__tests__/helpers/env";
 
+// Real Redis and a local Apple replay server; under host load the condition waits can pass Jest's 5 s default
+// (ticket 38, ticket 153).
+jest.setTimeout(30_000);
+
 const recording = loadRecording("apple", "catalog");
 let replay: ReplayServer;
 

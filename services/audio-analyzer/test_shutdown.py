@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # analyzer.py imports gpu_switch, which ships beside the CLAP analyzer.
 SEARCH_PATHS = [HERE, os.path.join(HERE, "..", "audio-analyzer-clap")]
 
-# The tests run analyzer.py where psycopg2 is not installed, the way conftest.py does it in-process.
+# The tests run analyzer.py where psycopg2 is absent, as conftest.py stubs it in-process; the subprocess drivers
+# need a connect() that answers the startup calls, so this stub returns a no-op connection.
 PSYCOPG2_STUB = """
 import sys, types
 _extras = types.ModuleType("psycopg2.extras")
