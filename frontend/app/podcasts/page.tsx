@@ -1,14 +1,13 @@
 "use client";
 
 import { pathFor } from "@/lib/paths";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Mic2, Plus, RefreshCw, Rss, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { notify } from "@/lib/notify";
-import { subscribeQueryEvent } from "@/lib/query-events";
 import { scrollMainToTop } from "@/lib/scroll";
 import { coverArtUrl } from "@/lib/cover-art";
 import { usePodcastsQuery, usePodcastCategoriesQuery, usePodcastChartQuery, usePodcastListeningQuery, usePodcastsForYouQuery, queryKeys, refreshFollowedShows } from "@/hooks/useQueries";
@@ -36,12 +35,6 @@ export default function PodcastsPage() {
     const { data: forYou = [] } = usePodcastsForYouQuery(isAuthenticated);
     const { data: categories = [] } = usePodcastCategoriesQuery(isAuthenticated);
     const { data: topShows = [] } = usePodcastChartQuery(null, 24, isAuthenticated);
-
-    // Progress saved while listening moves episodes between "new" and "continue listening".
-    useEffect(
-        () => subscribeQueryEvent("podcast-progress-updated", () => queryClient.invalidateQueries({ queryKey: queryKeys.podcastsListening() })),
-        [queryClient],
-    );
 
     const [showRssInput, setShowRssInput] = useState(false);
     const [rssUrl, setRssUrl] = useState("");

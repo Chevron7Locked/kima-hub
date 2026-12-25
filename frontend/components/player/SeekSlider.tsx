@@ -4,6 +4,9 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
 
+/** Ignore the synthesized mouse/click events that follow a touch gesture this soon after it. */
+const GESTURE_DEDUPE_MS = 500;
+
 interface SeekSliderProps {
     /** Current progress percentage (0-100) */
     progress: number;
@@ -32,6 +35,13 @@ export function SeekSlider({
 }: SeekSliderProps) {
     const [isDragging, setIsDragging] = useState(false);
     const [previewProgress, setPreviewProgress] = useState<number | null>(null);
+    // The handlers read these synchronously: a touchmove or touchend can arrive before React commits the
+    // touchstart's state update, and a fast tap/drag must not be skipped for it.
+    const draggingRef = useRef(false);
+    const previewRef = useRef<number | null>(null);
+    const lastTouchAtRef = useRef(0);
+    const lastMouseSeekAtRef = useRef(0);
+    const cleanupMouseListenersRef = useRef<(() => void) | null>(null);
     const sliderRef = useRef<HTMLDivElement>(null);
     const touchIdentifierRef = useRef<number | null>(null);
 
@@ -43,26 +53,40 @@ export function SeekSlider({
         return percentage;
     }, []);
 
+    const showPreview = useCallback((value: number | null) => {
+        previewRef.current = value;
+        setPreviewProgress(value);
+    }, []);
+
+    const stopDragging = useCallback(() => {
+        cleanupMouseListenersRef.current?.();
+        draggingRef.current = false;
+        setIsDragging(false);
+        showPreview(null);
+        touchIdentifierRef.current = null;
+    }, [showPreview]);
+
     const handleTouchStart = useCallback(
         (e: React.TouchEvent<HTMLDivElement>) => {
             // Store the touch identifier to track this specific touch
             const touch = e.touches[0];
+            if (!touch) return;
             touchIdentifierRef.current = touch.identifier;
+            lastTouchAtRef.current = Date.now();
 
+            draggingRef.current = true;
             setIsDragging(true);
-            const newProgress = calculateProgress(touch.clientX);
-            setPreviewProgress(newProgress);
+            showPreview(calculateProgress(touch.clientX));
 
-            // Prevent default to avoid scrolling and stop propagation to prevent parent swipe handlers
-            e.preventDefault();
+            // touch-action: none stops the browser scrolling; only keep parents from seeing the gesture.
             e.stopPropagation();
         },
-        [calculateProgress]
+        [calculateProgress, showPreview]
     );
 
     const handleTouchMove = useCallback(
         (e: React.TouchEvent<HTMLDivElement>) => {
-            if (!isDragging) return;
+            if (!draggingRef.current) return;
 
             const touch = Array.from(e.touches).find(
                 (t) => t.identifier === touchIdentifierRef.current
@@ -70,94 +94,104 @@ export function SeekSlider({
 
             if (!touch) return;
 
-            const newProgress = calculateProgress(touch.clientX);
-            setPreviewProgress(newProgress);
+            showPreview(calculateProgress(touch.clientX));
 
-            // Prevent default to avoid scrolling and stop propagation to prevent parent swipe handlers
-            e.preventDefault();
+            // touch-action: none stops the browser scrolling; only keep parents from seeing the gesture.
             e.stopPropagation();
         },
-        [isDragging, calculateProgress]
+        [calculateProgress, showPreview]
     );
 
     const handleTouchEnd = useCallback(
         (e: React.TouchEvent<HTMLDivElement>) => {
-            if (!isDragging) return;
+            lastTouchAtRef.current = Date.now();
+            if (!draggingRef.current) return;
 
-            const touchEnded = !Array.from(e.touches).some(
+            const stillDown = Array.from(e.touches).some(
                 (t) => t.identifier === touchIdentifierRef.current
             );
 
-            if (!touchEnded) return;
+            if (stillDown) return;
 
-            if (previewProgress !== null) {
-                const newTime = (previewProgress / 100) * duration;
-                onSeek(newTime);
+            // The release position is the final word; the preview state may lag behind it.
+            const ended = Array.from(e.changedTouches).find(
+                (t) => t.identifier === touchIdentifierRef.current
+            );
+            const progress = ended ? calculateProgress(ended.clientX) : previewRef.current;
+            if (progress !== null) {
+                onSeek((progress / 100) * duration);
             }
 
-            setIsDragging(false);
-            setPreviewProgress(null);
-            touchIdentifierRef.current = null;
+            stopDragging();
 
             // Stop propagation to prevent parent swipe handlers
             e.stopPropagation();
         },
-        [isDragging, previewProgress, duration, onSeek]
+        [calculateProgress, duration, onSeek, stopDragging]
+    );
+
+    const handleTouchCancel = useCallback(
+        (e: React.TouchEvent<HTMLDivElement>) => {
+            lastTouchAtRef.current = Date.now();
+            if (draggingRef.current) stopDragging();
+            e.stopPropagation();
+        },
+        [stopDragging]
     );
 
     const handleMouseDown = useCallback(
         (e: React.MouseEvent<HTMLDivElement>) => {
+            // A touch's synthesized mouse events land after touchend; the touch handlers already sought.
+            if (Date.now() - lastTouchAtRef.current < GESTURE_DEDUPE_MS) return;
+            draggingRef.current = true;
             setIsDragging(true);
-            const newProgress = calculateProgress(e.clientX);
-            setPreviewProgress(newProgress);
+            showPreview(calculateProgress(e.clientX));
+            // Listen at once, not in an effect after a render: a click released before the commit still lands.
+            cleanupMouseListenersRef.current?.();
+            const onMove = (ev: MouseEvent) => {
+                if (draggingRef.current) showPreview(calculateProgress(ev.clientX));
+            };
+            const onUp = (ev: MouseEvent) => {
+                if (draggingRef.current) {
+                    const progress = calculateProgress(ev.clientX);
+                    lastMouseSeekAtRef.current = Date.now();
+                    onSeek((progress / 100) * duration);
+                    stopDragging();
+                } else {
+                    cleanup();
+                }
+            };
+            const cleanup = () => {
+                window.removeEventListener("mousemove", onMove);
+                window.removeEventListener("mouseup", onUp);
+                if (cleanupMouseListenersRef.current === cleanup) cleanupMouseListenersRef.current = null;
+            };
+            cleanupMouseListenersRef.current = cleanup;
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
         },
-        [calculateProgress]
+        [calculateProgress, duration, onSeek, showPreview, stopDragging]
     );
-
-    const handleMouseMove = useCallback(
-        (e: MouseEvent) => {
-            if (!isDragging) return;
-
-            const newProgress = calculateProgress(e.clientX);
-            setPreviewProgress(newProgress);
-        },
-        [isDragging, calculateProgress]
-    );
-
-    const handleMouseUp = useCallback(() => {
-        if (!isDragging) return;
-
-        if (previewProgress !== null) {
-            const newTime = (previewProgress / 100) * duration;
-            onSeek(newTime);
-        }
-
-        setIsDragging(false);
-        setPreviewProgress(null);
-    }, [isDragging, previewProgress, duration, onSeek]);
 
     const handleClick = useCallback(
         (e: React.MouseEvent<HTMLDivElement>) => {
-            // Don't handle click if we just finished dragging
-            if (isDragging) return;
+            // A touch or mouse drag already sought on release; the click that follows is the same gesture.
+            if (
+                Date.now() - lastTouchAtRef.current < GESTURE_DEDUPE_MS ||
+                Date.now() - lastMouseSeekAtRef.current < GESTURE_DEDUPE_MS
+            ) {
+                return;
+            }
             const newProgress = calculateProgress(e.clientX);
             const newTime = (newProgress / 100) * duration;
             onSeek(newTime);
         },
-        [isDragging, calculateProgress, duration, onSeek]
+        [calculateProgress, duration, onSeek]
     );
 
     useEffect(() => {
-        if (isDragging) {
-            window.addEventListener("mousemove", handleMouseMove);
-            window.addEventListener("mouseup", handleMouseUp);
-
-            return () => {
-                window.removeEventListener("mousemove", handleMouseMove);
-                window.removeEventListener("mouseup", handleMouseUp);
-            };
-        }
-    }, [isDragging, handleMouseMove, handleMouseUp]);
+        return () => cleanupMouseListenersRef.current?.();
+    }, []);
 
     const displayProgress =
         previewProgress !== null ? previewProgress : progress;
@@ -191,6 +225,7 @@ export function SeekSlider({
             case "overlay":
                 return {
                     container: "h-1",
+                    hitArea: "before:-inset-y-5",
                     track: "bg-white/20",
                     progress: hasMedia
                         ? "bg-gradient-to-r from-brand to-brand-dark"
@@ -199,6 +234,7 @@ export function SeekSlider({
             default:
                 return {
                     container: "h-1",
+                    hitArea: "before:-inset-y-2.5",
                     track: "bg-white/[0.15]",
                     progress: hasMedia ? "bg-brand" : "bg-gray-600",
                 };
@@ -211,7 +247,12 @@ export function SeekSlider({
         <div
             ref={sliderRef}
             className={cn(
-                "relative rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
+                // The visible bar is 4px tall; a pseudo-element raises the touch target to thumb-sized in the
+                // full-screen player and 24px in the compact bar, where the transport rows sit 6px away.
+                "relative rounded-full transition-all outline-none touch-none select-none",
+                "before:absolute before:inset-x-0 before:content-['']",
+                styles.hitArea,
+                "focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
                 styles.container,
                 styles.track,
                 hasMedia ? "cursor-pointer group" : "cursor-not-allowed",
@@ -221,6 +262,7 @@ export function SeekSlider({
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchCancel}
             onMouseDown={handleMouseDown}
             onClick={handleClick}
             onKeyDown={handleKeyDown}

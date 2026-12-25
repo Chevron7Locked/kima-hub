@@ -8,6 +8,7 @@ import { api, getApiBaseUrl } from "@/lib/api";
 import { announcePlaylistEvent } from "@/lib/playlist-events";
 import { DISCOVER_STATUS_KEY, readDiscoverStatus, showDiscoverStatus } from "@/lib/discover-status";
 import { playlistEditsInFlight } from "@/hooks/useQueries";
+import { subscribeQueryEvent } from "@/lib/query-events";
 
 /**
  * Every cache an event below keeps fresh. Events sent while the stream is down are not replayed, so a reconnect
@@ -206,4 +207,36 @@ export function useEventSource() {
             }
         };
     }, [isAuthenticated, queryClient]);
+
+    // Progress saves announce themselves on the window after the server took them. Refresh every view that
+    // draws a book's or episode's place, so a card or series bar moves while listening and the next play uses
+    // the newest saved position instead of a cached one.
+    useEffect(() => {
+        const invalidate = (keys: QueryKey[], refetchType?: "active" | "none") => {
+            for (const queryKey of keys) {
+                void queryClient.invalidateQueries({ queryKey, refetchType });
+            }
+        };
+        const offAudiobook = subscribeQueryEvent("audiobook-progress-updated", () =>
+            invalidate([
+                ["audiobooks"],
+                ["audiobook"],
+                ["audiobook-series"],
+                ["library", "recently-listened"],
+            ]),
+        );
+        const offPodcast = subscribeQueryEvent("podcast-progress-updated", () => {
+            invalidate([
+                ["podcasts", "listening"],
+                ["library", "recently-listened"],
+            ]);
+            // The open show's page patches its episode rows in place from this event; mark other cached
+            // shows stale without refetching the one on screen.
+            invalidate([["podcast"]], "none");
+        });
+        return () => {
+            offAudiobook();
+            offPodcast();
+        };
+    }, [queryClient]);
 }

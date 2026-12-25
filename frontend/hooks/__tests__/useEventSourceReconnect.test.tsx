@@ -1,6 +1,7 @@
 /**
  * Events sent while the stream is down are not replayed, so a reconnect refreshes every cache the stream keeps fresh:
  * whatever any event would have refreshed during the gap. The first connect refreshes nothing (pages just loaded).
+ * Local progress saves announce themselves on the window instead; those refresh the views that draw a place.
  * Real QueryClient; the browser's EventSource is a stand-in that delivers messages and drops on request.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -20,6 +21,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { useEventSource } from "@/hooks/useEventSource";
+import { dispatchQueryEvent } from "@/lib/query-events";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -126,5 +128,54 @@ describe("the event stream reconnecting", () => {
 
         const missed = fedByEvents.filter((key) => !covers(refreshedOnReconnect, key));
         expect(missed, "caches an event refreshes that a reconnect leaves stale").toEqual([]);
+    });
+});
+
+describe("progress saves from this device", () => {
+    type Invalidation = { queryKey: QueryKey; refetchType?: string };
+
+    async function invalidationsAfter(event: "audiobook-progress-updated" | "podcast-progress-updated") {
+        const spy = vi.spyOn(client, "invalidateQueries");
+        await act(async () => {
+            dispatchQueryEvent(event);
+        });
+        const calls: Invalidation[] = spy.mock.calls
+            .map(([filters]) => filters)
+            .filter((filters) => !!filters?.queryKey)
+            .map((filters) => ({
+                queryKey: filters!.queryKey as QueryKey,
+                refetchType: filters!.refetchType,
+            }));
+        spy.mockRestore();
+        return calls;
+    }
+    const active = (calls: Invalidation[], key: QueryKey) =>
+        calls.some((call) => call.refetchType !== "none" && covers([call.queryKey], key));
+    const staleOnly = (calls: Invalidation[], key: QueryKey) =>
+        calls.some((call) => call.refetchType === "none" && covers([call.queryKey], key));
+
+    it("refreshes the list, detail, series and continue-listening views for a book", async () => {
+        const calls = await invalidationsAfter("audiobook-progress-updated");
+        for (const key of [
+            ["audiobooks"],
+            ["audiobook", "b-1"],
+            ["audiobook-series", "s-1"],
+            ["library", "recently-listened", 10],
+        ]) {
+            expect(active(calls, key), `not refreshed: ${key.join("/")}`).toBe(true);
+        }
+    });
+
+    it("refreshes continue-listening and the show list for an episode, and only marks cached show pages stale", async () => {
+        const calls = await invalidationsAfter("podcast-progress-updated");
+        for (const key of [
+            ["podcasts", "listening"],
+            ["library", "recently-listened", 10],
+        ]) {
+            expect(active(calls, key), `not refreshed: ${key.join("/")}`).toBe(true);
+        }
+        // The open show's page patches its episode rows in place; it must not be refetched on top of that.
+        expect(active(calls, ["podcast", "p-1"])).toBe(false);
+        expect(staleOnly(calls, ["podcast", "p-1"])).toBe(true);
     });
 });

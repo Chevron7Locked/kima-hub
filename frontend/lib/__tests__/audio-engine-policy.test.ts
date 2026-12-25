@@ -66,6 +66,7 @@ const ALL_STATUSES: EngineStatus[] = [
 const SAMPLE_EVENTS: EngineEvent[] = [
     { type: "load", src: "http://x.com/a.mp3", autoplay: false, now: NOW },
     { type: "play-requested", now: NOW },
+    { type: "seek-requested", time: 20 },
     { type: "pause-requested", cls: "user", now: NOW },
     { type: "pause-requested", cls: "system", now: NOW },
     { type: "native-playing", now: NOW },
@@ -1441,5 +1442,79 @@ describe("play-rejected against an already-paused snapshot", () => {
         });
 
         expect(snapshot.status).toBe("blocked");
+    });
+});
+
+// ---------------------------------------------------------------------------
+// A resume position survives a failed load
+// ---------------------------------------------------------------------------
+
+describe("a resume position survives a failed load", () => {
+    const loaded = () =>
+        tr(playingSnap(), {
+            type: "load",
+            src: "http://x.com/book.m4b",
+            autoplay: true,
+            seekTo: 16635,
+            now: NOW,
+        }).snapshot;
+
+    it("an error before canplay retries at the saved position, not at zero", () => {
+        const error = tr(loaded(), {
+            type: "native-error",
+            code: 2,
+            message: "network",
+            now: NOW,
+        });
+        expect(error.snapshot.pendingSeek).toBe(16635);
+        expect(effectsOf(error.effects, "set-src-and-load")).toHaveLength(1);
+
+        const canplay = tr(error.snapshot, { type: "native-canplay", duration: 85922, now: NOW });
+        const seeks = effectsOf(canplay.effects, "seek") as { time: number }[];
+        expect(seeks.map((effect) => effect.time)).toContain(16635);
+    });
+
+    it("an error after canplay, before the first tick, retries at the saved position", () => {
+        const canplay = tr(loaded(), { type: "native-canplay", duration: 85922, now: NOW });
+        expect(canplay.snapshot.pendingSeek).toBeNull();
+        expect(canplay.snapshot.currentTime).toBe(16635);
+
+        const error = tr(canplay.snapshot, {
+            type: "native-error",
+            code: 2,
+            message: "network",
+            now: NOW,
+        });
+        expect(error.snapshot.pendingSeek).toBe(16635);
+
+        const retry = tr(error.snapshot, { type: "native-canplay", duration: 85922, now: NOW });
+        const seeks = effectsOf(retry.effects, "seek") as { time: number }[];
+        expect(seeks.map((effect) => effect.time)).toContain(16635);
+    });
+
+    it("a seek during loading replaces the pending resume position", () => {
+        const sought = tr(loaded(), { type: "seek-requested", time: 200 });
+        expect(sought.snapshot.pendingSeek).toBe(200);
+
+        const canplay = tr(sought.snapshot, { type: "native-canplay", duration: 85922, now: NOW });
+        const seeks = effectsOf(canplay.effects, "seek") as { time: number }[];
+        expect(seeks.map((effect) => effect.time)).toContain(200);
+    });
+
+    it("a seek while playing becomes the place a retry resumes", () => {
+        const sought = tr(playingSnap({ currentTime: 10 }), {
+            type: "seek-requested",
+            time: 500,
+        });
+        expect(sought.snapshot.currentTime).toBe(500);
+        expect(sought.snapshot.pendingSeek).toBeNull();
+
+        const error = tr(sought.snapshot, {
+            type: "native-error",
+            code: 2,
+            message: "network",
+            now: NOW,
+        });
+        expect(error.snapshot.pendingSeek).toBe(500);
     });
 });

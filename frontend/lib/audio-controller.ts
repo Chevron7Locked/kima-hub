@@ -792,6 +792,9 @@ export class AudioController {
 
         // Same-src dedup: if already loading this src, only update intent
         if (src === this.snapshot.src && this.snapshot.status === "loading") {
+            if (seekTo !== undefined) {
+                this.dispatch({ type: "seek-requested", time: seekTo });
+            }
             if (autoplay) {
                 this.dispatch({ type: "play-requested", now: Date.now() });
             }
@@ -825,6 +828,7 @@ export class AudioController {
         }
         try {
             this.audio.currentTime = time;
+            this.dispatch({ type: "seek-requested", time });
         } catch {
             console.warn("[AudioController] Seek failed: element not ready");
         }

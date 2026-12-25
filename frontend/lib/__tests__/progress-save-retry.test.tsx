@@ -25,7 +25,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         clearPlaybackState: async () => ({}),
         getAudiobookStreamUrl: (id: string, index: number) => `/audiobooks/${id}/stream/${index}`,
         getAuthHeader: () => ({}),
-        ensureFreshToken: async () => undefined,
+        ensureFreshToken: async () => "refreshed",
         updateAudiobookProgress: async (id: string, time: number, _duration: number, finished: boolean) => {
             server.saves.push({ time, finished });
             server.targets.push(id);
@@ -77,17 +77,23 @@ import { AudioControlsProvider, useAudioControls } from "@/lib/audio-controls-co
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const engine = { time: 0, ended: false, handlers: new Map<string, () => void>() };
+const engine = {
+    time: 0,
+    ended: false,
+    pendingSeek: null as number | null,
+    load: vi.fn(),
+    handlers: new Map<string, (data?: unknown) => void>(),
+};
 
 /** An engine that plays nothing: its position and whether it has ended are the test's to set. */
 function fakeController(): AudioController {
     return {
-        on: (event: string, handler: () => void) => {
-            if (event === "ended" && !engine.handlers.has(event)) engine.handlers.set(event, handler);
+        on: (event: string, handler: (data?: unknown) => void) => {
+            if (!engine.handlers.has(event)) engine.handlers.set(event, handler);
         },
         off: () => undefined,
         subscribe: () => () => undefined,
-        load: vi.fn(),
+        load: engine.load,
         play: vi.fn(),
         pause: vi.fn(),
         seek: vi.fn(),
@@ -101,6 +107,7 @@ function fakeController(): AudioController {
         isTransitioning: false,
         getCurrentTime: () => engine.time,
         getDuration: () => 600,
+        getSnapshot: () => ({ currentTime: engine.time, pendingSeek: engine.pendingSeek }),
     } as unknown as AudioController;
 }
 
@@ -133,6 +140,11 @@ const itemEnds = async () => {
     await act(async () => engine.handlers.get("ended")!());
     await settle();
 };
+/** The engine gave up on the stream: a terminal error, no retry left. */
+const playbackFails = async () => {
+    await act(async () => engine.handlers.get("error")?.({ code: 2 }));
+    await settle();
+};
 
 beforeEach(async () => {
     server.outcomes = [];
@@ -141,6 +153,8 @@ beforeEach(async () => {
     server.gate = null;
     engine.time = 0;
     engine.ended = false;
+    engine.pendingSeek = null;
+    engine.load.mockClear();
     engine.handlers.clear();
     vi.spyOn(console, "error").mockImplementation(() => {});
     container = document.createElement("div");
@@ -170,6 +184,7 @@ afterEach(() => {
     act(() => root.unmount());
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
 });
 
 const announced: Array<{ type: string; detail: Record<string, unknown> }> = [];
@@ -210,6 +225,33 @@ describe("saving audiobook progress", () => {
         engine.time = 600;
         await itemEnds();
         expect(server.saves).toEqual([{ time: 600, finished: true }]);
+    });
+
+    it("does not overwrite the saved place with zero when playback fails before it starts", async () => {
+        engine.time = 0;
+        await playbackFails();
+        expect(server.saves).toEqual([]);
+    });
+
+    it("keeps the position a terminal error found after playback started", async () => {
+        engine.time = 100;
+        await playbackFails();
+        expect(server.saves).toEqual([{ time: 100, finished: false }]);
+    });
+
+    it("after a 401 on the stream, reloads at the pending resume position", async () => {
+        engine.time = 0;
+        engine.pendingSeek = 16635;
+        vi.stubGlobal("fetch", vi.fn(async () => ({ status: 401 })));
+
+        await act(async () => engine.handlers.get("error")?.({ code: 4 }));
+        await settle();
+        await settle();
+
+        expect(engine.load).toHaveBeenLastCalledWith("/audiobooks/book/stream/1", expect.objectContaining({
+            autoplay: true,
+            seekTo: 16635,
+        }));
     });
 });
 

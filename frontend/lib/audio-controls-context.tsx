@@ -28,6 +28,7 @@ import { useAudioPlayback } from "./audio-playback-context";
 import { api, audiobookshelfOff, getApiBaseUrl } from "@/lib/api";
 import { createProgressSaves, isNotFound } from "@/lib/progress-saves";
 import { useAudioController } from "./audio-controller-context";
+import { resumeTime } from "./audio-engine-policy";
 import { dispatchQueryEvent } from "@/lib/query-events";
 import { notify } from "@/lib/notify";
 import { BookSession } from "@/lib/book-session";
@@ -1089,7 +1090,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     // -- Progress saving callbacks --
     const saveAudiobookProgress = useCallback(
-        async (isFinished: boolean = false) => {
+        async (isFinished: boolean = false, skipAtZero: boolean = false) => {
             const audiobook = currentAudiobookRef.current;
             if (!audiobook) return;
             if (controllerRef.current?.isTransitioning) return;
@@ -1103,7 +1104,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 asked: isFinished,
                 atEnd: controllerRef.current?.hasEnded() ?? false,
                 position: totalBookTime,
-                skipAtZero: false,
+                skipAtZero,
                 send: (finishing) =>
                     api.updateAudiobookProgress(
                         audiobook.id,
@@ -1447,7 +1448,8 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 // the item and playbackType so the shared player keeps rendering
                 // (hasMedia + audioError), just persist progress before retry.
                 if (playbackTypeRef.current === "audiobook") {
-                    saveAudiobookProgressRef.current();
+                    // A retry that never got past loading has no time of its own: a zero save would erase the place.
+                    saveAudiobookProgressRef.current(false, true);
                 }
                 if (playbackTypeRef.current === "podcast") {
                     savePodcastProgressRef.current();
@@ -1496,7 +1498,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                         const ctrl2 = controllerRef.current;
                         if (!ctrl2) { doTeardown(); return; }
 
-                        const position = ctrl2.getSnapshot().currentTime;
+                        const position = resumeTime(ctrl2.getSnapshot());
                         const type = playbackTypeRef.current;
 
                         if (type === "track") {

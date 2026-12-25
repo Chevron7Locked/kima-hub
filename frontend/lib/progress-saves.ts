@@ -16,7 +16,7 @@ interface SaveFlow<T> {
     atEnd: boolean;
     /** Where the item is. */
     position: number;
-    /** An unfinished save at position zero has nothing to send (podcasts; a book's first save is sent). */
+    /** An unfinished save at zero is skipped (podcasts; a book's first save is sent unless playback failed). */
     skipAtZero: boolean;
     /** Sends the save. A failed finished save is sent again later through this same call. */
     send: (finishing: boolean) => Promise<T>;
