@@ -58,6 +58,8 @@ afterEach(async () => {
     await prisma.discoveryBatch.deleteMany({ where: { userId: USER } });
     await prisma.notification.deleteMany({ where: { userId: USER } });
     await prisma.userDiscoverConfig.deleteMany({ where: { userId: USER } });
+    await prisma.album.deleteMany({ where: { id: { startsWith: "dl_link_al_" } } });
+    await prisma.artist.deleteMany({ where: { id: { startsWith: "dl_link_" } } });
 });
 
 afterAll(async () => {
@@ -1470,6 +1472,70 @@ describe("telling the user", () => {
         await reopen(j.id);
         await downloadJobs.fail([j], "boom again");
         expect(await notices("download_failed")).toBe(1);
+    });
+});
+
+// The tray row a completion makes links to the library rows the job's MBIDs name: the album by `targetMbid`
+// (its release group) and the artist by `artistMbid`. A freshly imported album or artist arrives with the scan
+// that runs after the notice, so its link stays absent until then; which ids exist decides which links appear.
+describe("the download_complete tray row links to the library", () => {
+    const artist = (key: string) => prisma.artist.create({
+        data: { id: `dl_link_${key}`, name: `Link Artist ${key}`, identityKey: `dl_link_key_${key}`, mbid: `dl29-${key}` },
+    });
+    const album = (rgMbid: string, artistId: string) => prisma.album.create({
+        data: { id: `dl_link_al_${rgMbid}`, rgMbid, artistId, title: "Guess Who’s a Mess", primaryType: "Album" },
+    });
+    const trayMetadata = async () => {
+        const row = await prisma.notification.findFirstOrThrow({
+            where: { userId: USER, type: "download_complete" }, orderBy: { createdAt: "desc" },
+        });
+        return row.metadata as Record<string, unknown>;
+    };
+
+    it("links to the album found by the job's targetMbid and the artist found by its artistMbid", async () => {
+        const host = await artist("host");
+        const matched = await artist("both");
+        const al = await album("rg-dl_link_both", host.id);
+        const j = await job("dl_link_both", { artistMbid: "dl29-both" });
+
+        await downloadJobs.complete([j]);
+
+        // The artist is the one whose mbid the job names, not the album's own row.
+        expect(await trayMetadata()).toEqual({ albumId: al.id, artistId: matched.id });
+    });
+
+    it("links to the artist alone when the album has no row yet", async () => {
+        const matched = await artist("only");
+        const j = await job("dl_link_artist", { artistMbid: "dl29-only" });
+
+        await downloadJobs.complete([j]);
+
+        const m = await trayMetadata();
+        expect(m.artistId).toBe(matched.id);
+        expect(m).not.toHaveProperty("albumId");
+    });
+
+    it("links to the album alone when the job's artist mbid names no local row", async () => {
+        const host = await artist("host-alone");
+        const al = await album("rg-dl_link_album", host.id);
+        const j = await job("dl_link_album", { artistMbid: "dl29-no-such-artist" });
+
+        await downloadJobs.complete([j]);
+
+        const m = await trayMetadata();
+        expect(m.albumId).toBe(al.id);
+        expect(m).not.toHaveProperty("artistId");
+    });
+
+    it("leaves the row unlinked when neither is in the library, and still claims the one notice", async () => {
+        const j = await job("dl_link_none");
+
+        await downloadJobs.complete([j]);
+
+        expect(await notices("download_complete")).toBe(1);
+        expect(await trayMetadata()).not.toHaveProperty("albumId");
+        expect(await trayMetadata()).not.toHaveProperty("artistId");
+        expect(await meta(j.id)).toMatchObject({ notificationSent: true });
     });
 });
 

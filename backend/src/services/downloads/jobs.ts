@@ -100,6 +100,10 @@ export type SettledJob = {
     discoveryBatchId: string | null;
     status: string;
     error: string | null;
+    /** The album's release-group and the artist's MusicBrainz ids the job names; a completed job's tray row
+     * links to the local rows holding them. */
+    targetMbid: string | null;
+    artistMbid: string | null;
     metadata: Prisma.JsonValue;
 };
 
@@ -616,7 +620,7 @@ export async function revokeStopOwed(job: { id: string; metadata?: Prisma.JsonVa
 }
 
 /** What every move returns of a job (`SettledJob`). */
-const SETTLED_COLUMNS = Prisma.sql`id, "userId", type, subject, "discoveryBatchId", status, error, metadata`;
+const SETTLED_COLUMNS = Prisma.sql`id, "userId", type, subject, "discoveryBatchId", status, error, "targetMbid", "artistMbid", metadata`;
 
 /** Moves the jobs that are in one of the `from` states, in one statement, and returns the ones it moved. `also` narrows
  * the rows; `extra` joins the merged metadata (`mergedMetadata`'s own `extra`). */
@@ -734,8 +738,8 @@ export async function resume(jobs: JobRef[]): Promise<SettledJob[]> {
     );
 }
 
-/** A job `fallBack` took, with the album it asks for and the download and album Lidarr held of it when taken. */
-export type FallenBackJob = SettledJob & { targetMbid: string | null; heldRef: string | null; heldAlbumId: number | null };
+/** A job `fallBack` took, with the download and album Lidarr held of it when taken. */
+export type FallenBackJob = SettledJob & { heldRef: string | null; heldAlbumId: number | null };
 
 /**
  * Each job leaves Lidarr once, for Soulseek to carry on in this process; `lidarr` (why) is kept for a double failure.
@@ -771,7 +775,7 @@ export async function fallBack(
             FROM "DownloadJob" WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE
         ) held
         WHERE id = held."heldId" AND ${STILL_WITH_LIDARR}
-        RETURNING ${SETTLED_COLUMNS}, "targetMbid", held."heldRef", held."heldAlbumId"
+        RETURNING ${SETTLED_COLUMNS}, held."heldRef", held."heldAlbumId"
     `;
 }
 
@@ -1545,9 +1549,10 @@ function inLane(key: string, task: () => Promise<void>): Promise<void> {
     return next;
 }
 
-// One tray row per album, when the notification policy says the user needs it. A complete or failed job claims
-// `notificationSent` first, in one conditional write, and tells only if it won, so two settlers tell once. A claim
-// whose tray row could not be made is given back. A parked job's claim is its parking.
+// One tray row per album, when the notification policy says the user needs it. A complete's row links to the local
+// album or artist the job's MBIDs name. A complete or failed job claims `notificationSent` first, in one conditional
+// write, and tells only if it won, so two settlers tell once. A claim whose tray row could not be made is given back.
+// A parked job's claim is its parking.
 async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Promise<void> {
     let claimed = false;
     try {
@@ -1566,12 +1571,13 @@ async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Prom
             return;
         }
         if (outcome === "complete") {
-            await notificationService.notifyDownloadComplete(
-                job.userId,
-                job.subject,
-                undefined,
-                textOf(metadataOf(job), "artistId")
-            );
+            // The links name what the library holds under the job's MBIDs now. A just-imported album or artist
+            // gets its row from the scan that runs after this notice, so that row stays unlinked.
+            const [albumId, artistId] = await Promise.all([
+                libraryAlbumId(job.targetMbid),
+                libraryArtistId(job.artistMbid),
+            ]);
+            await notificationService.notifyDownloadComplete(job.userId, job.subject, albumId, artistId);
         } else {
             await notificationService.notifyDownloadFailed(job.userId, job.subject, error);
         }
@@ -1579,6 +1585,18 @@ async function tellUser(job: SettledJob, outcome: Outcome, error?: string): Prom
         logger.error(`Failed to evaluate/send ${outcome} notification:`, notifError);
         if (claimed) await mergeMetadata(job.id, { notificationSent: null }).catch(() => undefined);
     }
+}
+
+/** The library album whose release-group MBID is `rgMbid`, for a tray link; none when no album holds it. */
+async function libraryAlbumId(rgMbid: string | null): Promise<string | undefined> {
+    if (!rgMbid) return undefined;
+    return (await prisma.album.findUnique({ where: { rgMbid }, select: { id: true } }))?.id;
+}
+
+/** The library artist whose MusicBrainz id is `mbid`, for a tray link; none when no artist holds it. */
+async function libraryArtistId(mbid: string | null): Promise<string | undefined> {
+    if (!mbid) return undefined;
+    return (await prisma.artist.findUnique({ where: { mbid }, select: { id: true } }))?.id;
 }
 
 /** Marks the job as told, if no one has. True for the one caller that did. */
