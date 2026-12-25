@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a saved position, so their bars advance and playing from them resumes at the newest place.
 - **The seek bar is easier to drag on a phone.** Its touch area is taller (thumb-sized in the full-screen player), the
   page stays still while you drag, and a quick tap or drag responds at once.
+- **Podcast feeds whose episodes have no id, link or title no longer collapse them into one episode** — each one is
+  listed and updated on its own.
 
 ## [1.13.1] - 2026-12-09
 

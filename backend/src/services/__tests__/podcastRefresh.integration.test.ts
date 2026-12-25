@@ -189,6 +189,29 @@ it("counts an episode once when the feed lists its guid twice, in the reply and 
     expect(await prisma.podcastEpisode.count({ where: { podcastId: P } })).toBe(3);
 });
 
+it("matches and updates episodes whose guid is their audio address, without inserting duplicates", async () => {
+    const a = "https://cdn.example.invalid/a.mp3";
+    const b = "https://cdn.example.invalid/b.mp3";
+    parseFeed.mockResolvedValue(feed([feedEpisode(a, { audioUrl: a }), feedEpisode(b, { audioUrl: b })]));
+    expect(await refreshPodcastFeed(P)).toEqual({ newEpisodesCount: 2, totalEpisodes: 2 });
+
+    parseFeed.mockResolvedValue(feed([
+        feedEpisode(a, { audioUrl: a, duration: 2400 }),
+        feedEpisode(b, { audioUrl: b, duration: 2400 }),
+    ]));
+    expect(await refreshPodcastFeed(P)).toEqual({ newEpisodesCount: 0, totalEpisodes: 2 });
+
+    const eps = await prisma.podcastEpisode.findMany({
+        where: { podcastId: P, guid: { in: [a, b] } },
+        orderBy: { guid: "asc" },
+    });
+    expect(eps.map((e) => [e.guid, e.audioUrl, e.duration])).toEqual([
+        [a, a, 2400],
+        [b, b, 2400],
+    ]);
+    expect((await show()).episodeCount).toBe(2);
+});
+
 it("a 304 changes nothing but the refresh time", async () => {
     parseFeed.mockResolvedValue({ notModified: true });
     await refreshPodcastFeed(P);

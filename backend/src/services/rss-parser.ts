@@ -185,7 +185,9 @@ class RSSParserService {
                         const published = parsedDate && year >= 1 && year <= 9999 ? parsedDate : null;
 
                         const episode: RSSEpisode = {
-                            guid: item.guid || item.link || item.title || "",
+                            // An item's identity: its guid, else its link, else its title, else its audio address.
+                            // findAudioEnclosure has already refused an item without one, so none shares an empty guid.
+                            guid: item.guid || item.link || item.title || audioEnclosure.url,
                             title: item.title || "Unknown Episode",
                             description:
                                 item.content ||
