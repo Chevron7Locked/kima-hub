@@ -25,7 +25,8 @@ services:
         volumes:
             - postgres_dev_data:/var/lib/postgresql/data
         ports:
-            - "5455:5432"
+            # This machine only: the dev Postgres keeps the plain `kima` password.
+            - "127.0.0.1:5455:5432"
         restart: unless-stopped
         healthcheck:
             test: ["CMD-SHELL", "pg_isready -U kima -d kima"]
@@ -37,7 +38,8 @@ services:
         image: redis:8.2-alpine
         container_name: kima_v1_redis
         ports:
-            - "6390:6379"
+            # This machine only: Redis here has no password, and the image turns protected mode off.
+            - "127.0.0.1:6390:6379"
         restart: unless-stopped
         healthcheck:
             test: ["CMD", "redis-cli", "ping"]
