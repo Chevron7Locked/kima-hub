@@ -22,6 +22,10 @@ module.exports = {
     globalTeardown: '<rootDir>/src/__mocks__/test-global-teardown.cjs',
     // Each worker takes one of Redis's 16 databases (test-env.cjs), so at most 15.
     maxWorkers: Math.min(15, Math.max(1, require('os').availableParallelism() - 1)),
+    // Deliberately no `testTimeout`: the 5-s default bounds hooks too, and a suite that seeds or wipes real rows
+    // in `beforeAll`/`beforeEach` passes alone yet blows it on a loaded host (ticket 153). Such a suite sets its
+    // own budget -- `jest.setTimeout(120_000)` after the imports, as the heavy seeding suites already do --
+    // rather than raising the default everywhere, which would hide real hangs in the other few hundred suites.
     roots: ['<rootDir>/src'],
     testMatch: ['**/__tests__/**/*.test.ts'],
     moduleFileExtensions: ['ts', 'js', 'json'],

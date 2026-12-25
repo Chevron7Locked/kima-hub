@@ -18,6 +18,10 @@ import { mountAsServer } from "./helpers/serverMount";
 import { untilLockWait } from "../../__tests__/helpers/lockWait";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 
+// The hooks seed real rows and the tests queue behind save locks; both blow Jest's 5-s default on a loaded host
+// while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const PREFIX = "playback-state-clear-test";
 const S = "pbclear";
 

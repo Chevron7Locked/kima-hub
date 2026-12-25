@@ -2,6 +2,10 @@
 import { redisClient, waitForRedisReady } from "../redis";
 import { dropKeysMatching, scanKeys } from "../redisKeys";
 
+// The tests push thousands of keys through the real Redis one SET at a time; that blows Jest's 5-s default on a
+// loaded host while passing alone (ticket 153).
+jest.setTimeout(30_000);
+
 const P = "zz-rk";
 const fill = async (n: number, prefix: string) => {
     for (let i = 0; i < n; i++) await redisClient.set(`${prefix}${i}`, "1");

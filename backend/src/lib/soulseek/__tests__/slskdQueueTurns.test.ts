@@ -8,6 +8,10 @@ import { expectLog } from '../../../__tests__/helpers/expectedLogs'
 import type { Download } from '../downloads'
 import { startFakeSlskd, type FakeSlskd } from './fakeSlskd'
 
+// Every test here waits on real sockets and real poll timers through a turn-taking queue; those waits outrun
+// Jest's 5-s default on a loaded host while the file passes alone (ticket 153).
+jest.setTimeout(30_000)
+
 const PEER = 'some peer'
 const file = (n: number) => `Music\\Album\\0${n} song.flac`
 const POLL_MS = 20

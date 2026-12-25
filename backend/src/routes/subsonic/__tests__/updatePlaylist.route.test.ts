@@ -9,6 +9,10 @@ import { prisma } from "../../../utils/db";
 import { addTracks } from "../../../services/playlistService";
 import { playlistRouter } from "../playlists";
 
+// Each test seeds a user, artist, album and songs and calls the real router; that blows Jest's 5-s default on a
+// loaded host while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const PREFIX = "subsonic-update-playlist-test";
 
 async function cleanup() {

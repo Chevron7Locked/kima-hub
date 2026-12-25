@@ -138,21 +138,36 @@ describe("a Lidarr slow to answer", () => {
     // The queue growing through three asks: page 1 lists one of two, then two of three, then all three.
     const queueAt: Record<string, number> = { "1000": PAGE_OF_ONE, "2": THREE_AT_TWO, "3": AT_THREE };
     let slow: http.Server;
-    let firstAsk: Promise<void>;
+    // What this fake slow Lidarr has taken in and handed out, so the wait below can tell a reply still on the
+    // real socket from one Kima has already acted on (ticket 153).
+    let queueSeen: number;
+    let queueAnswered: number;
+    let albumSeen: number;
+    let albumAnswered: boolean;
 
     /** Lidarr answering the album list and each queue ask after `ASK`, or never once the asks reach `silentFrom`. */
     async function slowLidarr(silentFrom = Infinity): Promise<void> {
+        queueSeen = 0;
+        queueAnswered = 0;
+        albumSeen = 0;
+        albumAnswered = false;
         let asks = 0;
-        let asked!: () => void;
-        firstAsk = new Promise((resolve) => (asked = resolve));
         slow = http.createServer((req, res) => {
-            asked();
             const [path, query] = req.url!.split("?");
             const pageSize = new URLSearchParams(query).get("pageSize")!;
             const seq = path === "/api/v1/album" ? ONE_PAGE : queueAt[pageSize];
-            if (path === "/api/v1/queue" && ++asks >= silentFrom) return;
+            if (path === "/api/v1/queue") {
+                queueSeen++;
+                if (++asks >= silentFrom) return;
+            } else {
+                albumSeen++;
+            }
             const exchange = scenario.exchanges.find((e) => e.seq === seq)!;
-            const answer = () => res.writeHead(200, { "x-application-version": "3.1.6.5079" }).end(JSON.stringify(exchange.response));
+            const answer = () => {
+                if (path === "/api/v1/queue") queueAnswered++;
+                else albumAnswered = true;
+                res.writeHead(200, { "x-application-version": "3.1.6.5079" }).end(JSON.stringify(exchange.response));
+            };
             setTimeout(answer, ASK);
         });
         await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
@@ -160,16 +175,43 @@ describe("a Lidarr slow to answer", () => {
         jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
     }
 
-    /** The snapshot as it stands `QUEUE_READ_LONGEST_MS` after Lidarr's first ask, or `undefined`. */
+    /** One real event-loop turn -- `setImmediate` is left unfaked above, so this yields to real sockets. */
+    const oneTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+    /**
+     * The snapshot once the read ends on its own -- never past `QUEUE_READ_LONGEST_MS` of fake time, since its
+     * asks' own timeouts end it there -- or `undefined` if fake time runs out first. A fake second only passes
+     * once Kima has acted on every answer Lidarr gave (the next queue ask arriving, or the read ending), never
+     * on a counted turn: a loaded host needs more turns than any fixed count gives (ticket 153).
+     */
     async function snapshotAfterLongestRead() {
         let read: Awaited<ReturnType<typeof lidarrService.getReconciliationSnapshot>> | undefined;
-        void lidarrService.getReconciliationSnapshot().then((s) => (read = s));
-        await firstAsk;
-        // Fake time steps a second at a time, with real event-loop turns between, so Lidarr's sockets keep up.
-        for (let ms = 0; ms < QUEUE_READ_LONGEST_MS; ms += 1000) {
-            for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
-            await jest.advanceTimersByTimeAsync(1000);
+        let settled = false;
+        void lidarrService.getReconciliationSnapshot().then((s) => {
+            read = s;
+            settled = true;
+        });
+        // The read's two first asks are dispatched together and land on real sockets a moment later: hold fake
+        // time until both have arrived, so no answer is scheduled onto an ask's own timeout the way it was when
+        // the first fake second raced ahead of them (ticket 153).
+        while (!settled && (queueSeen < 1 || albumSeen < 1)) {
+            await oneTurn();
         }
+        for (let ms = 0; ms < QUEUE_READ_LONGEST_MS && !settled; ms += 1000) {
+            // A few real turns between the fake seconds so sockets keep working while the clock moves. These are
+            // hygiene, not the mechanism: nothing below passes a step on a counted turn.
+            for (let turn = 0; turn < 5; turn++) await oneTurn();
+            await jest.advanceTimersByTimeAsync(1000);
+            // A queue answer waits for Kima's next queue ask -- the proof it arrived -- or for the read to end.
+            // The album answer has no follow-up ask of its own: its socket rides with the queue's, so it waits
+            // for the queue to move at all, or for the read to end.
+            while (!settled && ((queueAnswered > 0 && queueAnswered >= queueSeen) || (albumAnswered && queueSeen < 2))) {
+                await oneTurn();
+            }
+        }
+        // Fake time reached the limit with the last answer still on the wire: real turns until the read ends,
+        // which needs no further fake time. Jest's test budget is the backstop if the read never ends.
+        while (!settled) await oneTurn();
         return read;
     }
 

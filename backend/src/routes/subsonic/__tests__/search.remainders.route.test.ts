@@ -16,6 +16,10 @@ import { searchRouter } from "../search";
 import { libraryRouter } from "../library";
 import { searchService } from "../../../services/search";
 
+// The beforeAll seeds a whole searchable library of real rows; that blows Jest's 5-s default on a loaded host
+// while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const P = "zzrem";
 const USER = `${P}-user`;
 

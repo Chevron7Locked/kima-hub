@@ -18,6 +18,10 @@ import { setEnv } from "../../__tests__/helpers/env";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 
+// The hooks store and restore real settings rows and the tests restart settings readers; that blows Jest's 5-s
+// default on a loaded host while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const ADMIN = "zz-unreadable-admin";
 const RIGHT_KEY = "the-key-these-credentials-were-stored-under";
 const FIELDS = Object.keys(ENCRYPTED_FIELDS) as (keyof typeof ENCRYPTED_FIELDS)[];

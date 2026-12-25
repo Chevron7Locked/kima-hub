@@ -20,6 +20,10 @@ import { eventBus, type SSEEvent } from "../eventBus";
 import { notificationService } from "../notificationService";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 
+// The hooks seed a user, an album and real tracks, and each test drives a real import against database and
+// Redis; that blows Jest's 5-s default on a loaded host while passing alone (ticket 153).
+jest.setTimeout(30_000);
+
 const P = "zz-import-place";
 const USER = `${P}-user`;
 const JOB = `${P}-job`;

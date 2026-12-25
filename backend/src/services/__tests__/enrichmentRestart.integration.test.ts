@@ -10,6 +10,10 @@ import { trackQueue, vibeQueue } from "../../workers/enrichmentQueues";
 import { closeEngineConnections } from "../../__tests__/helpers/engineConnections";
 import { AXIS_ZERO, insertEmbeddings } from "../../__tests__/helpers/embeddingFixtures";
 
+// The beforeAll seeds an enriched library of real rows and each wipe moves them; that blows Jest's 5-s default
+// on a loaded host while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const P = "cwipe";
 const ALBUM_VERDICT_KEY = `acoustid:album-vote:${P}alb`;
 const ACOUSTID_REPLY_KEY = `acoustid:lookup:200:${P}`;

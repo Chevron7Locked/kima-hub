@@ -23,6 +23,10 @@ import { setEnv } from "../../__tests__/helpers/env";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 
+// Each test replays real webhook events against the real database and waits for handlers and rate limiters over
+// real sockets; that blows Jest's 5-s default on a loaded host while passing alone (ticket 153).
+jest.setTimeout(30_000);
+
 const USER = "webhook_route_user";
 const complete = loadScenario("complete");
 const grab = complete.webhooks.find((w) => w.eventType === "Grab")!.payload;

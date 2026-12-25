@@ -17,6 +17,10 @@ import { closeEngineConnections } from "../../__tests__/helpers/engineConnection
 import { cleanupMarked, listenTo, playlistAnnouncements, seedSongs } from "./helpers/liveEvents";
 import { mountAsServer } from "./helpers/serverMount";
 
+// The beforeAll seeds real rows and the route calls are real; that blows Jest's 5-s default on a loaded host
+// while passing alone (ticket 153).
+jest.setTimeout(120_000);
+
 const MARK = "zz-playlist-repeats";
 const app = mountAsServer(express().use(express.json()), "/playlists", playlistRoutes, "/api/playlists");
 const as = (userId: string) =>

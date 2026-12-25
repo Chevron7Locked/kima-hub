@@ -19,6 +19,10 @@ jest.mock("../../utils/redis", () => ({
     redisClient: { ping: jest.fn(async () => "pong") },
 }));
 
+// This file seeds and re-embeds 4000 real tracks; the hooks and the longer tests blow Jest's 5-s default on a
+// loaded host while passing alone (ticket 153). The budget is the file's, not one hook's.
+jest.setTimeout(120_000);
+
 const TRACK_COUNT = 4000;
 const trackId = (i: number) => `cknn${String(i).padStart(18, "0")}`;
 const ALL_IDS = Array.from({ length: TRACK_COUNT }, (_, i) => trackId(i));
@@ -92,7 +96,7 @@ beforeAll(async () => {
     for (const table of ['"track_embeddings"', '"Track"', '"Album"', '"Artist"']) {
         await prisma.$executeRawUnsafe(`ANALYZE ${table}`);
     }
-}, 120000);
+});
 
 afterAll(async () => {
     // track_embeddings rows first, then the parents; the underscore is escaped

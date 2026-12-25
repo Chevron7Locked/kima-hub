@@ -20,6 +20,10 @@ jest.mock("../../utils/logger", () => ({
 // Sound vectors are on: an embedding is offered only then (the gate has its own test in retryFailedAndBlocked).
 jest.mock("../../services/featureDetection", () => require("../../__tests__/helpers/enrichmentMocks").featureDetectionMock);
 
+// The beforeEach wipes and re-seeds 25 tracks with a stage record each: real rows that outrun Jest's 5-s default
+// on a loaded host while passing alone (ticket 153).
+jest.setTimeout(30_000);
+
 const PREFIX = "gnw";
 const id = (n: string) => `${PREFIX}_${n}`;
 const ALL_TRACKS = [

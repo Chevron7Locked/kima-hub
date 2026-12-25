@@ -19,6 +19,10 @@ jest.mock("../../utils/logger", () => ({
     logger: { warn: jest.fn(), debug: jest.fn(), error: jest.fn(), info: jest.fn() },
 }));
 
+// Each beforeEach wipes and re-seeds dozens of real tracks and embeddings one row at a time; that blows Jest's
+// 5-s default on a loaded host while passing alone (ticket 153).
+jest.setTimeout(30_000);
+
 const mockGetFeatures = featureDetection.getFeatures as unknown as jest.Mock;
 
 function setMode(mode: "hybrid" | "featuresOnly") {
