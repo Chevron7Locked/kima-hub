@@ -1,10 +1,8 @@
 /**
- * Askers for the same uncached chart share one request to Apple: rows, retries and other users joining a chart
- * already on its way never queue a second request behind Apple's shared limit. Apple's real recorded replies;
- * real Redis. Each step waits for the condition it depends on — the first request reaching Apple, a later asker
- * joining it — rather than guessing from a sleep that the earlier step has happened: under host load a 200 ms
- * sleep ended before the background request had even left, and the joining ask found a finished request and a
- * warm cache instead of one to join (ticket 38).
+ * Askers for the same uncached chart share one Apple request: rows, retries and other users joining a chart
+ * already on its way never queue a second request behind Apple's shared limit. Apple's real recorded replies; real
+ * Redis. Each step waits for the condition it depends on — the first request reaching Apple, a later asker raising
+ * the in-flight request — not for a guessed sleep (ticket 38).
  */
 import { loadRecording, startReplayServer, type ReplayServer } from "../../__tests__/helpers/replayServer";
 import { waitForRedisReady } from "../../utils/redis";

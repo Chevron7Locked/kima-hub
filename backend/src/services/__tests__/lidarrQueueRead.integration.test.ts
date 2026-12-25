@@ -143,14 +143,12 @@ describe("a Lidarr slow to answer", () => {
     let queueSeen: number;
     let queueAnswered: number;
     let albumSeen: number;
-    let albumAnswered: boolean;
 
     /** Lidarr answering the album list and each queue ask after `ASK`, or never once the asks reach `silentFrom`. */
     async function slowLidarr(silentFrom = Infinity): Promise<void> {
         queueSeen = 0;
         queueAnswered = 0;
         albumSeen = 0;
-        albumAnswered = false;
         let asks = 0;
         slow = http.createServer((req, res) => {
             const [path, query] = req.url!.split("?");
@@ -165,7 +163,6 @@ describe("a Lidarr slow to answer", () => {
             const exchange = scenario.exchanges.find((e) => e.seq === seq)!;
             const answer = () => {
                 if (path === "/api/v1/queue") queueAnswered++;
-                else albumAnswered = true;
                 res.writeHead(200, { "x-application-version": "3.1.6.5079" }).end(JSON.stringify(exchange.response));
             };
             setTimeout(answer, ASK);
@@ -203,11 +200,8 @@ describe("a Lidarr slow to answer", () => {
             for (let turn = 0; turn < 5; turn++) await oneTurn();
             await jest.advanceTimersByTimeAsync(1000);
             // A queue answer waits for Kima's next queue ask -- the proof it arrived -- or for the read to end.
-            // The album answer has no follow-up ask of its own: its socket rides with the queue's, so it waits
-            // for the queue to move at all, or for the read to end.
-            while (!settled && ((queueAnswered > 0 && queueAnswered >= queueSeen) || (albumAnswered && queueSeen < 2))) {
-                await oneTurn();
-            }
+            // The album answer is scheduled with it and rides the same movement.
+            while (!settled && queueAnswered > 0 && queueAnswered >= queueSeen) await oneTurn();
         }
         // Fake time reached the limit with the last answer still on the wire: real turns until the read ends,
         // which needs no further fake time. Jest's test budget is the backstop if the read never ends.
