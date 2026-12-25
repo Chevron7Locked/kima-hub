@@ -26,6 +26,7 @@ import gc
 from typing import Dict, Any, Optional, List, Tuple
 import subprocess
 import threading
+import signal
 import numpy as np
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 import multiprocessing
@@ -116,6 +117,12 @@ MODEL_IDLE_TIMEOUT = int(os.getenv('MODEL_IDLE_TIMEOUT', '300'))
 
 # Debounce delay for worker resize (seconds) -- prevents pool churn when user drags a slider
 RESIZE_DEBOUNCE_SECONDS = 5
+
+# What an OS stop signal (docker stop, supervisor restart) grants before the process must be gone: the
+# tracks running here get this long to finish and be answered, then their claims go back to the queue.
+# It stays under supervisor's default stopwaitsecs (10 s), so a stop is never escalated to a kill while
+# a result is being written.
+SHUTDOWN_GRACE_S = 6
 
 
 class DatabaseConnection:
@@ -701,6 +708,7 @@ class AnalysisWorker:
         self.pool_active = False
         self.consecutive_errors = 0
         self._restarting = False
+        self._stop_at: float | None = None  # graceful stop in progress: the time it must be done by
         self.is_paused = False  # Enrichment control: pause state
         self.pubsub = None  # Redis pub/sub for control signals
         self._last_work_time = time.time()
@@ -817,10 +825,18 @@ class AnalysisWorker:
                     self.is_paused = False
                     logger.info("Audio analysis RESUMED")
                 elif data == 'stop':
-                    self.running = False
-                    logger.info("Audio analysis STOPPING (graceful shutdown)")
+                    self.request_stop("control signal")
         except Exception as e:
             logger.warning(f"Error checking control signals: {e}")
+
+    def request_stop(self, reason: str) -> None:
+        """Start the graceful stop: take nothing new, answer the tracks running here while the grace
+        lasts, hand the unfinished ones' claims back to the queue and exit 0. The OS stop signals and
+        the Redis control `stop` both end the analyzer through here."""
+        if self._stop_at is not None:
+            return  # a second signal does not extend the grace
+        self._stop_at = time.time() + SHUTDOWN_GRACE_S
+        logger.info(f"Audio analysis STOPPING ({reason}): finishing running tracks, taking nothing new")
 
     def _apply_pending_resize(self):
         """Apply buffered resize if debounce period has elapsed."""
@@ -916,11 +932,10 @@ class AnalysisWorker:
             pass
         logger.info("Worker pool shut down (will restart when work arrives)")
 
-    def _drop_pool(self):
-        """Kill a broken or stuck pool. The next job starts a fresh one, so an analyzer that is finishing up
-        to restart starts none."""
-        logger.warning("Killing the process pool: a worker died or is stuck")
-
+    def _drop_pool(self, why: str = "a worker died or is stuck") -> None:
+        """Kill the pool. The next job starts a fresh one, so an analyzer that is finishing up to
+        restart starts none."""
+        logger.warning(f"Killing the process pool: {why}")
         if self.executor:
             # A stuck worker would run on after shutdown(wait=False); stop it outright. The pool's
             # workers are this process's only multiprocessing children.
@@ -965,6 +980,16 @@ class AnalysisWorker:
                             self._recover_stopped_processes()
                     except Exception:  # the next pass sets it again
                         pass
+
+                    # A stop was requested (an OS signal or the control `stop`): take nothing new. The tracks
+                    # running here finish and are answered while the grace lasts; past it their claims go back
+                    # to the queue, so the next process retries them at once.
+                    if self._stop_at is not None:
+                        self._collect(timeout=1.0)
+                        if not self._in_flight or time.time() >= self._stop_at:
+                            self._hand_back_unfinished()
+                            self.running = False
+                        continue
 
                     # The GPU runtime is put on the path before Python starts, so a changed switch is
                     # applied by restarting: take nothing new, finish what is running, then exit for the
@@ -1059,12 +1084,17 @@ class AnalysisWorker:
         """Up to `room` jobs, oldest first, each moved onto this process's processing list as it is taken; waits up
         to BRPOP_TIMEOUT for the first only when `block`."""
         jobs: List[Dict[str, Any]] = []
-        if room <= 0 or self._is_gate_closed():
+        if room <= 0 or self._stop_at is not None or self._is_gate_closed():
             return jobs
         try:
             if block:
                 data = self.redis.blmove(ANALYSIS_QUEUE, self.processing_key, BRPOP_TIMEOUT, 'LEFT', 'RIGHT')
                 if data is None:
+                    return jobs
+                if self._stop_at is not None:
+                    # The stop landed during the wait: this job was taken on the signal's way in. It goes
+                    # back untouched for the next process.
+                    self._put_back_all_but_running()
                     return jobs
                 self._parse_into(jobs, data)
             while len(jobs) < room:
@@ -1122,6 +1152,28 @@ class AnalysisWorker:
             pipe.lrem(self.processing_key, 1, job['_entry'])
             pipe.lpush(ANALYSIS_QUEUE, job['_entry'])
             pipe.execute()
+
+    def _hand_back_unfinished(self) -> None:
+        """The tracks still running go back to the head of the queue unchanged: their stage records hold
+        their claim open, so the next process that takes them analyses them again at once instead of
+        waiting on the server's lease. The pool that ran them is killed rather than waited out, because
+        a wait would run past the stop signal's deadline."""
+        jobs = [job for job, _ in self._in_flight.values()]
+        for future in self._in_flight:
+            future.cancel()
+        self._in_flight.clear()
+        if jobs:
+            logger.info(f"Stop grace over: handing {len(jobs)} unfinished track(s) back to the queue")
+            try:
+                self._put_back(jobs)
+            except Exception as e:
+                # A write lost partway leaves the entry either on this process's processing list, which
+                # the next sweep takes back once the alive key goes, or off the queue like any lost entry
+                # is: the server offers the claim again as a redelivery when its lease runs out.
+                logger.error(f"Could not hand unfinished tracks back: {e}")
+            # The workers would hold the tracks past the deadline and a shutdown would wait for them,
+            # so they are killed. Their work is handed back, so no result of theirs is kept.
+            self._drop_pool("the stop grace ended with a track still running")
 
     def _current_claims(self, jobs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """The jobs whose claim is still their record's open one. A job whose claim was re-issued (a lease
@@ -1338,9 +1390,16 @@ def main():
         return
 
     worker = AnalysisWorker()
+
+    def handle_stop_signal(signum, _frame):
+        # docker stop and supervisor send SIGTERM and Ctrl-C sends SIGINT: both shut down the way the
+        # control `stop` does, so the process exits 0 for the supervisor to restart.
+        worker.request_stop(f"signal {signum}")
+
+    signal.signal(signal.SIGTERM, handle_stop_signal)
+    signal.signal(signal.SIGINT, handle_stop_signal)
     worker.start()
 
 
 if __name__ == '__main__':
     main()
-

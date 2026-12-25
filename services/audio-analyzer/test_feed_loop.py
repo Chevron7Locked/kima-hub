@@ -152,6 +152,7 @@ def make_worker(jobs, workers, monkeypatch, run):
     w.executor = None
     w.pool_active = False
     w._in_flight = {}
+    w._stop_at = None
     w.musicnn_server = None
     w._gpu_server = None
     return w
@@ -423,6 +424,7 @@ def test_idle_passes_do_not_count_toward_the_error_recovery(monkeypatch):
     w = analyzer.AnalysisWorker.__new__(analyzer.AnalysisWorker)
     w.redis, w.db, w.pubsub = Heartbeat(), Db(), None
     w._restarting, w.is_paused, w._in_flight, w.pool_active, w.consecutive_errors = False, False, {}, False, 0
+    w._stop_at = None
     w._last_work_time = time.time()
     for name in ("_check_control_signals", "_apply_pending_resize", "_is_gate_closed", "_shutdown_pool"):
         monkeypatch.setattr(w, name, lambda *a, **k: None)

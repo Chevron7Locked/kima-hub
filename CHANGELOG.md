@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed and updated on its own.
 - **Downloading a whole artist queues every album and EP the artist pages show** — nothing is dropped past the first
   100, and live, compilation, soundtrack or remix releases are no longer queued.
+- **Stopping or restarting Kima no longer cuts audio analysis mid-song.** An interrupted track goes straight back to
+  the queue and is analysed again on the next start, instead of waiting on an expired claim.
 
 ## [1.13.1] - 2026-12-09
 
