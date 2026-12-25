@@ -44,7 +44,8 @@ import { prisma } from "../../utils/db";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 
-// Creating 102 jobs through the route's real transaction takes well over Jest's 5 s default on a loaded host.
+// Creating 102 jobs through the route's real transaction takes well over Jest's 5 s default on a loaded host
+// (ticket 30, ticket 153).
 jest.setTimeout(30_000);
 
 const app = express();
@@ -108,8 +109,8 @@ describe("POST /downloads for an artist", () => {
 
         const res = await postArtist().expect(200);
 
-        // The whole-discography paging helper the artist pages read, for the same primary types.
-        expect(mockGetAllReleaseGroups).toHaveBeenCalledWith(ARTIST, ["album", "ep"]);
+        // The whole-discography paging helper the artist pages read, for the same primary types, interactive.
+        expect(mockGetAllReleaseGroups).toHaveBeenCalledWith(ARTIST, ["album", "ep"], { interactive: true });
         const queued = await queuedJobs();
         const mbids = queued.map((job) => job.targetMbid);
         expect(mbids).toHaveLength(102);

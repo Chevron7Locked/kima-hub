@@ -205,8 +205,9 @@ async function processArtistDownload(
     logger.debug(`   Artist added to Lidarr (ID: ${lidarrArtist.id})`);
 
     // The artist's whole album/EP catalogue, every MusicBrainz page, so "download all"
-    // misses nothing past the first 100: the same helper both artist pages read.
-    const discography = await musicBrainzService.getAllReleaseGroups(artistMbid, ["album", "ep"]);
+    // misses nothing past the first 100: the same helper both artist pages read, at the
+    // same interactive priority since the person is waiting on this request.
+    const discography = await musicBrainzService.getAllReleaseGroups(artistMbid, ["album", "ep"], { interactive: true });
     if (discography.kind === "absent") {
         logger.debug(`   MusicBrainz has no albums for this artist`);
         return [];
