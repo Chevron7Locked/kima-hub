@@ -44,6 +44,9 @@ import { prisma } from "../../utils/db";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 
+// Creating 102 jobs through the route's real transaction takes well over Jest's 5 s default on a loaded host.
+jest.setTimeout(30_000);
+
 const app = express();
 app.use(express.json());
 mountAsServer(app, "/downloads", downloadsRouter, "/api/downloads");
