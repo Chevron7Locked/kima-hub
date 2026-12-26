@@ -14,7 +14,7 @@ import time
 import pytest
 
 import analyzer
-from test_feed_loop import FEATURES, make_worker
+from test_feed_loop import FEATURES, FakeRedis, make_worker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # analyzer.py imports gpu_switch, which ships beside the CLAP analyzer.
@@ -192,6 +192,76 @@ def test_a_stop_during_an_analysis_finishes_the_track_and_exits_0(tmp_path):
 
 def _never_called(args):
     raise AssertionError(f"the worker started an analysis after the stop: {args}")
+
+
+class IdleBlockedRedis(FakeRedis):
+    """`blmove` behaves like the real Redis server on an empty queue: it holds the call for its whole
+    timeout unless a job arrives (none is pushed here) and then returns nil. The only way out before the
+    timeout is the client not making the call again."""
+
+    def __init__(self, jobs):
+        super().__init__(jobs)
+        self.entered = threading.Event()  # set while a wait is being held
+        self.closed = threading.Event()  # the test sets it to let a held call finish
+
+    def blmove(self, src, dst, timeout, wherefrom, whereto):
+        self.entered.set()
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not self.closed.is_set():
+            time.sleep(0.05)
+        return None
+
+
+def test_a_stop_ends_the_idle_wait_well_inside_the_stop_window(monkeypatch):
+    """docker-compose gives the analyzer a 30 s BRPOP_TIMEOUT while Docker's stop window is 10 s, so a
+    blocking wait that only ends on its timeout can outlast the window and be SIGKILLed (ticket 157).
+    A stop requested during the idle wait must end it at the next slice boundary, not after the wait."""
+    monkeypatch.setattr(analyzer, "BRPOP_TIMEOUT", 30)
+    jobs = [{"trackId": "t0", "filePath": "/m/t0", "jobId": "t0-1-r0"}]
+    w = stopping_worker(jobs, 1, monkeypatch, _never_called)
+    w.redis = IdleBlockedRedis(jobs)
+    loop = threading.Thread(target=w.start, daemon=True)
+    loop.start()
+    assert w.redis.entered.wait(5), "the worker never reached its blocking wait"
+    w.request_stop("test")
+    try:
+        loop.join(5)
+        assert not loop.is_alive(), (
+            "the idle wait outlived the stop: with BRPOP_TIMEOUT 30 against a 10 s stop window the "
+            "worker must exit within a slice of the signal")
+    finally:
+        w.redis.closed.set()
+        loop.join(10)
+    assert [json.loads(x)["trackId"] for x in w.redis.queue] == ["t0"], "the stopping worker took a job"
+    assert w.redis.published == []
+
+
+def test_a_stop_ends_the_error_backoff_instead_of_sitting_it_out(monkeypatch):
+    """The error path sleeps the whole BRPOP_TIMEOUT before retrying (30 s in compose): a stop during
+    that sleep must end it, or a signal after a worker error waits out the backoff past the stop window."""
+    monkeypatch.setattr(analyzer, "BRPOP_TIMEOUT", 30)
+    jobs = [{"trackId": "t0", "filePath": "/m/t0", "jobId": "t0-1-r0"}]
+    w = stopping_worker(jobs, 1, monkeypatch, _never_called)
+    failed = threading.Event()
+    real_fill = w._fill
+
+    def fill():
+        if not failed.is_set():
+            failed.set()
+            raise ConnectionError("redis hiccup")
+        return real_fill()
+
+    w._fill = fill
+    loop = threading.Thread(target=w.start, daemon=True)
+    loop.start()
+    assert failed.wait(5), "the worker never hit the error path"
+    time.sleep(0.2)  # into the backoff sleep
+    w.request_stop("test")
+    loop.join(5)
+    assert not loop.is_alive(), (
+        "the error backoff outlived the stop: the sleep must end when a stop arrives, not run out its "
+        "full BRPOP_TIMEOUT")
+    assert w.redis.published == []
 
 
 def test_a_stop_while_idle_exits_without_taking_anything(monkeypatch):

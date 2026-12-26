@@ -4,6 +4,7 @@ Each test waits on a queue of its own (deleted afterwards) and treats the analyz
 real queue or the pause gate; the worker also subscribes to the control channel, read-only, until the test ends.
 """
 import os
+import signal
 import threading
 import time
 import uuid
@@ -50,3 +51,38 @@ def test_a_job_pushed_during_the_wait_is_taken(worker_on_own_queue):
         pusher.cancel()
         pusher.join()
         pusher_client.close()
+
+
+def test_a_real_stop_signal_ends_the_real_idle_wait(worker_on_own_queue):
+    """The blocked fake is only as honest as the real server: against real Redis, a SIGTERM -- what
+    docker stop sends -- during the blocking wait must end the wait within a slice of BRPOP_TIMEOUT,
+    not after the whole wait (ticket 157)."""
+    worker, _ = worker_on_own_queue
+    real_blmove = worker.redis.blmove
+    entered = threading.Event()
+
+    def blmove(*args, **kwargs):
+        entered.set()  # the server is holding the wait; the signal must land inside it
+        return real_blmove(*args, **kwargs)
+
+    worker.redis.blmove = blmove
+    previous = signal.signal(signal.SIGTERM, lambda _signum, _frame: worker.request_stop("signal 15"))
+
+    def send():
+        if not entered.wait(10):
+            return
+        time.sleep(0.3)  # well inside the server's hold
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    sender = threading.Thread(target=send, daemon=True)
+    sender.start()
+    try:
+        started = time.monotonic()
+        assert worker._take_jobs(1, block=True) == []
+        waited = time.monotonic() - started
+        assert waited < analyzer.BRPOP_TIMEOUT - 2, (
+            f"the wait ran {waited:.1f}s of the {analyzer.BRPOP_TIMEOUT}s BRPOP_TIMEOUT: a SIGTERM during "
+            "the idle blmove must end it within a slice, not after the whole wait")
+    finally:
+        sender.join(10)
+        signal.signal(signal.SIGTERM, previous)

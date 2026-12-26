@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   100, and live, compilation, soundtrack or remix releases are no longer queued.
 - **Stopping or restarting Kima no longer cuts audio analysis mid-song.** An interrupted track goes straight back to
   the queue and is analysed again on the next start, instead of waiting on an expired claim.
+- **Stopping Kima while audio analysis is idle no longer risks a Docker kill.** The analyzer answers a stop at once
+  even when its queue wait is 30 s, exiting cleanly inside Docker's stop window.
 - **The "download complete" tray row opens the album you downloaded** — or its artist when the album has no library
   row yet; tapping it did nothing before.
 - **A slow reload no longer triggers a spurious recovery retry just before playback starts.** The stall watchdog now

@@ -23,7 +23,7 @@ import re
 import time
 import logging
 import gc
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Iterator, Optional, List, Tuple
 import subprocess
 import threading
 import signal
@@ -108,6 +108,12 @@ ANALYSIS_WINDOW_SECONDS = 90
 
 # How long to block waiting for work, in seconds (at least 5).
 BRPOP_TIMEOUT = max(5, int(os.getenv('BRPOP_TIMEOUT', '5')))
+# The idle wait is cut into slices this long, each a blocking blmove the server holds for its own timeout.
+# A stop requested during the wait ends it at the next slice boundary instead of after the whole wait:
+# docker-compose gives the analyzer a 30 s BRPOP_TIMEOUT while Docker's stop window is 10 s, so one blocking
+# call of the whole wait can outlast the window and be SIGKILLed (ticket 157). The total wait with no work
+# is still BRPOP_TIMEOUT, and the queue is still polled with one blocking call per slice, never faster.
+IDLE_WAIT_SLICE_S = 1.0
 # A reply may take the whole wait, so the client waits longer than that before it calls the connection dead
 # (redis-py 8 otherwise gives up after 5 s, which is exactly the wait).
 REDIS_SOCKET_TIMEOUT = BRPOP_TIMEOUT + 10
@@ -1052,7 +1058,7 @@ class AnalysisWorker:
                             logger.error(f"Recovery failed: {reconnect_err}")
                         self.consecutive_errors = 0
 
-                    time.sleep(BRPOP_TIMEOUT)
+                    self._sleep_bounded(BRPOP_TIMEOUT)
         finally:
             self._shutdown_pool()
             # A stopping process holds nothing (what it was running is answered or put back by the next one).
@@ -1080,15 +1086,43 @@ class AnalysisWorker:
             logger.info(f"Put {moved} job(s) of a stopped analyzer process back in the queue")
         return moved
 
+    def _wait_slices(self, seconds: float) -> Iterator[float]:
+        """The timeouts to wait in, up to `seconds` in total, in slices of IDLE_WAIT_SLICE_S: once a
+        stop has been requested the next slice is not started, so a wait fed by this ends at the slice
+        boundary nearest the stop instead of after the whole wait (ticket 157). The total is still
+        `seconds` when nothing ends it earlier, and a stop before the first slice yields nothing."""
+        deadline = time.monotonic() + seconds
+        while self._stop_at is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            yield min(remaining, IDLE_WAIT_SLICE_S)
+
+    def _blmove_idle(self) -> Optional[bytes]:
+        """One job off the queue's head, waiting up to BRPOP_TIMEOUT in total for it in stop-aware
+        slices (_wait_slices): an idle worker reaches its stop branch inside Docker's stop window
+        however long BRPOP_TIMEOUT is, and the queue is polled with one blocking blmove per slice."""
+        for timeout in self._wait_slices(BRPOP_TIMEOUT):
+            data = self.redis.blmove(ANALYSIS_QUEUE, self.processing_key, timeout, 'LEFT', 'RIGHT')
+            if data is not None:
+                return data
+        return None
+
+    def _sleep_bounded(self, seconds: float) -> None:
+        """Sleep up to `seconds`, but a stop requested during it ends the sleep at once: the error
+        path's backoff must not sit out its whole BRPOP_TIMEOUT against a stop that already arrived."""
+        for timeout in self._wait_slices(seconds):
+            time.sleep(timeout)
+
     def _take_jobs(self, room: int, block: bool) -> List[Dict[str, Any]]:
         """Up to `room` jobs, oldest first, each moved onto this process's processing list as it is taken; waits up
-        to BRPOP_TIMEOUT for the first only when `block`."""
+        to BRPOP_TIMEOUT for the first only when `block`, in slices a stop ends early (_blmove_idle)."""
         jobs: List[Dict[str, Any]] = []
         if room <= 0 or self._stop_at is not None or self._is_gate_closed():
             return jobs
         try:
             if block:
-                data = self.redis.blmove(ANALYSIS_QUEUE, self.processing_key, BRPOP_TIMEOUT, 'LEFT', 'RIGHT')
+                data = self._blmove_idle()
                 if data is None:
                     return jobs
                 if self._stop_at is not None:
