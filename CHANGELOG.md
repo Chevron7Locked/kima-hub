@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the queue and is analysed again on the next start, instead of waiting on an expired claim.
 - **The "download complete" tray row opens the album you downloaded** — or its artist when the album has no library
   row yet; tapping it did nothing before.
+- **A slow reload no longer triggers a spurious recovery retry just before playback starts.** The stall watchdog now
+  measures from the moment audio is ready, so a slow-but-successful reload plays without an unnecessary nudge or reload.
 
 ## [1.13.1] - 2026-12-09
 

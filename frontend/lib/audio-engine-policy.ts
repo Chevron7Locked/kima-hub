@@ -468,7 +468,15 @@ export function transition(
 
         case "native-canplay": {
             const effects: Effect[] = [];
-            let nextSnap: EngineSnapshot = { ...snap, duration: event.duration };
+            // Readiness restarts the progress clock: the stall and buffering deadlines measure
+            // from canplay, not from the load or reload before it, so a reload slower than the
+            // stall deadline cannot trip the watchdog before playback starts. The streak and the
+            // attempts budget stay driven by real progress, not by readiness alone.
+            let nextSnap: EngineSnapshot = {
+                ...snap,
+                duration: event.duration,
+                lastProgressAt: event.now,
+            };
 
             // Apply pending seek.
             if (snap.pendingSeek !== null) {
