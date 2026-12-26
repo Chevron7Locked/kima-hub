@@ -81,7 +81,8 @@ const engine = {
     time: 0,
     ended: false,
     pendingSeek: null as number | null,
-    subscribe: null as ((snap: { status: string }) => void) | null,
+    /** Every status subscriber, in registration order: the engine notifies them all, in that order. */
+    subscribers: [] as Array<(snap: { status: string }) => void>,
     load: vi.fn(),
     handlers: new Map<string, (data?: unknown) => void>(),
 };
@@ -94,9 +95,10 @@ function fakeController(): AudioController {
         },
         off: () => undefined,
         subscribe: (handler: (snap: { status: string }) => void) => {
-            engine.subscribe = handler;
+            engine.subscribers.push(handler);
             return () => {
-                if (engine.subscribe === handler) engine.subscribe = null;
+                const at = engine.subscribers.indexOf(handler);
+                if (at >= 0) engine.subscribers.splice(at, 1);
             };
         },
         load: engine.load,
@@ -153,6 +155,13 @@ const playbackFails = async () => {
     await act(async () => engine.handlers.get("error")?.({ code: 2 }));
     await settle();
 };
+/** The engine's status changed: every status subscriber is notified with the new status, in order. */
+const statusChanges = async (status: string) => {
+    await act(async () => {
+        for (const subscriber of [...engine.subscribers]) subscriber({ status });
+    });
+    await settle();
+};
 
 beforeEach(async () => {
     server.outcomes = [];
@@ -162,7 +171,7 @@ beforeEach(async () => {
     engine.time = 0;
     engine.ended = false;
     engine.pendingSeek = null;
-    engine.subscribe = null;
+    engine.subscribers = [];
     engine.load.mockClear();
     engine.handlers.clear();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -252,9 +261,24 @@ describe("saving audiobook progress", () => {
     it("a status save while a resume position is still pending does not overwrite the place with zero", async () => {
         engine.time = 0;
         engine.pendingSeek = 16635;
-        await act(async () => engine.subscribe?.({ status: "error" }));
-        await settle();
+        await statusChanges("error");
         expect(server.saves).toEqual([]);
+    });
+
+    it("does not overwrite the saved place with zero when the terminal error reaches the status subscribers", async () => {
+        engine.time = 0;
+        // The engine's real order: the external "error" handler runs first (its own save skips zero),
+        // then the status subscribers are notified of the terminal status. A zero-position element
+        // must not send a save from either.
+        await playbackFails();
+        await statusChanges("error");
+        expect(server.saves).toEqual([]);
+    });
+
+    it("keeps the position a terminal status error found after playback started", async () => {
+        engine.time = 100;
+        await statusChanges("error");
+        expect(server.saves).toEqual([{ time: 100, finished: false }]);
     });
 
     it("after a 401 on the stream, reloads at the pending resume position", async () => {

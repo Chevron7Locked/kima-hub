@@ -1579,7 +1579,11 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 // For pause-like exits (paused/error/blocked), save progress; after a natural end the save
                 // functions send nothing (see progress-saves.ts).
                 if (status === "paused" || status === "error" || status === "blocked") {
-                    if (playbackTypeRef.current === "audiobook") saveAudiobookProgressRef.current();
+                    // A terminal exit (error/blocked) can leave the element reporting zero, and a zero save
+                    // would erase the saved place: the same skipAtZero guard doTeardown applies on the
+                    // external path. A paused book may still save zero.
+                    const skipAtZero = status !== "paused";
+                    if (playbackTypeRef.current === "audiobook") saveAudiobookProgressRef.current(false, skipAtZero);
                     else if (playbackTypeRef.current === "podcast") savePodcastProgressRef.current();
                 }
             }
