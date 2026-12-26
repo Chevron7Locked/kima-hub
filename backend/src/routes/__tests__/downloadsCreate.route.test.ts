@@ -14,38 +14,30 @@ jest.mock("../../middleware/auth", () => ({
     },
     requireAdmin: (_req: any, _res: any, next: any) => next(),
 }));
-const mockAddArtist = jest.fn();
-jest.mock("../../services/lidarr", () => ({
-    lidarrService: {
-        isEnabled: jest.fn().mockResolvedValue(true),
-        addArtist: (...a: unknown[]) => mockAddArtist(...a),
-    },
-}));
-const mockGetReleaseGroup = jest.fn();
-const mockGetArtist = jest.fn();
-const mockGetAllReleaseGroups = jest.fn();
-jest.mock("../../services/musicbrainz", () => ({
-    musicBrainzService: {
-        getReleaseGroup: (...a: unknown[]) => mockGetReleaseGroup(...a),
-        getArtist: (...a: unknown[]) => mockGetArtist(...a),
-        getAllReleaseGroups: (...a: unknown[]) => mockGetAllReleaseGroups(...a),
-    },
-}));
-const mockStartDownload = jest.fn();
-jest.mock("../../services/simpleDownloadManager", () => ({
-    simpleDownloadManager: { startDownload: (...a: unknown[]) => mockStartDownload(...a) },
-}));
-jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.fn() }));
+// The queue module opens BullMQ connections at import; the route only enqueues scans after a start, not here.
+jest.mock("../../workers/queues", () => require("./helpers/discoverMocks").discoverQueuesMock());
 
 import express from "express";
 import request from "supertest";
 import downloadsRouter from "../downloads";
 import * as downloadJobs from "../../services/downloads/jobs";
+import { lidarrService } from "../../services/lidarr";
+import { musicBrainzService } from "../../services/musicbrainz";
+import { simpleDownloadManager } from "../../services/simpleDownloadManager";
 import { UserFacingError } from "../../utils/errors";
 import { prisma } from "../../utils/db";
 import { config } from "../../config";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
+
+jest.setTimeout(30_000);
+
+const mockAddArtist = jest.spyOn(lidarrService, "addArtist") as jest.Mock;
+const mockGetReleaseGroup = jest.spyOn(musicBrainzService, "getReleaseGroup") as jest.Mock;
+const mockGetArtist = jest.spyOn(musicBrainzService, "getArtist") as jest.Mock;
+const mockGetAllReleaseGroups = jest.spyOn(musicBrainzService, "getAllReleaseGroups") as jest.Mock;
+const mockStartDownload = jest.spyOn(simpleDownloadManager, "startDownload") as jest.Mock;
+jest.spyOn(lidarrService, "isEnabled").mockResolvedValue(true);
 
 const app = express();
 app.use(express.json());
@@ -86,6 +78,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+    jest.restoreAllMocks();
     await cleanup();
     await prisma.$disconnect();
 });

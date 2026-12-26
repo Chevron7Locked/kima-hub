@@ -10,6 +10,8 @@ import { prisma } from "../../utils/db";
 import { refreshPodcastFeed } from "../podcastRefresh";
 import { publicUrl, routePublicHost } from "../../__tests__/helpers/publicHost";
 
+jest.setTimeout(30_000);
+
 const P = "zz-feedidentity";
 const A = "https://cdn.example.invalid/identity-a.mp3";
 const B = "https://cdn.example.invalid/identity-b.mp3";

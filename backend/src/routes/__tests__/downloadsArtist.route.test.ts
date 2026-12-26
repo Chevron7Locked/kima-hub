@@ -17,38 +17,29 @@ jest.mock("../../middleware/auth", () => ({
     },
     requireAdmin: (_req: any, _res: any, next: any) => next(),
 }));
-const mockAddArtist = jest.fn();
-jest.mock("../../services/lidarr", () => ({
-    lidarrService: {
-        isEnabled: jest.fn().mockResolvedValue(true),
-        addArtist: (...a: unknown[]) => mockAddArtist(...a),
-    },
-}));
-const mockGetArtist = jest.fn();
-const mockGetAllReleaseGroups = jest.fn();
-jest.mock("../../services/musicbrainz", () => ({
-    musicBrainzService: {
-        getArtist: (...a: unknown[]) => mockGetArtist(...a),
-        // "download all" reads the whole discography through the paging helper the artist pages read.
-        getAllReleaseGroups: (...a: unknown[]) => mockGetAllReleaseGroups(...a),
-    },
-}));
-const mockStartDownload = jest.fn();
-jest.mock("../../services/simpleDownloadManager", () => ({
-    simpleDownloadManager: { startDownload: (...a: unknown[]) => mockStartDownload(...a) },
-}));
-jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.fn() }));
+// The queue module opens BullMQ connections at import; the route only enqueues scans after a start, not here.
+jest.mock("../../workers/queues", () => require("./helpers/discoverMocks").discoverQueuesMock());
 
 import express from "express";
 import request from "supertest";
 import downloadsRouter, { ARTIST_START_CONCURRENCY } from "../downloads";
 import { prisma } from "../../utils/db";
+import { lidarrService } from "../../services/lidarr";
+import { musicBrainzService } from "../../services/musicbrainz";
+import { simpleDownloadManager } from "../../services/simpleDownloadManager";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
 
 // Creating 102 jobs through the route's real transaction takes well over Jest's 5 s default on a loaded host
 // (ticket 30, ticket 153).
 jest.setTimeout(30_000);
+
+const mockAddArtist = jest.spyOn(lidarrService, "addArtist") as jest.Mock;
+const mockGetArtist = jest.spyOn(musicBrainzService, "getArtist") as jest.Mock;
+// "download all" reads the whole discography through the paging helper the artist pages read.
+const mockGetAllReleaseGroups = jest.spyOn(musicBrainzService, "getAllReleaseGroups") as jest.Mock;
+const mockStartDownload = jest.spyOn(simpleDownloadManager, "startDownload") as jest.Mock;
+jest.spyOn(lidarrService, "isEnabled").mockResolvedValue(true);
 
 const app = express();
 app.use(express.json());
@@ -104,6 +95,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+    jest.restoreAllMocks();
     await cleanup();
     await prisma.$disconnect();
 });
