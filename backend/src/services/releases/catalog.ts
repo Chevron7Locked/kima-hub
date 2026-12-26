@@ -140,7 +140,8 @@ export const RELEASES: Release[] = [
                     "and stopping Kima while analysis is idle or mid-song shuts the analyzers down cleanly. Radio tiles keep " +
                     "their covers after upgrading.\n\n" +
                     "Security updates: axios 1.23.0 in the backend, transformers 5.25.0 in the sound-vector analyzer, Redis " +
-                    "8.2.13, and a patched Postgres image for the split stack whose packages and gosu are current.",
+                    "8.2.13 for the split and development stacks, and a patched Postgres image for the split stack whose " +
+                    "packages and gosu are current.",
                 links: [{ label: "Full changelog", href: "/changelog" }],
             },
             {
