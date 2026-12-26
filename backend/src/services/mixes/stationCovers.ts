@@ -4,9 +4,11 @@
  * kept in Redis until that day ends: the first request of the day picks, every later one reads, and the image address
  * stays the same all day.
  */
+import fs from "fs";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
+import { parseStoredCover, resolveInCoversDir } from "../imageStorage";
 import { nightZone } from "./nightPlays";
 import { selectRadioTracks } from "./stationSelection";
 
@@ -31,6 +33,17 @@ export const NO_COVER_SECONDS = 600;
 /** Stations worked out at once on the first request of the day. */
 const COVER_CONCURRENCY = 4;
 const KEY_PREFIX = "radiocover";
+
+/**
+ * A pick made before the cover pass moved a root-folder cover keeps `native:<id>.jpg`, whose file is now under albums/;
+ * a kept root address whose file is gone is picked again.
+ */
+async function staleRootPick(cover: string | null): Promise<boolean> {
+  const parsed = cover ? parseStoredCover(cover) : null;
+  if (!parsed || parsed.relativePath.includes("/") || !parsed.relativePath.endsWith(".jpg")) return false;
+  const file = resolveInCoversDir(parsed.relativePath);
+  return !file || !(await fs.promises.access(file).then(() => true, () => false));
+}
 
 /**
  * The listener's local calendar day in `zone` (YYYY-MM-DD) and the seconds left of it. The zone is one Postgres knows
@@ -95,7 +108,11 @@ async function dailyCover(
   const key = `${KEY_PREFIX}:${listener}:${day}:${station.type}:${station.value ?? ""}`;
   try {
     const kept = await redisClient.get(key);
-    if (kept !== null) return (JSON.parse(kept) as { cover: string | null }).cover;
+    if (kept !== null) {
+      const cover = (JSON.parse(kept) as { cover: string | null }).cover;
+      if (!(await staleRootPick(cover))) return cover;
+      await redisClient.del(key);
+    }
   } catch (error) {
     logger.debug(`[RadioCovers] cache unreadable: ${error instanceof Error ? error.message : error}`);
   }

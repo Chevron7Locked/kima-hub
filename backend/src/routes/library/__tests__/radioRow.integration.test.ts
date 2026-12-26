@@ -249,6 +249,30 @@ describe("GET /radio/row", () => {
             for (const s of await stationsOf(`${P}listener${i}`)) expect(s.cover).not.toBe(DISCOVER_COVER);
         }
     });
+
+    it("picks again when a kept cover's old root-folder file is gone, so a moved cover self-heals", async () => {
+        const { localDay, stationCovers } = await import("../../../services/mixes/stationCovers");
+        const today = localDay("UTC").day;
+        const listener = `${P}stale`;
+        const key = `radiocover:${listener}:${today}:all:`;
+        const albumId = `${P}alb_0`;
+        const before = await prisma.album.findUniqueOrThrow({ where: { id: albumId }, select: { coverUrl: true } });
+        const fresh = `native:albums/${P}old-radio.jpg?v=abc`;
+        const select = jest.spyOn(stationSelection, "selectRadioTracks").mockResolvedValue({ trackIds: [`${P}trk_0_000`] } as never);
+        try {
+            await prisma.album.update({ where: { id: albumId }, data: { coverUrl: fresh } });
+            await redisClient.set(key, JSON.stringify({ cover: `native:${P}old-radio.jpg` }), "EX", 60);
+
+            const [cover] = await stationCovers([{ type: "all" }], listener, "UTC");
+
+            expect(cover).toBe(fresh);
+            expect(await redisClient.get(key)).toBe(JSON.stringify({ cover: fresh }));
+        } finally {
+            select.mockRestore();
+            await prisma.album.update({ where: { id: albumId }, data: { coverUrl: before.coverUrl } });
+            await redisClient.del(key);
+        }
+    });
 });
 
 describe("the day's covers are picked before the listener asks", () => {
