@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row yet; tapping it did nothing before.
 - **A slow reload no longer triggers a spurious recovery retry just before playback starts.** The stall watchdog now
   measures from the moment audio is ready, so a slow-but-successful reload plays without an unnecessary nudge or reload.
+- **The mobile mini player's progress bar is a seek control.** Tap or drag it to move through the current track,
+  audiobook or podcast without opening the player.
 
 ## [1.13.1] - 2026-12-09
 

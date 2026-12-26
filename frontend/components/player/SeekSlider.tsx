@@ -20,8 +20,8 @@ interface SeekSliderProps {
     className?: string;
     /** Whether to show the drag handle on hover/drag */
     showHandle?: boolean;
-    /** The desktop bar's look, or the full-screen player's. */
-    variant?: "default" | "overlay";
+    /** The desktop bar's look, the full-screen player's, or the mini player's 2 px card edge. */
+    variant?: "default" | "overlay" | "mini";
 }
 
 export function SeekSlider({
@@ -230,6 +230,19 @@ export function SeekSlider({
                     progress: hasMedia
                         ? "bg-gradient-to-r from-brand to-brand-dark"
                         : "bg-white/40",
+                    drag: "h-2",
+                    focus: "focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
+                };
+            // The mini bar sits at the card's top edge under overflow-hidden, so its target grows only downward,
+            // to the card body's content, and its focus ring draws inside the bar: anything above it is clipped.
+            case "mini":
+                return {
+                    container: "h-[2px] z-10",
+                    hitArea: "before:top-0 before:-bottom-3 landscape-short:before:-bottom-1",
+                    track: "bg-white/10",
+                    progress: "bg-brand",
+                    drag: "",
+                    focus: "focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-inset",
                 };
             default:
                 return {
@@ -237,6 +250,8 @@ export function SeekSlider({
                     hitArea: "before:-inset-y-1.5",
                     track: "bg-white/[0.15]",
                     progress: hasMedia ? "bg-brand" : "bg-gray-600",
+                    drag: "h-2",
+                    focus: "focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
                 };
         }
     };
@@ -247,16 +262,17 @@ export function SeekSlider({
         <div
             ref={sliderRef}
             className={cn(
-                // The visible bar is 4px tall; a pseudo-element raises the touch target to thumb-sized in the
-                // full-screen player and 16px in the compact bar, stopping at the 6px gap to the transport rows.
+                // The visible bar is 4px tall (2 px in the mini card); a pseudo-element raises the touch target:
+                // thumb-sized in the full-screen player, 16px in the compact bar stopping at the transport rows,
+                // and downward only in the mini card, whose overflow-hidden clips anything above the bar.
                 "relative rounded-full transition-all outline-none touch-none select-none",
                 "before:absolute before:inset-x-0 before:content-['']",
                 styles.hitArea,
-                "focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-4 focus-visible:ring-offset-black",
+                styles.focus,
                 styles.container,
                 styles.track,
                 hasMedia ? "cursor-pointer group" : "cursor-not-allowed",
-                isDragging && "h-2", // Expand when dragging
+                isDragging && styles.drag, // Expand when dragging
                 className
             )}
             onTouchStart={handleTouchStart}
@@ -296,7 +312,8 @@ export function SeekSlider({
                 )}
             </div>
 
-            {isDragging && (
+            {/* The mini card's overflow-hidden would clip the bubble; the moving fill is its preview. */}
+            {isDragging && variant !== "mini" && (
                 <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-black/80 text-white text-xs px-2 py-1 rounded pointer-events-none whitespace-nowrap">
                     {Math.floor((displayProgress / 100) * duration)}s
                 </div>

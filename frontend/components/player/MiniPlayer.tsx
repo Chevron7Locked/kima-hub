@@ -8,6 +8,7 @@ import {
     AlertTriangle,
 } from "lucide-react";
 import { PlayPauseButton } from "./PlayPauseButton";
+import { SeekSlider } from "./SeekSlider";
 import { useState, useRef, useEffect } from "react";
 import { VibeToggleButton } from "./VibeToggleButton";
 import { CachedImage } from "@/components/ui/CachedImage";
@@ -23,6 +24,8 @@ export function MiniPlayer() {
         isBuffering,
         audioError,
         progress,
+        duration,
+        seek,
         pause,
         resumeWithGesture,
         openOverlay,
@@ -174,12 +177,14 @@ export function MiniPlayer() {
                     className="pointer-events-none absolute inset-0"
                     style={{ background: "linear-gradient(90deg, rgba(252,162,0,0.10), transparent 55%)" }}
                 />
-                <div className="relative h-[2px] w-full bg-white/10">
-                    <div
-                        className="h-full bg-[var(--color-brand)] transition-all duration-150"
-                        style={{ width: `${progress}%` }}
-                    />
-                </div>
+                <SeekSlider
+                    variant="mini"
+                    progress={progress}
+                    duration={duration}
+                    onSeek={seek}
+                    hasMedia={hasMedia}
+                    showHandle={false}
+                />
 
                 <div
                     className="relative flex items-center gap-3 px-3 py-3 cursor-pointer landscape-short:py-1"
