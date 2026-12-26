@@ -3,7 +3,9 @@
  * every album/EP release group across every MusicBrainz page, with no 100-item cap,
  * and none of the release groups the discography filter excludes (live, compilation,
  * soundtrack, remix, ...). A discography lookup MusicBrainz could not answer fails
- * the request instead of quietly queueing nothing. Real router and database; auth,
+ * the request instead of quietly queueing nothing. The artist itself is asked at
+ * interactive priority, the person waits on this request. The created album jobs'
+ * starts run a few at a time, and every one starts. Real router and database; auth,
  * Lidarr, MusicBrainz and the download manager are stood in.
  */
 
@@ -39,7 +41,7 @@ jest.mock("../../services/lidarrFailures", () => ({ sweepFailedDownloads: jest.f
 
 import express from "express";
 import request from "supertest";
-import downloadsRouter from "../downloads";
+import downloadsRouter, { ARTIST_START_CONCURRENCY } from "../downloads";
 import { prisma } from "../../utils/db";
 import { expectLog } from "../../__tests__/helpers/expectedLogs";
 import { mountAsServer } from "./helpers/serverMount";
@@ -83,6 +85,14 @@ const postArtist = () =>
     request(app).post("/downloads").send({ type: "artist", mbid: ARTIST, subject: "low" });
 const queuedJobs = () =>
     prisma.downloadJob.findMany({ where: { userId: USER, type: "album" }, orderBy: { createdAt: "asc" } });
+// The starts keep running after the reply; poll until they have all arrived (and finished).
+const waitFor = async (predicate: () => boolean, what: string) => {
+    const deadline = Date.now() + 15_000;
+    while (!predicate()) {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+};
 
 beforeEach(async () => {
     await cleanup();
@@ -109,6 +119,8 @@ describe("POST /downloads for an artist", () => {
 
         const res = await postArtist().expect(200);
 
+        // The artist itself, at interactive priority: the person is waiting on this request.
+        expect(mockGetArtist).toHaveBeenCalledWith(ARTIST, undefined, { interactive: true });
         // The whole-discography paging helper the artist pages read, for the same primary types, interactive.
         expect(mockGetAllReleaseGroups).toHaveBeenCalledWith(ARTIST, ["album", "ep"], { interactive: true });
         const queued = await queuedJobs();
@@ -124,6 +136,38 @@ describe("POST /downloads for an artist", () => {
         const byId = (jobs: { id: string }[]) => [...jobs].sort((a, b) => a.id.localeCompare(b.id));
         expect(byId(res.body.jobs)).toEqual(
             byId(queued.map((job) => ({ id: job.id, subject: job.subject }))),
+        );
+    });
+
+    it("starts the album jobs a few at a time and starts every one", async () => {
+        // Ten albums, more than the route's start bound: the bound decides how many run at once.
+        mockGetAllReleaseGroups.mockResolvedValue({ kind: "answered", value: releaseGroups().slice(0, 10) });
+        let running = 0;
+        let maxRunning = 0;
+        // Each start holds its slot a moment, so how many overlap is the bound's doing, not timing luck.
+        mockStartDownload.mockImplementation(async () => {
+            running += 1;
+            maxRunning = Math.max(maxRunning, running);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            running -= 1;
+            return { success: true };
+        });
+
+        const res = await postArtist().expect(200);
+        expect(res.body.albumCount).toBe(10);
+
+        // The reply goes out while starts are still running; wait for every one to start and finish.
+        await waitFor(
+            () => mockStartDownload.mock.calls.length === 10 && running === 0,
+            "every album job to start and finish",
+        );
+
+        // No more than the bound ran at once, and the bound is real: the overlap reached it.
+        expect(maxRunning).toBe(ARTIST_START_CONCURRENCY);
+        // Every created job was started, and no job that was not created was.
+        const queued = await queuedJobs();
+        expect(new Set(mockStartDownload.mock.calls.map((call) => call[0] as string))).toEqual(
+            new Set(queued.map((job) => job.id)),
         );
     });
 

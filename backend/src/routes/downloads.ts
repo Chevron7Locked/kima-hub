@@ -1,4 +1,5 @@
 import { Router } from "express";
+import PQueue from "p-queue";
 import { logger } from "../utils/logger";
 import { requireAcquirePermission } from "../middleware/auth";
 import { prisma } from "../utils/db";
@@ -16,6 +17,11 @@ import { isMbid } from "../services/artistIdentity";
 import { discographyReleaseGroups } from "../services/discography";
 
 const router = Router();
+
+// One artist's catalogue can be hundreds of albums (ticket 30's whole-discography download), so
+// the album starts run this many at a time instead of all at once: the same bound the Soulseek
+// download queue defaults to (SOULSEEK_CONCURRENT_DOWNLOADS_DEFAULT).
+export const ARTIST_START_CONCURRENCY = 4;
 
 const optionalName = z.string().nullish().transform((name) => name ?? undefined);
 const downloadBody = z.object({
@@ -182,7 +188,9 @@ async function processArtistDownload(
     const batchId = crypto.randomUUID();
     logger.debug(`Artist download ${artistName} (${artistMbid}), batch ${batchId}`);
 
-    const mbArtist = await musicBrainzService.getArtist(artistMbid);
+    // The person is waiting on this request, so the artist itself is asked at interactive
+    // priority, the same as the discography below.
+    const mbArtist = await musicBrainzService.getArtist(artistMbid, undefined, { interactive: true });
     if (mbArtist.kind === "absent" || mbArtist.kind === "permanent") {
         throw new UserFacingError("No such artist on MusicBrainz", 404);
     }
@@ -233,6 +241,8 @@ async function processArtistDownload(
     }
 
     const jobs: { id: string; subject: string }[] = [];
+    // One queue for this artist's fan-out: every created job still starts, a few at a time.
+    const startQueue = new PQueue({ concurrency: ARTIST_START_CONCURRENCY });
 
     for (const rg of releaseGroups) {
         const albumMbid = rg.id;
@@ -299,15 +309,19 @@ async function processArtistDownload(
         jobs.push({ id: job.id, subject: albumSubject });
         logger.debug(`   [JOB] Created job for: ${albumSubject}`);
 
-        processDownload(
-            job.id,
-            albumMbid,
-            albumSubject,
-            artistName,
-            albumTitle
-        ).catch((error) => {
-            logger.error(`Download failed for ${albumSubject}:`, error);
-        });
+        // Fire-and-forget as before, through the queue: the reply goes out with the created
+        // jobs, not the started ones, and a fault in one start leaves the rest to run.
+        startQueue.add(() =>
+            processDownload(
+                job.id,
+                albumMbid,
+                albumSubject,
+                artistName,
+                albumTitle
+            ).catch((error) => {
+                logger.error(`Download failed for ${albumSubject}:`, error);
+            })
+        );
     }
 
     logger.debug(`   Created ${jobs.length} album download jobs`);
