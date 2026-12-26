@@ -57,6 +57,7 @@ const ADDRESS_COLUMNS = PICTURES.flatMap(({ model, found, own }) => [
 type Row = Record<string, string | null>;
 interface Rows {
     findMany(args: object): Promise<Row[]>;
+    count(args: object): Promise<number>;
     updateMany(args: object): Promise<{ count: number }>;
 }
 /** The rows of one kind. Their columns are named in `PICTURES`, so one body serves albums and artists. */
@@ -66,6 +67,14 @@ const rowsOf = (model: "album" | "artist") => prisma[model] as unknown as Rows;
 async function valuesOf(model: "album" | "artist", column: string, where: object): Promise<string[]> {
     const rows = await rowsOf(model).findMany({ where, distinct: [column], select: { [column]: true } });
     return rows.map((row) => row[column]).filter((value): value is string => value !== null);
+}
+
+/** Whether any album or artist column stores `value`. */
+async function someCoverValue(value: string): Promise<boolean> {
+    for (const { model, column } of ADDRESS_COLUMNS) {
+        if ((await rowsOf(model).count({ where: { [column]: value } })) > 0) return true;
+    }
+    return false;
 }
 
 // Stores `version` on every value, in any column, that points at the file at `relativePath` (under the covers folder),
@@ -209,21 +218,32 @@ async function versionCovers({ shouldStop }: StopCheck): Promise<CoverVersionRes
                 result.missing++;
                 continue;
             }
-            const version = await versionOfFile(file);
+            const exists = (p: string) => fs.promises.access(p).then(() => true, () => false);
+            const rootCover = !cover.relativePath.includes("/") && cover.relativePath.endsWith(".jpg");
+            const albumsFile = rootCover ? path.join(coversBasePath(), "albums", cover.relativePath) : null;
+            // A crash after the file moved, before the values were rewritten, leaves the value on the old root address.
+            const useMoved = rootCover && !(await exists(file)) && albumsFile !== null && (await exists(albumsFile));
+            const version = await versionOfFile(useMoved && albumsFile ? albumsFile : file);
             if (!version) {
                 result.missing++;
                 continue;
             }
-            let relativePath = cover.relativePath;
+            let relativePath = useMoved ? `albums/${cover.relativePath}` : cover.relativePath;
+            let movedHere = false;
             // The scanner's old covers sat in the covers folder itself.
-            if (!relativePath.includes("/") && relativePath.endsWith(".jpg")) {
-                relativePath = (await fileUnderAlbums(relativePath, file)).relativePath;
+            if (rootCover && !useMoved) {
+                const filed = await fileUnderAlbums(relativePath, file);
+                relativePath = filed.relativePath;
+                movedHere = filed.moved;
             }
             try {
                 await replaceValue(value, storedCoverValue(relativePath, version));
             } catch (err) {
-                // The value still names the old place: the file goes back, so it points at a file.
-                if (relativePath !== cover.relativePath) await fs.promises.rename(path.join(coversBasePath(), relativePath), file);
+                // Put the file back only when nothing was rewritten; the next pass recovers any remaining root
+                // values from albums/.
+                if (movedHere && !(await someCoverValue(storedCoverValue(relativePath, version)).catch(() => true))) {
+                    await fs.promises.rename(path.join(coversBasePath(), relativePath), file);
+                }
                 throw err;
             }
             result.versioned++;

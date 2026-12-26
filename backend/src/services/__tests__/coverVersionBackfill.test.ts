@@ -250,6 +250,48 @@ describe("backfillCoverVersionsOnce", () => {
         expect(await marker()).toBeNull();
     });
 
+    it("recovers a root-folder value whose file already moved to albums/ before the values were rewritten", async () => {
+        const version = await put(path.join(covers, "albums", `${P}_moved.jpg`));
+        const a = await album({ coverUrl: `native:${P}_moved.jpg` });
+
+        const result = await backfillCoverVersionsOnce({});
+
+        expect(result).toMatchObject({ moved: 1, versioned: 1, failed: 0 });
+        expect((await albumRow(a.id)).coverUrl).toBe(`native:albums/${P}_moved.jpg?v=${version}`);
+        expect(fs.existsSync(path.join(covers, `${P}_moved.jpg`))).toBe(false);
+        expect(await marker()).not.toBeNull();
+    });
+
+    it("keeps a moved file in albums/ when a later column write fails, and the next pass finishes the values", async () => {
+        const version = await put(path.join(covers, `${P}_half.jpg`));
+        const a = await album({ coverUrl: `native:${P}_half.jpg`, userCoverUrl: `native:${P}_half.jpg` });
+        const realQuery = prisma.$queryRaw.bind(prisma);
+        let failed = false;
+        const failing = jest.spyOn(prisma, "$queryRaw").mockImplementation(((query: { sql?: string }) => {
+            if (!failed && query.sql?.includes('SET "userCoverUrl"')) {
+                failed = true;
+                return Promise.reject(new Error("database away"));
+            }
+            return realQuery(query as never);
+        }) as never);
+
+        const first = await backfillCoverVersionsOnce({});
+        failing.mockRestore();
+
+        expect(first).toMatchObject({ moved: 0, failed: 1 });
+        expect(fs.existsSync(path.join(covers, "albums", `${P}_half.jpg`))).toBe(true);
+        expect(fs.existsSync(path.join(covers, `${P}_half.jpg`))).toBe(false);
+        expect((await albumRow(a.id)).coverUrl).toBe(`native:albums/${P}_half.jpg?v=${version}`);
+        expect((await albumRow(a.id)).userCoverUrl).toBe(`native:${P}_half.jpg`);
+        expect(await marker()).toBeNull();
+
+        const second = await backfillCoverVersionsOnce({});
+
+        expect(second).toMatchObject({ moved: 1, failed: 0, stopped: false });
+        expect((await albumRow(a.id)).userCoverUrl).toBe(`native:albums/${P}_half.jpg?v=${version}`);
+        expect(await marker()).not.toBeNull();
+    });
+
     it("leaves a root-folder value where it is when albums/ already holds a cover of that name, and only versions it", async () => {
         const version = await put(path.join(covers, `${P}_dup.jpg`));
         const there = await put(path.join(covers, "albums", `${P}_dup.jpg`));
