@@ -216,17 +216,15 @@ async function runDataIntegrityCycle() {
 // First run 10 seconds after startup
 schedule("data-integrity", runDataIntegrityCycle, 10000);
 
-// Each listener's radio covers are picked as their day begins, so their first visit reads them (radioRow.ts).
-let radioCoversRunning = false;
+// Each listener's radio covers are picked as their day begins, so their first visit reads them (radioRow.ts). A turn
+// starts only when the previous one's work settled, and the next turn is scheduled even after a timeout.
+const radioCoversTurn = guardedTurn("radio covers", warmRadioCovers, 120000);
 async function runRadioCoversCycle() {
-    if (radioCoversRunning) return;
-    radioCoversRunning = true;
     try {
-        await warmRadioCovers();
+        await radioCoversTurn();
     } catch (err) {
         logger.error("Picking radio covers ahead failed:", err);
     } finally {
-        radioCoversRunning = false;
         schedule("radio-covers", runRadioCoversCycle, 5 * 60 * 1000);
     }
 }
