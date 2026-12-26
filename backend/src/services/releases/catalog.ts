@@ -118,12 +118,30 @@ const KEVIN_1_11 = [
 export const RELEASES: Release[] = [
     {
         // 1.13 and its fixes share one window. The date stays 1.13's: it decides who counts as upgrading from 1.12.
-        version: "1.13.1",
+        version: "1.13.2",
         title: "Kima 1.13",
         summary:
-            "Listening history that survives a song leaving, playlists that mark songs that can't play, stats for your library only, two-factor recovery, then in 1.13.1 security updates, Subsonic token login and steadier downloads.",
+            "Listening history that survives a song leaving, playlists that mark songs that can't play, stats for your library only, two-factor recovery, then in 1.13.1 security updates, Subsonic token login and steadier downloads, and in 1.13.2 a steadier player, cleaner downloads and more security updates.",
         date: "2026-11-20",
         items: [
+            {
+                kind: "note",
+                key: "hotfix.1132",
+                title: "1.13.2: a steadier player, cleaner downloads and security updates",
+                summary: "A failed stream keeps your place, the seek bar and mini player work on touch, whole-artist downloads are complete, and security updates land.",
+                body:
+                    "A failed stream no longer loses your place: an audiobook or podcast retries where it was, a slow reload " +
+                    "plays on instead of restarting, and a terminal error never saves a zero position. Progress bars on the " +
+                    "home, audiobooks and series pages move while you listen.\n\n" +
+                    "The seek bar answers touch better, the mobile mini player's progress bar is now a seek control, and the " +
+                    "full-screen player's bar is easier to drag on a phone.\n\n" +
+                    "Downloading a whole artist queues every album and EP the artist pages show, and a completed download's " +
+                    "tray row opens its album or artist. Podcast episodes with no id, link or title stay as separate episodes, " +
+                    "and stopping Kima while analysis is idle or mid-song shuts the analyzers down cleanly.\n\n" +
+                    "Security updates: axios 1.23.0 in the backend, transformers 5.25.0 in the sound-vector analyzer, Redis " +
+                    "8.2.13, and a patched Postgres image for the split stack whose packages and gosu are current.",
+                links: [{ label: "Full changelog", href: "/changelog" }],
+            },
             {
                 kind: "note",
                 key: "hotfix.1131",
