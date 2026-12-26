@@ -9,10 +9,9 @@ onnxruntime==1.30.0
 
 # transformers supplies the text tokenizer (RobertaTokenizer) and nothing more; the sound model's
 # front end is numpy and librosa's mel filter bank (music_clap_mel.py).
-# 5.10.4 fixes CVE-2026-4372/5241/9856 (model-loading RCE class); its
-# audio_utils, tokenizer and 512-d embeddings were verified bit-identical
-# to 4.57.6 on the shipped fixtures.
-transformers==5.10.4
+# 5.25.0 fixes CVE-2026-145808 (and 5.10.4's CVE-2026-4372/5241/9856); verify_runtime.py confirms
+# the shipped audio fixtures at cosine 1.0 and the text tokenizer's unit, distinct embeddings.
+transformers==5.25.0
 
 # Database and queue
 redis>=4.5.0

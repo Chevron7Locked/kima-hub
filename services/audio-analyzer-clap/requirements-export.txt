@@ -2,6 +2,9 @@
 # shipped image). Every package is pinned and installed with --no-deps, so nothing floats: these are
 # the versions the parity run used (eval/results/music-onnx-parity-2026-10-16.json, reference venv),
 # without torchaudio, which nothing imports. The builder's sha gate fails on any drift.
+# transformers stays at 5.20.1 here: 5.25.0 changes the exported text graph bytes and is only the runtime
+# tokenizer's pin (requirements.txt, 5.25.0 for CVE-2026-145808). Re-pin here only with a new parity run
+# and new ONNX hashes.
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1

@@ -110,10 +110,10 @@ RUN pip3 install --no-cache-dir \
 # ML dependencies, exact pins: the sound vectors and MusiCNN parity were validated on them (same pins as
 # services/audio-analyzer-clap/requirements.txt, checked by test_onnx_runtime_ready.py). CLAP runs on ONNX Runtime only;
 # PyTorch stays in the export stage. transformers (tokenizer only) is exact because torchless imports crash on unvetted
-# releases: bumping it needs a full ONNX re-validation (mel, tokenizer, 512-d audio and text embeddings).
+# releases: 5.25.0 was checked by verify_runtime.py; bumping it needs that re-validation.
 RUN pip3 install --no-cache-dir \
     'onnxruntime==1.30.0' \
-    'transformers==5.10.4' \
+    'transformers==5.25.0' \
     'librosa==0.11.0' \
     'soundfile==0.14.0'
 

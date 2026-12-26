@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The release picks up current security fixes**: axios 1.23.0 (`CVE-2026-139876`) in the backend, transformers
+  5.25.0 (`CVE-2026-145808`) in the CLAP analyzer runtime, Redis 8.2.13 (bookworm), and a patched pgvector Postgres
+  image built from `docker/postgres/Dockerfile` (current Debian packages and gosu).
+
 ### Fixed
 
 - **An audiobook or podcast that hits a stream error resumes where it was** instead of starting again from the

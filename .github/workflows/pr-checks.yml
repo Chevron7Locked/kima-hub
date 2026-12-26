@@ -78,24 +78,12 @@ jobs:
         # The tests need Postgres with pgvector, not stock postgres:
         # track_embeddings.embedding is a vector column. DATABASE_URL below names
         # kima_v1_test, the same database name backend/src/__mocks__/test-db-defaults.cjs
-        # falls back to locally; the test setup creates and migrates it itself.
+        # falls back to locally; the test setup creates and migrates it itself. Postgres is built
+        # from docker/postgres/Dockerfile so CI tests on the patched pgvector image too.
         services:
-            postgres:
-                image: pgvector/pgvector:0.8.7-pg16
-                env:
-                    POSTGRES_USER: test
-                    POSTGRES_PASSWORD: test
-                    POSTGRES_DB: kima_v1_test
-                ports:
-                    - 5433:5432
-                options: >-
-                    --health-cmd "pg_isready -U test -d kima_v1_test"
-                    --health-interval 10s
-                    --health-timeout 5s
-                    --health-retries 5
             # Queues, locks and the analyzers' report secret run on a real Redis in the tests too.
             redis:
-                image: redis:8.2-alpine
+                image: redis:8.2.13-bookworm
                 ports:
                     - 6379:6379
                 options: >-
@@ -108,6 +96,19 @@ jobs:
             REDIS_URL: redis://localhost:6379
         steps:
             - uses: actions/checkout@v7
+
+            - name: Build and start the patched pgvector Postgres
+              run: |
+                  docker build -t kima-postgres:ci -f docker/postgres/Dockerfile .
+                  docker run -d --name kima-pg-ci \
+                    -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=kima_v1_test \
+                    -p 5433:5432 kima-postgres:ci
+                  ready=0
+                  for i in $(seq 1 60); do
+                    if docker exec kima-pg-ci pg_isready -U test -d kima_v1_test >/dev/null 2>&1; then ready=1; break; fi
+                    sleep 1
+                  done
+                  if [ "$ready" != 1 ]; then docker logs kima-pg-ci; exit 1; fi
 
             - uses: actions/setup-node@v7
               with:
@@ -128,7 +129,7 @@ jobs:
         runs-on: ubuntu-latest
         services:
             redis:
-                image: redis:8.2-alpine
+                image: redis:8.2.13-bookworm
                 ports:
                     - 6379:6379
                 options: >-

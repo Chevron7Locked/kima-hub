@@ -29,7 +29,7 @@
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@noble/ciphers": "2.1.1",
     "@prisma/client": "^5.22.0",
-    "axios": "^1.19.0",
+    "axios": "^1.23.0",
     "bcrypt": "^6.0.0",
     "bullmq": "^6.3.9",
     "connect-redis": "^7.1.0",
