@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   measures from the moment audio is ready, so a slow-but-successful reload plays without an unnecessary nudge or reload.
 - **The mobile mini player's progress bar is a seek control.** Tap or drag it to move through the current track,
   audiobook or podcast without opening the player.
+- **Radio tiles no longer show blank covers for up to a day after upgrading.** At its first start, Kima moves older
+  covers into the albums folder, and it now picks the day's radio covers again when it does.
 
 ## [1.13.1] - 2026-12-09
 

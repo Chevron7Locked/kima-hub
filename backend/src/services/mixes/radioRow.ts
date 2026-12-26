@@ -6,7 +6,7 @@
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
-import { scanKeys } from "../../utils/redisKeys";
+import { dropKeysMatching, scanKeys } from "../../utils/redisKeys";
 import { libraryGenreTotals } from "../../utils/genreSql";
 import { effectiveDecadeSql, hasDecadeSql } from "../../utils/dateFilters";
 import { playableSongSql } from "../../utils/playableSong";
@@ -106,6 +106,14 @@ async function withCovers(stations: Omit<RadioRowStation, "cover">[], listener: 
         zone,
     );
     return stations.map((s, i) => ({ ...s, cover: covers[i] }));
+}
+
+/**
+ * Drops every listener's picks for the day, for when the stored cover addresses they hold have changed. The zones stay,
+ * so the next cycle picks again for each of them; returns how many keys went.
+ */
+export async function dropPickedCovers(): Promise<number> {
+    return dropKeysMatching(redisClient, "radiocover:*", (key) => !key.startsWith(zoneKey("")));
 }
 
 /**

@@ -30,6 +30,7 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 import { prisma } from "../../utils/db";
+import { redisClient } from "../../utils/redis";
 import { invalidateSystemSettingsCache } from "../../utils/systemSettings";
 import { backfillCoverVersionsOnce, rewriteCoverValues } from "../coverVersionBackfill";
 import { flushShownChanges } from "../shownChanges";
@@ -146,6 +147,50 @@ describe("backfillCoverVersionsOnce", () => {
         expect((await albumRow(a.id)).coverUrl).toBe(`native:albums/${P}_old.jpg?v=${version}`);
         expect(fs.existsSync(path.join(covers, "albums", `${P}_old.jpg`))).toBe(true);
         expect(fs.existsSync(path.join(covers, `${P}_old.jpg`))).toBe(false);
+    });
+
+    describe("the radio covers picked earlier in the day", () => {
+        const pick = `radiocover:${P}:2026-12-19:genre:jazz`;
+        const warmed = `radiocover:warm:${P}:2026-12-19`;
+        const zone = `radiocover:tz:${P}`;
+        beforeEach(async () => {
+            await redisClient.set(pick, JSON.stringify({ cover: `native:${P}_radio.jpg` }), "EX", 60);
+            await redisClient.set(warmed, "1", "EX", 60);
+            await redisClient.set(zone, "UTC", "EX", 60);
+        });
+        afterEach(() => redisClient.del(pick, warmed, zone));
+
+        it("are dropped when a file moved, so they are picked again from where it is now", async () => {
+            await put(path.join(covers, `${P}_radio.jpg`));
+            await album({ coverUrl: `native:${P}_radio.jpg` });
+
+            expect(await backfillCoverVersionsOnce({})).toMatchObject({ moved: 1 });
+
+            expect(await redisClient.exists(pick, warmed)).toBe(0);
+            // The zone is what the next cycle picks ahead from.
+            expect(await redisClient.get(zone)).toBe("UTC");
+        });
+
+        it("stay when no file moved: an address without a version still works", async () => {
+            await put(path.join(covers, "albums", `${P}_radio.jpg`));
+            await album({ coverUrl: `native:albums/${P}_radio.jpg` });
+
+            expect(await backfillCoverVersionsOnce({})).toMatchObject({ versioned: 1, moved: 0 });
+
+            expect(await redisClient.exists(pick, warmed)).toBe(2);
+        });
+
+        it("do not fail the pass when Redis is away", async () => {
+            await put(path.join(covers, `${P}_radio.jpg`));
+            await album({ coverUrl: `native:${P}_radio.jpg` });
+            const away = jest.spyOn(redisClient, "scan").mockRejectedValue(new Error("redis down"));
+
+            const result = await backfillCoverVersionsOnce({});
+            away.mockRestore();
+
+            expect(result).toMatchObject({ moved: 1, failed: 0 });
+            expect(await marker()).not.toBeNull();
+        });
     });
 
     it("files a root-folder cover the format repair or a scan already gave a version, as it does an unversioned one", async () => {

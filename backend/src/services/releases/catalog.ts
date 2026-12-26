@@ -137,7 +137,8 @@ export const RELEASES: Release[] = [
                     "full-screen player's bar is easier to drag on a phone.\n\n" +
                     "Downloading a whole artist queues every album and EP the artist pages show, and a completed download's " +
                     "tray row opens its album or artist. Podcast episodes with no id, link or title stay as separate episodes, " +
-                    "and stopping Kima while analysis is idle or mid-song shuts the analyzers down cleanly.\n\n" +
+                    "and stopping Kima while analysis is idle or mid-song shuts the analyzers down cleanly. Radio tiles keep " +
+                    "their covers after upgrading.\n\n" +
                     "Security updates: axios 1.23.0 in the backend, transformers 5.25.0 in the sound-vector analyzer, Redis " +
                     "8.2.13, and a patched Postgres image for the split stack whose packages and gosu are current.",
                 links: [{ label: "Full changelog", href: "/changelog" }],
