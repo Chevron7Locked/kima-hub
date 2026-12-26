@@ -9,8 +9,8 @@
  *
  * A value whose file is missing, or leads out of the covers folder, is left as it is (an unversioned address keeps
  * working); it does not keep the marker from being set. A trouble with a value, or a stop (shutdown), keeps the marker
- * unset so the next start finishes. Values already versioned are never read again. A new install has no settings row
- * yet and no old values, so it skips the pass.
+ * unset so the next start finishes. A file a versioned value names is never read again. A new install has no settings
+ * row yet and no old values, so it skips the pass.
  *
  * `rewriteCoverValues` is the other writer of versions on stored values: the format repair uses it for a file it
  * converts, and for a JPEG whose stored version is not the file's (a conversion whose database write failed).
@@ -241,7 +241,11 @@ async function versionCovers({ shouldStop }: StopCheck): Promise<CoverVersionRes
             } catch (err) {
                 // Put the file back only when nothing was rewritten; the next pass recovers any remaining root
                 // values from albums/.
-                if (movedHere && !(await someCoverValue(storedCoverValue(relativePath, version)).catch(() => true))) {
+                const rewritten = await someCoverValue(storedCoverValue(relativePath, version)).catch((checkError) => {
+                    logger.debug(`[COVER-VERSIONS] Could not check the rewrite of ${value}: ${(checkError as Error).message}`);
+                    return true;
+                });
+                if (movedHere && !rewritten) {
                     await fs.promises.rename(path.join(coversBasePath(), relativePath), file);
                 }
                 throw err;
