@@ -169,7 +169,10 @@ async function fileUnderAlbums(relativePath: string, file: string): Promise<{ re
 export async function backfillCoverVersionsOnce(stop: StopCheck): Promise<CoverVersionResult | null> {
     try {
         const result = await versionCovers(stop);
-        if (result && result.moved > 0) await forgetOldPlaces();
+        // Drop the day's radio picks before recording the pass done, so a marker save that fails cannot leave them
+        // pointing at covers that moved.
+        if (result && result.moved > 0) await forgetRadioCoverPicks();
+        if (result && !result.stopped && result.failed === 0) await saveSystemSettings({ coverVersionsAddedAt: new Date() });
         return result;
     } finally {
         // The versions the pass stored change the cover ids clients are handed: one change of the library, however many
@@ -179,11 +182,11 @@ export async function backfillCoverVersionsOnce(stop: StopCheck): Promise<CoverV
 }
 
 /** The radio tiles keep their covers' addresses for the day: one picked before its file moved would show nothing. */
-async function forgetOldPlaces(): Promise<void> {
+async function forgetRadioCoverPicks(): Promise<void> {
     try {
         await dropPickedCovers();
     } catch (err) {
-        logger.warn(`[COVER-VERSIONS] Radio covers picked earlier today stay until the day ends: ${(err as Error).message}`);
+        logger.debug(`[COVER-VERSIONS] Radio covers picked earlier today stay until the day ends: ${(err as Error).message}`);
     }
 }
 
@@ -251,6 +254,5 @@ async function versionCovers({ shouldStop }: StopCheck): Promise<CoverVersionRes
         }
     }
 
-    if (result.failed === 0) await saveSystemSettings({ coverVersionsAddedAt: new Date() });
     return result;
 }

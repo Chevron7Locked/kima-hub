@@ -185,11 +185,30 @@ describe("backfillCoverVersionsOnce", () => {
             await album({ coverUrl: `native:${P}_radio.jpg` });
             const away = jest.spyOn(redisClient, "scan").mockRejectedValue(new Error("redis down"));
 
-            const result = await backfillCoverVersionsOnce({});
-            away.mockRestore();
+            try {
+                const result = await backfillCoverVersionsOnce({});
+                expect(away).toHaveBeenCalledWith("0", "MATCH", "radiocover:*", "COUNT", expect.any(Number));
+                expect(result).toMatchObject({ moved: 1, failed: 0 });
+                expect(await marker()).not.toBeNull();
+            } finally {
+                away.mockRestore();
+            }
+        });
 
-            expect(result).toMatchObject({ moved: 1, failed: 0 });
-            expect(await marker()).not.toBeNull();
+        it("are dropped before a failed marker save, so a retry cannot leave old addresses behind", async () => {
+            await put(path.join(covers, `${P}_marker.jpg`));
+            await album({ coverUrl: `native:${P}_marker.jpg` });
+            const save = jest.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("settings write failed"));
+
+            try {
+                await expect(backfillCoverVersionsOnce({})).rejects.toThrow("settings write failed");
+                expect(save).toHaveBeenCalledTimes(1);
+                expect(await redisClient.exists(pick, warmed)).toBe(0);
+                expect(await redisClient.get(zone)).toBe("UTC");
+            } finally {
+                save.mockRestore();
+            }
+            expect(await marker()).toBeNull();
         });
     });
 
