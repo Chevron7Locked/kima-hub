@@ -20,8 +20,10 @@ vi.mock("@/hooks/usePlayerControls", () => ({
         isBuffering: false,
         audioError: null,
         progress: 0,
+        duration: 0,
         pause: () => {},
         resumeWithGesture: () => {},
+        seek: () => {},
         openOverlay: () => {},
     }),
 }));
