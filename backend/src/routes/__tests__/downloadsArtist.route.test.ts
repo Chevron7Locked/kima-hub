@@ -59,7 +59,7 @@ const ARTIST = "d1b00000-1111-2222-3333-444455556666";
 
 // Release group ids only MusicBrainz issues; the artist id above is the one the request carries.
 const rgMbid = (i: number) => `d1a${String(i).padStart(5, "0")}-1111-2222-3333-444455556666`;
-// 105 album/EP release groups: past the old 100-item cap, with three carrying an excluded
+// 105 album/EP release groups: past 100 items, with three carrying an excluded
 // secondary type and one carrying one the pages keep.
 const SECONDARY_TYPES: Record<number, string> = {
     101: "Live",

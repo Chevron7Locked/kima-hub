@@ -108,11 +108,10 @@ ANALYSIS_WINDOW_SECONDS = 90
 
 # How long to block waiting for work, in seconds (at least 5).
 BRPOP_TIMEOUT = max(5, int(os.getenv('BRPOP_TIMEOUT', '5')))
-# The idle wait is cut into slices this long, each a blocking blmove the server holds for its own timeout.
-# A stop requested during the wait ends it at the next slice boundary instead of after the whole wait:
-# docker-compose gives the analyzer a 30 s BRPOP_TIMEOUT while Docker's stop window is 10 s, so one blocking
-# call of the whole wait can outlast the window and be SIGKILLed (ticket 157). The total wait with no work
-# is still BRPOP_TIMEOUT, and the queue is still polled with one blocking call per slice, never faster.
+# The idle wait is cut into 1 s slices, each a blocking blmove the server holds for its own timeout; a stop
+# ends it at the next slice boundary, not after the whole wait. docker-compose gives the analyzer a 30 s
+# BRPOP_TIMEOUT while Docker's stop window is 10 s, so one call of the whole wait can be SIGKILLed (ticket 157).
+# The total wait with no work is still BRPOP_TIMEOUT, one blocking call per slice, never faster.
 IDLE_WAIT_SLICE_S = 1.0
 # A reply may take the whole wait, so the client waits longer than that before it calls the connection dead
 # (redis-py 8 otherwise gives up after 5 s, which is exactly the wait).

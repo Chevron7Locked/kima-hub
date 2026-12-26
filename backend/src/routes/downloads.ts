@@ -309,7 +309,7 @@ async function processArtistDownload(
         jobs.push({ id: job.id, subject: albumSubject });
         logger.debug(`   [JOB] Created job for: ${albumSubject}`);
 
-        // Fire-and-forget as before, through the queue: the reply goes out with the created
+        // Fire-and-forget through the queue: the reply goes out with the created
         // jobs, not the started ones, and a fault in one start leaves the rest to run.
         startQueue.add(() =>
             processDownload(

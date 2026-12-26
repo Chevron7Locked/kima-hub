@@ -6,9 +6,8 @@ afterEach(() => {
 });
 
 /**
- * A stream error during the first load used to drop the resume position: the retry started at zero, the trackbar
- * reset, and the next autosave overwrote the listener's saved place. The recovery now carries the pending seek
- * (and the seek target after canplay) across retries.
+ * A stream error during the first load keeps the resume position: the retry carries the pending seek, and the
+ * seek target after canplay, so the trackbar and the next autosave stay at the listener's saved place.
  */
 describe("AudioController -- a failed load keeps the resume position", () => {
     it("an error before canplay retries at the seekTo position", () => {
